@@ -38,7 +38,7 @@ pub const PROVIDERS: [Provider; 3] = [
         name: "Gemini",
         url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         models_url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
-        default_model: "gemini-2.5-flash",
+        default_model: "gemini-4-hydrogen",
         key_url: "https://aistudio.google.com/apikey",
     },
     Provider {
@@ -54,7 +54,7 @@ pub const PROVIDERS: [Provider; 3] = [
         name: "OpenRouter",
         url: "https://openrouter.ai/api/v1/chat/completions",
         models_url: "https://openrouter.ai/api/v1/models",
-        default_model: "google/gemini-2.5-flash",
+        default_model: "google/gemini-4-hydrogen",
         key_url: "https://openrouter.ai/settings/keys",
     },
 ];
@@ -664,10 +664,13 @@ mod tests {
             Some("gemini-3-flash")
         );
 
-        let with_default = vec!["gemini-2.5-flash".to_string(), "gemini-3-flash".to_string()];
+        let with_default = vec![
+            "gemini-3-flash".to_string(),
+            "gemini-4-hydrogen".to_string(),
+        ];
         assert_eq!(
             pick_default(&gemini, &with_default).as_deref(),
-            Some("gemini-2.5-flash")
+            Some("gemini-4-hydrogen")
         );
     }
 
