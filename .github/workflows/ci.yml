@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Bisa dijalankan manual dari tab Actions.
+  workflow_dispatch:
 
 env:
   # bindgen (whisper-rs-sys) butuh libclang dari LLVM bawaan runner.
@@ -32,7 +34,7 @@ jobs:
   # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di setiap PR.
   installer:
     name: Installer (Windows)
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     needs: rust
     runs-on: windows-latest
     permissions:
@@ -64,28 +66,23 @@ jobs:
           path: dist/*
           retention-days: 14
 
-      # Setiap push ke main: perbarui release "terbaru" (pra-rilis) dengan installer baru.
-      - name: Release "terbaru"
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # Rilis resmi bernomor versi (dari tauri.conf.json), ditandai "Latest".
+      # Versi yang sama di-push lagi: installer-nya diganti. Naikkan versi untuk rilis baru.
+      - name: Release v<versi>
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git tag -f terbaru
-          git push -f origin terbaru
-          if ! gh release view terbaru >/dev/null 2>&1; then
-            gh release create terbaru --prerelease --title "Build terbaru (main)" \
-              --notes "Installer otomatis dari commit terakhir di main. Unduh file .exe di bawah lalu jalankan."
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v$VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+            echo "Tag $GITHUB_REF_NAME tidak sama dengan versi $TAG di tauri.conf.json" >&2
+            exit 1
           fi
-          for a in $(gh release view terbaru --json assets -q '.assets[].name'); do
-            gh release delete-asset terbaru "$a" -y
-          done
-          gh release upload terbaru dist/* --clobber
-
-      # Tag v* (mis. v0.3.0): buat release resmi.
-      - name: Release versi
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Jarvis $GITHUB_REF_NAME" --generate-notes
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Jarvis $TAG" --generate-notes --latest
+          fi
+          # Pra-rilis lama "terbaru" diganti rilis bernomor versi.
+          gh release delete terbaru --cleanup-tag -y 2>/dev/null || true

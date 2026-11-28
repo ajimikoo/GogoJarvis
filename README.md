@@ -21,7 +21,7 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 
 Installer Windows dibuat otomatis oleh GitHub Actions:
 
-- **Versi terbaru dari main:** [Releases > Build terbaru](https://github.com/ajimikoo/GogoJarvis/releases/tag/terbaru).
+- **Versi terbaru dari main:** [Releases > Latest](https://github.com/ajimikoo/GogoJarvis/releases/latest).
   Unduh `Jarvis_x.y.z_x64-setup.exe`, lalu jalankan. Installer tidak butuh hak admin.
 - **Dari commit tertentu di main:** buka tab *Actions*, pilih run CI, lalu unduh artifact
   `jarvis-windows-…` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
