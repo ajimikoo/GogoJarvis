@@ -48,6 +48,8 @@ pub struct Outcome {
     pub after: Option<Deferred>,
     /// Jarvis bertanya "yakin?": niat ini menunggu jawaban "ya".
     pub confirm: Option<Intent>,
+    /// Bukan perintah yang dikenal: serahkan ke AI kalau tersedia.
+    pub unknown: bool,
 }
 
 impl Outcome {
@@ -94,6 +96,12 @@ pub fn handle(text: &str, settings: &Settings, pending: Option<Intent>) -> Outco
             _ => {}
         }
     }
+    act(intent, settings)
+}
+
+/// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
+pub fn act(intent: Intent, settings: &Settings) -> Outcome {
+    let l = Lang(settings.language == "en");
     if intent.is_risky() {
         let question = match intent {
             Intent::Restart => l.t(
@@ -178,10 +186,13 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
         }
         Intent::Restart => Outcome::say(l.t("Me-restart komputer.", "Restarting.")).then(Deferred::Restart),
         Intent::Yes | Intent::No => Outcome::say(l.t("Tidak ada yang perlu dikonfirmasi.", "Nothing to confirm.")),
-        Intent::Unknown => Outcome::say(l.t(
-            "Maaf, perintah itu belum saya kenal. Tambahkan di Pengaturan > Perintah, atau tunggu otak AI di tahap 4.",
-            "Sorry, I don't know that command yet. Add it in Settings > Commands.",
-        )),
+        Intent::Unknown => Outcome {
+            unknown: true,
+            ..Outcome::say(l.t(
+                "Maaf, perintah itu belum saya kenal. Tambahkan di Pengaturan > Perintah, atau sambungkan AI di Pengaturan > Model AI.",
+                "Sorry, I don't know that command yet. Add it in Settings > Commands, or connect an AI in Settings > AI model.",
+            ))
+        },
     }
 }
 
@@ -306,6 +317,12 @@ fn open(name: &str, l: &Lang) -> Outcome {
     let ok =
         |label: &str| Outcome::say(format!("{opening} {label}.")).with_action(label.to_string());
 
+    if name.starts_with("https://") || name.starts_with("http://") {
+        return match system::shell_open(name) {
+            Ok(()) => ok(name.split('/').nth(2).unwrap_or(name)),
+            Err(e) => Outcome::say(e),
+        };
+    }
     if let Some(target) = lookup(ALIASES, name) {
         if system::shell_open(target).is_ok() {
             return ok(&title(name));

@@ -17,7 +17,7 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
       <div class="side-foot">
         <b><span class="dot"></span>Berjalan lokal</b>
-        <span id="version">Versi 0.3 · tahap 3</span>
+        <span id="version">Versi 0.4 · tahap 4</span>
       </div>
     </nav>
 
@@ -103,8 +103,24 @@
       </section>
 
       <section class="panel" data-panel="ai" hidden>
-        <div class="p-head"><div><h1>Model AI</h1><p class="muted">Untuk pertanyaan bebas dan perintah yang tidak ada di tabel.</p></div></div>
-        <div class="soon"><b>Hadir di tahap 4</b><span>Pilihan Gemini API atau Ollama lokal, API key, dan model.</span></div>
+        <div class="p-head">
+          <div><h1>Model AI</h1><p class="muted">Untuk pertanyaan bebas dan perintah yang tidak ada di tabel. Perintah bawaan tetap jalan tanpa internet.</p></div>
+          <button class="btn primary" id="ai_test">Tes koneksi</button>
+        </div>
+        <div class="group">
+          <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Ketiganya punya paket gratis. Groq paling cepat, Gemini paling pintar berbahasa Indonesia, OpenRouter bisa memilih banyak model.</span></div>
+            <div class="seg" id="ai_provider" role="group" aria-label="Penyedia AI">
+              <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button><button data-value="openrouter">OpenRouter</button>
+            </div></div>
+        </div>
+        <div class="group" id="ai_details">
+          <div class="row"><div class="lbl"><b id="ai_key_title">API key</b><span id="ai_key_note"></span></div>
+            <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel API key">
+            <button class="btn primary" id="ai_key_save">Simpan</button></div>
+          <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">Kosongkan untuk memakai model bawaan.</span></div>
+            <input class="input mono" id="ai_model" spellcheck="false"></div>
+        </div>
+        <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
       </section>
 
       <section class="panel" data-panel="perintah" hidden>

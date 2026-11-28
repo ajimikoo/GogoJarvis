@@ -14,7 +14,7 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 | 2. Telinga | Mikrofon, deteksi suara, Whisper lokal, prefix suara satu kata | Selesai |
 | 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper hanya setelah prefix terdengar | Sedang dikerjakan, model kata perlu dilatih ([training/](training/README.md)) |
 | 3. Tangan dan suara | Tabel perintah, buka aplikasi/URL/sistem, suara Piper | Sedang dikerjakan |
-| 4. Otak | AI lewat API: Gemini, Groq, atau OpenRouter; tool calling | Belum |
+| 4. Otak | AI lewat API: Gemini, Groq, atau OpenRouter; tool calling | Sedang dikerjakan |
 | 5. Rapikan | Riwayat, unduh model saat pertama jalan, installer | Belum |
 
 ## Menjalankan
@@ -57,6 +57,10 @@ Untuk suara balasan, buka Pengaturan > Suara lalu klik "Unduh suara" (mesin Pipe
 suara, sekitar 85 MB). Daftar perintah bawaan dan tabel perintah buatan sendiri ada di
 Pengaturan > Perintah & aplikasi.
 
+Untuk pertanyaan bebas ("Jarvis, ibu kota Jepang apa?") atau perintah di luar tabel, pilih
+penyedia AI di Pengaturan > Model AI (Gemini, Groq, atau OpenRouter), tempel API key-nya,
+lalu klik "Tes koneksi". API key disimpan di Windows Credential Manager.
+
 ## Struktur
 
 ```
@@ -72,6 +76,7 @@ src-tauri/
   src/ear/           # mikrofon, resample, VAD, wake word, Whisper, prefix, unduh model
   src/hands/         # pengurai perintah + aksi Windows (buka aplikasi, volume, layar, daya)
   src/voice.rs       # Piper (proses latar belakang) + pemutar audio
+  src/brain.rs       # AI lewat API (format OpenAI) + tool calling ke hands/
 training/            # notebook Colab untuk melatih model wake word satu kata
 ui/
   overlay/           # pulau kaca

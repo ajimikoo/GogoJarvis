@@ -7,6 +7,7 @@ let models = [];
 let gpuBuild = false;
 let downloading = null;
 let toastTimer;
+let aiProviders = [];
 
 function toast(text, isError = false) {
   const t = $("toast");
@@ -44,6 +45,27 @@ function render(s) {
   $("voice_volume_out").textContent = `${s.voice_volume}%`;
   renderModel();
   renderCommands();
+  renderAi();
+}
+
+function renderAi() {
+  if (!settings) return;
+  pressed("ai_provider", settings.ai_provider);
+  const p = aiProviders.find((x) => x.id === settings.ai_provider);
+  $("ai_details").hidden = !p;
+  $("ai_test").disabled = !p || !p.has_key;
+  if (!p) return;
+  $("ai_key_title").textContent = `API key ${p.name}`;
+  const note = $("ai_key_note");
+  note.textContent = p.has_key ? "Tersimpan aman di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
+  const link = document.createElement("button");
+  link.className = "link";
+  link.textContent = "Dapatkan API key";
+  link.addEventListener("click", () => invoke("open_link", { url: p.key_url }).catch((e) => toast(String(e), true)));
+  note.append(link);
+  $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
+  $("ai_model").placeholder = p.default_model;
+  $("ai_model").value = settings.ai_model;
 }
 
 const VOICE_NAMES = { "voice-id": "Bahasa Indonesia", "voice-en-gb": "English (Alan)", "voice-en-us": "English (Lessac)" };
@@ -260,6 +282,37 @@ $("voice_download").addEventListener("click", async () => {
     await loadModels();
   }
 });
+$("ai_provider").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  // Model khusus milik penyedia lama tidak cocok untuk penyedia baru.
+  if (b && b.dataset.value !== settings.ai_provider) save({ ai_provider: b.dataset.value, ai_model: "" });
+});
+$("ai_model").addEventListener("change", (e) => save({ ai_model: e.target.value.trim() }));
+$("ai_key_save").addEventListener("click", async () => {
+  try {
+    aiProviders = await invoke("set_api_key", { provider: settings.ai_provider, key: $("ai_key").value });
+    $("ai_key").value = "";
+    renderAi();
+    toast("API key tersimpan");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
+$("ai_test").addEventListener("click", async () => {
+  const box = $("ai_result");
+  box.hidden = false;
+  box.classList.remove("bad");
+  $("ai_result_text").textContent = "Menghubungi…";
+  $("ai_test").disabled = true;
+  try {
+    $("ai_result_text").textContent = `Tersambung. Jawaban: “${await invoke("test_ai")}”`;
+  } catch (err) {
+    box.classList.add("bad");
+    $("ai_result_text").textContent = String(err);
+  } finally {
+    renderAi();
+  }
+});
 $("cmd_add").addEventListener("click", () => {
   // Tambah baris kosong di UI saja; disimpan saat ucapan dan target terisi.
   settings = { ...settings, commands: [...settings.commands, { phrase: "", kind: "app", target: "" }] };
@@ -317,8 +370,9 @@ listen("ear://level", (e) => {
 (async () => {
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
-  $("version").textContent = `Versi ${info.version} · tahap 3`;
+  $("version").textContent = `Versi ${info.version} · tahap 4`;
   settings = await invoke("get_settings");
+  aiProviders = await invoke("ai_providers");
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
   renderStatus(await invoke("ear_status"));
