@@ -9,6 +9,7 @@
 mod assistant;
 mod brain;
 mod commands;
+mod crashlog;
 mod ear;
 mod hands;
 mod history;
@@ -26,7 +27,17 @@ use tauri_plugin_autostart::MacosLauncher;
 /// Argumen yang dipakai saat Jarvis dijalankan oleh Windows saat startup.
 pub const TRAY_ARG: &str = "--tray";
 
+/// Folder log, sama dengan `app_local_data_dir()` Tauri (`%LOCALAPPDATA%\id.gogojarvis.app`).
+fn log_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("id.gogojarvis.app")
+        .join("logs")
+}
+
 pub fn run() {
+    crashlog::init(log_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: membuka Jarvis lagi hanya menampilkan jendela yang ada.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -83,6 +94,7 @@ pub fn run() {
             commands::set_api_key,
             commands::test_ai,
             commands::open_link,
+            commands::open_logs,
             commands::get_history,
             commands::clear_history,
             commands::setup_status,

@@ -43,7 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: release
+          key: release-avx2
       - uses: actions/setup-node@v4
         with:
           node-version: 20

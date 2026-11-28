@@ -338,6 +338,7 @@ $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textCont
 $("sensitivity").addEventListener("change", (e) => save({ sensitivity: Number(e.target.value) }));
 $("mic_device").addEventListener("change", (e) => save({ mic_device: e.target.value || null }));
 $("try").addEventListener("click", () => invoke("talk_now"));
+$("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
 $("voice").addEventListener("change", (e) => save({ voice: e.target.value }));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
 $("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));

@@ -1,0 +1,12 @@
+# whisper.cpp (ggml) secara default dioptimalkan untuk CPU mesin yang membangunnya
+# (GGML_NATIVE). Installer dari CI jadi memakai AVX-512 milik server GitHub dan
+# crash di laptop tanpa AVX-512. Kunci ke AVX2, yang dimiliki hampir semua CPU sejak 2013.
+[env]
+GGML_NATIVE = "OFF"
+GGML_SSE42 = "ON"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_BMI2 = "ON"
+GGML_AVX512 = "OFF"
