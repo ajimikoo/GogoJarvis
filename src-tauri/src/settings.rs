@@ -62,7 +62,9 @@ pub struct Settings {
     pub mic_device: Option<String>,
     /// Kode bahasa Whisper: "id", "en", atau "auto".
     pub language: String,
-    /// "base" atau "small".
+    /// Pengenalan suara: "cloud" (Groq, paling ringan) atau "local" (Whisper offline).
+    pub stt: String,
+    /// "base" atau "small" (hanya untuk mode lokal).
     pub whisper_model: String,
     pub acceleration: Acceleration,
     /// 1..=10, makin tinggi makin mudah mendeteksi suara.
@@ -99,6 +101,7 @@ impl Default for Settings {
             prefix: "Hey Jarvis".into(),
             mic_device: None,
             language: "id".into(),
+            stt: "cloud".into(),
             whisper_model: "base".into(),
             acceleration: Acceleration::Auto,
             sensitivity: 6,
@@ -122,6 +125,9 @@ impl Settings {
         self.sensitivity = self.sensitivity.clamp(1, 10);
         if !matches!(self.language.as_str(), "id" | "en" | "auto") {
             self.language = "id".into();
+        }
+        if !matches!(self.stt.as_str(), "cloud" | "local") {
+            self.stt = "cloud".into();
         }
         if !matches!(self.whisper_model.as_str(), "base" | "small") {
             self.whisper_model = "base".into();

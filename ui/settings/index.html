@@ -78,7 +78,9 @@
         </div>
 
         <div class="group">
-          <div class="row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, sebaiknya dengan GPU.</span></div>
+          <div class="row"><div class="lbl"><b>Pengenalan suara</b><span id="stt_note"></span></div>
+            <div class="seg" id="stt" role="group" aria-label="Pengenalan suara"><button data-value="cloud">Cloud (Groq)</button><button data-value="local">Lokal</button></div></div>
+          <div class="row" id="whisper_row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, tapi lebih berat.</span></div>
             <div class="seg" id="whisper_model" role="group" aria-label="Model"><button data-value="base">Base</button><button data-value="small">Small</button></div></div>
           <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
               <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>

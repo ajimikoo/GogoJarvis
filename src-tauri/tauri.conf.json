@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Jarvis",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "identifier": "id.gogojarvis.app",
   "build": {
     "frontendDist": "../ui"
@@ -11,6 +11,7 @@
     "windows": [
       {
         "label": "settings",
+        "create": false,
         "title": "Jarvis",
         "url": "settings/index.html",
         "width": 960,

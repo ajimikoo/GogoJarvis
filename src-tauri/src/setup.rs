@@ -43,7 +43,8 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
     let mut items = Vec::new();
     let have = |key: &str| models::path(app, key).exists();
     let whisper = models::spec(&s.whisper_model);
-    if !have(whisper.key) {
+    // Mode cloud tidak butuh model Whisper sama sekali.
+    if s.stt == "local" && !have(whisper.key) {
         items.push(Item {
             key: whisper.key.into(),
             label: format!("Pengenalan suara ({})", whisper.key),

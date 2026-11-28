@@ -185,6 +185,37 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
     });
 }
 
+/// Tampilkan dan ucapkan pesan singkat (mis. pengenalan suara gagal), lalu kembali siaga.
+pub fn say(app: &AppHandle, message: &str) {
+    let gen = app.state::<Assistant>().next_generation();
+    let p = StatePayload {
+        state: AssistantState::Speaking,
+        reply: message.to_string(),
+        reply_shown: message.chars().count(),
+        ..Default::default()
+    };
+    emit(app, &p);
+    overlay::show(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let alive = || app.state::<Assistant>().is_current(gen);
+        let settings = app.state::<SettingsStore>().get();
+        if let Err(e) = voice::speak(&app, &p.reply, alive) {
+            log::warn!("suara: {e}");
+        }
+        let until = Instant::now() + Duration::from_secs(settings.hide_after_secs as u64);
+        while Instant::now() < until {
+            if !alive() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if alive() {
+            finish(&app);
+        }
+    });
+}
+
 /// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
     app.state::<Assistant>().next_generation();

@@ -1,11 +1,11 @@
-//! "Telinga" Jarvis: mikrofon → resample 16 kHz → wake word → VAD → Whisper.
+//! "Telinga" Jarvis: mikrofon → resample 16 kHz → wake word → VAD → pengenalan suara.
 //!
-//! Berjalan di thread sendiri. Dengan model wake word terpasang, yang berjalan
-//! terus hanya openWakeWord (ringan); Whisper baru dinyalakan setelah prefix
-//! terdengar atau Ctrl+Space ditekan. Tanpa model wake word, Jarvis kembali ke
-//! cara lama: Whisper membaca setiap ucapan lalu mengecek kata pertamanya.
+//! Berjalan di thread sendiri. Yang berjalan terus hanya openWakeWord (ringan).
+//! Setelah prefix terdengar atau Ctrl+Space ditekan, potongan perintah dikirim ke
+//! Groq (mode cloud, bawaan) atau ditranskrip Whisper lokal (mode offline).
 
 pub mod capture;
+pub mod cloud;
 pub mod models;
 pub mod prefix;
 pub mod resample;
@@ -151,36 +151,17 @@ fn run(app: AppHandle) {
         let gen = ear.generation.load(Ordering::SeqCst);
         let s = app.state::<SettingsStore>().get();
 
-        // 1. Model Whisper
-        let model = models::whisper_path(&app, &s.whisper_model);
-        if !model.exists() {
-            set_status(
-                &app,
-                false,
-                "Model pengenalan suara belum diunduh. Unduh di Pengaturan > Prefix suara.",
-                None,
-                false,
-            );
-            wait_restart(&app, gen, Duration::from_secs(3600));
-            continue;
-        }
-        let want_gpu = s.acceleration != Acceleration::Cpu && cfg!(feature = "gpu-vulkan");
-        let loaded = Transcriber::load(&model, want_gpu)
-            .map(|t| (t, want_gpu))
-            .or_else(|e| {
-                if want_gpu {
-                    log::warn!("{e}; kembali ke CPU");
-                    Transcriber::load(&model, false).map(|t| (t, false))
-                } else {
-                    Err(e)
+        // 1. Pengenalan suara: cloud (Groq) tanpa model di RAM, atau Whisper lokal.
+        let (mut whisper, gpu) = if s.stt == "cloud" {
+            (None, false)
+        } else {
+            match load_whisper(&app, &s) {
+                Ok((t, gpu)) => (Some(t), gpu),
+                Err(e) => {
+                    set_status(&app, false, e, None, false);
+                    wait_restart(&app, gen, Duration::from_secs(3600));
+                    continue;
                 }
-            });
-        let (mut whisper, gpu) = match loaded {
-            Ok(v) => v,
-            Err(e) => {
-                set_status(&app, false, e, None, false);
-                wait_restart(&app, gen, Duration::from_secs(3600));
-                continue;
             }
         };
 
@@ -216,7 +197,14 @@ fn run(app: AppHandle) {
             }
         };
         let message = if wake.is_some() {
-            format!("Mendengarkan “{}” dengan wake word (hemat CPU)", s.prefix)
+            let mode = if whisper.is_some() {
+                "Whisper lokal"
+            } else if crate::brain::api_key("groq").is_some() {
+                "perintah dikenali lewat Groq"
+            } else {
+                "isi API key Groq di tab AI agar perintah bisa dikenali"
+            };
+            format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
         } else {
             format!(
                 "Model wake word “{}” belum ada. Pilih “Hey Jarvis”, atau tekan Ctrl+Space untuk memberi perintah.",
@@ -299,7 +287,20 @@ fn run(app: AppHandle) {
                     VadEvent::SpeechEnd(segment) => {
                         segments += 1;
                         let started = Instant::now();
-                        let text = run_whisper(&mut whisper, &segment, &settings.language);
+                        let text = match whisper.as_mut() {
+                            Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
+                            None => cloud::transcribe(&segment, &settings.language),
+                        };
+                        let text = match text {
+                            Ok(t) => t,
+                            Err(msg) => {
+                                log::warn!("pengenalan suara: {msg}");
+                                ear.disarm();
+                                showing = false;
+                                assistant::say(&app, &msg);
+                                continue;
+                            }
+                        };
                         log::info!(
                             "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
                             segment.len() as f32 / 16_000.0,
@@ -313,13 +314,15 @@ fn run(app: AppHandle) {
             }
 
             // Transkrip parsial: munculkan overlay begitu prefix terdengar.
-            if whisper_on
-                && vad.in_speech()
-                && last_partial.elapsed() >= PARTIAL_EVERY
-                && vad.current_segment().len() >= 12_000
-            {
+            // Hanya Whisper lokal: di mode cloud cukup satu permintaan per perintah.
+            if let Some(w) = whisper.as_mut().filter(|_| {
+                whisper_on
+                    && vad.in_speech()
+                    && last_partial.elapsed() >= PARTIAL_EVERY
+                    && vad.current_segment().len() >= 12_000
+            }) {
                 last_partial = Instant::now();
-                let text = whisper
+                let text = w
                     .transcribe(vad.current_segment(), &settings.language)
                     .unwrap_or_default();
                 if !text.is_empty()
@@ -359,6 +362,31 @@ fn run(app: AppHandle) {
         }
         drop(mic);
     }
+}
+
+/// Muat model Whisper lokal (GPU kalau diminta dan tersedia, lalu CPU).
+fn load_whisper(
+    app: &AppHandle,
+    s: &crate::settings::Settings,
+) -> Result<(Transcriber, bool), String> {
+    let model = models::whisper_path(app, &s.whisper_model);
+    if !model.exists() {
+        return Err(
+            "Model pengenalan suara lokal belum diunduh. Unduh di Pengaturan > Prefix suara, atau pakai mode cloud."
+                .into(),
+        );
+    }
+    let want_gpu = s.acceleration != Acceleration::Cpu && cfg!(feature = "gpu-vulkan");
+    Transcriber::load(&model, want_gpu)
+        .map(|t| (t, want_gpu))
+        .or_else(|e| {
+            if want_gpu {
+                log::warn!("{e}; kembali ke CPU");
+                Transcriber::load(&model, false).map(|t| (t, false))
+            } else {
+                Err(e)
+            }
+        })
 }
 
 fn run_whisper(whisper: &mut Transcriber, audio: &[f32], language: &str) -> String {
