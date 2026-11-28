@@ -71,9 +71,10 @@ pub fn run() {
                 log::warn!("{e}");
             }
 
+            // Dulu: bisa mengganti prefix yang tidak punya model wake word sebelum telinga mulai.
+            setup::first_run(&handle);
             ear::start(handle.clone());
             voice::warm_up(&handle);
-            setup::first_run(&handle);
             hands::system::warm_start_apps();
             updater::start(&handle);
 
