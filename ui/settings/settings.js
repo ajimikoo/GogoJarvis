@@ -516,6 +516,10 @@ listen("models://progress", (e) => {
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
+listen("ear://heard", (e) => {
+  const { text, for_jarvis } = e.payload;
+  $("heard").textContent = `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
+});
 listen("ear://level", (e) => {
   const on = Math.round(e.payload * 10);
   [...$("meter").children].forEach((bar, i) => bar.classList.toggle("on", i < on));
