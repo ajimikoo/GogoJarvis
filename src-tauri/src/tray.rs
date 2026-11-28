@@ -15,6 +15,9 @@ const ICON_IDLE: &[u8] = include_bytes!("../icons/tray-idle.png");
 const ICON_LISTENING: &[u8] = include_bytes!("../icons/tray-listening.png");
 const ICON_MUTED: &[u8] = include_bytes!("../icons/tray-muted.png");
 
+/// Item "Bicara sekarang", supaya label pintasannya bisa diperbarui.
+struct TalkItem(MenuItem<tauri::Wry>);
+
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let hotkey = app.state::<crate::settings::SettingsStore>().get().hotkey;
     let talk = MenuItem::with_id(app, "talk", "Bicara sekarang", true, Some(hotkey.as_str()))?;
@@ -24,6 +27,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&talk, &mute, &sep1, &open, &sep2, &quit])?;
+    app.manage(TalkItem(talk.clone()));
 
     let mute_item = mute.clone();
     TrayIconBuilder::with_id(TRAY_ID)
@@ -61,6 +65,15 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// Pintasan diganti di Pengaturan: perbarui label di menu tray.
+pub fn set_hotkey_label(app: &AppHandle, hotkey: &str) {
+    if let Some(item) = app.try_state::<TalkItem>() {
+        if let Err(e) = item.0.set_accelerator(Some(hotkey)) {
+            log::warn!("label pintasan tray: {e}");
+        }
+    }
 }
 
 fn muted_tooltip(muted: bool) -> &'static str {

@@ -24,6 +24,7 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
 
     if settings.hotkey != old.hotkey {
         hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
+        crate::tray::set_hotkey_label(&app, &settings.hotkey);
     }
     let saved = store.set(settings)?;
     apply_autostart(&app, saved.launch_at_startup);

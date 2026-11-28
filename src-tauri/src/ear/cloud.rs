@@ -52,12 +52,9 @@ async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String
     if language != "auto" {
         form = form.text("language", language.to_string());
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let res = client
+    let res = crate::net::client()
         .post(URL)
+        .timeout(Duration::from_secs(15))
         .bearer_auth(key)
         .multipart(form)
         .send()

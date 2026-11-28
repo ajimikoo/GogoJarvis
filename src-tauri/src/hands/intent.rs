@@ -217,12 +217,29 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if has_any(&w, &["tidurkan", "sleep"]) || (has_any(&w, &["mode"]) && has_any(&w, &["tidur"])) {
         return Intent::Sleep;
     }
-    if has_any(&w, &["kunci", "lock"]) {
+    // "kunci" juga kata biasa ("kunci gitar", "caps lock"): hanya kalau jelas soal komputer/layar,
+    // atau diucapkan sendiri.
+    if has_any(&w, &["kunci", "lock"])
+        && (is_pc || has_any(&w, &["layar", "screen"]) || w.len() == 1)
+        && strip_verb(&norm, SEARCH_VERBS).is_none()
+    {
         return Intent::Lock;
     }
 
     // Volume dan media.
-    let volume = has_any(&w, &["volume", "suara", "sound", "audio"]);
+    let volume = has_any(
+        &w,
+        &[
+            "volume",
+            "volumenya",
+            "suara",
+            "suaranya",
+            "sound",
+            "soundnya",
+            "audio",
+            "audionya",
+        ],
+    );
     if has_any(&w, &["bisukan", "mute", "unmute", "senyap"]) {
         return Intent::Mute;
     }
@@ -297,20 +314,25 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if has_any(&w, &["screenshot", "tangkapan"]) || has_all(&w, &["potong", "layar"]) {
         return Intent::Screenshot;
     }
+    // Kata kerjanya harus di depan: "pindahkan file ke desktop" bukan perintah ini.
     if has_any(&w, &["desktop"])
-        && has_any(
-            &w,
-            &["tampilkan", "lihat", "show", "kecilkan", "minimize", "ke"],
-        )
+        && ["tampilkan", "lihat", "show", "kecilkan", "minimize", "ke"].contains(&w[0])
     {
         return Intent::ShowDesktop;
     }
-    if has_any(&w, &["jam", "pukul", "time"]) && has_any(&w, &["berapa", "what", "apa"]) {
+    // Pertanyaan jam/tanggal yang pendek dan tanpa tempat ("jam berapa di Tokyo" → AI,
+    // "apa merek jam bagus" → AI).
+    let short_question = w.len() <= 4 && !has_any(&w, &["di", "in", "at"]);
+    if short_question
+        && ((has_any(&w, &["jam", "pukul"]) && has_any(&w, &["berapa"]))
+            || has_all(&w, &["what", "time"]))
+    {
         return Intent::Time;
     }
-    if (has_any(&w, &["tanggal", "date"]) && has_any(&w, &["berapa", "what", "apa"]))
-        || norm.contains("hari apa")
-        || norm.contains("what day")
+    if short_question
+        && ((has_any(&w, &["tanggal", "date"]) && has_any(&w, &["berapa", "what"]))
+            || norm.contains("hari apa")
+            || norm.contains("what day"))
     {
         return Intent::Date;
     }
@@ -327,6 +349,10 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         }
     }
     if let Some(q) = strip_verb(&norm, SEARCH_VERBS) {
+        // "Google Chrome" adalah nama aplikasi, bukan "cari chrome".
+        if norm == "google chrome" {
+            return Intent::Open(norm);
+        }
         return Intent::Search(q.to_string());
     }
     if let Some(target) = strip_verb(&norm, OPEN_VERBS) {
@@ -392,7 +418,8 @@ mod tests {
         assert_eq!(p("restart laptop"), Intent::Restart);
         assert_eq!(p("kunci komputer"), Intent::Lock);
         assert_eq!(p("naikkan volume"), Intent::VolumeUp);
-        assert_eq!(p("kecilkan suaranya"), Intent::Unknown); // "suaranya" bukan "suara"
+        assert_eq!(p("kecilkan suaranya"), Intent::VolumeDown);
+        assert_eq!(p("gedein volumenya"), Intent::VolumeUp);
         assert_eq!(p("kecilkan suara"), Intent::VolumeDown);
         assert_eq!(p("bisukan"), Intent::Mute);
         assert_eq!(p("lagu berikutnya"), Intent::NextTrack);
@@ -424,6 +451,21 @@ mod tests {
         assert_eq!(parse("Mode kerja.", &cmds), Intent::User(0));
         assert_eq!(parse("buka mode kerja", &cmds), Intent::User(0));
         assert_eq!(parse("buka chrome", &cmds), Intent::Open("chrome".into()));
+    }
+
+    #[test]
+    fn ordinary_words_are_not_commands() {
+        assert_eq!(p("cari kunci gitar"), Intent::Search("kunci gitar".into()));
+        assert_eq!(p("apa itu caps lock"), Intent::Unknown);
+        assert_eq!(p("kunci"), Intent::Lock);
+        assert_eq!(p("kunci layar"), Intent::Lock);
+        assert_eq!(p("jam berapa di Tokyo"), Intent::Unknown);
+        assert_eq!(p("apa merek jam tangan bagus"), Intent::Unknown);
+        assert_eq!(p("apa yang terjadi tanggal 17 agustus"), Intent::Unknown);
+        assert_eq!(p("tanggal berapa sekarang"), Intent::Date);
+        assert_eq!(p("what time is it"), Intent::Time);
+        assert_eq!(p("pindahkan file ke desktop"), Intent::Unknown);
+        assert_eq!(p("Google Chrome"), Intent::Open("google chrome".into()));
     }
 
     #[test]

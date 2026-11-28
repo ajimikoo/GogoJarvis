@@ -135,10 +135,15 @@ fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
             .flat_map(|p| p.split(j).map(str::to_string).collect::<Vec<_>>())
             .collect();
     }
+    // Potongan yang hanya kata pengisi/sapaan ("Oke, buka Chrome", "Tolong, …", "…, ya")
+    // bukan langkah tersendiri: pengenalan suara sering menambahkan koma di sana.
     let parts: Vec<&str> = parts
         .iter()
         .map(|p| p.trim().trim_matches(['.', '!', '?']).trim())
         .filter(|p| !p.is_empty())
+        .filter(|p| {
+            !intent::normalize(p).is_empty() && intent::parse(p, &settings.commands) != Intent::Yes
+        })
         .collect();
     if parts.len() < 2 {
         return None;
@@ -290,7 +295,11 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
             Outcome::say(l.t("Mematikan komputer. Sampai jumpa.", "Shutting down. Goodbye.")).then(Deferred::Shutdown)
         }
         Intent::Restart => Outcome::say(l.t("Me-restart komputer.", "Restarting.")).then(Deferred::Restart),
-        Intent::Yes | Intent::No => Outcome::say(l.t("Tidak ada yang perlu dikonfirmasi.", "Nothing to confirm.")),
+        // Tanpa aksi yang menunggu, "ya"/"tidak" kemungkinan menjawab pertanyaan AI: serahkan ke AI.
+        Intent::Yes | Intent::No => Outcome {
+            unknown: true,
+            ..Outcome::say(l.t("Tidak ada yang perlu dikonfirmasi.", "Nothing to confirm."))
+        },
         Intent::Unknown => Outcome {
             unknown: true,
             ..Outcome::say(l.t(
@@ -434,7 +443,7 @@ fn open(name: &str, l: &Lang) -> Outcome {
         }
     }
     if let Some(app) = system::find_start_app(name) {
-        if system::open_start_app(app).is_ok() {
+        if system::open_start_app(&app).is_ok() {
             return ok(&app.name);
         }
     }
@@ -547,6 +556,10 @@ mod tests {
             Some(vec![Intent::Open("chrome".into()), Intent::VolumeUp])
         );
         assert_eq!(compound("buka Spotify", &s), None);
+        // Koma dari pengenalan suara di sekitar kata pengisi bukan perintah majemuk.
+        assert_eq!(compound("Oke, buka Chrome.", &s), None);
+        assert_eq!(compound("Tolong, buka Chrome.", &s), None);
+        assert_eq!(compound("Buka Chrome, ya.", &s), None);
         // Bagian yang tidak dikenal: seluruh kalimat ke AI, bukan jadi nama aplikasi.
         assert_eq!(
             compound("buka Spotify dan ceritakan lelucon", &s),

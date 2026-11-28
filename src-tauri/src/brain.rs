@@ -163,8 +163,13 @@ fn system_prompt(s: &Settings) -> String {
          Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
          Kalau maksudnya tidak jelas, tanyakan balik dalam satu kalimat pendek. \
          Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.",
-        name = s.prefix,
+        name = assistant_name(&s.prefix),
     )
+}
+
+/// Nama asisten dari prefix: "Hey Jarvis" → "Jarvis".
+fn assistant_name(prefix: &str) -> &str {
+    prefix.split_whitespace().last().unwrap_or("Jarvis")
 }
 
 const SYSTEM_ACTIONS: &[&str] = &[
@@ -421,18 +426,18 @@ async fn send(
         "model": model,
         "messages": messages,
         "temperature": 0.2,
-        "max_tokens": 300,
+        // Cukup longgar untuk model yang "berpikir" dulu (Gemini 3, gpt-oss): token berpikir
+        // ikut dihitung, dan batas 300 bisa membuat jawabannya kosong. Panjang jawaban
+        // tetap dibatasi lewat system prompt (maksimal 2 kalimat).
+        "max_tokens": 2048,
     });
     if let Some(t) = tools {
         body["tools"] = t;
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| Failure::Other(e.to_string()))?;
-    let resp = client
+    let resp = crate::net::client()
         .post(p.url)
+        .timeout(Duration::from_secs(25))
         .bearer_auth(key)
         .header("content-type", "application/json")
         .header("X-Title", "Jarvis")
@@ -522,12 +527,9 @@ pub async fn list_models(provider_id: &str) -> Result<Vec<String>, String> {
 }
 
 async fn list_models_with(p: &Provider, key: &str) -> Result<Vec<String>, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client
+    let resp = crate::net::client()
         .get(p.models_url)
+        .timeout(Duration::from_secs(15))
         .bearer_auth(key)
         .send()
         .await
@@ -698,11 +700,14 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
     } else {
         text_reply
     };
+    // Tidak ada aksi dan tidak ada teks (jawaban terpotong, diblokir, atau tool tidak dikenal):
+    // jangan bilang "Sudah." seolah-olah ada yang dikerjakan.
     if combined.reply.is_empty() {
+        log::warn!("AI tidak memberi jawaban maupun aksi untuk “{text}”");
         combined.reply = if s.language == "en" {
-            "Done."
+            "Sorry, the AI gave no answer. Please try again."
         } else {
-            "Sudah."
+            "Maaf, AI tidak memberi jawaban. Coba ulangi."
         }
         .into();
     }
