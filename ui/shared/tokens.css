@@ -16,7 +16,7 @@
 
   /* Kaca overlay selalu gelap karena berada di atas desktop. */
   --glass-alpha: 0.46;
-  --glass: rgba(22, 24, 28, var(--glass-alpha));
+  --glass: rgba(18, 20, 26, var(--glass-alpha));
   --glass-line: rgba(255, 255, 255, 0.16);
   --glass-text: #ffffff; --glass-text-2: rgba(255, 255, 255, 0.62);
   --glow: #6d9cfe;
