@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::hands::{self, intent::Intent};
-use crate::{brain, history};
+use crate::hands::{self, intent::Intent, Outcome};
+use crate::{brain, history, misses, wiki};
 use crate::{ear::Ear, overlay, settings::SettingsStore, tray, voice};
 
 pub const STATE_EVENT: &str = "assistant://state";
@@ -163,10 +163,31 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         } else {
             hands::handle(&command, &settings, pending)
         };
+        let local_miss = outcome.unknown;
         if outcome.unknown && ai && !asked_ai {
             log::info!("tidak dikenal lokal, tanya AI: “{command}”");
             asked_ai = true;
             outcome = brain::ask(&app, &command, &settings);
+        }
+        // Cadangan offline: AI tidak ada atau gagal → pertanyaan dijawab dari Wikipedia.
+        let mut via = if asked_ai && !outcome.ai_failed {
+            "ai"
+        } else {
+            "none"
+        };
+        if settings.offline_fallback && (outcome.ai_failed || (outcome.unknown && !asked_ai)) {
+            if let Some(answer) = wiki::answer(&command, &settings.language, outcome.ai_failed) {
+                outcome = Outcome {
+                    reply: answer,
+                    action: Some("Wikipedia".into()),
+                    ..Default::default()
+                };
+                asked_ai = false;
+                via = "wikipedia";
+            }
+        }
+        if local_miss {
+            misses::record(&command, via, outcome.action.clone());
         }
         log::info!(
             "hasil: aksi {:?}, balasan “{}”",

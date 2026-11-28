@@ -6,6 +6,7 @@
 pub mod close;
 pub mod intent;
 pub mod media;
+pub mod music;
 pub mod system;
 
 use chrono::{Datelike, Local, Timelike};
@@ -52,6 +53,8 @@ pub struct Outcome {
     pub confirm: Option<Intent>,
     /// Bukan perintah yang dikenal: serahkan ke AI kalau tersedia.
     pub unknown: bool,
+    /// AI dicoba tapi gagal (tanpa key, kuota habis, offline): boleh pakai cadangan Wikipedia.
+    pub ai_failed: bool,
 }
 
 impl Outcome {
@@ -322,6 +325,27 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
         }
         Intent::PlaySpotify(q) => play_spotify(q, l),
         Intent::PlayYouTube(q) => play_youtube(q, l),
+        Intent::PlayLocal(q) => play_local(q, settings, l),
+        Intent::Remember(fact) => {
+            if !settings.memory_enabled {
+                return Outcome::say(l.t(
+                    "Memori sedang dimatikan di Pengaturan > Model AI.",
+                    "Memory is turned off in Settings > AI model.",
+                ));
+            }
+            match crate::memory::remember(&fact) {
+                Some(saved) => Outcome::say(format!("{} {saved}.", l.t("Baik, saya ingat:", "Got it, I'll remember:")))
+                    .with_action(l.t("Memori", "Memory")),
+                None => Outcome::say(l.t("Apa yang perlu saya ingat?", "What should I remember?")),
+            }
+        }
+        Intent::Recall => Outcome::say(crate::memory::recall_text(l.0)).with_action(l.t("Memori", "Memory")),
+        Intent::Forget => {
+            crate::memory::clear();
+            Outcome::say(l.t("Semua ingatan tentangmu sudah saya hapus.", "I've forgotten everything about you."))
+                .with_action(l.t("Memori", "Memory"))
+        }
+        Intent::Briefing => Outcome::say(crate::briefing::build(settings)).with_action("Briefing"),
         Intent::NextTrack => {
             system::press(Key::Next, 1);
             Outcome::say(l.t("Lagu berikutnya.", "Next track."))
@@ -430,6 +454,29 @@ fn play_spotify_track(q: &str, l: &Lang) -> Outcome {
                 Err(e) => Outcome::say(e),
             }
         }
+    }
+}
+
+/// Putar lagu dari folder Music lewat pemutar bawaan Windows (playlist .m3u8).
+fn play_local(query: Option<String>, settings: &Settings, l: &Lang) -> Outcome {
+    match music::prepare(&settings.music_dir, query.as_deref(), l.0) {
+        Ok(found) => match system::shell_open(&found.playlist.to_string_lossy()) {
+            Ok(()) => {
+                let reply = match (&query, l.0) {
+                    (Some(_), false) => format!("Memutar {}.", found.first),
+                    (Some(_), true) => format!("Playing {}.", found.first),
+                    (None, false) => {
+                        format!("Memutar {} lagu acak dari folder musik.", found.count)
+                    }
+                    (None, true) => {
+                        format!("Shuffling {} songs from your Music folder.", found.count)
+                    }
+                };
+                Outcome::say(reply).with_action(format!("Musik lokal · {}", found.first))
+            }
+            Err(e) => Outcome::say(e),
+        },
+        Err(e) => Outcome::say(e),
     }
 }
 
@@ -616,7 +663,7 @@ fn open(name: &str, l: &Lang) -> Outcome {
     })
 }
 
-fn date_text(en: bool) -> String {
+pub(crate) fn date_text(en: bool) -> String {
     let now = Local::now();
     let wd = now.weekday().num_days_from_monday() as usize;
     let m = now.month0() as usize;

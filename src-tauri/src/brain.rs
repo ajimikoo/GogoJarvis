@@ -1,6 +1,6 @@
 //! "Otak" Jarvis: pertanyaan bebas dan perintah di luar tabel dijawab AI lewat API.
 //!
-//! Gemini, Groq, dan OpenRouter sama-sama punya endpoint berformat OpenAI
+//! Gemini, Groq, dan Ollama sama-sama punya endpoint berformat OpenAI
 //! (`/chat/completions` + tool calling), jadi cukup satu klien. API key disimpan
 //! di Windows Credential Manager, bukan di config.toml.
 
@@ -34,7 +34,7 @@ pub struct Provider {
     pub needs_key: bool,
 }
 
-pub const PROVIDERS: [Provider; 4] = [
+pub const PROVIDERS: [Provider; 3] = [
     Provider {
         id: "gemini",
         name: "Gemini",
@@ -51,15 +51,6 @@ pub const PROVIDERS: [Provider; 4] = [
         models_url: "https://api.groq.com/openai/v1/models",
         default_model: "openai/gpt-oss-120b",
         key_url: "https://console.groq.com/keys",
-        needs_key: true,
-    },
-    Provider {
-        id: "openrouter",
-        name: "OpenRouter",
-        url: "https://openrouter.ai/api/v1/chat/completions",
-        models_url: "https://openrouter.ai/api/v1/models",
-        default_model: "google/gemini-3.8-flash",
-        key_url: "https://openrouter.ai/settings/keys",
         needs_key: true,
     },
     Provider {
@@ -179,9 +170,19 @@ fn system_prompt(s: &Settings) -> String {
          Untuk memutar musik/video di Spotify atau YouTube, pakai play_media. \
          Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
          Kalau maksudnya tidak jelas, tanyakan balik dalam satu kalimat pendek. \
-         Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.",
+         Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.{persona}{facts}",
         name = assistant_name(&s.prefix),
+        persona = persona_style(s),
+        facts = crate::memory::prompt_block(s),
     )
+}
+
+/// Gaya bicara persona wake word yang sedang dipakai.
+fn persona_style(s: &Settings) -> String {
+    match s.persona() {
+        Some(p) if !p.style.is_empty() => format!(" Gaya bicaramu: {}", p.style),
+        _ => String::new(),
+    }
 }
 
 /// Nama asisten dari prefix: "Hey Jarvis" → "Jarvis".
@@ -223,9 +224,9 @@ fn tools(s: &Settings) -> Value {
         }}),
         json!({"type": "function", "function": {
             "name": "play_media",
-            "description": "Putar musik di Spotify atau video di YouTube. Spotify dibuka otomatis kalau belum jalan. Untuk YouTube, query = judul/kata kunci video (video pertama hasil pencarian diputar).",
+            "description": "Putar musik di Spotify, video di YouTube, atau lagu dari folder Music di PC (local). Spotify dibuka otomatis kalau belum jalan. Untuk YouTube, query = judul/kata kunci video (video pertama hasil pencarian diputar). Untuk local, query = judul/artis atau kosong untuk acak.",
             "parameters": {"type": "object", "properties": {
-                "service": {"type": "string", "enum": ["spotify", "youtube"]},
+                "service": {"type": "string", "enum": ["spotify", "youtube", "local"]},
                 "query": {"type": "string", "description": "Judul lagu/video; kosongkan untuk melanjutkan musik terakhir di Spotify"}
             }, "required": ["service"]}
         }}),
@@ -277,6 +278,7 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             match arg("service").to_lowercase().as_str() {
                 "spotify" => Some(Intent::PlaySpotify(q)),
                 "youtube" => Some(Intent::PlayYouTube(q)),
+                "local" => Some(Intent::PlayLocal(q)),
                 _ => None,
             }
         }
@@ -475,8 +477,7 @@ async fn send(
     let mut req = crate::net::client()
         .post(p.url)
         .timeout(Duration::from_secs(25))
-        .header("content-type", "application/json")
-        .header("X-Title", "Jarvis");
+        .header("content-type", "application/json");
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
@@ -551,7 +552,7 @@ fn forget_default(id: &str) {
     defaults().lock().unwrap().remove(id);
 }
 
-async fn resolved_default(p: &Provider, _key: &str) -> String {
+pub(crate) async fn resolved_default(p: &Provider, _key: &str) -> String {
     defaults()
         .lock()
         .unwrap()
@@ -619,12 +620,6 @@ fn chat_models(p: &Provider, value: &Value) -> Vec<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|m| {
-            // OpenRouter: hanya model yang mendukung tool calling.
-            m.get("supported_parameters")
-                .and_then(Value::as_array)
-                .map_or(true, |ps| ps.iter().any(|x| x == "tools"))
-        })
         .filter_map(|m| m.get("id").and_then(Value::as_str))
         .map(|id| id.trim_start_matches("models/").to_string())
         .filter(|id| {
@@ -657,9 +652,6 @@ fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
         models.iter().filter(|m| *m != not).cloned().collect()
     };
     let models = &models[..];
-    if p.id == "openrouter" {
-        return (not != "openrouter/auto").then(|| "openrouter/auto".to_string());
-    }
     if models.is_empty() {
         return None;
     }
@@ -690,8 +682,7 @@ fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
         .find_map(|w| models.iter().find(|m| m.contains(w)))
         .or(models.first())
         .cloned(),
-        "ollama" => models.first().cloned(),
-        _ => Some("openrouter/auto".to_string()),
+        _ => models.first().cloned(),
     }
 }
 
@@ -715,6 +706,7 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
         Err(e) => {
             return Outcome {
                 reply: e,
+                ai_failed: true,
                 ..Default::default()
             }
         }
@@ -765,6 +757,7 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
         }
     }
     brain.remember(text, &combined.reply);
+    crate::memory::extract_in_background(text, s);
     combined
 }
 
@@ -812,17 +805,6 @@ mod tests {
             pick_default(&gemini, &with_default).as_deref(),
             Some("gemini-3.8-flash")
         );
-    }
-
-    #[test]
-    fn openrouter_lists_only_tool_models() {
-        let or = provider("openrouter").unwrap();
-        let list = json!({"data": [
-            {"id": "a/tools", "supported_parameters": ["tools", "temperature"]},
-            {"id": "b/no-tools", "supported_parameters": ["temperature"]}
-        ]});
-        assert_eq!(chat_models(&or, &list), vec!["a/tools".to_string()]);
-        assert_eq!(pick_default(&or, &[]).as_deref(), Some("openrouter/auto"));
     }
 
     #[test]

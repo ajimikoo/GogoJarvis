@@ -75,7 +75,7 @@ pub fn warm_up(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         cleanup_temp_wavs();
-        let s = app.state::<SettingsStore>().get();
+        let s = effective(&app, app.state::<SettingsStore>().get());
         if s.voice_enabled && ready(&app, &s) {
             let voice = app.state::<Voice>();
             let mut guard = voice.piper.lock().unwrap();
@@ -198,8 +198,19 @@ fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, Stri
 
 /// Ucapkan teks dan tunggu sampai selesai. Berhenti lebih awal kalau `alive()` jadi false.
 pub fn speak(app: &AppHandle, text: &str, alive: impl Fn() -> bool) -> Result<(), String> {
-    let s = app.state::<SettingsStore>().get();
+    let s = effective(app, app.state::<SettingsStore>().get());
     speak_with(app, &s, text, alive)
+}
+
+/// Pengaturan suara setelah persona wake word diterapkan. Kalau suara persona belum
+/// diunduh, pakai suara umum (kecepatan persona tetap berlaku).
+pub fn effective(app: &AppHandle, s: Settings) -> Settings {
+    let general = s.voice.clone();
+    let mut p = s.with_persona_voice();
+    if p.voice != general && !ready(app, &p) {
+        p.voice = general;
+    }
+    p
 }
 
 pub fn speak_with(

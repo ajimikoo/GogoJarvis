@@ -1,6 +1,6 @@
 [package]
 name = "gogojarvis"
-version = "0.6.11"
+version = "0.6.12"
 description = "Asisten suara Windows di system tray dengan overlay kaca transparan"
 edition = "2021"
 rust-version = "1.77"

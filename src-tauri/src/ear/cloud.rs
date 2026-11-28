@@ -1,4 +1,4 @@
-//! Speech-to-text di cloud lewat Groq (Whisper large-v3-turbo).
+//! Speech-to-text di cloud: Groq (Whisper large-v3-turbo) atau Gemini (audio ke model flash).
 //!
 //! Paling ringan untuk PC: tidak ada model Whisper di RAM dan tidak ada beban CPU.
 //! Yang dikirim hanya potongan audio perintah setelah wake word "Hey Jarvis"
@@ -29,14 +29,173 @@ struct Segment {
     no_speech_prob: f32,
 }
 
+/// Mesin pengenalan suara yang benar-benar dipakai.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Groq,
+    Gemini,
+    Local,
+}
+
+/// Pilihan di Pengaturan → mesin. "auto": Groq kalau ada key-nya (paling cepat),
+/// lalu Gemini, lalu Whisper lokal.
+pub fn engine(stt: &str) -> Engine {
+    engine_with(stt, |p| crate::brain::api_key(p).is_some())
+}
+
+pub fn engine_with(stt: &str, has_key: impl Fn(&str) -> bool) -> Engine {
+    match stt {
+        "groq" => Engine::Groq,
+        "gemini" => Engine::Gemini,
+        "local" => Engine::Local,
+        _ if has_key("groq") => Engine::Groq,
+        _ if has_key("gemini") => Engine::Gemini,
+        _ => Engine::Local,
+    }
+}
+
 /// Pesan yang langsung ditampilkan di overlay kalau gagal.
-pub fn transcribe(audio: &[f32], language: &str) -> Result<String, String> {
-    let Some(key) = crate::brain::api_key("groq") else {
-        return Err(
-            "Isi API key Groq di Pengaturan > AI dulu, untuk pengenalan suara cloud.".into(),
-        );
+pub fn transcribe(
+    engine: Engine,
+    audio: &[f32],
+    settings: &crate::settings::Settings,
+) -> Result<String, String> {
+    let language = settings.language.as_str();
+    match engine {
+        Engine::Gemini => {
+            let Some(key) = crate::brain::api_key("gemini") else {
+                return Err(
+                    "Isi API key Gemini di Pengaturan > Model AI dulu, untuk pengenalan suara cloud."
+                        .into(),
+                );
+            };
+            tauri::async_runtime::block_on(send_gemini(audio, settings, &key))
+        }
+        _ => {
+            let Some(key) = crate::brain::api_key("groq") else {
+                return Err(
+                    "Isi API key Groq di Pengaturan > Model AI dulu, untuk pengenalan suara cloud."
+                        .into(),
+                );
+            };
+            tauri::async_runtime::block_on(send(audio, language, &key))
+        }
+    }
+}
+
+/// Gemini: kirim WAV sebagai inline_data, minta transkrip kata per kata.
+async fn send_gemini(
+    audio: &[f32],
+    settings: &crate::settings::Settings,
+    key: &str,
+) -> Result<String, String> {
+    let model = if settings.ai_provider == "gemini" && !settings.ai_model.is_empty() {
+        settings.ai_model.clone()
+    } else {
+        match crate::brain::provider("gemini") {
+            Some(p) => crate::brain::resolved_default(&p, key).await,
+            None => "gemini-3.8-flash".into(),
+        }
     };
-    tauri::async_runtime::block_on(send(audio, language, &key))
+    let lang = match settings.language.as_str() {
+        "en" => "bahasa Inggris",
+        "id" => "Bahasa Indonesia",
+        _ => "bahasa yang diucapkan",
+    };
+    let body = serde_json::json!({
+        "contents": [{"parts": [
+            {"text": format!(
+                "Transkripsikan ucapan dalam audio ini kata per kata dalam {lang}. \
+                 Ini perintah suara untuk asisten komputer. Tulis HANYA transkripnya, tanpa \
+                 komentar, tanpa tanda kutip. Kalau tidak ada ucapan yang jelas, jawab kosong."
+            )},
+            {"inline_data": {"mime_type": "audio/wav", "data": base64(&wav(audio))}}
+        ]}],
+        "generationConfig": {"temperature": 0, "maxOutputTokens": 1024}
+    });
+    let url =
+        format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+    let res = crate::net::client()
+        .post(url)
+        .timeout(Duration::from_secs(15))
+        .header("x-goog-api-key", key)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| {
+            log::warn!("gemini stt: {e}");
+            "Tidak bisa menghubungi Gemini. Periksa koneksi internet.".to_string()
+        })?;
+    let status = res.status();
+    let text = res.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        log::warn!("gemini stt {status} ({model}): {text}");
+        return Err(match status.as_u16() {
+            400 if text.to_lowercase().contains("api key") => {
+                "API key Gemini ditolak. Periksa kuncinya di Pengaturan > Model AI.".into()
+            }
+            401 | 403 => {
+                "API key Gemini ditolak. Periksa kuncinya di Pengaturan > Model AI.".into()
+            }
+            404 => format!(
+                "Model {model} tidak ada di Gemini. Pilih model lain di Pengaturan > Model AI."
+            ),
+            429 => {
+                "Kuota Gemini habis atau terlalu banyak permintaan. Coba lagi sebentar lagi.".into()
+            }
+            _ => format!("Pengenalan suara Gemini gagal ({status})."),
+        });
+    }
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(gemini_text(&v))
+}
+
+/// Gabungkan teks jawaban Gemini, lalu buang halusinasi umum.
+fn gemini_text(v: &serde_json::Value) -> String {
+    let raw: String = v
+        .pointer("/candidates/0/content/parts")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        // Bagian "thought" (model berpikir) bukan transkrip.
+        .filter(|p| p.get("thought").and_then(serde_json::Value::as_bool) != Some(true))
+        .filter_map(|p| p.get("text").and_then(serde_json::Value::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = clean(raw.trim().trim_matches(['"', '“', '”']));
+    if is_hallucination(&text) {
+        String::new()
+    } else {
+        text
+    }
+}
+
+/// Base64 standar (tanpa crate tambahan).
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String> {
@@ -122,6 +281,35 @@ fn wav(audio: &[f32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_base64() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn picks_engine() {
+        let none = |_: &str| false;
+        let gemini_only = |p: &str| p == "gemini";
+        let both = |_: &str| true;
+        assert_eq!(engine_with("auto", none), Engine::Local);
+        assert_eq!(engine_with("auto", gemini_only), Engine::Gemini);
+        assert_eq!(engine_with("auto", both), Engine::Groq);
+        assert_eq!(engine_with("gemini", both), Engine::Gemini);
+        assert_eq!(engine_with("local", both), Engine::Local);
+    }
+
+    #[test]
+    fn reads_gemini_reply() {
+        let v = serde_json::json!({"candidates": [{"content": {"parts": [
+            {"text": "berpikir…", "thought": true},
+            {"text": "Hey Jarvis, buka Chrome.\n"}
+        ]}}]});
+        assert_eq!(gemini_text(&v), "Hey Jarvis, buka Chrome.");
+    }
 
     #[test]
     fn wav_header() {

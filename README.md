@@ -6,10 +6,10 @@ Dibangun dengan Tauri 2 dan Rust; antarmukanya memakai token desain [Astryx](htt
 
 ## Apa yang bisa dilakukan
 
-- Panggilan ringan di latar lewat wake word "Hey Jarvis" (openWakeWord di CPU memakai `tract-onnx`). Pengenalan suara baru aktif setelah prefix terdengar atau `Ctrl+Space` ditekan, memakai Groq Cloud secara bawaan atau Whisper lokal offline (model Base sekitar 60 MB, Small sekitar 190 MB).
-- Perintah Windows tanpa AI: buka dan tutup aplikasi menu Start, folder, situs, atau tab jendela; atur volume dan media; cari di Google; cek jam dan tanggal; screenshot; matikan layar, kunci, tidur, restart, dan shutdown (aksi berisiko meminta konfirmasi "ya"). Mendukung perintah majemuk seperti *"buka Spotify dan play music"*, pemutaran Spotify dan YouTube, serta tabel perintah buatan sendiri.
+- Panggilan ringan di latar lewat wake word "Hey Jarvis" (openWakeWord di CPU memakai `tract-onnx`). Pengenalan suara baru aktif setelah prefix terdengar atau `Ctrl+Space` ditekan, memakai cloud (Groq atau Gemini, otomatis dari API key yang kamu isi) atau Whisper lokal offline (model Base sekitar 60 MB, Small sekitar 190 MB).
+- Perintah Windows tanpa AI: buka dan tutup aplikasi menu Start, folder, situs, atau tab jendela; atur volume dan media; cari di Google; cek jam dan tanggal; screenshot; matikan layar, kunci, tidur, restart, dan shutdown (aksi berisiko meminta konfirmasi "ya"). Ada juga memori fakta kecil, briefing pagi (cuaca, jadwal, berita), musik dari folder Music, cadangan Wikipedia saat AI tidak tersedia, dan persona per wake word. Mendukung perintah majemuk seperti *"buka Spotify dan play music"*, pemutaran Spotify dan YouTube, serta tabel perintah buatan sendiri.
 - Balasan suara lokal memakai Piper TTS tanpa internet, dengan pilihan suara Bahasa Indonesia (`news_tts`) dan Bahasa Inggris (`Alan`, `Lessac`).
-- Otak AI opsional untuk pertanyaan bebas atau perintah di luar tabel: sambungkan Gemini, Groq, OpenRouter (API key disimpan di Windows Credential Manager), atau Ollama lokal tanpa API key, lengkap dengan tool calling ke aksi Windows.
+- Otak AI opsional untuk pertanyaan bebas atau perintah di luar tabel: sambungkan Gemini atau Groq (API key disimpan di Windows Credential Manager), atau Ollama lokal tanpa API key, lengkap dengan tool calling ke aksi Windows.
 - Langsung aktif di system tray saat dibuka tanpa memunculkan jendela Pengaturan (klik ikon tray untuk membukanya). Overlay pulau kaca selalu di atas, tembus klik, dan tidak mencuri fokus. Percakapan tersimpan lokal di tab Riwayat (maksimal 300 percakapan terakhir).
 
 ## Unduh dan jalankan (tanpa build)
@@ -25,9 +25,9 @@ Installer belum ditandatangani sertifikat Windows, jadi SmartScreen bisa menampi
 
 Saat pertama kali dijalankan, Jarvis langsung aktif di system tray dan mulai mengunduh komponen yang diperlukan. Klik ikon Jarvis di tray untuk membuka Pengaturan:
 
-1. **Prefix suara:** "Hey Jarvis" siap pakai tanpa melatih model. Untuk mode pengenalan suara Cloud (bawaan), isi API key Groq di tab *Model AI*. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* lalu unduh model Whisper Base atau Small.
+1. **Prefix suara:** "Hey Jarvis" siap pakai tanpa melatih model. Pengenalan suara *Otomatis* (bawaan) memakai Groq kalau API key-nya ada, lalu Gemini, lalu Whisper lokal; cukup isi salah satu API key di tab *Model AI*. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* lalu unduh model Whisper Base atau Small.
 2. **Suara:** unduh mesin Piper dan suara pilihan (sekitar 85 MB, sekali saja).
-3. **Model AI (opsional):** pilih Gemini, Groq, OpenRouter, atau Ollama lokal, lalu klik *Tes koneksi*.
+3. **Model AI (opsional):** pilih Gemini, Groq, atau Ollama lokal, lalu klik *Tes koneksi*.
 
 ### Pembaruan otomatis
 
@@ -95,10 +95,10 @@ src-tauri/
   src/hotkey.rs      # pintasan global (bawaan Ctrl+Space)
   src/settings.rs    # penyimpanan pengaturan di config.toml
   src/commands.rs    # command yang dipanggil UI lewat invoke
-  src/ear/           # mikrofon, resample, VAD, openWakeWord, Whisper/Groq STT, unduh model
+  src/ear/           # mikrofon, resample, VAD, openWakeWord, Whisper/Groq/Gemini STT, unduh model
   src/hands/         # pengurai perintah, aksi Windows, tutup jendela, media Spotify/YouTube
   src/voice.rs       # proses latar Piper TTS dan pemutar audio cpal
-  src/brain.rs       # klien AI OpenAI-compatible (Gemini, Groq, OpenRouter, Ollama) + tool calling
+  src/brain.rs       # klien AI OpenAI-compatible (Gemini, Groq, Ollama) + tool calling
   src/spotify.rs     # pencarian lagu Spotify
   src/history.rs     # riwayat percakapan lokal (history.jsonl)
   src/setup.rs       # unduh model otomatis saat pertama jalan

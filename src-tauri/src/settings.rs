@@ -32,6 +32,57 @@ pub enum CommandKind {
     Shell,
 }
 
+/// Gaya bicara dan suara untuk satu wake word (Jarvis, Friday, Nova, …).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Persona {
+    /// Kata panggilan, mis. "Jarvis" (dicocokkan dengan kata terakhir prefix).
+    pub word: String,
+    /// Kunci suara Piper; kosong = pakai pilihan suara umum.
+    pub voice: String,
+    /// Kecepatan bicara 50..=200 (persen).
+    pub speed: u8,
+    /// Gaya bicara yang ditambahkan ke instruksi AI.
+    pub style: String,
+}
+
+impl Default for Persona {
+    fn default() -> Self {
+        Self {
+            word: String::new(),
+            voice: String::new(),
+            speed: 100,
+            style: String::new(),
+        }
+    }
+}
+
+pub fn default_personas() -> Vec<Persona> {
+    let p = |word: &str, speed: u8, style: &str| Persona {
+        word: word.into(),
+        voice: String::new(),
+        speed,
+        style: style.into(),
+    };
+    vec![
+        p(
+            "Jarvis",
+            100,
+            "Tenang, sopan, sedikit formal seperti kepala pelayan, sesekali memanggil pengguna 'Bos'.",
+        ),
+        p(
+            "Friday",
+            110,
+            "Ceria, santai, dan akrab seperti teman dekat. Hangat tapi tetap singkat.",
+        ),
+        p(
+            "Nova",
+            115,
+            "Lugas dan sangat ringkas, langsung ke inti, sesekali jenaka.",
+        ),
+    ]
+}
+
 /// Satu baris tabel perintah: ucapan → aksi.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserCommand {
@@ -62,7 +113,8 @@ pub struct Settings {
     pub mic_device: Option<String>,
     /// Kode bahasa Whisper: "id", "en", atau "auto".
     pub language: String,
-    /// Pengenalan suara: "cloud" (Groq, paling ringan) atau "local" (Whisper offline).
+    /// Pengenalan suara: "auto" (Groq kalau ada key-nya, lalu Gemini, lalu Whisper lokal),
+    /// "groq", "gemini", atau "local" (Whisper offline).
     pub stt: String,
     /// "base" atau "small" (hanya untuk mode lokal).
     pub whisper_model: String,
@@ -79,7 +131,7 @@ pub struct Settings {
     pub voice_volume: u8,
     /// Tabel perintah buatan pengguna, dicek sebelum perintah bawaan.
     pub commands: Vec<UserCommand>,
-    /// Penyedia AI: "none", "gemini", "groq", "openrouter", atau "ollama". API key ada di Credential Manager.
+    /// Penyedia AI: "none", "gemini", "groq", atau "ollama" (OpenRouter sudah dihapus: pengaturan lama jadi "none"). API key ada di Credential Manager.
     pub ai_provider: String,
     /// Nama model; kosong = model bawaan penyedia.
     pub ai_model: String,
@@ -87,6 +139,24 @@ pub struct Settings {
     pub history_enabled: bool,
     /// Unduh dan pasang versi baru otomatis saat Jarvis sedang diam.
     pub auto_update: bool,
+    /// Ingat fakta kecil tentang pengguna (nama, lagu favorit) di facts.json.
+    pub memory_enabled: bool,
+    /// Kalau AI tidak tersedia (tanpa API key, kuota habis, offline), jawab pertanyaan
+    /// dengan ringkasan Wikipedia.
+    pub offline_fallback: bool,
+    /// Folder musik lokal; kosong = folder Music milik pengguna.
+    pub music_dir: String,
+    /// Bacakan briefing pagi sekali sehari (05.00–10.59) saat PC dipakai.
+    pub briefing_auto: bool,
+    /// Kota untuk cuaca briefing, mis. "Bandung". Kosong = tanpa cuaca.
+    pub briefing_city: String,
+    /// Alamat iCal (.ics) rahasia dari Google Calendar/Outlook untuk jadwal hari ini.
+    pub briefing_calendar: String,
+    /// Sertakan 3 judul berita teratas (Google News RSS).
+    pub briefing_news: bool,
+    /// Gaya bicara dan suara berbeda untuk tiap wake word.
+    pub persona_enabled: bool,
+    pub personas: Vec<Persona>,
 }
 
 impl Default for Settings {
@@ -101,7 +171,7 @@ impl Default for Settings {
             prefix: "Hey Jarvis".into(),
             mic_device: None,
             language: "id".into(),
-            stt: "cloud".into(),
+            stt: "auto".into(),
             whisper_model: "base".into(),
             acceleration: Acceleration::Auto,
             sensitivity: 6,
@@ -114,6 +184,15 @@ impl Default for Settings {
             ai_model: String::new(),
             history_enabled: true,
             auto_update: true,
+            memory_enabled: true,
+            offline_fallback: true,
+            music_dir: String::new(),
+            briefing_auto: false,
+            briefing_city: String::new(),
+            briefing_calendar: String::new(),
+            briefing_news: true,
+            persona_enabled: true,
+            personas: default_personas(),
         }
     }
 }
@@ -126,8 +205,9 @@ impl Settings {
         if !matches!(self.language.as_str(), "id" | "en" | "auto") {
             self.language = "id".into();
         }
-        if !matches!(self.stt.as_str(), "cloud" | "local") {
-            self.stt = "cloud".into();
+        // Versi lama: "cloud" = Groq saja; sekarang "auto" juga bisa memakai key Gemini.
+        if !matches!(self.stt.as_str(), "auto" | "groq" | "gemini" | "local") {
+            self.stt = "auto".into();
         }
         if !matches!(self.whisper_model.as_str(), "base" | "small") {
             self.whisper_model = "base".into();
@@ -142,7 +222,7 @@ impl Settings {
         }
         if !matches!(
             self.ai_provider.as_str(),
-            "none" | "gemini" | "groq" | "openrouter" | "ollama"
+            "none" | "gemini" | "groq" | "ollama"
         ) {
             self.ai_provider = "none".into();
         }
@@ -151,6 +231,52 @@ impl Settings {
             .retain(|c| !c.phrase.trim().is_empty() && !c.target.trim().is_empty());
         if self.hotkey.trim().is_empty() {
             self.hotkey = Settings::default().hotkey;
+        }
+        self.music_dir = self.music_dir.trim().to_string();
+        self.briefing_city = self.briefing_city.trim().to_string();
+        self.briefing_calendar = self.briefing_calendar.trim().to_string();
+        if !self.briefing_calendar.is_empty()
+            && !self.briefing_calendar.starts_with("https://")
+            && !self.briefing_calendar.starts_with("http://")
+        {
+            // webcal:// dari Google/Outlook sama saja dengan https://.
+            self.briefing_calendar = match self.briefing_calendar.strip_prefix("webcal://") {
+                Some(rest) => format!("https://{rest}"),
+                None => String::new(),
+            };
+        }
+        self.personas.retain(|p| !p.word.trim().is_empty());
+        for p in &mut self.personas {
+            p.word = p.word.trim().to_string();
+            p.speed = p.speed.clamp(50, 200);
+            p.style = p.style.trim().chars().take(400).collect();
+            if !p.voice.is_empty() && !p.voice.starts_with("voice-") {
+                p.voice.clear();
+            }
+        }
+        self
+    }
+
+    /// Persona untuk prefix yang sedang dipakai ("Hey Jarvis" → persona "Jarvis").
+    pub fn persona(&self) -> Option<&Persona> {
+        if !self.persona_enabled {
+            return None;
+        }
+        let word = self.prefix.split_whitespace().last()?;
+        self.personas
+            .iter()
+            .find(|p| p.word.eq_ignore_ascii_case(word))
+    }
+
+    /// Pengaturan suara setelah persona diterapkan (suara dan kecepatan).
+    pub fn with_persona_voice(mut self) -> Self {
+        if let Some(p) = self.persona().cloned() {
+            if !p.voice.is_empty() {
+                self.voice = p.voice;
+            }
+            // Kecepatan persona relatif terhadap kecepatan umum (100% = sama).
+            let speed = self.voice_speed as u32 * p.speed as u32 / 100;
+            self.voice_speed = speed.clamp(50, 200) as u8;
         }
         self
     }

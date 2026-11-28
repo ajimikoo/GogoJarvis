@@ -53,6 +53,17 @@
           <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b></div>
             <select class="select" id="hide_after_secs"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
         </div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Briefing pagi</b><span>Sekali sehari antara jam 5 dan 11 pagi, Jarvis membacakan cuaca, jadwal, dan berita. Bisa juga diminta kapan saja: “Hey Jarvis, briefing”.</span></div>
+            <button class="btn" id="briefing_now">Coba briefing</button>
+            <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Briefing pagi otomatis"></button></div>
+          <div class="row"><div class="lbl"><b>Kota untuk cuaca</b><span>Contoh: Bandung. Kosongkan kalau tidak perlu cuaca.</span></div>
+            <input class="input" id="briefing_city" spellcheck="false" placeholder="Nama kota"></div>
+          <div class="row"><div class="lbl"><b>Kalender (alamat iCal)</b><span>Google Calendar: Setelan kalender › “Alamat rahasia dalam format iCal”. Outlook juga bisa (.ics).</span></div>
+            <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/basic.ics"></div>
+          <div class="row"><div class="lbl"><b>Sertakan berita utama</b><span>Tiga judul teratas dari Google News.</span></div>
+            <button class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Sertakan berita"></button></div>
+        </div>
       </section>
 
       <section class="panel" data-panel="prefix" hidden>
@@ -80,7 +91,7 @@
 
         <div class="group">
           <div class="row"><div class="lbl"><b>Pengenalan suara</b><span id="stt_note"></span></div>
-            <div class="seg" id="stt" role="group" aria-label="Pengenalan suara"><button data-value="cloud">Cloud (Groq)</button><button data-value="local">Lokal</button></div></div>
+            <div class="seg" id="stt" role="group" aria-label="Pengenalan suara"><button data-value="auto">Otomatis</button><button data-value="groq">Groq</button><button data-value="gemini">Gemini</button><button data-value="local">Lokal</button></div></div>
           <div class="row" id="whisper_row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, tapi lebih berat.</span></div>
             <div class="seg" id="whisper_model" role="group" aria-label="Model"><button data-value="base">Base</button><button data-value="small">Small</button></div></div>
           <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
@@ -115,6 +126,11 @@
           <div class="row stack"><div class="lbl"><b>Volume</b></div>
             <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5"><output id="voice_volume_out"></output></div></div>
         </div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Persona per wake word</b><span id="persona_note">Tiap wake word punya gaya bicara, suara, dan kecepatan sendiri. Yang dipakai adalah persona yang cocok dengan prefix aktif.</span></div>
+            <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word"></button></div>
+          <div id="persona_list"></div>
+        </div>
       </section>
 
       <section class="panel" data-panel="ai" hidden>
@@ -123,9 +139,9 @@
           <button class="btn primary" id="ai_test">Tes koneksi</button>
         </div>
         <div class="group">
-          <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq untuk respons cepat, Gemini untuk Bahasa Indonesia, OpenRouter untuk memilih banyak model, atau Ollama lokal di PC tanpa API key.</span></div>
+          <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq untuk respons cepat, Gemini untuk Bahasa Indonesia, atau Ollama lokal di PC tanpa API key. API key Groq atau Gemini juga dipakai untuk pengenalan suara cloud.</span></div>
             <div class="seg" id="ai_provider" role="group" aria-label="Penyedia AI">
-              <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button><button data-value="openrouter">OpenRouter</button><button data-value="ollama">Ollama</button>
+              <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button><button data-value="ollama">Ollama</button>
             </div></div>
         </div>
         <div class="group" id="ai_details">
@@ -136,6 +152,14 @@
             <select class="select" id="ai_model"></select></div>
         </div>
         <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Cadangan Wikipedia</b><span>Kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan seperti “apa itu lubang hitam” dijawab dari Wikipedia.</span></div>
+            <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Cadangan Wikipedia"></button></div>
+          <div class="row"><div class="lbl"><b>Memori</b><span id="memory_note">Jarvis mengingat fakta kecil tentangmu (nama, lagu favorit) dan memakainya saat menjawab. Tersimpan hanya di PC ini.</span></div>
+            <button class="btn" id="memory_clear">Hapus semua</button>
+            <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memori"></button></div>
+          <div id="memory_list"></div>
+        </div>
         <div class="group">
           <div class="row stack"><div class="lbl"><b>Spotify (opsional)</b><span id="sp_note">Untuk perintah seperti “putar Hindia di Spotify”. Biasanya tidak perlu diisi. Isi Client ID dan Secret dari developer.spotify.com jika ingin memakai aplikasi sendiri. Tersimpan di Windows Credential Manager.</span></div></div>
           <div class="row"><div class="lbl"><b>Client ID</b></div>
@@ -156,6 +180,17 @@
         <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
 
         <div class="group">
+          <div class="row"><div class="lbl"><b>Folder musik lokal</b><span>Untuk “putar musik lokal” atau “putar Hindia dari folder musik”. Kosongkan untuk memakai folder Music.</span></div>
+            <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music"></div>
+        </div>
+
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Sering tidak dikenali</b><span id="miss_note">Ucapan yang tidak cocok dengan perintah bawaan. Yang sering muncul bisa kamu jadikan perintah di atas supaya tidak perlu AI.</span></div>
+            <button class="btn" id="miss_clear">Kosongkan</button></div>
+          <div id="miss_list"></div>
+        </div>
+
+        <div class="group">
           <div class="row stack"><div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Hey Jarvis, buka YouTube”.</span></div>
             <ul class="builtin">
               <li><b>buka …</b> aplikasi di menu Start, folder (unduhan, dokumen), atau situs (YouTube, Gmail, WhatsApp, kompas.com)</li>
@@ -164,6 +199,10 @@
               <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
               <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
               <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
+              <li><b>putar musik lokal</b>, <b>putar Hindia dari folder musik</b></li>
+              <li><b>briefing</b> cuaca, jadwal, dan berita hari ini</li>
+              <li><b>ingat bahwa …</b>, <b>apa yang kamu ingat tentang aku</b>, <b>lupakan semua ingatan</b></li>
+              <li><b>apa itu …</b>, <b>siapa …</b> dijawab AI, atau Wikipedia kalau AI tidak tersedia</li>
               <li><b>jam berapa</b>, <b>hari apa ini</b></li>
               <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
               <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>

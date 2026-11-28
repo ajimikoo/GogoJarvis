@@ -153,8 +153,10 @@ fn run(app: AppHandle) {
         let gen = ear.generation.load(Ordering::SeqCst);
         let s = app.state::<SettingsStore>().get();
 
-        // 1. Pengenalan suara: cloud (Groq) tanpa model di RAM, atau Whisper lokal.
-        let (mut whisper, gpu) = if s.stt == "cloud" {
+        // 1. Pengenalan suara: cloud (Groq/Gemini) tanpa model di RAM, atau Whisper lokal.
+        let stt = cloud::engine(&s.stt);
+        log::info!("pengenalan suara: {stt:?} (pilihan “{}”)", s.stt);
+        let (mut whisper, gpu) = if stt != cloud::Engine::Local {
             (None, false)
         } else {
             match load_whisper(&app, &s) {
@@ -205,6 +207,7 @@ fn listen(
     gpu: bool,
 ) {
     let ear = app.state::<Ear>();
+    let stt = cloud::engine(&s.stt);
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
@@ -216,12 +219,18 @@ fn listen(
         }
     };
     let message = if wake.is_some() {
-        let mode = if whisper.is_some() {
-            "Whisper lokal"
-        } else if crate::brain::api_key("groq").is_some() {
-            "perintah dikenali lewat Groq"
-        } else {
-            "isi API key Groq di tab AI agar perintah bisa dikenali"
+        let mode = match stt {
+            _ if whisper.is_some() => "Whisper lokal",
+            cloud::Engine::Groq if crate::brain::api_key("groq").is_some() => {
+                "perintah dikenali lewat Groq"
+            }
+            cloud::Engine::Gemini if crate::brain::api_key("gemini").is_some() => {
+                "perintah dikenali lewat Gemini"
+            }
+            cloud::Engine::Gemini => {
+                "isi API key Gemini di tab Model AI agar perintah bisa dikenali"
+            }
+            _ => "isi API key Groq di tab Model AI agar perintah bisa dikenali",
         };
         format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
     } else {
@@ -349,7 +358,7 @@ fn listen(
                     let started = Instant::now();
                     let text = match whisper.as_deref_mut() {
                         Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
-                        None => cloud::transcribe(&segment, &settings.language),
+                        None => cloud::transcribe(stt, &segment, &settings),
                     };
                     let text = match text {
                         Ok(t) => t,

@@ -44,7 +44,7 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
     let have = |key: &str| models::path(app, key).exists();
     let whisper = models::spec(&s.whisper_model);
     // Mode cloud tidak butuh model Whisper sama sekali.
-    if s.stt == "local" && !have(whisper.key) {
+    if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
         items.push(Item {
             key: whisper.key.into(),
             label: format!("Pengenalan suara ({})", whisper.key),
