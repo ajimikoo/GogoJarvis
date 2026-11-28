@@ -28,6 +28,14 @@ use wake::WakeWord;
 
 pub const STATUS_EVENT: &str = "ear://status";
 pub const LEVEL_EVENT: &str = "ear://level";
+/// Transkrip terakhir, ditampilkan di tab Prefix suara.
+pub const HEARD_EVENT: &str = "ear://heard";
+
+#[derive(Debug, Clone, Serialize)]
+struct Heard {
+    text: String,
+    for_jarvis: bool,
+}
 
 /// Diam selama ini menandakan perintah selesai diucapkan.
 const END_SILENCE_MS: u32 = 700;
@@ -112,9 +120,15 @@ fn set_status_full(
     gpu: bool,
     wake_word: bool,
 ) {
+    let message = message.into();
+    if ok {
+        log::info!("telinga: {message}");
+    } else {
+        log::warn!("telinga: {message}");
+    }
     let status = EarStatus {
         ok,
-        message: message.into(),
+        message,
         mic,
         gpu,
         wake_word,
@@ -318,11 +332,32 @@ fn run(app: AppHandle) {
 fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool) {
     let ear = app.state::<Ear>();
     let armed = ear.is_armed();
-    let command = match prefix::strip(text, prefix_word) {
+    let matched = prefix::strip(text, prefix_word);
+    let command = match matched.clone() {
         Some(rest) => Some(rest),
         None if armed && !text.is_empty() => Some(text.to_string()),
         None => None,
     };
+    // Untuk diagnosa "dipanggil tidak menyahut": apa yang didengar Whisper.
+    if !text.trim().is_empty() {
+        log::info!(
+            "terdengar: “{text}” → {}",
+            if matched.is_some() {
+                "prefix cocok"
+            } else if armed {
+                "perintah (sudah dipanggil)"
+            } else {
+                "bukan untuk Jarvis"
+            }
+        );
+        let _ = app.emit(
+            HEARD_EVENT,
+            Heard {
+                text: text.trim().to_string(),
+                for_jarvis: command.is_some(),
+            },
+        );
+    }
 
     match command {
         // Bukan untuk Jarvis. Tutup overlay kalau tadi sempat muncul dari tebakan parsial.

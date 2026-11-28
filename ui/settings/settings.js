@@ -65,8 +65,31 @@ function renderAi() {
   link.addEventListener("click", () => invoke("open_link", { url: p.key_url }).catch((e) => toast(String(e), true)));
   note.append(link);
   $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
-  $("ai_model").placeholder = p.default_model;
-  $("ai_model").value = settings.ai_model;
+  renderModelList(p);
+}
+
+// Daftar model diambil dari penyedia (sekali per penyedia + key).
+const modelLists = {};
+function renderModelList(p) {
+  const sel = $("ai_model");
+  const list = modelLists[p.id] ?? [];
+  const current = settings.ai_model;
+  const names = current && !list.includes(current) ? [current, ...list] : list;
+  sel.replaceChildren(new Option("Otomatis (disarankan)", ""), ...names.map((m) => new Option(m, m)));
+  sel.value = current;
+  if (p.has_key && !(p.id in modelLists)) loadModelList(p);
+}
+async function loadModelList(p) {
+  modelLists[p.id] = [];
+  try {
+    modelLists[p.id] = await invoke("ai_models", { provider: p.id });
+    $("ai_model_note").textContent = "“Otomatis” memilih model cepat yang masih tersedia.";
+  } catch (err) {
+    delete modelLists[p.id];
+    $("ai_model_note").textContent = `Daftar model tidak bisa diambil: ${err}`;
+    return;
+  }
+  if (settings.ai_provider === p.id) renderModelList(p);
 }
 
 const VOICE_NAMES = { "voice-id": "Bahasa Indonesia", "voice-en-gb": "English (Alan)", "voice-en-us": "English (Lessac)" };
@@ -416,11 +439,12 @@ $("ai_provider").addEventListener("click", (e) => {
   // Model khusus milik penyedia lama tidak cocok untuk penyedia baru.
   if (b && b.dataset.value !== settings.ai_provider) save({ ai_provider: b.dataset.value, ai_model: "" });
 });
-$("ai_model").addEventListener("change", (e) => save({ ai_model: e.target.value.trim() }));
+$("ai_model").addEventListener("change", (e) => save({ ai_model: e.target.value }));
 $("ai_key_save").addEventListener("click", async () => {
   try {
     aiProviders = await invoke("set_api_key", { provider: settings.ai_provider, key: $("ai_key").value });
     $("ai_key").value = "";
+    delete modelLists[settings.ai_provider];
     renderAi();
     toast("API key tersimpan");
   } catch (err) {
@@ -492,6 +516,10 @@ listen("models://progress", (e) => {
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
+listen("ear://heard", (e) => {
+  const { text, for_jarvis } = e.payload;
+  $("heard").textContent = `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
+});
 listen("ear://level", (e) => {
   const on = Math.round(e.payload * 10);
   [...$("meter").children].forEach((bar, i) => bar.classList.toggle("on", i < on));

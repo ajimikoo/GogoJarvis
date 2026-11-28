@@ -57,6 +57,7 @@
         <div class="p-head"><div><h1>Prefix suara</h1><p class="muted">Ucapkan prefix lalu perintahnya dalam satu kalimat, misalnya “Jarvis, buka Chrome”.</p></div></div>
 
         <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Menyiapkan…</span></div>
+        <p class="muted heard" id="heard">Terakhir terdengar: belum ada. Coba ucapkan “Jarvis” lalu lihat apa yang ditangkap di sini.</p>
 
         <div class="group">
           <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Ganti prefix kalau nama yang dipilih sering terucap di percakapan biasa.</span></div>
@@ -126,8 +127,8 @@
           <div class="row"><div class="lbl"><b id="ai_key_title">API key</b><span id="ai_key_note"></span></div>
             <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel API key">
             <button class="btn primary" id="ai_key_save">Simpan</button></div>
-          <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">Kosongkan untuk memakai model bawaan.</span></div>
-            <input class="input mono" id="ai_model" spellcheck="false"></div>
+          <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">“Otomatis” memilih model cepat yang masih tersedia.</span></div>
+            <select class="select" id="ai_model"></select></div>
         </div>
         <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
       </section>

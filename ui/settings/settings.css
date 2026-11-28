@@ -93,3 +93,5 @@ button, input, select { font: inherit; color: inherit; }
 .hist .jv { color: var(--text-1); }
 #history_list:empty { display: none; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; font-size: 12px; }
+
+.heard { margin: 8px 2px 0; font-size: 13px; }
