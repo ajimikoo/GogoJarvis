@@ -38,7 +38,7 @@ pub const PROVIDERS: [Provider; 3] = [
         name: "Gemini",
         url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         models_url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
-        default_model: "gemini-4-hydrogen",
+        default_model: "gemini-3.8-flash",
         key_url: "https://aistudio.google.com/apikey",
     },
     Provider {
@@ -46,7 +46,7 @@ pub const PROVIDERS: [Provider; 3] = [
         name: "Groq",
         url: "https://api.groq.com/openai/v1/chat/completions",
         models_url: "https://api.groq.com/openai/v1/models",
-        default_model: "llama-3.3-70b-versatile",
+        default_model: "openai/gpt-oss-120b",
         key_url: "https://console.groq.com/keys",
     },
     Provider {
@@ -54,7 +54,7 @@ pub const PROVIDERS: [Provider; 3] = [
         name: "OpenRouter",
         url: "https://openrouter.ai/api/v1/chat/completions",
         models_url: "https://openrouter.ai/api/v1/models",
-        default_model: "google/gemini-4-hydrogen",
+        default_model: "google/gemini-3.8-flash",
         key_url: "https://openrouter.ai/settings/keys",
     },
 ];
@@ -580,7 +580,7 @@ fn pick_default(p: &Provider, models: &[String]) -> Option<String> {
 /// pakai cadangan yang tertulis di sini.
 fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
     const GEMINI_FLASH: &str = "gemini-3.8-flash";
-    let models: Vec<String> = if models.is_empty() && p.id == "gemini" {
+    let models: Vec<String> = if models.is_empty() && p.id == "gemini" && not != GEMINI_FLASH {
         vec![GEMINI_FLASH.to_string()]
     } else {
         models.iter().filter(|m| *m != not).cloned().collect()
@@ -606,12 +606,19 @@ fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
             .max_by(|a, b| version(a).total_cmp(&version(b)))
             .or_else(|| models.iter().find(|m| m.contains("flash")))
             .cloned(),
-        "groq" => models
-            .iter()
-            .find(|m| m.contains("versatile"))
-            .or_else(|| models.iter().find(|m| m.contains("llama")))
-            .or(models.first())
-            .cloned(),
+        // llama-3.3-70b-versatile dimatikan Groq pada 16-08-2026; penggantinya gpt-oss-120b.
+        "groq" => [
+            "gpt-oss-120b",
+            "gpt-oss",
+            "qwen",
+            "llama-4",
+            "versatile",
+            "llama",
+        ]
+        .iter()
+        .find_map(|w| models.iter().find(|m| m.contains(w)))
+        .or(models.first())
+        .cloned(),
         _ => Some("openrouter/auto".to_string()),
     }
 }
@@ -716,12 +723,12 @@ mod tests {
         );
 
         let with_default = vec![
-            "gemini-3-flash".to_string(),
             "gemini-4-hydrogen".to_string(),
+            "gemini-3.8-flash".to_string(),
         ];
         assert_eq!(
             pick_default(&gemini, &with_default).as_deref(),
-            Some("gemini-4-hydrogen")
+            Some("gemini-3.8-flash")
         );
     }
 
@@ -762,6 +769,27 @@ mod tests {
             StatusCode::NOT_FOUND,
             "models/gemini-2.5-flash is no longer available to new users"
         ));
+    }
+
+    #[test]
+    fn groq_picks_gpt_oss_when_llama_is_gone() {
+        let groq = provider("groq").unwrap();
+        let list = json!({"data": [
+            {"id": "whisper-large-v3"},
+            {"id": "llama-3.1-8b-instant"},
+            {"id": "openai/gpt-oss-20b"},
+            {"id": "openai/gpt-oss-120b"}
+        ]});
+        let models = chat_models(&groq, &list);
+        assert!(!models.iter().any(|m| m.contains("whisper")));
+        assert_eq!(
+            pick_default(&groq, &models).as_deref(),
+            Some("openai/gpt-oss-120b")
+        );
+        assert_eq!(
+            pick_backup(&groq, &models, "openai/gpt-oss-120b").as_deref(),
+            Some("openai/gpt-oss-20b")
+        );
     }
 
     #[test]
