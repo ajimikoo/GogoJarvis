@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Jarvis Overlay</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div class="island" id="island" data-state="idle" aria-live="polite">
+    <div class="top">
+      <div class="orb"><div class="bars"><i></i><i></i><i></i><i></i></div></div>
+      <span class="status" id="status">Jarvis</span>
+      <span class="meta" id="meta"></span>
+    </div>
+    <div class="lines">
+      <div class="line"><span class="who">Kamu</span><span class="you" id="you"></span></div>
+      <div class="line" id="jv-line" hidden><span class="who">Jarvis</span><span class="jv" id="jv"></span></div>
+    </div>
+    <span class="action" id="action" hidden></span>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>
