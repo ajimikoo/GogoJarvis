@@ -149,6 +149,12 @@ pub fn set_api_key(
 }
 
 /// Tombol "Tes koneksi" di tab Model AI.
+/// Daftar model untuk kolom "Model" di tab Model AI.
+#[tauri::command]
+pub async fn ai_models(provider: String) -> Result<Vec<String>, String> {
+    crate::brain::list_models(&provider).await
+}
+
 #[tauri::command]
 pub async fn test_ai(store: State<'_, SettingsStore>) -> Result<String, String> {
     let s = store.get();

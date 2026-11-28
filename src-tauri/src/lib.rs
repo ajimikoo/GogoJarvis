@@ -98,6 +98,7 @@ pub fn run() {
             commands::ai_providers,
             commands::set_api_key,
             commands::test_ai,
+            commands::ai_models,
             commands::open_link,
             commands::open_logs,
             commands::get_history,

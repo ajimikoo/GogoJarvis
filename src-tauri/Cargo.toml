@@ -1,6 +1,6 @@
 [package]
 name = "gogojarvis"
-version = "0.6.1"
+version = "0.6.2"
 description = "Jarvis: asisten suara lokal untuk Windows"
 edition = "2021"
 rust-version = "1.77"

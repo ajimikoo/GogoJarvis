@@ -24,6 +24,10 @@ pub struct Provider {
     pub id: &'static str,
     pub name: &'static str,
     pub url: &'static str,
+    /// Daftar model (format OpenAI `GET /models`).
+    pub models_url: &'static str,
+    /// Model yang dicoba dulu kalau kolom model dikosongkan. Kalau sudah tidak ada
+    /// di penyedia, Jarvis memilih sendiri dari daftar model (lihat `pick_default`).
     pub default_model: &'static str,
     pub key_url: &'static str,
 }
@@ -33,6 +37,7 @@ pub const PROVIDERS: [Provider; 3] = [
         id: "gemini",
         name: "Gemini",
         url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        models_url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
         default_model: "gemini-2.5-flash",
         key_url: "https://aistudio.google.com/apikey",
     },
@@ -40,6 +45,7 @@ pub const PROVIDERS: [Provider; 3] = [
         id: "groq",
         name: "Groq",
         url: "https://api.groq.com/openai/v1/chat/completions",
+        models_url: "https://api.groq.com/openai/v1/models",
         default_model: "llama-3.3-70b-versatile",
         key_url: "https://console.groq.com/keys",
     },
@@ -47,6 +53,7 @@ pub const PROVIDERS: [Provider; 3] = [
         id: "openrouter",
         name: "OpenRouter",
         url: "https://openrouter.ai/api/v1/chat/completions",
+        models_url: "https://openrouter.ai/api/v1/models",
         default_model: "google/gemini-2.5-flash",
         key_url: "https://openrouter.ai/settings/keys",
     },
@@ -294,7 +301,7 @@ pub fn speakable(text: &str) -> String {
         .join(" ")
 }
 
-fn friendly_error(p: &Provider, status: reqwest::StatusCode, body: &str) -> String {
+fn friendly_error(p: &Provider, status: reqwest::StatusCode, body: &str, model: &str) -> String {
     let detail = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| {
@@ -311,7 +318,7 @@ fn friendly_error(p: &Provider, status: reqwest::StatusCode, body: &str) -> Stri
             p.name
         ),
         404 => format!(
-            "Model tidak ditemukan di {}. Periksa nama modelnya.",
+            "Model “{model}” tidak ada di {}. Pilih model lain dari daftar.",
             p.name
         ),
         429 => format!(
@@ -331,25 +338,62 @@ fn friendly_error(p: &Provider, status: reqwest::StatusCode, body: &str) -> Stri
 pub async fn chat(s: &Settings, messages: Vec<Value>, with_tools: bool) -> Result<Reply, String> {
     let p = provider(&s.ai_provider).ok_or("Pilih penyedia AI di Pengaturan > Model AI.")?;
     let key = api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?;
-    let model = if s.ai_model.trim().is_empty() {
-        p.default_model.to_string()
+    let auto = s.ai_model.trim().is_empty();
+    let model = if auto {
+        resolved_default(&p, &key).await
     } else {
         s.ai_model.trim().to_string()
     };
+    match send(&p, &key, &model, &messages, with_tools.then(|| tools(s))).await {
+        // Model bawaan sudah dipensiunkan penyedia: pilih ulang dari daftar model, coba sekali lagi.
+        Err(Failure::NotFound(_)) if auto => {
+            forget_default(p.id);
+            let models = list_models_with(&p, &key).await?;
+            let model = pick_default(&p, &models)
+                .ok_or_else(|| format!("Tidak ada model chat yang cocok di {}.", p.name))?;
+            remember_default(p.id, &model);
+            send(&p, &key, &model, &messages, with_tools.then(|| tools(s)))
+                .await
+                .map_err(Failure::message)
+        }
+        r => r.map_err(Failure::message),
+    }
+}
+
+enum Failure {
+    NotFound(String),
+    Other(String),
+}
+
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Failure::NotFound(m) | Failure::Other(m) => m,
+        }
+    }
+}
+
+async fn send(
+    p: &Provider,
+    key: &str,
+    model: &str,
+    messages: &[Value],
+    tools: Option<Value>,
+) -> Result<Reply, Failure> {
     let mut body = json!({
         "model": model,
         "messages": messages,
         "temperature": 0.4,
         "max_tokens": 300,
     });
-    if with_tools {
-        body["tools"] = tools(s);
+    if let Some(t) = tools {
+        body["tools"] = t;
     }
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Failure::Other(e.to_string()))?;
     let resp = client
         .post(p.url)
         .bearer_auth(key)
@@ -359,20 +403,174 @@ pub async fn chat(s: &Settings, messages: Vec<Value>, with_tools: bool) -> Resul
         .send()
         .await
         .map_err(|e| {
-            if e.is_timeout() {
+            Failure::Other(if e.is_timeout() {
                 format!("{} terlalu lama menjawab.", p.name)
             } else {
                 format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name)
-            }
+            })
         })?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| Failure::Other(e.to_string()))?;
+    if !status.is_success() {
+        let msg = friendly_error(p, status, &text, model);
+        return Err(if is_model_missing(status, &text) {
+            Failure::NotFound(msg)
+        } else {
+            Failure::Other(msg)
+        });
+    }
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| Failure::Other(format!("Jawaban {} tidak bisa dibaca.", p.name)))?;
+    parse_reply(&value).map_err(Failure::Other)
+}
+
+/// 404, atau 400 yang menyebut model tidak ada/tidak didukung (Gemini dan Groq kadang
+/// menjawab begitu untuk model yang sudah dipensiunkan).
+fn is_model_missing(status: reqwest::StatusCode, body: &str) -> bool {
+    let b = body.to_lowercase();
+    status.as_u16() == 404
+        || (status.as_u16() == 400
+            && b.contains("model")
+            && (b.contains("not found")
+                || b.contains("does not exist")
+                || b.contains("not supported")
+                || b.contains("decommissioned")))
+}
+
+// ---------- Daftar model ----------
+
+/// Model bawaan yang sudah dicek per penyedia (selama Jarvis berjalan).
+fn defaults() -> &'static std::sync::Mutex<std::collections::HashMap<&'static str, String>> {
+    static D: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, String>>,
+    > = std::sync::OnceLock::new();
+    D.get_or_init(Default::default)
+}
+
+fn remember_default(id: &'static str, model: &str) {
+    defaults().lock().unwrap().insert(id, model.to_string());
+}
+
+fn forget_default(id: &str) {
+    defaults().lock().unwrap().remove(id);
+}
+
+async fn resolved_default(p: &Provider, _key: &str) -> String {
+    defaults()
+        .lock()
+        .unwrap()
+        .get(p.id)
+        .cloned()
+        .unwrap_or_else(|| p.default_model.to_string())
+}
+
+/// Ambil daftar model chat dari penyedia (untuk pilihan di Pengaturan).
+pub async fn list_models(provider_id: &str) -> Result<Vec<String>, String> {
+    let p = provider(provider_id).ok_or("Penyedia AI tidak dikenal")?;
+    let key = api_key(p.id).ok_or_else(|| format!("Isi API key {} dulu.", p.name))?;
+    list_models_with(&p, &key).await
+}
+
+async fn list_models_with(p: &Provider, key: &str) -> Result<Vec<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(p.models_url)
+        .bearer_auth(key)
+        .send()
+        .await
+        .map_err(|_| format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
-        return Err(friendly_error(&p, status, &text));
+        return Err(friendly_error(p, status, &text, ""));
     }
     let value: Value = serde_json::from_str(&text)
-        .map_err(|_| format!("Jawaban {} tidak bisa dibaca.", p.name))?;
-    parse_reply(&value)
+        .map_err(|_| format!("Daftar model {} tidak bisa dibaca.", p.name))?;
+    Ok(chat_models(p, &value))
+}
+
+/// Ambil id model chat dari jawaban `GET /models`, buang model non-chat.
+fn chat_models(p: &Provider, value: &Value) -> Vec<String> {
+    const NOT_CHAT: [&str; 12] = [
+        "embed",
+        "whisper",
+        "tts",
+        "image",
+        "imagen",
+        "veo",
+        "aqa",
+        "guard",
+        "audio",
+        "live",
+        "vision-preview",
+        "computer-use",
+    ];
+    let mut out: Vec<String> = value
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            // OpenRouter: hanya model yang mendukung tool calling.
+            m.get("supported_parameters")
+                .and_then(Value::as_array)
+                .map_or(true, |ps| ps.iter().any(|x| x == "tools"))
+        })
+        .filter_map(|m| m.get("id").and_then(Value::as_str))
+        .map(|id| id.trim_start_matches("models/").to_string())
+        .filter(|id| {
+            let l = id.to_lowercase();
+            !NOT_CHAT.iter().any(|w| l.contains(w))
+                && (p.id != "gemini" || l.starts_with("gemini") || l.starts_with("gemma"))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Pilih model bawaan dari daftar: yang tercatat kalau masih ada, kalau tidak
+/// model "flash" Gemini terbaru yang stabil, atau pilihan aman per penyedia.
+fn pick_default(p: &Provider, models: &[String]) -> Option<String> {
+    if models.iter().any(|m| m == p.default_model) {
+        return Some(p.default_model.to_string());
+    }
+    let stable = |m: &&String| {
+        let l = m.to_lowercase();
+        !["preview", "exp", "lite", "thinking", "latest", "-0", "-1"]
+            .iter()
+            .any(|w| l.contains(w))
+    };
+    match p.id {
+        "gemini" => models
+            .iter()
+            .filter(|m| m.starts_with("gemini-") && m.ends_with("-flash"))
+            .filter(stable)
+            .max_by(|a, b| version(a).total_cmp(&version(b)))
+            .or_else(|| models.iter().find(|m| m.contains("flash")))
+            .cloned(),
+        "groq" => models
+            .iter()
+            .find(|m| m.contains("versatile"))
+            .or_else(|| models.iter().find(|m| m.contains("llama")))
+            .or(models.first())
+            .cloned(),
+        _ => Some("openrouter/auto".to_string()),
+    }
+}
+
+/// "gemini-2.5-flash" -> 2.5
+fn version(model: &str) -> f64 {
+    model
+        .split('-')
+        .find_map(|part| part.parse::<f64>().ok())
+        .unwrap_or(0.0)
 }
 
 /// Tanyakan ke AI, jalankan tool yang dipanggil, dan kembalikan hasil untuk overlay + suara.
@@ -444,6 +642,59 @@ pub async fn test(s: &Settings) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::settings::{CommandKind, UserCommand};
+
+    #[test]
+    fn picks_newest_stable_gemini_flash_when_default_is_gone() {
+        let gemini = provider("gemini").unwrap();
+        let list = json!({"data": [
+            {"id": "models/gemini-2.0-flash"},
+            {"id": "models/gemini-3-flash"},
+            {"id": "models/gemini-3-flash-lite"},
+            {"id": "models/gemini-3.5-flash-preview-09"},
+            {"id": "models/gemini-3-pro"},
+            {"id": "models/text-embedding-004"},
+            {"id": "models/gemini-3-flash-image"}
+        ]});
+        let models = chat_models(&gemini, &list);
+        assert!(!models
+            .iter()
+            .any(|m| m.contains("embed") || m.contains("image")));
+        assert_eq!(
+            pick_default(&gemini, &models).as_deref(),
+            Some("gemini-3-flash")
+        );
+
+        let with_default = vec!["gemini-2.5-flash".to_string(), "gemini-3-flash".to_string()];
+        assert_eq!(
+            pick_default(&gemini, &with_default).as_deref(),
+            Some("gemini-2.5-flash")
+        );
+    }
+
+    #[test]
+    fn openrouter_lists_only_tool_models() {
+        let or = provider("openrouter").unwrap();
+        let list = json!({"data": [
+            {"id": "a/tools", "supported_parameters": ["tools", "temperature"]},
+            {"id": "b/no-tools", "supported_parameters": ["temperature"]}
+        ]});
+        assert_eq!(chat_models(&or, &list), vec!["a/tools".to_string()]);
+        assert_eq!(pick_default(&or, &[]).as_deref(), Some("openrouter/auto"));
+    }
+
+    #[test]
+    fn detects_missing_model() {
+        use reqwest::StatusCode;
+        assert!(is_model_missing(StatusCode::NOT_FOUND, ""));
+        assert!(is_model_missing(
+            StatusCode::BAD_REQUEST,
+            r#"{"error":{"message":"The model `x` has been decommissioned"}}"#
+        ));
+        assert!(!is_model_missing(
+            StatusCode::BAD_REQUEST,
+            "API key not valid"
+        ));
+    }
 
     #[test]
     fn parses_text_and_tool_calls() {
