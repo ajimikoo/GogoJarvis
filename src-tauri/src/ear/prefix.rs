@@ -49,7 +49,7 @@ pub fn strip(text: &str, prefix: &str) -> Option<String> {
         .take_while(|w| {
             matches!(
                 normalize(w).as_str(),
-                "eh" | "hei" | "hey" | "hai" | "oke" | "ok" | "halo"
+                "eh" | "hei" | "hey" | "hai" | "hi" | "hello" | "hallo" | "oke" | "ok" | "halo"
             )
         })
         .count();
@@ -78,9 +78,35 @@ pub fn strip(text: &str, prefix: &str) -> Option<String> {
     None
 }
 
+/// Ucapan yang isinya hanya sapaan/potongan prefix ("Hai.", "Vis?", "Hey Jarvis!"):
+/// biasanya sisa wake word, bukan perintah. Jarvis cukup menunggu perintahnya.
+pub fn is_only_wake(text: &str, prefix: &str) -> bool {
+    let target = normalize(prefix.split_whitespace().last().unwrap_or(""));
+    text.split_whitespace().map(normalize).all(|w| {
+        w.is_empty()
+            || matches!(
+                w.as_str(),
+                "eh" | "hei" | "hey" | "hai" | "hi" | "hello" | "hallo" | "halo" | "oke" | "ok"
+            )
+            || (!target.is_empty()
+                && w.len() >= 2
+                && (target.ends_with(&w) || jaro_winkler(&w, &target) >= 0.75))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_wake() {
+        for t in ["Hai.", "Vis?", "Hey Jarvis!", "Hi, Jervis.", "jarvis"] {
+            assert!(is_only_wake(t, "Hey Jarvis"), "{t}");
+        }
+        for t in ["buka Chrome", "Jarvis tutup YouTube", "apa kabar"] {
+            assert!(!is_only_wake(t, "Hey Jarvis"), "{t}");
+        }
+    }
 
     #[test]
     fn hey_jarvis() {

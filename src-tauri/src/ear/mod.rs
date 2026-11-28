@@ -414,6 +414,10 @@ fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool) {
     let matched = prefix::strip(text, prefix_word);
     let command = match matched.clone() {
         Some(rest) => Some(rest),
+        // Sisa wake word ("Hai.", "Vis?") bukan perintah: tetap menunggu, tanpa ke AI.
+        None if armed && !text.trim().is_empty() && prefix::is_only_wake(text, prefix_word) => {
+            Some(String::new())
+        }
         None if armed && !text.is_empty() => Some(text.to_string()),
         None => None,
     };

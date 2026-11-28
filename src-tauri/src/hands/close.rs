@@ -1,0 +1,271 @@
+//! "Tutup YouTube", "tutup Spotify": tutup jendela yang judulnya cocok, atau semua
+//! jendela aplikasi yang nama prosesnya cocok. Untuk browser yang tab aktifnya
+//! cocok, hanya tab itu yang ditutup (Ctrl+W), bukan seluruh jendela.
+
+#[derive(Debug, Clone)]
+pub struct Win {
+    pub id: isize,
+    pub title: String,
+    /// Nama file proses tanpa folder, huruf kecil, mis. "chrome.exe".
+    pub exe: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Plan {
+    /// Tab aktif di browser: fokuskan jendela lalu Ctrl+W.
+    Tab(isize),
+    /// Tutup jendela-jendela ini (WM_CLOSE).
+    Windows(Vec<isize>),
+}
+
+const BROWSERS: &[&str] = &[
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+];
+
+/// Nama yang sering diucapkan → nama proses.
+const PROCESS_ALIASES: &[(&str, &str)] = &[
+    ("google chrome", "chrome.exe"),
+    ("edge", "msedge.exe"),
+    ("microsoft edge", "msedge.exe"),
+    ("word", "winword.exe"),
+    ("microsoft word", "winword.exe"),
+    ("excel", "excel.exe"),
+    ("powerpoint", "powerpnt.exe"),
+    ("file explorer", "explorer.exe"),
+    ("vs code", "code.exe"),
+    ("visual studio code", "code.exe"),
+    ("vscode", "code.exe"),
+    ("kalkulator", "calculatorapp.exe"),
+    ("calculator", "calculatorapp.exe"),
+    ("notepad", "notepad.exe"),
+];
+
+fn squash(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Rencanakan apa yang ditutup untuk `target` (sudah huruf kecil). `None` kalau tidak ada.
+pub fn plan(target: &str, windows: &[Win]) -> Option<(Plan, String)> {
+    let t = squash(target);
+    if t.is_empty() {
+        return None;
+    }
+    // 1. Judul jendela memuat nama yang diucapkan ("YouTube - Google Chrome").
+    if let Some(w) = windows.iter().find(|w| squash(&w.title).contains(&t)) {
+        let label = w.title.split(" - ").next().unwrap_or(&w.title).trim();
+        let label = if label.is_empty() { target } else { label };
+        let plan = if BROWSERS.contains(&w.exe.as_str()) && !is_browser_name(&t) {
+            Plan::Tab(w.id)
+        } else {
+            Plan::Windows(vec![w.id])
+        };
+        return Some((plan, label.to_string()));
+    }
+    // 2. Nama proses ("spotify" → spotify.exe, "word" → winword.exe).
+    let alias = PROCESS_ALIASES
+        .iter()
+        .find(|(name, _)| squash(name) == t)
+        .map(|(_, exe)| *exe);
+    let ids: Vec<isize> = windows
+        .iter()
+        .filter(|w| {
+            let stem = squash(w.exe.trim_end_matches(".exe"));
+            alias == Some(w.exe.as_str()) || stem == t || (t.len() >= 4 && stem.starts_with(&t))
+        })
+        .map(|w| w.id)
+        .collect();
+    (!ids.is_empty()).then(|| (Plan::Windows(ids), title_case(target)))
+}
+
+fn is_browser_name(t: &str) -> bool {
+    [
+        "chrome",
+        "googlechrome",
+        "edge",
+        "msedge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "browser",
+    ]
+    .contains(&t)
+}
+
+fn title_case(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Jalankan: cari jendela, lalu tutup. Mengembalikan nama yang ditutup.
+pub fn close(target: &str) -> Result<String, String> {
+    let wins = imp::top_windows();
+    let Some((plan, label)) = plan(target, &wins) else {
+        return Err(format!(
+            "Tidak ada jendela “{target}” yang terbuka. Kalau itu tab browser, pastikan tab-nya sedang aktif."
+        ));
+    };
+    match plan {
+        Plan::Tab(id) => imp::close_tab(id)?,
+        Plan::Windows(ids) => ids.into_iter().for_each(imp::close_window),
+    }
+    Ok(label)
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::Win;
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindow, GW_OWNER,
+        SW_RESTORE, WM_CLOSE,
+    };
+
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = &mut *(lparam as *mut Vec<Win>);
+        // Hanya jendela utama yang terlihat dan punya judul.
+        if IsWindowVisible(hwnd) == 0 || !GetWindow(hwnd, GW_OWNER).is_null() {
+            return 1;
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == std::process::id() {
+            return 1;
+        }
+        out.push(Win {
+            id: hwnd as isize,
+            title,
+            exe: exe_name(pid),
+        });
+        1
+    }
+
+    fn exe_name(pid: u32) -> String {
+        // SAFETY: handle proses hanya untuk membaca nama file, lalu ditutup.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return String::new();
+            }
+            let mut buf = [0u16; 520];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+            CloseHandle(h);
+            if ok == 0 {
+                return String::new();
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]);
+            path.rsplit('\\').next().unwrap_or("").to_lowercase()
+        }
+    }
+
+    pub fn top_windows() -> Vec<Win> {
+        let mut out: Vec<Win> = Vec::new();
+        // SAFETY: `collect` hanya menulis ke `out` selama EnumWindows berjalan.
+        unsafe {
+            EnumWindows(Some(collect), &mut out as *mut Vec<Win> as LPARAM);
+        }
+        out
+    }
+
+    pub fn close_window(id: isize) {
+        // SAFETY: WM_CLOSE meminta jendela menutup diri dengan sopan (bisa tanya "simpan?").
+        unsafe {
+            PostMessageW(id as HWND, WM_CLOSE, 0, 0);
+        }
+    }
+
+    pub fn close_tab(id: isize) -> Result<(), String> {
+        let hwnd = id as HWND;
+        // SAFETY: memfokuskan jendela lalu mengetik Ctrl+W. Menekan Alt dulu membuat Windows
+        // mengizinkan proses latar belakang memindahkan fokus.
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            keybd_event(0x12, 0, 0, 0);
+            let focused = SetForegroundWindow(hwnd);
+            keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+            if focused == 0 {
+                return Err("Jendela browser tidak bisa difokuskan untuk menutup tab.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            keybd_event(0x11, 0, 0, 0);
+            keybd_event(0x57, 0, 0, 0);
+            keybd_event(0x57, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(0x11, 0, KEYEVENTF_KEYUP, 0);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::Win;
+    pub fn top_windows() -> Vec<Win> {
+        Vec::new()
+    }
+    pub fn close_window(_id: isize) {}
+    pub fn close_tab(_id: isize) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(id: isize, title: &str, exe: &str) -> Win {
+        Win {
+            id,
+            title: title.into(),
+            exe: exe.into(),
+        }
+    }
+
+    #[test]
+    fn plans() {
+        let wins = vec![
+            w(1, "Lo-fi beats - YouTube - Google Chrome", "chrome.exe"),
+            w(2, "Spotify Premium", "spotify.exe"),
+            w(3, "Dokumen1 - Word", "winword.exe"),
+            w(4, "Catatan - Notepad", "notepad.exe"),
+        ];
+        assert_eq!(
+            plan("youtube", &wins).unwrap(),
+            (Plan::Tab(1), "Lo-fi beats".into())
+        );
+        assert_eq!(plan("chrome", &wins).unwrap().0, Plan::Windows(vec![1]));
+        assert_eq!(plan("spotify", &wins).unwrap().0, Plan::Windows(vec![2]));
+        assert_eq!(plan("word", &wins).unwrap().0, Plan::Windows(vec![3]));
+        assert!(plan("discord", &wins).is_none());
+    }
+}

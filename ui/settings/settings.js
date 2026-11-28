@@ -364,6 +364,7 @@ document.querySelectorAll(".nav").forEach((n) =>
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.dataset.panel !== n.dataset.tab));
     if (n.dataset.tab === "prefix") loadMics();
     if (n.dataset.tab === "riwayat") loadHistory();
+    if (n.dataset.tab === "changelog") loadChangelog();
   }),
 );
 
@@ -583,4 +584,32 @@ listen("ear://level", (e) => {
 /** Sama dengan `models::wake_key` di Rust: "Hey Jarvis" → "wake-hey-jarvis". */
 function wakeKey(prefix) {
   return `wake-${prefix.trim().split(/\s+/).join("-").toLowerCase()}`;
+}
+
+// Changelog: CHANGELOG.md yang ikut di dalam aplikasi, ditampilkan per versi.
+let changelogLoaded = false;
+async function loadChangelog() {
+  if (changelogLoaded) return;
+  const text = await invoke("changelog");
+  const box = $("changelog");
+  box.textContent = "";
+  let list = null;
+  for (const line of text.split("\n")) {
+    const version = line.match(/^##\s+(.+)/);
+    const item = line.match(/^[-*]\s+(.+)/);
+    if (version) {
+      const group = document.createElement("div");
+      group.className = "group changelog";
+      const h = document.createElement("h2");
+      h.textContent = `Versi ${version[1].trim()}`;
+      list = document.createElement("ul");
+      group.append(h, list);
+      box.append(group);
+    } else if (item && list) {
+      const li = document.createElement("li");
+      li.textContent = item[1];
+      list.append(li);
+    }
+  }
+  changelogLoaded = true;
 }
