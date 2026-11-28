@@ -1,7 +1,8 @@
 html, body { margin: 0; background: transparent; overflow: hidden; font-family: var(--font); font-size: 14px; }
 [hidden] { display: none !important; }
 
-/* Jendela dipotong mengikuti ukuran pulau (lihat overlay_fit di Rust),
+/* Tidak ada tampilan siaga: overlay hanya muncul saat Jarvis dipanggil.
+   Jendela dipotong mengikuti ukuran pulau (lihat overlay_fit di Rust),
    jadi pulau selalu menempel di pojok kiri atas jendela. */
 .island {
   position: absolute; left: 0; top: 0; box-sizing: border-box;
@@ -9,8 +10,6 @@ html, body { margin: 0; background: transparent; overflow: hidden; font-family: 
   border: 1px solid var(--glass-line); border-radius: var(--r-chat);
   padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px;
 }
-.island[data-state="idle"] { width: 200px; padding: 10px 14px; }
-.island[data-state="idle"] .lines { display: none; }
 
 .top { display: flex; align-items: center; gap: 10px; }
 .status { font-size: 12px; font-weight: 600; letter-spacing: .04em; }
@@ -18,7 +17,7 @@ html, body { margin: 0; background: transparent; overflow: hidden; font-family: 
 .lines { display: flex; flex-direction: column; gap: 8px; }
 .line { display: grid; grid-template-columns: 52px 1fr; gap: 8px; align-items: baseline; }
 .who { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--glass-text-2); }
-.you { color: var(--glass-text-2); font-size: 15px; }
+.you { color: var(--glass-text-2); font-size: 15px; min-height: 1.4em; }
 .jv { font-size: 17px; font-weight: 500; line-height: 1.41; }
 .jv .rest { color: rgba(255, 255, 255, .38); }
 .caret { display: inline-block; width: 2px; height: 1em; background: var(--glow); vertical-align: -2px; margin-left: 2px; animation: blink 1s steps(2) infinite; }
@@ -37,9 +36,8 @@ html, body { margin: 0; background: transparent; overflow: hidden; font-family: 
 .bars i:nth-child(3) { animation-delay: .24s !important; }
 .bars i:nth-child(4) { animation-delay: .36s !important; }
 [data-state="thinking"] .orb { animation: spin 1.4s linear infinite; background: conic-gradient(from 0deg, #ffffff, #6d9cfe, #ffffff22, #ffffff); }
-[data-state="thinking"] .bars, [data-state="idle"] .bars { display: none; }
+[data-state="thinking"] .bars { display: none; }
 [data-state="speaking"] .orb { animation: pulse 1.2s ease-in-out infinite; }
-[data-state="idle"] .orb { width: 20px; height: 20px; box-shadow: none; }
 .think { display: inline-flex; gap: 4px; }
 .think i { width: 5px; height: 5px; border-radius: 9999px; background: var(--glass-text-2); animation: dot 1.2s infinite; }
 .think i:nth-child(2) { animation-delay: .15s; } .think i:nth-child(3) { animation-delay: .3s; }

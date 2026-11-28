@@ -1,0 +1,275 @@
+//! "Telinga" Jarvis: mikrofon → resample 16 kHz → VAD → Whisper → cek prefix.
+//!
+//! Berjalan di thread sendiri. Whisper hanya dijalankan saat ada ucapan,
+//! dan overlay hanya muncul kalau ucapan diawali prefix (atau setelah Ctrl+Space).
+
+pub mod capture;
+pub mod models;
+pub mod prefix;
+pub mod resample;
+pub mod transcriber;
+pub mod vad;
+
+use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::assistant::{self, Assistant};
+use crate::settings::{Acceleration, SettingsStore};
+use resample::Resampler;
+use transcriber::Transcriber;
+use vad::{Vad, VadEvent};
+
+pub const STATUS_EVENT: &str = "ear://status";
+pub const LEVEL_EVENT: &str = "ear://level";
+
+/// Diam selama ini menandakan perintah selesai diucapkan.
+const END_SILENCE_MS: u32 = 700;
+/// Jeda antar transkrip parsial selama pengguna bicara.
+const PARTIAL_EVERY: Duration = Duration::from_millis(700);
+/// Setelah Ctrl+Space atau prefix tanpa perintah, tunggu perintah selama ini.
+pub const ARM_SECS: u64 = 7;
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct EarStatus {
+    pub ok: bool,
+    pub message: String,
+    pub mic: Option<String>,
+    pub gpu: bool,
+}
+
+#[derive(Default)]
+pub struct Ear {
+    generation: AtomicU64,
+    /// Ucapan berikutnya langsung dianggap perintah sampai waktu ini.
+    armed_until: Mutex<Option<Instant>>,
+    status: Mutex<EarStatus>,
+}
+
+impl Ear {
+    /// Bangun ulang mikrofon dan model (mis. setelah pengaturan berubah).
+    pub fn restart(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn arm(&self) {
+        *self.armed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(ARM_SECS));
+    }
+
+    pub fn disarm(&self) {
+        *self.armed_until.lock().unwrap() = None;
+    }
+
+    fn is_armed(&self) -> bool {
+        matches!(*self.armed_until.lock().unwrap(), Some(t) if t > Instant::now())
+    }
+
+    /// True sekali saat masa tunggu habis tanpa perintah.
+    fn arm_expired(&self) -> bool {
+        let mut guard = self.armed_until.lock().unwrap();
+        if matches!(*guard, Some(t) if t <= Instant::now()) {
+            *guard = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn status(&self) -> EarStatus {
+        self.status.lock().unwrap().clone()
+    }
+}
+
+pub fn start(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("jarvis-ear".into())
+        .spawn(move || run(app))
+        .expect("thread telinga gagal dibuat");
+}
+
+fn set_status(
+    app: &AppHandle,
+    ok: bool,
+    message: impl Into<String>,
+    mic: Option<String>,
+    gpu: bool,
+) {
+    let status = EarStatus {
+        ok,
+        message: message.into(),
+        mic,
+        gpu,
+    };
+    *app.state::<Ear>().status.lock().unwrap() = status.clone();
+    let _ = app.emit(STATUS_EVENT, status);
+}
+
+/// Tunggu sampai `restart()` dipanggil, sambil tetap mengecek berkala.
+fn wait_restart(app: &AppHandle, gen: u64, max: Duration) {
+    let until = Instant::now() + max;
+    while app.state::<Ear>().generation.load(Ordering::SeqCst) == gen && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn run(app: AppHandle) {
+    loop {
+        let ear = app.state::<Ear>();
+        let gen = ear.generation.load(Ordering::SeqCst);
+        let s = app.state::<SettingsStore>().get();
+
+        // 1. Model Whisper
+        let model = models::path(&app, &s.whisper_model);
+        if !model.exists() {
+            set_status(
+                &app,
+                false,
+                "Model pengenalan suara belum diunduh. Unduh di Pengaturan > Prefix suara.",
+                None,
+                false,
+            );
+            wait_restart(&app, gen, Duration::from_secs(3600));
+            continue;
+        }
+        let want_gpu = s.acceleration != Acceleration::Cpu && cfg!(feature = "gpu-vulkan");
+        let loaded = Transcriber::load(&model, want_gpu)
+            .map(|t| (t, want_gpu))
+            .or_else(|e| {
+                if want_gpu {
+                    log::warn!("{e}; kembali ke CPU");
+                    Transcriber::load(&model, false).map(|t| (t, false))
+                } else {
+                    Err(e)
+                }
+            });
+        let (mut whisper, gpu) = match loaded {
+            Ok(v) => v,
+            Err(e) => {
+                set_status(&app, false, e, None, false);
+                wait_restart(&app, gen, Duration::from_secs(3600));
+                continue;
+            }
+        };
+
+        // 2. Mikrofon
+        let (tx, rx) = mpsc::channel::<Vec<f32>>();
+        let mic = match capture::open(s.mic_device.as_deref(), tx) {
+            Ok(m) => m,
+            Err(e) => {
+                set_status(&app, false, e, None, gpu);
+                // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
+                wait_restart(&app, gen, Duration::from_secs(5));
+                continue;
+            }
+        };
+        set_status(
+            &app,
+            true,
+            format!("Mendengarkan prefix “{}”", s.prefix),
+            Some(mic.name.clone()),
+            gpu,
+        );
+
+        // 3. Loop pendengaran
+        let mut resampler = Resampler::new(mic.rate);
+        let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
+        let mut showing = false; // overlay sedang menampilkan ucapan ini
+        let mut last_partial = Instant::now();
+        let mut last_level = Instant::now();
+
+        while ear.generation.load(Ordering::SeqCst) == gen {
+            let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(c) => c,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !vad.in_speech() && ear.arm_expired() {
+                        assistant::cancel_if_listening(&app);
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    set_status(&app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+                    std::thread::sleep(Duration::from_secs(2));
+                    break;
+                }
+            };
+            if app.state::<Assistant>().is_muted() {
+                continue;
+            }
+
+            let audio = resampler.process(&chunk);
+            let settings = app.state::<SettingsStore>().get();
+            let prompt = format!("{p}, buka Chrome. {p}, matikan layar.", p = settings.prefix);
+
+            for event in vad.push(&audio) {
+                match event {
+                    VadEvent::SpeechStart => last_partial = Instant::now(),
+                    VadEvent::SpeechEnd(segment) => {
+                        let text = whisper
+                            .transcribe(&segment, &settings.language, &prompt)
+                            .unwrap_or_default();
+                        on_final(&app, &text, &settings.prefix, showing);
+                        showing = false;
+                    }
+                }
+            }
+
+            // Transkrip parsial: munculkan overlay begitu prefix terdengar.
+            if vad.in_speech()
+                && last_partial.elapsed() >= PARTIAL_EVERY
+                && vad.current_segment().len() >= 12_000
+            {
+                last_partial = Instant::now();
+                let text = whisper
+                    .transcribe(vad.current_segment(), &settings.language, &prompt)
+                    .unwrap_or_default();
+                if !text.is_empty()
+                    && (showing
+                        || ear.is_armed()
+                        || prefix::strip(&text, &settings.prefix).is_some())
+                {
+                    showing = true;
+                    assistant::listening(&app, &text);
+                }
+            }
+
+            if last_level.elapsed() >= Duration::from_millis(100) {
+                last_level = Instant::now();
+                if let Some(win) = app.get_webview_window(crate::windows::SETTINGS) {
+                    if win.is_visible().unwrap_or(false) {
+                        let _ = win.emit(LEVEL_EVENT, vad.level());
+                    }
+                }
+            }
+        }
+        drop(mic);
+    }
+}
+
+fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool) {
+    let ear = app.state::<Ear>();
+    let armed = ear.is_armed();
+    let command = match prefix::strip(text, prefix_word) {
+        Some(rest) => Some(rest),
+        None if armed && !text.is_empty() => Some(text.to_string()),
+        None => None,
+    };
+
+    match command {
+        // Bukan untuk Jarvis. Tutup overlay kalau tadi sempat muncul dari tebakan parsial.
+        None => {
+            if showing && !armed {
+                assistant::cancel_if_listening(app);
+            }
+        }
+        // Hanya prefix ("Jarvis"): tunggu perintahnya.
+        Some(cmd) if cmd.trim().is_empty() => {
+            ear.arm();
+            assistant::listening(app, text);
+        }
+        Some(cmd) => {
+            ear.disarm();
+            assistant::command(app, text, &cmd);
+        }
+    }
+}

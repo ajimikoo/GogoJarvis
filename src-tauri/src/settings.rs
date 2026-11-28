@@ -12,6 +12,14 @@ pub enum OverlayPosition {
     Bottom,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Acceleration {
+    Auto,
+    Cpu,
+    Gpu,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -26,8 +34,17 @@ pub struct Settings {
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
     pub hide_after_secs: u8,
-    /// Prefix suara satu kata (dipakai mulai tahap 2).
+    /// Prefix suara satu kata, mis. "Jarvis" untuk "Jarvis, buka Chrome".
     pub prefix: String,
+    /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
+    pub mic_device: Option<String>,
+    /// Kode bahasa Whisper: "id", "en", atau "auto".
+    pub language: String,
+    /// "base" atau "small".
+    pub whisper_model: String,
+    pub acceleration: Acceleration,
+    /// 1..=10, makin tinggi makin mudah mendeteksi suara.
+    pub sensitivity: u8,
 }
 
 impl Default for Settings {
@@ -37,9 +54,14 @@ impl Default for Settings {
             close_to_tray: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Center,
-            glass_opacity: 46,
+            glass_opacity: 40,
             hide_after_secs: 4,
             prefix: "Jarvis".into(),
+            mic_device: None,
+            language: "id".into(),
+            whisper_model: "base".into(),
+            acceleration: Acceleration::Auto,
+            sensitivity: 6,
         }
     }
 }
@@ -48,6 +70,16 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.glass_opacity = self.glass_opacity.clamp(20, 90);
         self.hide_after_secs = self.hide_after_secs.clamp(1, 30);
+        self.sensitivity = self.sensitivity.clamp(1, 10);
+        if !matches!(self.language.as_str(), "id" | "en" | "auto") {
+            self.language = "id".into();
+        }
+        if !matches!(self.whisper_model.as_str(), "base" | "small") {
+            self.whisper_model = "base".into();
+        }
+        if self.prefix.trim().is_empty() {
+            self.prefix = "Jarvis".into();
+        }
         if self.hotkey.trim().is_empty() {
             self.hotkey = Settings::default().hotkey;
         }

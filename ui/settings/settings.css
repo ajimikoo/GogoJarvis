@@ -61,3 +61,13 @@ button, input, select { font: inherit; color: inherit; }
 
 .toast { position: fixed; right: 20px; bottom: 20px; padding: 10px 14px; border-radius: var(--r-el); background: var(--accent); color: var(--on-accent); font-size: 13px; box-shadow: 0 8px 24px var(--shadow); max-width: 360px; }
 .toast.error { background: var(--error); color: #fff; }
+
+.status-line { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--r-el); background: var(--bg-surface); border: 1px solid var(--border); font-size: 13px; }
+.status-line.bad .dot { background: var(--error); }
+.meter { display: flex; gap: 3px; align-items: flex-end; height: 24px; }
+.meter i { width: 4px; height: 100%; border-radius: 2px; background: var(--border-strong); }
+.meter i.on { background: var(--success); }
+#mic_device { max-width: 220px; }
+.progress { margin-top: 8px; height: 6px; border-radius: 9999px; background: var(--border); overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width var(--fast) var(--ease); }
+.btn:disabled { opacity: .5; cursor: default; }
