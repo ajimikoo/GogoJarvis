@@ -100,10 +100,10 @@ fn audio_ctx(samples: usize) -> i32 {
     (frames + 128).clamp(384, 1500) as i32
 }
 
-const NO_SPEECH: f32 = 0.6;
+pub const NO_SPEECH: f32 = 0.6;
 
 /// Kalimat yang sering dikarang Whisper dari hening atau bising (bahasa Indonesia/Inggris).
-fn is_hallucination(text: &str) -> bool {
+pub fn is_hallucination(text: &str) -> bool {
     let t: String = text
         .to_lowercase()
         .chars()

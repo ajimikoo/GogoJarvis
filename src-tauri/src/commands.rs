@@ -31,6 +31,7 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
     // Mikrofon, model, akselerasi, dan sensitivitas butuh telinga dibangun ulang.
     if saved.mic_device != old.mic_device
         || saved.whisper_model != old.whisper_model
+        || saved.stt != old.stt
         || saved.acceleration != old.acceleration
         || saved.sensitivity != old.sensitivity
         || saved.prefix != old.prefix

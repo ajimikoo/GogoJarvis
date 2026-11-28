@@ -29,6 +29,7 @@ function render(s) {
   pressed("overlay_position", s.overlay_position);
   pressed("prefix", s.prefix);
   pressed("whisper_model", s.whisper_model);
+  pressed("stt", s.stt);
   pressed("acceleration", s.acceleration);
   $("glass_opacity").value = s.glass_opacity;
   $("glass_opacity_out").textContent = `${s.glass_opacity}%`;
@@ -198,6 +199,13 @@ function renderModel() {
   if (!settings) return;
   renderWake();
   renderVoice();
+  // Mode cloud: tidak ada model Whisper di PC, jadi barisnya disembunyikan.
+  const local = settings.stt === "local";
+  $("whisper_row").hidden = !local;
+  $("model_row").hidden = !local;
+  $("stt_note").textContent = local
+    ? "Whisper berjalan di PC ini tanpa internet. Lebih berat di CPU dan RAM."
+    : "Paling ringan: hanya perintah setelah “Hey Jarvis” yang dikirim ke Groq. Butuh internet dan API key Groq (tab AI).";
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
   $("model_title").textContent = `Model ${name}`;
@@ -363,7 +371,7 @@ for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_en
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
-for (const id of ["overlay_position", "prefix", "whisper_model", "acceleration"]) {
+for (const id of ["overlay_position", "prefix", "stt", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (b) save({ [id]: b.dataset.value });
