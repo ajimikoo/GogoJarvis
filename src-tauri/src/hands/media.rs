@@ -25,6 +25,42 @@ pub fn play_when_ready(app: &str, timeout: Duration) {
     });
 }
 
+/// Setelah membuka `spotify:track:…`: tunggu sampai sesi `app` menampilkan judul `title`,
+/// lalu pastikan berputar. Kalau judul lain yang tampil, Play tidak dikirim supaya
+/// tidak malah melanjutkan lagu lama.
+pub fn play_title_when_ready(app: &str, title: &str, timeout: Duration) {
+    let (app, title) = (app.to_lowercase(), title.to_lowercase());
+    std::thread::spawn(move || {
+        if !play_title(&app, &title, timeout) {
+            log::warn!("“{title}” tidak muncul di sesi media “{app}”");
+        }
+    });
+}
+
+#[cfg(windows)]
+fn play_title(app: &str, title: &str, timeout: Duration) -> bool {
+    let until = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < until {
+        if let Some(session) = imp::find(app) {
+            let now = imp::title(&session).unwrap_or_default().to_lowercase();
+            if !now.is_empty() && (now.contains(title) || title.contains(&now)) {
+                if imp::is_playing(&session) {
+                    log::info!("memutar “{title}” di “{app}”");
+                    return true;
+                }
+                imp::play(&session);
+            }
+        }
+        std::thread::sleep(POLL);
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn play_title(_app: &str, _title: &str, _timeout: Duration) -> bool {
+    false
+}
+
 /// Ada sesi media milik `app` saat ini? (mis. Spotify sudah berjalan)
 pub fn has_session(app: &str) -> bool {
     imp::find(&app.to_lowercase()).is_some()
@@ -86,6 +122,11 @@ mod imp {
             .and_then(|i| i.PlaybackStatus())
             .map(|st| st == Status::Playing)
             .unwrap_or(false)
+    }
+
+    pub fn title(s: &Session) -> Option<String> {
+        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        Some(props.Title().ok()?.to_string_lossy())
     }
 
     pub fn play(s: &Session) -> bool {

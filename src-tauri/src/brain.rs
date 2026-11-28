@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 use crate::hands::{self, intent::Intent, Outcome};
 use crate::settings::Settings;
 
-const KEYRING_SERVICE: &str = "id.gogojarvis.app";
+pub(crate) const KEYRING_SERVICE: &str = "id.gogojarvis.app";
 /// Percakapan dilupakan setelah diam selama ini.
 const MEMORY: Duration = Duration::from_secs(300);
 const MAX_HISTORY: usize = 8;
