@@ -1,5 +1,5 @@
-//! Model Whisper diunduh saat pertama kali dipakai ke
-//! `%LOCALAPPDATA%\id.gogojarvis.app\models\`.
+//! Model diunduh saat pertama kali dipakai ke `%LOCALAPPDATA%\id.gogojarvis.app\models\`:
+//! Whisper (pengenalan suara) dan openWakeWord (deteksi prefix).
 
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -33,12 +33,72 @@ pub const WHISPER_MODELS: [ModelSpec; 2] = [
     },
 ];
 
-pub fn spec(key: &str) -> ModelSpec {
+/// Dua model dasar openWakeWord, dipakai bersama oleh semua kata.
+pub const OWW_MEL: ModelSpec = ModelSpec {
+    key: "oww-mel",
+    file: "melspectrogram.onnx",
+    url: "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/melspectrogram.onnx",
+    approx_mb: 1,
+};
+pub const OWW_EMBED: ModelSpec = ModelSpec {
+    key: "oww-embed",
+    file: "embedding_model.onnx",
+    url: "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/embedding_model.onnx",
+    approx_mb: 2,
+};
+
+/// Model satu kata untuk tiap prefix. Dilatih dengan `training/` lalu diunggah
+/// ke rilis `wakeword-models` di repo ini.
+const RELEASE: &str = "https://github.com/ajimikoo/GogoJarvis/releases/download/wakeword-models";
+pub const WAKE_WORDS: [ModelSpec; 4] = [
+    ModelSpec {
+        key: "wake-jarvis",
+        file: "wake-jarvis.onnx",
+        url: "jarvis.onnx",
+        approx_mb: 1,
+    },
+    ModelSpec {
+        key: "wake-friday",
+        file: "wake-friday.onnx",
+        url: "friday.onnx",
+        approx_mb: 1,
+    },
+    ModelSpec {
+        key: "wake-atlas",
+        file: "wake-atlas.onnx",
+        url: "atlas.onnx",
+        approx_mb: 1,
+    },
+    ModelSpec {
+        key: "wake-nova",
+        file: "wake-nova.onnx",
+        url: "nova.onnx",
+        approx_mb: 1,
+    },
+];
+
+/// Kunci model wake word untuk sebuah prefix, mis. "Jarvis" → "wake-jarvis".
+pub fn wake_key(prefix: &str) -> String {
+    format!("wake-{}", prefix.trim().to_lowercase())
+}
+
+fn all() -> impl Iterator<Item = ModelSpec> {
     WHISPER_MODELS
-        .iter()
-        .copied()
-        .find(|m| m.key == key)
-        .unwrap_or(WHISPER_MODELS[0])
+        .into_iter()
+        .chain([OWW_MEL, OWW_EMBED])
+        .chain(WAKE_WORDS)
+}
+
+fn url(spec: &ModelSpec) -> String {
+    if spec.url.starts_with("https://") {
+        spec.url.to_string()
+    } else {
+        format!("{RELEASE}/{}", spec.url)
+    }
+}
+
+pub fn spec(key: &str) -> ModelSpec {
+    all().find(|m| m.key == key).unwrap_or(WHISPER_MODELS[0])
 }
 
 pub fn dir(app: &AppHandle) -> PathBuf {
@@ -60,8 +120,7 @@ pub struct ModelStatus {
 }
 
 pub fn status(app: &AppHandle) -> Vec<ModelStatus> {
-    WHISPER_MODELS
-        .iter()
+    all()
         .map(|m| ModelStatus {
             key: m.key.into(),
             installed: path(app, m.key).exists(),
@@ -79,9 +138,21 @@ struct Progress {
     error: Option<String>,
 }
 
-/// Unduh model ke file sementara lalu ganti nama, supaya unduhan yang
-/// terputus tidak meninggalkan model rusak.
+/// Unduh model. Model wake word ikut mengunduh dua model dasar openWakeWord.
 pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
+    if key.starts_with("wake-") {
+        for base in [OWW_MEL, OWW_EMBED] {
+            if !path(&app, base.key).exists() {
+                download_one(app.clone(), base.key.to_string()).await?;
+            }
+        }
+    }
+    download_one(app, key).await
+}
+
+/// Unduh ke file sementara lalu ganti nama, supaya unduhan yang
+/// terputus tidak meninggalkan model rusak.
+async fn download_one(app: AppHandle, key: String) -> Result<(), String> {
     let spec = spec(&key);
     let target = path(&app, spec.key);
     let part = target.with_extension("part");
@@ -102,10 +173,18 @@ pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
         tokio::fs::create_dir_all(dir(&app))
             .await
             .map_err(|e| format!("Folder model tidak bisa dibuat: {e}"))?;
-        let resp = reqwest::get(spec.url)
+        let resp = reqwest::get(url(&spec))
             .await
-            .and_then(|r| r.error_for_status())
             .map_err(|e| format!("Unduhan gagal, periksa koneksi internet: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("wake-") {
+            return Err(format!(
+                "Model wake word untuk prefix ini belum dilatih. Sementara itu Jarvis memakai Whisper. Lihat training/README.md di repo ({}).",
+                spec.file
+            ));
+        }
+        let resp = resp
+            .error_for_status()
+            .map_err(|e| format!("Unduhan gagal: {e}"))?;
         let total = resp.content_length();
         let mut file = tokio::fs::File::create(&part)
             .await

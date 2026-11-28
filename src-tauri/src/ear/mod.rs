@@ -1,7 +1,9 @@
-//! "Telinga" Jarvis: mikrofon → resample 16 kHz → VAD → Whisper → cek prefix.
+//! "Telinga" Jarvis: mikrofon → resample 16 kHz → wake word → VAD → Whisper.
 //!
-//! Berjalan di thread sendiri. Whisper hanya dijalankan saat ada ucapan,
-//! dan overlay hanya muncul kalau ucapan diawali prefix (atau setelah Ctrl+Space).
+//! Berjalan di thread sendiri. Dengan model wake word terpasang, yang berjalan
+//! terus hanya openWakeWord (ringan); Whisper baru dinyalakan setelah prefix
+//! terdengar atau Ctrl+Space ditekan. Tanpa model wake word, Jarvis kembali ke
+//! cara lama: Whisper membaca setiap ucapan lalu mengecek kata pertamanya.
 
 pub mod capture;
 pub mod models;
@@ -9,6 +11,7 @@ pub mod prefix;
 pub mod resample;
 pub mod transcriber;
 pub mod vad;
+pub mod wake;
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +24,7 @@ use crate::settings::{Acceleration, SettingsStore};
 use resample::Resampler;
 use transcriber::Transcriber;
 use vad::{Vad, VadEvent};
+use wake::WakeWord;
 
 pub const STATUS_EVENT: &str = "ear://status";
 pub const LEVEL_EVENT: &str = "ear://level";
@@ -38,6 +42,8 @@ pub struct EarStatus {
     pub message: String,
     pub mic: Option<String>,
     pub gpu: bool,
+    /// True kalau prefix dideteksi model wake word (hemat CPU).
+    pub wake_word: bool,
 }
 
 #[derive(Default)]
@@ -95,11 +101,23 @@ fn set_status(
     mic: Option<String>,
     gpu: bool,
 ) {
+    set_status_full(app, ok, message, mic, gpu, false);
+}
+
+fn set_status_full(
+    app: &AppHandle,
+    ok: bool,
+    message: impl Into<String>,
+    mic: Option<String>,
+    gpu: bool,
+    wake_word: bool,
+) {
     let status = EarStatus {
         ok,
         message: message.into(),
         mic,
         gpu,
+        wake_word,
     };
     *app.state::<Ear>().status.lock().unwrap() = status.clone();
     let _ = app.emit(STATUS_EVENT, status);
@@ -152,7 +170,26 @@ fn run(app: AppHandle) {
             }
         };
 
-        // 2. Mikrofon
+        // 2. Wake word (opsional): kalau modelnya ada, Whisper hanya jalan setelah prefix terdengar.
+        let wake_path = models::path(&app, &models::wake_key(&s.prefix));
+        let mut wake = if wake_path.exists() {
+            match WakeWord::load(
+                &models::path(&app, models::OWW_MEL.key),
+                &models::path(&app, models::OWW_EMBED.key),
+                &wake_path,
+                wake::threshold_for(s.sensitivity),
+            ) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    log::warn!("{e}; memakai Whisper untuk prefix");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // 3. Mikrofon
         let (tx, rx) = mpsc::channel::<Vec<f32>>();
         let mic = match capture::open(s.mic_device.as_deref(), tx) {
             Ok(m) => m,
@@ -163,15 +200,24 @@ fn run(app: AppHandle) {
                 continue;
             }
         };
-        set_status(
+        let message = if wake.is_some() {
+            format!("Mendengarkan “{}” dengan wake word (hemat CPU)", s.prefix)
+        } else {
+            format!(
+                "Mendengarkan “{}” lewat Whisper. Pasang model wake word agar lebih hemat CPU.",
+                s.prefix
+            )
+        };
+        set_status_full(
             &app,
             true,
-            format!("Mendengarkan prefix “{}”", s.prefix),
+            message,
             Some(mic.name.clone()),
             gpu,
+            wake.is_some(),
         );
 
-        // 3. Loop pendengaran
+        // 4. Loop pendengaran
         let mut resampler = Resampler::new(mic.rate);
         let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
         let mut showing = false; // overlay sedang menampilkan ucapan ini
@@ -199,11 +245,30 @@ fn run(app: AppHandle) {
 
             let audio = resampler.process(&chunk);
             let settings = app.state::<SettingsStore>().get();
+
+            if let Some(w) = wake.as_mut() {
+                match w.push(&audio) {
+                    Ok(true) => {
+                        log::info!("wake word terdengar (skor {:.2})", w.last_score());
+                        ear.arm();
+                        showing = true;
+                        assistant::listening(&app, "");
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        log::warn!("wake word: {e}; memakai Whisper untuk prefix");
+                        wake = None;
+                    }
+                }
+            }
+            // Dengan wake word, Whisper hanya bekerja saat Jarvis sudah dipanggil.
+            let whisper_on = wake.is_none() || ear.is_armed();
             let prompt = format!("{p}, buka Chrome. {p}, matikan layar.", p = settings.prefix);
 
             for event in vad.push(&audio) {
                 match event {
                     VadEvent::SpeechStart => last_partial = Instant::now(),
+                    VadEvent::SpeechEnd(_) if !whisper_on => {}
                     VadEvent::SpeechEnd(segment) => {
                         let text = whisper
                             .transcribe(&segment, &settings.language, &prompt)
@@ -215,7 +280,8 @@ fn run(app: AppHandle) {
             }
 
             // Transkrip parsial: munculkan overlay begitu prefix terdengar.
-            if vad.in_speech()
+            if whisper_on
+                && vad.in_speech()
                 && last_partial.elapsed() >= PARTIAL_EVERY
                 && vad.current_segment().len() >= 12_000
             {

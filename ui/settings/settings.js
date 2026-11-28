@@ -39,8 +39,23 @@ function render(s) {
   renderModel();
 }
 
+function renderWake() {
+  if (!settings) return;
+  const key = `wake-${settings.prefix.toLowerCase()}`;
+  const m = models.find((x) => x.key === key);
+  const busy = downloading === key;
+  $("wake_title").textContent = `Model wake word “${settings.prefix}”`;
+  $("wake_note").textContent = m?.installed
+    ? "Terpasang. Whisper hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
+    : "Belum terpasang. Tanpa model ini Jarvis memakai Whisper untuk mendengar prefix (lebih berat).";
+  $("wake_download").hidden = !!m?.installed;
+  $("wake_download").disabled = busy;
+  $("wake_download").textContent = busy ? "Mengunduh…" : "Unduh model wake word";
+}
+
 function renderModel() {
   if (!settings) return;
+  renderWake();
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
   $("model_title").textContent = `Model ${name}`;
@@ -143,10 +158,25 @@ $("download").addEventListener("click", async () => {
   }
 });
 
+$("wake_download").addEventListener("click", async () => {
+  const key = `wake-${settings.prefix.toLowerCase()}`;
+  downloading = key;
+  renderWake();
+  try {
+    await invoke("download_model", { key });
+    toast("Model wake word terpasang");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    downloading = null;
+    await loadModels();
+  }
+});
+
 listen("models://progress", (e) => {
   const p = e.payload;
-  if (p.total) $("progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
-  if (p.total) $("model_note").textContent = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
+  if (p.total && p.key === settings?.whisper_model) $("progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
+  if (p.total && p.key === settings?.whisper_model) $("model_note").textContent = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
 });
 listen("ear://status", (e) => renderStatus(e.payload));
 listen("ear://level", (e) => {
