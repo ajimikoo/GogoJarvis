@@ -61,7 +61,7 @@ function renderAi() {
   if (p.needs_key) {
     $("ai_key_title").textContent = `API key ${p.name}`;
     const note = $("ai_key_note");
-    note.textContent = p.has_key ? "Tersimpan aman di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
+    note.textContent = p.has_key ? "Tersimpan di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
     const link = document.createElement("button");
     link.className = "link";
     link.textContent = "Dapatkan API key";
@@ -87,7 +87,7 @@ async function loadModelList(p) {
   modelLists[p.id] = [];
   try {
     modelLists[p.id] = await invoke("ai_models", { provider: p.id });
-    $("ai_model_note").textContent = "“Otomatis” memilih model cepat yang masih tersedia.";
+    $("ai_model_note").textContent = "Otomatis memilih model bawaan yang masih tersedia.";
   } catch (err) {
     delete modelLists[p.id];
     $("ai_model_note").textContent = `Daftar model tidak bisa diambil: ${err}`;
@@ -184,7 +184,7 @@ function renderWake() {
   const busy = downloading === key;
   $("wake_title").textContent = `Model wake word “${settings.prefix}”`;
   $("wake_note").textContent = m?.installed
-    ? "Terpasang. Whisper hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
+    ? "Terpasang. Pengenalan suara hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
     : "Belum terpasang. Tanpa model ini Jarvis hanya bisa dipanggil dengan pintasan keyboard.";
   // Prefix selain "Hey Jarvis" butuh model yang dilatih sendiri; tanpa itu tidak bisa dipilih.
   for (const b of $("prefix").children) {
@@ -208,7 +208,7 @@ function renderModel() {
   $("model_row").hidden = !local;
   $("stt_note").textContent = local
     ? "Whisper berjalan di PC ini tanpa internet. Lebih berat di CPU dan RAM."
-    : "Paling ringan: hanya perintah setelah “Hey Jarvis” yang dikirim ke Groq. Butuh internet dan API key Groq (tab AI).";
+    : "Hemat RAM: hanya perintah setelah prefix yang dikirim ke Groq. Butuh internet dan API key Groq di tab Model AI.";
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
   $("model_title").textContent = `Model ${name}`;
@@ -488,7 +488,7 @@ $("sp_save").addEventListener("click", async () => {
     const has = await invoke("set_spotify", { id: $("sp_id").value, secret: $("sp_secret").value });
     $("sp_id").value = $("sp_secret").value = "";
     renderSpotify(has);
-    toast(has ? "Spotify tersimpan" : "Data Spotify dihapus");
+    toast(has ? "Kredensial Spotify tersimpan" : "Kredensial Spotify dihapus");
   } catch (err) {
     toast(String(err), true);
   }

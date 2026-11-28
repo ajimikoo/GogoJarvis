@@ -22,7 +22,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let hotkey = app.state::<crate::settings::SettingsStore>().get().hotkey;
     let talk = MenuItem::with_id(app, "talk", "Bicara sekarang", true, Some(hotkey.as_str()))?;
     let mute = CheckMenuItem::with_id(app, "mute", "Bisukan mikrofon", true, false, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Buka Jarvis", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Buka Pengaturan", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Keluar dari Jarvis", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;

@@ -19,8 +19,8 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="riwayat">Riwayat</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
       <div class="side-foot">
-        <b><span class="dot"></span>Berjalan lokal</b>
-        <span id="version">Versi 0.5</span>
+        <b><span class="dot"></span>Aktif di tray</b>
+        <span id="version">Jarvis</span>
       </div>
     </nav>
 
@@ -28,7 +28,7 @@
       <section class="panel" data-panel="umum">
         <div class="p-head">
           <div><h1>Umum</h1><p class="muted">Cara Jarvis berjalan di Windows. Perubahan langsung tersimpan.</p></div>
-          <button class="btn primary" id="try">Coba overlay</button>
+          <button class="btn primary" id="try">Coba bicara</button>
         </div>
         <div class="setup" id="setup" hidden>
           <div class="lbl"><b id="setup_title">Siapkan Jarvis</b><span id="setup_note"></span>
@@ -41,7 +41,7 @@
           <div class="row"><div class="lbl"><b>Perbarui otomatis</b><span>Versi baru dari GitHub diunduh dan dipasang sendiri saat Jarvis sedang diam.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Perbarui otomatis"></button></div>
           <div class="row"><div class="lbl"><b id="update_title">Pembaruan</b><span id="update_note">Belum dicek.</span></div><button class="btn" id="update_btn">Cek pembaruan</button></div>
           <div class="row"><div class="lbl"><b>Log dan laporan crash</b><span>Kalau Jarvis tertutup sendiri, kirim file crash.log dan jarvis.log dari folder ini.</span></div><button class="btn" id="open_logs">Buka folder log</button></div>
-          <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan saat kolom ditinggalkan.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
+          <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
         </div>
         <div class="group">
           <div class="row"><div class="lbl"><b>Posisi overlay</b><span>Tempat pulau kaca muncul.</span></div>
@@ -123,7 +123,7 @@
           <button class="btn primary" id="ai_test">Tes koneksi</button>
         </div>
         <div class="group">
-          <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq paling cepat, Gemini paling pintar berbahasa Indonesia, OpenRouter punya banyak model, Ollama berjalan lokal di PC tanpa API key.</span></div>
+          <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq untuk respons cepat, Gemini untuk Bahasa Indonesia, OpenRouter untuk memilih banyak model, atau Ollama lokal di PC tanpa API key.</span></div>
             <div class="seg" id="ai_provider" role="group" aria-label="Penyedia AI">
               <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button><button data-value="openrouter">OpenRouter</button><button data-value="ollama">Ollama</button>
             </div></div>
@@ -132,18 +132,18 @@
           <div class="row" id="ai_key_row"><div class="lbl"><b id="ai_key_title">API key</b><span id="ai_key_note"></span></div>
             <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel API key">
             <button class="btn primary" id="ai_key_save">Simpan</button></div>
-          <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">“Otomatis” memilih model cepat yang masih tersedia.</span></div>
+          <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">Otomatis memilih model bawaan yang masih tersedia.</span></div>
             <select class="select" id="ai_model"></select></div>
         </div>
         <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
         <div class="group">
-          <div class="row stack"><div class="lbl"><b>Spotify (opsional)</b><span id="sp_note">Untuk “putar Hindia di Spotify”. Biasanya tidak perlu diisi. Isi Client ID dan Secret dari developer.spotify.com kalau ingin pakai milikmu sendiri. Tersimpan di Windows Credential Manager.</span></div></div>
+          <div class="row stack"><div class="lbl"><b>Spotify (opsional)</b><span id="sp_note">Untuk perintah seperti “putar Hindia di Spotify”. Biasanya tidak perlu diisi. Isi Client ID dan Secret dari developer.spotify.com jika ingin memakai aplikasi sendiri. Tersimpan di Windows Credential Manager.</span></div></div>
           <div class="row"><div class="lbl"><b>Client ID</b></div>
             <input class="input mono" id="sp_id" type="password" autocomplete="off" spellcheck="false" placeholder="Client ID"></div>
           <div class="row"><div class="lbl"><b>Client Secret</b></div>
             <input class="input mono" id="sp_secret" type="password" autocomplete="off" spellcheck="false" placeholder="Client Secret">
             <button class="btn primary" id="sp_save">Simpan</button>
-            <button class="btn" id="sp_test">Tes</button></div>
+            <button class="btn" id="sp_test">Tes Spotify</button></div>
         </div>
       </section>
 
@@ -156,17 +156,17 @@
         <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
 
         <div class="group">
-          <div class="row stack"><div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Jarvis, buka YouTube”.</span></div>
+          <div class="row stack"><div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Hey Jarvis, buka YouTube”.</span></div>
             <ul class="builtin">
               <li><b>buka …</b> aplikasi di menu Start, folder (unduhan, dokumen), atau situs (YouTube, Gmail, WhatsApp, kompas.com)</li>
+              <li><b>tutup …</b> aplikasi (misalnya Spotify, Chrome) atau tab dan jendela yang judulnya cocok (misalnya YouTube)</li>
               <li><b>cari …</b> mencari di Google</li>
               <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
               <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
               <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
               <li><b>jam berapa</b>, <b>hari apa ini</b></li>
-              <li><b>tampilkan desktop</b>, <b>screenshot</b></li>
-              <li><b>matikan layar</b>, <b>kunci komputer</b>, <b>tidurkan komputer</b></li>
-              <li><b>matikan / restart komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
+              <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
+              <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
             </ul></div>
         </div>
       </section>
