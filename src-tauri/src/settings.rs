@@ -129,6 +129,8 @@ pub struct Settings {
     pub voice_speed: u8,
     /// Volume suara 0..=100.
     pub voice_volume: u8,
+    /// Bunyi "ting" pendek saat Jarvis mulai mendengar (wake word atau pintasan).
+    pub chime_enabled: bool,
     /// Tabel perintah buatan pengguna, dicek sebelum perintah bawaan.
     pub commands: Vec<UserCommand>,
     /// Penyedia AI: "none", "gemini", "groq", atau "ollama" (OpenRouter sudah dihapus: pengaturan lama jadi "none"). API key ada di Credential Manager.
@@ -179,6 +181,7 @@ impl Default for Settings {
             voice: "voice-id".into(),
             voice_speed: 100,
             voice_volume: 80,
+            chime_enabled: true,
             commands: Vec::new(),
             ai_provider: "none".into(),
             ai_model: String::new(),

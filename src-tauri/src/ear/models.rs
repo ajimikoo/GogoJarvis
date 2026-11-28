@@ -1,5 +1,6 @@
 //! Model diunduh saat pertama kali dipakai ke `%LOCALAPPDATA%\id.gogojarvis.app\models\`:
-//! Whisper (pengenalan suara), openWakeWord (deteksi prefix), dan Piper (suara balasan).
+//! Whisper (pengenalan suara), openWakeWord (deteksi prefix), Silero (deteksi suara),
+//! dan Piper (suara balasan).
 
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -44,6 +45,14 @@ pub const OWW_EMBED: ModelSpec = ModelSpec {
     key: "oww-embed",
     file: "embedding_model.onnx",
     url: "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/embedding_model.onnx",
+    approx_mb: 2,
+};
+
+/// Silero VAD (versi 16 kHz tanpa cabang 8 kHz, bisa dijalankan `tract`), dipin ke tag rilis.
+pub const SILERO: ModelSpec = ModelSpec {
+    key: "silero-vad",
+    file: "silero_vad_16k.onnx",
+    url: "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k_op15.onnx",
     approx_mb: 2,
 };
 
@@ -131,7 +140,7 @@ pub fn wake_key(prefix: &str) -> String {
 fn all() -> impl Iterator<Item = ModelSpec> {
     WHISPER_MODELS
         .into_iter()
-        .chain([OWW_MEL, OWW_EMBED])
+        .chain([OWW_MEL, OWW_EMBED, SILERO])
         .chain(WAKE_WORDS)
         .chain([PIPER])
         .chain(VOICES)
@@ -224,6 +233,7 @@ fn expected_bytes(key: &str) -> Option<u64> {
         "oww-mel" => Some(1_087_958),
         "oww-embed" => Some(1_326_578),
         "wake-hey-jarvis" => Some(1_271_370),
+        "silero-vad" => Some(1_250_932),
         _ => None,
     }
 }

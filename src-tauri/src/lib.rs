@@ -11,6 +11,7 @@ mod assistant;
 mod brain;
 mod briefing;
 mod commands;
+mod context;
 mod crashlog;
 mod ear;
 mod hands;

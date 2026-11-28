@@ -230,6 +230,63 @@ fn tap(vks: &[u16]) {
 #[cfg(not(windows))]
 fn tap(_vks: &[u16]) {}
 
+/// Ketik teks ke jendela yang sedang aktif (dikte). Huruf apa pun (emoji, aksen) dikirim
+/// sebagai karakter Unicode, baris baru sebagai Enter.
+#[cfg(windows)]
+pub fn type_text(text: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    };
+    let key = |vk: u16, scan: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let mut inputs = Vec::new();
+    for c in text.replace("\r\n", "\n").chars() {
+        if c == '\n' {
+            inputs.push(key(0x0D, 0, 0));
+            inputs.push(key(0x0D, 0, KEYEVENTF_KEYUP));
+            continue;
+        }
+        let mut units = [0u16; 2];
+        for &u in c.encode_utf16(&mut units).iter() {
+            inputs.push(key(0, u, KEYEVENTF_UNICODE));
+            inputs.push(key(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        }
+    }
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: `inputs` hidup selama panggilan; SendInput hanya mengantrikan ketikan.
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
+    if sent == 0 {
+        return Err(
+            "Tidak bisa mengetik di jendela ini. Mungkin aplikasinya berjalan sebagai administrator."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn type_text(_text: &str) -> Result<(), String> {
+    Err("Mengetik hanya didukung di Windows.".into())
+}
+
 pub fn press(key: Key, times: u32) {
     let vk = match key {
         Key::VolumeUp => 0xAF,

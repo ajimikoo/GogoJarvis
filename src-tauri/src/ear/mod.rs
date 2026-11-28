@@ -9,6 +9,7 @@ pub mod cloud;
 pub mod models;
 pub mod prefix;
 pub mod resample;
+pub mod silero;
 pub mod transcriber;
 pub mod vad;
 pub mod wake;
@@ -22,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::assistant::{self, Assistant};
 use crate::settings::{Acceleration, SettingsStore};
 use resample::Resampler;
+use silero::Silero;
 use transcriber::Transcriber;
 use vad::{Vad, VadEvent};
 use wake::WakeWord;
@@ -189,10 +191,29 @@ fn run(app: AppHandle) {
             None
         };
 
-        // 3. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
+        // 3. Silero VAD: memisahkan ucapan dari derau (kipas, keyboard, musik).
+        //    Kalau modelnya belum diunduh, VAD energi yang dipakai.
+        let silero_path = models::path(&app, models::SILERO.key);
+        let silero = if silero_path.exists() {
+            match Silero::load(&silero_path) {
+                Ok(m) => {
+                    log::info!("deteksi suara: Silero VAD");
+                    Some(m)
+                }
+                Err(e) => {
+                    log::warn!("{e}; memakai VAD energi");
+                    None
+                }
+            }
+        } else {
+            log::info!("deteksi suara: VAD energi (model Silero belum diunduh)");
+            None
+        };
+
+        // 4. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
         //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
         while ear.generation.load(Ordering::SeqCst) == gen {
-            listen(&app, gen, &s, whisper.as_mut(), &mut wake, gpu);
+            listen(&app, gen, &s, whisper.as_mut(), &mut wake, silero.as_ref(), gpu);
         }
     }
 }
@@ -204,6 +225,7 @@ fn listen(
     s: &crate::settings::Settings,
     mut whisper: Option<&mut Transcriber>,
     wake: &mut Option<WakeWord>,
+    silero: Option<&Silero>,
     gpu: bool,
 ) {
     let ear = app.state::<Ear>();
@@ -248,9 +270,9 @@ fn listen(
         wake.is_some(),
     );
 
-    // 4. Loop pendengaran
+    // 5. Loop pendengaran
     let mut resampler = Resampler::new(mic.rate);
-    let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
+    let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS, silero.map(Silero::fresh));
     // Overlay sedang menampilkan ucapan ini.
     let mut showing = false;
     // Ucapan yang sedang berlangsung dimulai (atau sempat berjalan) saat Jarvis sudah
@@ -316,12 +338,17 @@ fn listen(
         }
 
         let audio = resampler.process(&chunk);
+        // Bunyi "ting" tanda Jarvis siap jangan sampai terdengar sebagai awal ucapan.
+        if app.state::<crate::voice::Voice>().is_chiming() {
+            continue;
+        }
         let settings = app.state::<SettingsStore>().get();
 
         if let Some(w) = wake.as_mut() {
             match w.push(&audio) {
                 Ok(true) => {
                     log::info!("wake word terdengar (skor {:.2})", w.last_score());
+                    crate::voice::chime(app);
                     ear.arm();
                     showing = true;
                     assistant::listening(app, "");

@@ -55,6 +55,8 @@ pub struct Outcome {
     pub unknown: bool,
     /// AI dicoba tapi gagal (tanpa key, kuota habis, offline): boleh pakai cadangan Wikipedia.
     pub ai_failed: bool,
+    /// Bagian awal `reply` yang sudah dikirim ke suara selagi AI masih menulis.
+    pub streamed: String,
 }
 
 impl Outcome {
@@ -97,7 +99,8 @@ pub fn handle(text: &str, settings: &Settings, pending: Option<Intent>) -> Outco
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
     // yang tidak dikenal, seluruh kalimat diserahkan ke AI (bukan digabung jadi nama app).
-    if pending.is_none() && !matches!(intent, Intent::User(_)) {
+    // Teks dikte boleh berisi "dan"/koma: jangan dipecah jadi beberapa langkah.
+    if pending.is_none() && !matches!(intent, Intent::User(_) | Intent::Type(_)) {
         if let Some(steps) = compound(text, settings) {
             return run_steps(steps, settings);
         }
@@ -346,6 +349,32 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
                 .with_action(l.t("Memori", "Memory"))
         }
         Intent::Briefing => Outcome::say(crate::briefing::build(settings)).with_action("Briefing"),
+        Intent::Type(text) if text.trim().is_empty() => {
+            Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
+        }
+        Intent::Type(text) => match system::type_text(&text) {
+            Ok(()) => Outcome::say(l.t("Sudah saya ketik.", "Typed."))
+                .with_action(format!("Ketik · {}", text.chars().take(40).collect::<String>())),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::ReadClipboard => match crate::context::clipboard_text() {
+            Some(text) => {
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut short: String = text.chars().take(400).collect();
+                if short.chars().count() < text.chars().count() {
+                    short.push_str(l.t(" … dan seterusnya.", " … and so on."));
+                }
+                Outcome::say(short).with_action("Clipboard")
+            }
+            None => Outcome::say(l.t("Clipboard kosong atau bukan teks.", "The clipboard is empty or not text.")),
+        },
+        Intent::ActiveWindow => match crate::context::active_window() {
+            Some((title, exe)) if !title.trim().is_empty() => Outcome::say(format!(
+                "{} {title} ({exe}).",
+                l.t("Jendela yang aktif:", "The active window is")
+            )),
+            _ => Outcome::say(l.t("Tidak ada jendela aplikasi yang aktif.", "No app window is active.")),
+        },
         Intent::NextTrack => {
             system::press(Key::Next, 1);
             Outcome::say(l.t("Lagu berikutnya.", "Next track."))

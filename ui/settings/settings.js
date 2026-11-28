@@ -39,6 +39,7 @@ function render(s) {
   $("sensitivity_out").textContent = s.sensitivity;
   $("mic_device").value = s.mic_device ?? "";
   $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
+  $("chime_enabled").setAttribute("aria-checked", String(s.chime_enabled));
   $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
@@ -390,7 +391,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));

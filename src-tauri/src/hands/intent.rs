@@ -35,6 +35,12 @@ pub enum Intent {
     Forget,
     /// Briefing: cuaca, jadwal, dan berita.
     Briefing,
+    /// "ketik …": ketik teks (huruf besar dan tanda baca apa adanya) ke jendela aktif.
+    Type(String),
+    /// "bacakan clipboard".
+    ReadClipboard,
+    /// "jendela apa ini" / "aplikasi apa ini".
+    ActiveWindow,
     NextTrack,
     PrevTrack,
     ScreenOff,
@@ -185,6 +191,30 @@ fn parse_memory(raw: &[&str]) -> Option<Intent> {
     Some(Intent::Remember(rest.join(" ")))
 }
 
+/// Kata kerja dikte. "tulis" sengaja tidak termasuk ("tuliskan puisi" = minta AI).
+const TYPE_VERBS: &[&str] = &["ketik", "ketikkan", "ketikan", "ketikin", "type"];
+
+/// "ketik halo, apa kabar?" → "halo, apa kabar?" dari teks asli, supaya huruf besar
+/// dan tanda baca dari pengenalan suara tetap terbawa.
+fn parse_dictation(text: &str) -> Option<String> {
+    let mut rest = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    // Boleh diawali "tolong" / "coba" / "please".
+    loop {
+        let word_end = rest
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(rest.len());
+        let word = rest[..word_end].to_lowercase();
+        let after = rest[word_end..].trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-' | '.')
+        });
+        if matches!(word.as_str(), "tolong" | "coba" | "please") {
+            rest = after;
+            continue;
+        }
+        return TYPE_VERBS.contains(&word.as_str()).then(|| after.to_string());
+    }
+}
+
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
 
 /// Huruf kecil, tanda baca jadi spasi, buang kata pengisi.
@@ -316,6 +346,9 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(i) = match_user(&norm, commands) {
         return Intent::User(i);
     }
+    if let Some(t) = parse_dictation(text) {
+        return Intent::Type(t);
+    }
     if let Some(memory) = parse_memory(&raw_words) {
         return memory;
     }
@@ -326,6 +359,23 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         || has_all(&w, &["morning", "briefing"])
     {
         return Intent::Briefing;
+    }
+
+    if has_any(&w, &["clipboard", "klipbor"])
+        && has_any(&w, &["baca", "bacakan", "bacain", "isi", "read"])
+        && !has_any(
+            &w,
+            &["ringkas", "ringkaskan", "terjemahkan", "jelaskan", "summarize", "translate"],
+        )
+    {
+        return Intent::ReadClipboard;
+    }
+    if w.len() <= 5
+        && has_any(&w, &["jendela", "aplikasi", "window", "app", "program"])
+        && has_any(&w, &["apa", "what", "which"])
+        && has_any(&w, &["ini", "this", "aktif"])
+    {
+        return Intent::ActiveWindow;
     }
 
     let is_pc = has_any(&w, &["komputer", "laptop", "pc", "computer", "windows"]);
@@ -643,6 +693,31 @@ mod tests {
         assert_eq!(p("putar lagu di komputer"), Intent::PlayLocal(None));
         assert_eq!(p("briefing pagi dong"), Intent::Briefing);
         assert_eq!(p("rangkuman pagi"), Intent::Briefing);
+    }
+
+    #[test]
+    fn dictation_keeps_original_text() {
+        assert_eq!(
+            p("Ketik, Halo Bos, rapat jam 3 ya?"),
+            Intent::Type("Halo Bos, rapat jam 3 ya?".into())
+        );
+        assert_eq!(
+            p("tolong ketikkan terima kasih dan sampai jumpa"),
+            Intent::Type("terima kasih dan sampai jumpa".into())
+        );
+        assert_eq!(p("type hello world."), Intent::Type("hello world.".into()));
+        assert_eq!(p("ketik"), Intent::Type(String::new()));
+        assert_eq!(p("tuliskan puisi tentang hujan"), Intent::Unknown);
+    }
+
+    #[test]
+    fn clipboard_and_window() {
+        assert_eq!(p("bacakan clipboard"), Intent::ReadClipboard);
+        assert_eq!(p("apa isi clipboard"), Intent::ReadClipboard);
+        assert_eq!(p("ringkas isi clipboard"), Intent::Unknown);
+        assert_eq!(p("jendela apa ini"), Intent::ActiveWindow);
+        assert_eq!(p("aplikasi apa yang aktif ini"), Intent::ActiveWindow);
+        assert_eq!(p("buka aplikasi spotify"), Intent::Open("spotify".into()));
     }
 
     #[test]
