@@ -330,8 +330,17 @@ listen("setup://progress", async (e) => {
   $("setup_progress").hidden = false;
   $("setup_title").textContent = `Menyiapkan Jarvis (${p.step} dari ${p.total})`;
   $("setup_note").textContent = `Mengunduh ${p.label}…`;
-  $("setup_bar").style.width = "0%";
+  setupStep = p;
+  setSetupBar(0);
 });
+// Bar persiapan menunjukkan kemajuan total semua langkah, jadi tidak kembali ke 0
+// setiap pindah file.
+let setupStep = null;
+function setSetupBar(frac) {
+  if (!setupStep) return;
+  const pct = ((setupStep.step - 1 + Math.min(frac, 1)) / setupStep.total) * 100;
+  $("setup_bar").style.width = `${pct.toFixed(1)}%`;
+}
 
 // Navigasi tab
 document.querySelectorAll(".nav").forEach((n) =>
@@ -505,14 +514,32 @@ $("wake_download").addEventListener("click", async () => {
   }
 });
 
+// Kemajuan per model hanya boleh maju (unduhan dilanjutkan tidak membuat bar mundur).
+const lastBytes = {};
 listen("models://progress", (e) => {
   const p = e.payload;
-  if (p.total && !$("setup_progress").hidden) $("setup_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
-  if (p.total && p.key === settings?.whisper_model) $("progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
-  if (p.total && p.key === settings?.whisper_model) $("model_note").textContent = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
-  if (p.total && downloading === settings?.voice && (p.key === "piper" || p.key === settings.voice)) {
-    $("voice_progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
-    $("voice_note").textContent = `${p.key === "piper" ? "Mesin Piper" : "Suara"}: ${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
+  if (p.done) {
+    delete lastBytes[p.key];
+    if (p.error && p.key === settings?.whisper_model) $("model_note").textContent = p.error;
+    return;
+  }
+  if (!p.total) return;
+  if ((lastBytes[p.key] ?? 0) > p.downloaded) return;
+  lastBytes[p.key] = p.downloaded;
+  const frac = p.downloaded / p.total;
+  const pct = `${Math.round(frac * 100)}%`;
+  const mb = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
+  if (setupStep && !$("setup_progress").hidden && p.key === setupStep.key) {
+    setSetupBar(frac);
+    $("setup_note").textContent = `Mengunduh ${setupStep.label}… ${mb}`;
+  }
+  if (p.key === settings?.whisper_model) {
+    $("progress_bar").style.width = pct;
+    $("model_note").textContent = mb;
+  }
+  if (downloading === settings?.voice && (p.key === "piper" || p.key === settings.voice)) {
+    $("voice_progress_bar").style.width = pct;
+    $("voice_note").textContent = `${p.key === "piper" ? "Mesin Piper" : "Suara"}: ${mb}`;
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
