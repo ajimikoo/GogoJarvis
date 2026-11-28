@@ -160,6 +160,7 @@ fn system_prompt(s: &Settings) -> String {
          yang paling masuk akal (mis. 'spotifai' = Spotify). \
          Kalau pengguna meminta aksi di komputer, SELALU panggil tool yang sesuai (boleh beberapa \
          tool berurutan untuk perintah majemuk, mis. buka Spotify lalu play_pause). \
+         Untuk memutar musik/video di Spotify atau YouTube, pakai play_media. \
          Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
          Kalau maksudnya tidak jelas, tanyakan balik dalam satu kalimat pendek. \
          Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.",
@@ -198,6 +199,14 @@ fn tools(s: &Settings) -> Value {
             "parameters": {"type": "object", "properties": {
                 "target": {"type": "string", "description": "Nama aplikasi atau judul tab/jendela seperti diucapkan"}
             }, "required": ["target"]}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "play_media",
+            "description": "Putar musik di Spotify atau video di YouTube. Spotify dibuka otomatis kalau belum jalan. Untuk YouTube, query = judul/kata kunci video (video pertama hasil pencarian diputar).",
+            "parameters": {"type": "object", "properties": {
+                "service": {"type": "string", "enum": ["spotify", "youtube"]},
+                "query": {"type": "string", "description": "Judul lagu/video; kosongkan untuk melanjutkan musik terakhir di Spotify"}
+            }, "required": ["service"]}
         }}),
         json!({"type": "function", "function": {
             "name": "web_search",
@@ -241,6 +250,14 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
         }
         "close_target" if !arg("target").is_empty() => {
             Some(Intent::Close(arg("target").to_lowercase()))
+        }
+        "play_media" => {
+            let q = (!arg("query").is_empty()).then(|| arg("query").to_string());
+            match arg("service").to_lowercase().as_str() {
+                "spotify" => Some(Intent::PlaySpotify(q)),
+                "youtube" => Some(Intent::PlayYouTube(q)),
+                _ => None,
+            }
         }
         "web_search" if !arg("query").is_empty() => Some(Intent::Search(arg("query").to_string())),
         "run_custom_command" => s
@@ -663,32 +680,25 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
         }
     };
 
-    // Jalankan aksi yang diminta AI lewat jalur yang sama dengan perintah suara.
-    let mut combined = Outcome::default();
+    // Jalankan aksi yang diminta AI lewat jalur yang sama dengan perintah suara
+    // (termasuk "buka Spotify" + play_pause → putar di Spotify tanpa jeda).
+    let intents: Vec<Intent> = reply
+        .calls
+        .iter()
+        .filter_map(|(name, args)| {
+            let intent = tool_intent(name, args, s);
+            match &intent {
+                Some(i) => log::info!("AI → {i:?}"),
+                None => log::warn!("AI memanggil tool tidak dikenal: {name} {args}"),
+            }
+            intent
+        })
+        .collect();
     let mut said = Vec::new();
-    let mut actions = Vec::new();
-    let mut opened = false;
-    for (name, args) in &reply.calls {
-        let Some(intent) = tool_intent(name, args, s) else {
-            log::warn!("AI memanggil tool tidak dikenal: {name} {args}");
-            continue;
-        };
-        log::info!("AI → {intent:?}");
-        // Beri waktu aplikasi yang baru dibuka sebelum tombol media dikirim.
-        if opened
-            && matches!(
-                intent,
-                Intent::PlayPause | Intent::NextTrack | Intent::PrevTrack
-            )
-        {
-            std::thread::sleep(Duration::from_millis(3000));
-        }
-        opened = matches!(intent, Intent::Open(_));
-        let o = hands::act(intent, s);
-        said.push(o.reply);
-        actions.extend(o.action);
-        combined.after = combined.after.or(o.after);
-        combined.confirm = combined.confirm.or(o.confirm);
+    let mut combined = Outcome::default();
+    if !intents.is_empty() {
+        combined = hands::run_steps(intents, s);
+        said.push(std::mem::take(&mut combined.reply));
     }
     let text_reply = speakable(&reply.text);
     // Kalau ada aksi yang dijalankan, yang diucapkan adalah hasil nyatanya (bukan klaim AI).
@@ -706,10 +716,10 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
         }
         .into();
     }
-    if !actions.is_empty() {
-        combined.action = Some(actions.join(" · "));
-    } else if let Some(p) = provider(&s.ai_provider) {
-        combined.action = Some(p.name.to_string());
+    if combined.action.is_none() {
+        if let Some(p) = provider(&s.ai_provider) {
+            combined.action = Some(p.name.to_string());
+        }
     }
     brain.remember(text, &combined.reply);
     combined
@@ -875,7 +885,19 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 5);
+        assert_eq!(t.as_array().unwrap().len(), 6);
+        assert_eq!(
+            tool_intent("play_media", &json!({"service": "spotify"}), &s),
+            Some(Intent::PlaySpotify(None))
+        );
+        assert_eq!(
+            tool_intent(
+                "play_media",
+                &json!({"service": "youtube", "query": "lofi"}),
+                &s
+            ),
+            Some(Intent::PlayYouTube(Some("lofi".into())))
+        );
         assert_eq!(
             tool_intent("run_custom_command", &json!({"phrase": "mode kerja"}), &s),
             Some(Intent::User(0))
@@ -884,7 +906,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 4);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 5);
     }
 
     #[test]
