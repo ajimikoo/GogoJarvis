@@ -12,10 +12,10 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 | --- | --- | --- |
 | 1. Kerangka | Tray, autostart, tutup ke tray, satu instance, overlay pulau kaca, pintasan Ctrl+Space, pengaturan dasar | Selesai |
 | 2. Telinga | Mikrofon, deteksi suara, Whisper lokal, prefix suara satu kata | Selesai |
-| 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper hanya setelah prefix terdengar | Sedang dikerjakan, model kata perlu dilatih ([training/](training/README.md)) |
+| 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper hanya setelah prefix terdengar | Selesai, model kata perlu dilatih ([training/](training/README.md)) |
 | 3. Tangan dan suara | Tabel perintah, buka aplikasi/URL/sistem, suara Piper | Sedang dikerjakan |
 | 4. Otak | AI lewat API: Gemini, Groq, atau OpenRouter; tool calling | Sedang dikerjakan |
-| 5. Rapikan | Riwayat, unduh model saat pertama jalan, installer | Belum |
+| 5. Rapikan | Riwayat, unduh model saat pertama jalan, installer | Sedang dikerjakan |
 
 ## Unduh dan jalankan (tanpa build)
 
@@ -23,7 +23,7 @@ Installer Windows dibuat otomatis oleh GitHub Actions:
 
 - **Versi terbaru dari main:** [Releases > Build terbaru](https://github.com/ajimikoo/GogoJarvis/releases/tag/terbaru).
   Unduh `Jarvis_x.y.z_x64-setup.exe`, lalu jalankan. Installer tidak butuh hak admin.
-- **Dari sebuah PR:** buka tab *Checks* di PR, pilih run CI, lalu unduh artifact
+- **Dari commit tertentu di main:** buka tab *Actions*, pilih run CI, lalu unduh artifact
   `jarvis-windows-…` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
 
 Installer belum ditandatangani, jadi Windows SmartScreen bisa menampilkan peringatan:

@@ -81,6 +81,8 @@ pub struct Settings {
     pub ai_provider: String,
     /// Nama model; kosong = model bawaan penyedia.
     pub ai_model: String,
+    /// Simpan percakapan di tab Riwayat.
+    pub history_enabled: bool,
 }
 
 impl Default for Settings {
@@ -105,6 +107,7 @@ impl Default for Settings {
             commands: Vec::new(),
             ai_provider: "none".into(),
             ai_model: String::new(),
+            history_enabled: true,
         }
     }
 }

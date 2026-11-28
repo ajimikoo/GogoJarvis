@@ -4,15 +4,18 @@
 //! Tahap 2: mikrofon, deteksi suara, Whisper lokal, dan prefix suara satu kata.
 //! Tahap 3: menjalankan perintah (aplikasi, situs, sistem) dan membalas dengan suara Piper.
 //! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq, OpenRouter) dengan tool calling.
+//! Tahap 5: riwayat, unduh model otomatis saat pertama jalan, installer dari CI.
 
 mod assistant;
 mod brain;
 mod commands;
 mod ear;
 mod hands;
+mod history;
 mod hotkey;
 mod overlay;
 mod settings;
+mod setup;
 mod tray;
 mod voice;
 mod windows;
@@ -38,6 +41,8 @@ pub fn run() {
         .manage(ear::Ear::default())
         .manage(voice::Voice::default())
         .manage(brain::Brain::default())
+        .manage(history::History::default())
+        .manage(setup::Setup::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let store = settings::SettingsStore::load(&handle);
@@ -53,6 +58,7 @@ pub fn run() {
 
             ear::start(handle.clone());
             voice::warm_up(&handle);
+            setup::first_run(&handle);
             hands::system::warm_start_apps();
 
             // Dari autostart: diam di tray. Dibuka manual: tampilkan pengaturan.
@@ -77,6 +83,10 @@ pub fn run() {
             commands::set_api_key,
             commands::test_ai,
             commands::open_link,
+            commands::get_history,
+            commands::clear_history,
+            commands::setup_status,
+            commands::setup_start,
             overlay::overlay_fit,
         ])
         .run(tauri::generate_context!())

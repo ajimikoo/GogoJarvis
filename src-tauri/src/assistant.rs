@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::brain;
 use crate::hands::{self, intent::Intent};
+use crate::{brain, history};
 use crate::{ear::Ear, overlay, settings::SettingsStore, tray, voice};
 
 pub const STATE_EVENT: &str = "assistant://state";
@@ -142,6 +142,9 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         p.action = outcome.action.clone();
         p.latency_ms = Some(started.elapsed().as_millis() as u32);
         emit(&app, &p);
+        if settings.history_enabled {
+            history::add(&app, &p.partial, &p.reply, p.action.clone(), p.latency_ms);
+        }
 
         if let Err(e) = voice::speak(&app, &outcome.reply, alive) {
             log::warn!("suara: {e}");

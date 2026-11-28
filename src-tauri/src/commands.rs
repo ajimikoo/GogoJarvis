@@ -136,6 +136,36 @@ pub async fn test_ai(store: State<'_, SettingsStore>) -> Result<String, String> 
     crate::brain::test(&s).await
 }
 
+#[tauri::command]
+pub fn get_history(app: AppHandle) -> Vec<crate::history::Entry> {
+    crate::history::list(&app)
+}
+
+#[tauri::command]
+pub fn clear_history(app: AppHandle) -> Result<(), String> {
+    crate::history::clear(&app)
+}
+
+#[derive(Serialize)]
+pub struct SetupStatus {
+    items: Vec<crate::setup::Item>,
+    running: bool,
+}
+
+#[tauri::command]
+pub fn setup_status(app: AppHandle) -> SetupStatus {
+    let s = app.state::<SettingsStore>().get();
+    SetupStatus {
+        items: crate::setup::missing(&app, &s),
+        running: crate::setup::is_running(&app),
+    }
+}
+
+#[tauri::command]
+pub fn setup_start(app: AppHandle) {
+    crate::setup::start(&app);
+}
+
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     let launcher = app.autolaunch();
     let current = launcher.is_enabled().unwrap_or(false);

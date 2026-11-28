@@ -29,8 +29,11 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di setiap PR.
   installer:
     name: Installer (Windows)
+    if: github.event_name == 'push'
+    needs: rust
     runs-on: windows-latest
     permissions:
       contents: write
