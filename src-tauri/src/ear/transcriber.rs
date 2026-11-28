@@ -21,8 +21,10 @@ impl Transcriber {
         let state = ctx
             .create_state()
             .map_err(|e| format!("Model Whisper gagal disiapkan: {e}"))?;
+        // Setengah dari thread logis ≈ jumlah core fisik; thread hyperthreading hampir
+        // tidak mempercepat Whisper tapi membuat pemakaian CPU terlihat tinggi.
         let threads = std::thread::available_parallelism()
-            .map(|n| n.get().min(8))
+            .map(|n| (n.get() / 2).clamp(2, 6))
             .unwrap_or(4) as i32;
         Ok(Self {
             state,
@@ -55,6 +57,10 @@ impl Transcriber {
         params.set_logprob_thold(-1.0);
         params.set_temperature_inc(0.0);
         params.set_no_context(true);
+        // Encoder Whisper selalu mengolah jendela 30 detik. Untuk perintah suara yang
+        // hanya beberapa detik itu buang tenaga: batasi konteks sesuai panjang audio
+        // (50 frame per detik) plus cadangan. Jauh lebih ringan di CPU.
+        params.set_audio_ctx(audio_ctx(audio.len()));
         params.set_single_segment(true);
         params.set_no_timestamps(true);
         params.set_suppress_blank(true);
@@ -87,6 +93,13 @@ impl Transcriber {
 }
 
 /// Peluang "bukan ucapan" di atas ini dianggap hening/bising.
+/// Konteks encoder untuk `samples` (16 kHz): 1 frame = 20 ms, minimum ~7,7 dtk agar akurasi
+/// tidak turun, maksimum 1500 (30 dtk, nilai bawaan Whisper).
+fn audio_ctx(samples: usize) -> i32 {
+    let frames = samples / 320;
+    (frames + 128).clamp(384, 1500) as i32
+}
+
 const NO_SPEECH: f32 = 0.6;
 
 /// Kalimat yang sering dikarang Whisper dari hening atau bising (bahasa Indonesia/Inggris).
@@ -130,7 +143,14 @@ pub fn clean(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean, is_hallucination};
+    use super::{audio_ctx, clean, is_hallucination};
+
+    #[test]
+    fn audio_ctx_scales_with_length() {
+        assert_eq!(audio_ctx(16_000), 384);
+        assert_eq!(audio_ctx(16_000 * 10), 628);
+        assert_eq!(audio_ctx(16_000 * 40), 1500);
+    }
 
     #[test]
     fn drops_common_hallucinations() {

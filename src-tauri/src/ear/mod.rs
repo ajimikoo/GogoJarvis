@@ -41,6 +41,9 @@ struct Heard {
 const END_SILENCE_MS: u32 = 700;
 /// Jeda antar transkrip parsial selama pengguna bicara.
 const PARTIAL_EVERY: Duration = Duration::from_millis(700);
+/// Panjang awal ucapan (sampel 16 kHz) yang dicek untuk prefix sebelum Jarvis dipanggil.
+const HEAD: usize = 16_000 * 5 / 2;
+const HEAD_PARTIAL: usize = 16_000 * 3 / 2;
 /// Setelah Ctrl+Space atau prefix tanpa perintah, tunggu perintah selama ini.
 pub const ARM_SECS: u64 = 7;
 
@@ -152,7 +155,7 @@ fn run(app: AppHandle) {
         let s = app.state::<SettingsStore>().get();
 
         // 1. Model Whisper
-        let model = models::path(&app, &s.whisper_model);
+        let model = models::whisper_path(&app, &s.whisper_model);
         if !model.exists() {
             set_status(
                 &app,
@@ -234,7 +237,10 @@ fn run(app: AppHandle) {
         // 4. Loop pendengaran
         let mut resampler = Resampler::new(mic.rate);
         let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
-        let mut showing = false; // overlay sedang menampilkan ucapan ini
+        // Overlay sedang menampilkan ucapan ini.
+        let mut showing = false;
+        // Awal ucapan sudah dicek untuk prefix (sekali per ucapan, sebelum dipanggil).
+        let mut head_checked = false;
         let mut last_partial = Instant::now();
         let mut last_level = Instant::now();
         // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
@@ -288,7 +294,10 @@ fn run(app: AppHandle) {
 
             for event in vad.push(&audio) {
                 match event {
-                    VadEvent::SpeechStart => last_partial = Instant::now(),
+                    VadEvent::SpeechStart => {
+                        last_partial = Instant::now();
+                        head_checked = false;
+                    }
                     VadEvent::SpeechEnd(_) if !whisper_on => segments += 1,
                     VadEvent::SpeechEnd(segment) if too_faint(&segment) => {
                         segments += 1;
@@ -297,13 +306,18 @@ fn run(app: AppHandle) {
                     VadEvent::SpeechEnd(segment) => {
                         segments += 1;
                         let started = Instant::now();
-                        let text = match whisper.transcribe(&segment, &settings.language) {
-                            Ok(t) => t,
-                            Err(e) => {
-                                log::warn!("whisper: {e}");
-                                String::new()
-                            }
+                        // Belum dipanggil: prefix pasti di awal ucapan. Cek bagian awalnya
+                        // dulu, dan baru transkrip semuanya kalau prefix memang terdengar.
+                        // Obrolan, TV, dan musik jadi jauh lebih murah.
+                        let head_only = !showing && !ear.is_armed() && segment.len() > HEAD;
+                        let mut text = if head_only {
+                            run_whisper(&mut whisper, &segment[..HEAD], &settings.language)
+                        } else {
+                            String::new()
                         };
+                        if !head_only || prefix::strip(&text, &settings.prefix).is_some() {
+                            text = run_whisper(&mut whisper, &segment, &settings.language);
+                        }
                         log::info!(
                             "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
                             segment.len() as f32 / 16_000.0,
@@ -317,14 +331,25 @@ fn run(app: AppHandle) {
             }
 
             // Transkrip parsial: munculkan overlay begitu prefix terdengar.
+            // Sebelum prefix terdengar cukup sekali, dari 1,5 detik pertama; setelah itu
+            // (overlay tampil atau sudah dipanggil) diperbarui berkala.
+            let following = showing || ear.is_armed();
             if whisper_on
                 && vad.in_speech()
                 && last_partial.elapsed() >= PARTIAL_EVERY
-                && vad.current_segment().len() >= 12_000
+                && vad.current_segment().len() >= HEAD_PARTIAL
+                && (following || !head_checked)
             {
                 last_partial = Instant::now();
+                head_checked = true;
+                let audio = vad.current_segment();
+                let audio = if following {
+                    audio
+                } else {
+                    &audio[..HEAD_PARTIAL]
+                };
                 let text = whisper
-                    .transcribe(vad.current_segment(), &settings.language)
+                    .transcribe(audio, &settings.language)
                     .unwrap_or_default();
                 if !text.is_empty()
                     && (showing
@@ -363,6 +388,13 @@ fn run(app: AppHandle) {
         }
         drop(mic);
     }
+}
+
+fn run_whisper(whisper: &mut Transcriber, audio: &[f32], language: &str) -> String {
+    whisper.transcribe(audio, language).unwrap_or_else(|e| {
+        log::warn!("whisper: {e}");
+        String::new()
+    })
 }
 
 /// Potongan yang terlalu pendek atau pelan hampir selalu jadi halusinasi Whisper
