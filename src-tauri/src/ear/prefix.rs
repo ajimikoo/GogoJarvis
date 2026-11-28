@@ -35,7 +35,9 @@ fn matches_prefix(candidate: &str, target: &str) -> bool {
 /// Jika `text` diawali `prefix`, kembalikan sisa kalimat (perintahnya),
 /// yang bisa kosong kalau pengguna hanya menyebut prefix.
 pub fn strip(text: &str, prefix: &str) -> Option<String> {
-    let target = normalize(prefix);
+    // "Hey Jarvis": "hey" sudah dilewati sebagai kata pengisi, jadi cocokkan kata
+    // terakhirnya saja. "Jarvis, …" tanpa "hey" juga diterima.
+    let target = normalize(prefix.split_whitespace().last().unwrap_or(""));
     if target.is_empty() {
         return None;
     }
@@ -79,6 +81,20 @@ pub fn strip(text: &str, prefix: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hey_jarvis() {
+        assert_eq!(
+            strip("Hey Jarvis, buka Chrome.", "Hey Jarvis").as_deref(),
+            Some("buka Chrome.")
+        );
+        assert_eq!(strip("Hei, Jarvis.", "Hey Jarvis").as_deref(), Some(""));
+        assert_eq!(
+            strip("Jarvis buka Chrome", "Hey Jarvis").as_deref(),
+            Some("buka Chrome")
+        );
+        assert_eq!(strip("hey kamu", "Hey Jarvis"), None);
+    }
 
     #[test]
     fn exact_with_comma() {

@@ -118,10 +118,28 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// Saat pertama jalan (model Whisper belum ada), langsung mulai mengunduh.
+/// Saat Jarvis mulai, unduh model yang belum ada (pertama kali jalan, atau setelah pembaruan).
 pub fn first_run(app: &AppHandle) {
-    let s = app.state::<SettingsStore>().get();
-    if !models::path(app, &s.whisper_model).exists() {
+    let mut s = app.state::<SettingsStore>().get();
+    // Prefix lain hanya bisa dipakai dengan model wake word yang dilatih sendiri.
+    // Tanpa model itu Jarvis tidak bisa dipanggil dengan suara, jadi pindah ke "Hey Jarvis".
+    let wake = models::wake_key(&s.prefix);
+    if wake != models::HEY_JARVIS && !models::path(app, &wake).exists() {
+        log::info!(
+            "model wake word “{}” tidak ada, prefix diganti ke “Hey Jarvis”",
+            s.prefix
+        );
+        s.prefix = "Hey Jarvis".into();
+        match app.state::<SettingsStore>().set(s.clone()) {
+            Ok(saved) => s = saved,
+            Err(e) => log::warn!("{e}"),
+        }
+    }
+    // Model wajib yang belum ada, atau model "hey jarvis" yang selalu tersedia untuk diunduh.
+    if missing(app, &s)
+        .iter()
+        .any(|i| !i.optional || i.key == models::HEY_JARVIS)
+    {
         start(app);
     }
 }

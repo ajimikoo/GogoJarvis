@@ -56,7 +56,7 @@ pub struct Settings {
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
     pub hide_after_secs: u8,
-    /// Prefix suara satu kata, mis. "Jarvis" untuk "Jarvis, buka Chrome".
+    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Friday").
     pub prefix: String,
     /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
     pub mic_device: Option<String>,
@@ -96,7 +96,7 @@ impl Default for Settings {
             overlay_position: OverlayPosition::Center,
             glass_opacity: 40,
             hide_after_secs: 4,
-            prefix: "Jarvis".into(),
+            prefix: "Hey Jarvis".into(),
             mic_device: None,
             language: "id".into(),
             whisper_model: "base".into(),
@@ -127,7 +127,7 @@ impl Settings {
             self.whisper_model = "base".into();
         }
         if self.prefix.trim().is_empty() {
-            self.prefix = "Jarvis".into();
+            self.prefix = "Hey Jarvis".into();
         }
         self.voice_speed = self.voice_speed.clamp(50, 200);
         self.voice_volume = self.voice_volume.min(100);

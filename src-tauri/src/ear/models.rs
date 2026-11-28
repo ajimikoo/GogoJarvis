@@ -50,7 +50,16 @@ pub const OWW_EMBED: ModelSpec = ModelSpec {
 /// Model satu kata untuk tiap prefix. Dilatih dengan `training/` lalu diunggah
 /// ke rilis `wakeword-models` di repo ini.
 const RELEASE: &str = "https://github.com/ajimikoo/GogoJarvis/releases/download/wakeword-models";
-pub const WAKE_WORDS: [ModelSpec; 5] = [
+/// Prefix bawaan: model "hey jarvis" siap pakai dari openWakeWord, tanpa perlu dilatih.
+pub const HEY_JARVIS: &str = "wake-hey-jarvis";
+pub const WAKE_WORDS: [ModelSpec; 6] = [
+    ModelSpec {
+        key: HEY_JARVIS,
+        file: "wake-hey-jarvis.onnx",
+        url:
+            "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_jarvis_v0.1.onnx",
+        approx_mb: 2,
+    },
     ModelSpec {
         key: "wake-jarvis",
         file: "wake-jarvis.onnx",
@@ -115,7 +124,8 @@ pub const VOICES: [ModelSpec; 3] = [
 
 /// Kunci model wake word untuk sebuah prefix, mis. "Jarvis" → "wake-jarvis".
 pub fn wake_key(prefix: &str) -> String {
-    format!("wake-{}", prefix.trim().to_lowercase())
+    let word = prefix.split_whitespace().collect::<Vec<_>>().join("-");
+    format!("wake-{}", word.to_lowercase())
 }
 
 fn all() -> impl Iterator<Item = ModelSpec> {

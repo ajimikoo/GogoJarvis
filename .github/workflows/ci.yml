@@ -11,6 +11,8 @@ on:
 env:
   # bindgen (whisper-rs-sys) butuh libclang dari LLVM bawaan runner.
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  # Whisper dengan akselerasi GPU (Vulkan: AMD, NVIDIA, Intel). Jatuh ke CPU kalau gagal.
+  FEATURES: gpu-vulkan
 
 jobs:
   # Di PR hanya cek ringan (beberapa detik, tanpa compile): format Rust dan sintaks JS.
@@ -43,16 +45,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Vulkan SDK: header, vulkan-1.lib, dan glslc untuk shader ggml-vulkan.
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: 1.4.309.0
+          install_runtime: true
+          cache: true
+          stripdown: true
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: release-avx2
+          key: release-avx2-vulkan
       - name: Cek kode
         working-directory: src-tauri
+        shell: bash
         run: |
           cargo fmt --check
-          cargo clippy --release --all-targets -- -D warnings
-          cargo test --release
+          cargo clippy --release --all-targets --features "$FEATURES" -- -D warnings
+          cargo test --release --features "$FEATURES"
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -69,10 +79,10 @@ jobs:
         run: |
           if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" && -n "$TAURI_UPDATER_PUBKEY" ]]; then
             node -e 'console.log(JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.TAURI_UPDATER_PUBKEY.trim()}}}))' > updater.conf.json
-            npm run build -- --config "$(cygpath -m "$PWD/updater.conf.json")"
+            npm run build -- --features "$FEATURES" --config "$(cygpath -m "$PWD/updater.conf.json")"
           else
             echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY / TAURI_UPDATER_PUBKEY belum ada: installer ini tidak bisa update otomatis."
-            npm run build
+            npm run build -- --features "$FEATURES"
           fi
 
       - name: Kumpulkan installer
@@ -96,7 +106,9 @@ jobs:
 
       # Rilis resmi bernomor versi (dari tauri.conf.json), ditandai "Latest".
       # Versi yang sama di-push lagi: installer-nya diganti. Naikkan versi untuk rilis baru.
+      # Hanya dari main atau tag; run manual di cabang lain cukup menghasilkan artifact untuk dicoba.
       - name: Release v<versi>
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

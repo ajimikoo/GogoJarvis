@@ -175,13 +175,20 @@ async function saveCommands(commands) {
 
 function renderWake() {
   if (!settings) return;
-  const key = `wake-${settings.prefix.toLowerCase()}`;
+  const key = wakeKey(settings.prefix);
   const m = models.find((x) => x.key === key);
   const busy = downloading === key;
   $("wake_title").textContent = `Model wake word “${settings.prefix}”`;
   $("wake_note").textContent = m?.installed
     ? "Terpasang. Whisper hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
-    : "Belum terpasang. Tanpa model ini Jarvis memakai Whisper untuk mendengar prefix (lebih berat).";
+    : "Belum terpasang. Tanpa model ini Jarvis hanya bisa dipanggil dengan pintasan keyboard.";
+  // Prefix selain "Hey Jarvis" butuh model yang dilatih sendiri; tanpa itu tidak bisa dipilih.
+  for (const b of $("prefix").children) {
+    const k = wakeKey(b.dataset.value);
+    const ok = k === "wake-hey-jarvis" || models.some((x) => x.key === k && x.installed);
+    b.disabled = !ok;
+    b.title = ok ? "" : "Perlu model wake word yang dilatih sendiri (lihat folder training/)";
+  }
   $("wake_download").hidden = !!m?.installed;
   $("wake_download").disabled = busy;
   $("wake_download").textContent = busy ? "Mengunduh…" : "Unduh model wake word";
@@ -500,7 +507,7 @@ $("download").addEventListener("click", async () => {
 });
 
 $("wake_download").addEventListener("click", async () => {
-  const key = `wake-${settings.prefix.toLowerCase()}`;
+  const key = wakeKey(settings.prefix);
   downloading = key;
   renderWake();
   try {
@@ -564,3 +571,8 @@ listen("ear://level", (e) => {
   await loadSetup();
   renderUpdate(await invoke("check_update"));
 })();
+
+/** Sama dengan `models::wake_key` di Rust: "Hey Jarvis" → "wake-hey-jarvis". */
+function wakeKey(prefix) {
+  return `wake-${prefix.trim().split(/\s+/).join("-").toLowerCase()}`;
+}
