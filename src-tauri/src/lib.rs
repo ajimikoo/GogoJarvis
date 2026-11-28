@@ -15,6 +15,7 @@ mod ear;
 mod hands;
 mod history;
 mod hotkey;
+mod net;
 mod overlay;
 mod settings;
 mod setup;

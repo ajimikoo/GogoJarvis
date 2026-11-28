@@ -1,7 +1,7 @@
 {
   "name": "gogojarvis",
   "private": true,
-  "version": "0.6.10",
+  "version": "0.6.11",
   "description": "Jarvis: asisten suara lokal untuk Windows",
   "scripts": {
     "tauri": "tauri",
