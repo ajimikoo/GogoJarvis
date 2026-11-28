@@ -344,7 +344,8 @@ pub async fn chat(s: &Settings, messages: Vec<Value>, with_tools: bool) -> Resul
     } else {
         s.ai_model.trim().to_string()
     };
-    match send(&p, &key, &model, &messages, with_tools.then(|| tools(s))).await {
+    let tools = with_tools.then(|| tools(s));
+    match send(&p, &key, &model, &messages, tools.clone()).await {
         // Model bawaan sudah dipensiunkan penyedia: pilih ulang dari daftar model, coba sekali lagi.
         Err(Failure::NotFound(_)) if auto => {
             forget_default(p.id);
@@ -352,9 +353,28 @@ pub async fn chat(s: &Settings, messages: Vec<Value>, with_tools: bool) -> Resul
             let model = pick_default(&p, &models)
                 .ok_or_else(|| format!("Tidak ada model chat yang cocok di {}.", p.name))?;
             remember_default(p.id, &model);
-            send(&p, &key, &model, &messages, with_tools.then(|| tools(s)))
+            send(&p, &key, &model, &messages, tools)
                 .await
                 .map_err(Failure::message)
+        }
+        // Server penuh ("high demand", 503/429): tunggu sebentar dan coba lagi, lalu pindah
+        // ke model cadangan supaya Jarvis tetap menjawab.
+        Err(Failure::Busy(msg)) => {
+            log::warn!("{} sibuk untuk {model}; mencoba lagi", p.name);
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            match send(&p, &key, &model, &messages, tools.clone()).await {
+                Err(Failure::Busy(_)) => {
+                    let models = list_models_with(&p, &key).await.unwrap_or_default();
+                    let Some(backup) = pick_backup(&p, &models, &model) else {
+                        return Err(msg);
+                    };
+                    log::warn!("{} masih sibuk; memakai {backup}", p.name);
+                    send(&p, &key, &backup, &messages, tools)
+                        .await
+                        .map_err(Failure::message)
+                }
+                r => r.map_err(Failure::message),
+            }
         }
         r => r.map_err(Failure::message),
     }
@@ -362,13 +382,15 @@ pub async fn chat(s: &Settings, messages: Vec<Value>, with_tools: bool) -> Resul
 
 enum Failure {
     NotFound(String),
+    /// Server sedang penuh: layak dicoba lagi atau dialihkan ke model lain.
+    Busy(String),
     Other(String),
 }
 
 impl Failure {
     fn message(self) -> String {
         match self {
-            Failure::NotFound(m) | Failure::Other(m) => m,
+            Failure::NotFound(m) | Failure::Busy(m) | Failure::Other(m) => m,
         }
     }
 }
@@ -418,6 +440,8 @@ async fn send(
         let msg = friendly_error(p, status, &text, model);
         return Err(if is_model_missing(status, &text) {
             Failure::NotFound(msg)
+        } else if is_busy(status, &text) {
+            Failure::Busy(msg)
         } else {
             Failure::Other(msg)
         });
@@ -432,12 +456,20 @@ async fn send(
 fn is_model_missing(status: reqwest::StatusCode, body: &str) -> bool {
     let b = body.to_lowercase();
     status.as_u16() == 404
-        || (status.as_u16() == 400
+        || (status.is_client_error()
             && b.contains("model")
             && (b.contains("not found")
                 || b.contains("does not exist")
                 || b.contains("not supported")
+                || b.contains("no longer available")
                 || b.contains("decommissioned")))
+}
+
+/// Server penuh sementara: 503, 529, atau pesan "high demand"/"overloaded".
+/// 429 karena kuota habis tidak termasuk (mencoba lagi tidak akan menolong).
+fn is_busy(status: reqwest::StatusCode, body: &str) -> bool {
+    let b = body.to_lowercase();
+    matches!(status.as_u16(), 503 | 529) || b.contains("high demand") || b.contains("overloaded")
 }
 
 // ---------- Daftar model ----------
@@ -540,6 +572,25 @@ fn chat_models(p: &Provider, value: &Value) -> Vec<String> {
 fn pick_default(p: &Provider, models: &[String]) -> Option<String> {
     if models.iter().any(|m| m == p.default_model) {
         return Some(p.default_model.to_string());
+    }
+    pick_backup(p, models, "")
+}
+
+/// Model cadangan yang cepat selain `not`. Kalau daftar model tidak bisa diambil,
+/// pakai cadangan yang tertulis di sini.
+fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
+    const GEMINI_FLASH: &str = "gemini-3.8-flash";
+    let models: Vec<String> = if models.is_empty() && p.id == "gemini" {
+        vec![GEMINI_FLASH.to_string()]
+    } else {
+        models.iter().filter(|m| *m != not).cloned().collect()
+    };
+    let models = &models[..];
+    if p.id == "openrouter" {
+        return (not != "openrouter/auto").then(|| "openrouter/auto".to_string());
+    }
+    if models.is_empty() {
+        return None;
     }
     let stable = |m: &&String| {
         let l = m.to_lowercase();
@@ -683,6 +734,34 @@ mod tests {
         ]});
         assert_eq!(chat_models(&or, &list), vec!["a/tools".to_string()]);
         assert_eq!(pick_default(&or, &[]).as_deref(), Some("openrouter/auto"));
+    }
+
+    #[test]
+    fn busy_falls_back_to_another_flash() {
+        use reqwest::StatusCode;
+        let gemini = provider("gemini").unwrap();
+        assert!(is_busy(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This model is currently experiencing high demand."
+        ));
+        assert!(!is_busy(StatusCode::TOO_MANY_REQUESTS, "quota exceeded"));
+        let models = vec![
+            "gemini-4-hydrogen".to_string(),
+            "gemini-3.8-flash".to_string(),
+            "gemini-3-flash".to_string(),
+        ];
+        assert_eq!(
+            pick_backup(&gemini, &models, "gemini-4-hydrogen").as_deref(),
+            Some("gemini-3.8-flash")
+        );
+        assert_eq!(
+            pick_backup(&gemini, &[], "gemini-4-hydrogen").as_deref(),
+            Some("gemini-3.8-flash")
+        );
+        assert!(is_model_missing(
+            StatusCode::NOT_FOUND,
+            "models/gemini-2.5-flash is no longer available to new users"
+        ));
     }
 
     #[test]
