@@ -125,7 +125,7 @@ pub fn init(dir: PathBuf) {
         default_hook(info);
     }));
 
-    native::install();
+    native::install(dir().expect("LOG_DIR baru diisi"));
     log::info!(
         "Jarvis {} mulai · CPU: {}",
         env!("CARGO_PKG_VERSION"),
@@ -135,11 +135,22 @@ pub fn init(dir: PathBuf) {
 
 #[cfg(windows)]
 mod native {
+    use std::path::Path;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, WriteFile, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_ALWAYS,
+    };
     use windows_sys::Win32::System::Diagnostics::Debug::{
         SetUnhandledExceptionFilter, EXCEPTION_POINTERS,
     };
 
     const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+
+    /// Disiapkan sekali saat startup agar crash handler tidak perlu alokasi heap.
+    static CRASH_PATH_UTF16: OnceLock<Vec<u16>> = OnceLock::new();
+    static CRASH_HEADER: OnceLock<String> = OnceLock::new();
 
     fn describe(code: u32) -> &'static str {
         match code {
@@ -151,24 +162,102 @@ mod native {
         }
     }
 
+    struct StackBuf {
+        buf: [u8; 512],
+        len: usize,
+    }
+
+    impl StackBuf {
+        fn new() -> Self {
+            Self {
+                buf: [0; 512],
+                len: 0,
+            }
+        }
+
+        fn push_bytes(&mut self, bytes: &[u8]) {
+            let n = bytes.len().min(self.buf.len() - self.len);
+            self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+            self.len += n;
+        }
+
+        fn push_hex(&mut self, mut val: u64, digits: usize) {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            let mut tmp = [b'0'; 16];
+            let digits = digits.min(16);
+            for i in (0..digits).rev() {
+                tmp[i] = HEX[(val & 0xF) as usize];
+                val >>= 4;
+            }
+            self.push_bytes(&tmp[..digits]);
+        }
+    }
+
     unsafe extern "system" fn on_crash(info: *const EXCEPTION_POINTERS) -> i32 {
-        // SAFETY: Windows memberi pointer yang valid selama filter berjalan.
+        // SAFETY: tanpa alokasi heap, tanpa mutex, tanpa chrono — aman saat heap/stack rusak.
         let (code, addr) = unsafe {
-            let rec = (*info).ExceptionRecord;
-            if rec.is_null() {
-                (0, std::ptr::null_mut())
+            if info.is_null() || (*info).ExceptionRecord.is_null() {
+                (0u32, 0u64)
             } else {
-                ((*rec).ExceptionCode as u32, (*rec).ExceptionAddress)
+                let rec = (*info).ExceptionRecord;
+                ((*rec).ExceptionCode as u32, (*rec).ExceptionAddress as u64)
             }
         };
-        super::append_crash(&format!(
-            "CRASH 0x{code:08X} di alamat {addr:?}: {}",
-            describe(code)
-        ));
+        let Some(path) = CRASH_PATH_UTF16.get() else {
+            return EXCEPTION_CONTINUE_SEARCH;
+        };
+        let mut msg = StackBuf::new();
+        if let Some(header) = CRASH_HEADER.get() {
+            msg.push_bytes(header.as_bytes());
+        }
+        msg.push_bytes(b"CRASH 0x");
+        msg.push_hex(code as u64, 8);
+        msg.push_bytes(b" di alamat 0x");
+        msg.push_hex(addr, 16);
+        msg.push_bytes(b": ");
+        msg.push_bytes(describe(code).as_bytes());
+        msg.push_bytes(b"\n\n");
+
+        unsafe {
+            let handle = CreateFileW(
+                path.as_ptr(),
+                FILE_APPEND_DATA,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            );
+            if handle != INVALID_HANDLE_VALUE {
+                let mut written = 0u32;
+                let _ = WriteFile(
+                    handle,
+                    msg.buf.as_ptr(),
+                    msg.len as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                );
+                let _ = CloseHandle(handle);
+            }
+        }
         EXCEPTION_CONTINUE_SEARCH
     }
 
-    pub fn install() {
+    pub fn install(dir: &Path) {
+        let mut wide: Vec<u16> = dir
+            .join("crash.log")
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .collect();
+        wide.push(0);
+        let _ = CRASH_PATH_UTF16.set(wide);
+        let _ = CRASH_HEADER.set(format!(
+            "=== NATIVE CRASH · Jarvis {} · {} · CPU: {}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            super::cpu_info()
+        ));
         // SAFETY: fungsi filter bertanda tangan sesuai yang diminta Windows.
         unsafe {
             SetUnhandledExceptionFilter(Some(on_crash));
@@ -178,5 +267,6 @@ mod native {
 
 #[cfg(not(windows))]
 mod native {
-    pub fn install() {}
+    use std::path::Path;
+    pub fn install(_dir: &Path) {}
 }

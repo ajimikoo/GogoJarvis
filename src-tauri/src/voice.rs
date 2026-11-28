@@ -31,6 +31,7 @@ struct Piper {
 impl Drop for Piper {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -51,15 +52,29 @@ impl Voice {
     }
 }
 
-/// Suara siap dipakai: mesin Piper dan model suara sudah diunduh.
+/// Suara siap dipakai: mesin Piper dan model suara (.onnx + .onnx.json) sudah diunduh.
 pub fn ready(app: &AppHandle, s: &Settings) -> bool {
-    models::path(app, models::PIPER.key).exists() && models::path(app, &s.voice).exists()
+    models::is_installed(app, models::PIPER.key) && models::is_installed(app, &s.voice)
+}
+
+/// Bersihkan sisa file WAV dari sesi sebelumnya (mis. jika aplikasi pernah crash).
+fn cleanup_temp_wavs() {
+    let Ok(entries) = std::fs::read_dir(work_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "wav") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Muat Piper di latar belakang supaya balasan pertama tidak menunggu model dimuat.
 pub fn warm_up(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
+        cleanup_temp_wavs();
         let s = app.state::<SettingsStore>().get();
         if s.voice_enabled && ready(&app, &s) {
             let voice = app.state::<Voice>();
@@ -151,7 +166,7 @@ fn ensure<'a>(
     Ok(slot.as_mut().expect("baru saja diisi"))
 }
 
-/// Ubah teks jadi file WAV. Satu kali coba ulang kalau proses Piper mati.
+/// Ubah teks jadi file WAV. Satu kali coba ulang kalau proses Piper mati atau macet.
 fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, String> {
     let voice = app.state::<Voice>();
     let mut guard = voice.piper.lock().unwrap();

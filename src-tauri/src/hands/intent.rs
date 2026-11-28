@@ -61,7 +61,6 @@ const OPEN_VERBS: &[&str] = &[
     "buka",
     "bukakan",
     "bukain",
-    "bukain",
     "jalankan",
     "jalanin",
     "nyalakan",
@@ -134,12 +133,28 @@ fn normalize_with(text: &str, fillers: &[&str]) -> String {
         .join(" ")
 }
 
+/// Lepas imbuhan "-nya" pada kata benda bahasa Indonesia (mis. "suaranya" → "suara",
+/// "layarnya" → "layar") agar pencocokan niat lebih natural tanpa mengubah target pencarian.
+fn strip_nya(word: &str) -> &str {
+    match word.strip_suffix("nya") {
+        Some(stem)
+            if stem.len() >= 4 && !matches!(word, "berikutnya" | "sebelumnya" | "selanjutnya") =>
+        {
+            stem
+        }
+        _ => word,
+    }
+}
+
 fn has_any(words: &[&str], set: &[&str]) -> bool {
-    words.iter().any(|w| set.contains(w))
+    words
+        .iter()
+        .any(|w| set.contains(w) || set.contains(&strip_nya(w)))
 }
 
 fn has_all(words: &[&str], set: &[&str]) -> bool {
-    set.iter().all(|s| words.contains(s))
+    set.iter()
+        .all(|s| words.iter().any(|w| *w == *s || strip_nya(w) == *s))
 }
 
 /// Cocokkan dengan tabel perintah pengguna: sama persis, "buka <frasa>", atau sangat mirip.
@@ -463,6 +478,8 @@ mod tests {
         assert_eq!(p("kunci komputer"), Intent::Lock);
         assert_eq!(p("naikkan volume"), Intent::VolumeUp);
         assert_eq!(p("kecilkan suaranya"), Intent::VolumeDown);
+        assert_eq!(p("matikan layarnya"), Intent::ScreenOff);
+        assert_eq!(p("ganti lagunya"), Intent::NextTrack);
         assert_eq!(p("gedein volumenya"), Intent::VolumeUp);
         assert_eq!(p("kecilkan suara"), Intent::VolumeDown);
         assert_eq!(p("bisukan"), Intent::Mute);

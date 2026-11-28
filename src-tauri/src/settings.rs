@@ -79,7 +79,7 @@ pub struct Settings {
     pub voice_volume: u8,
     /// Tabel perintah buatan pengguna, dicek sebelum perintah bawaan.
     pub commands: Vec<UserCommand>,
-    /// Penyedia AI: "none", "gemini", "groq", atau "openrouter". API key ada di Credential Manager.
+    /// Penyedia AI: "none", "gemini", "groq", "openrouter", atau "ollama". API key ada di Credential Manager.
     pub ai_provider: String,
     /// Nama model; kosong = model bawaan penyedia.
     pub ai_model: String,
@@ -142,7 +142,7 @@ impl Settings {
         }
         if !matches!(
             self.ai_provider.as_str(),
-            "none" | "gemini" | "groq" | "openrouter"
+            "none" | "gemini" | "groq" | "openrouter" | "ollama"
         ) {
             self.ai_provider = "none".into();
         }
@@ -189,7 +189,9 @@ impl SettingsStore {
             fs::create_dir_all(dir).map_err(|e| format!("Gagal membuat folder pengaturan: {e}"))?;
         }
         let text = toml::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-        fs::write(&self.path, text).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
+        let tmp = self.path.with_extension("toml.tmp");
+        fs::write(&tmp, text).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
+        fs::rename(&tmp, &self.path).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
         *self.current.lock().unwrap() = settings.clone();
         Ok(settings)
     }

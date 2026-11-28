@@ -38,6 +38,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 windows = { version = "0.62", features = ["Media_Control", "Foundation", "Foundation_Collections"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",
     "Win32_Graphics_Dwm",

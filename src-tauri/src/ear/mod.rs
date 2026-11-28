@@ -276,25 +276,33 @@ fn listen(
                 }
             }
         }
+        // Cek masa tunggu di setiap iterasi (bukan hanya saat recv_timeout),
+        // karena mikrofon mengirim potongan audio terus-menerus tiap ~10–20 ms.
+        if !vad.in_speech() && ear.arm_expired() {
+            showing = false;
+            segment_armed = false;
+            assistant::cancel_if_listening(app);
+        }
         let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(c) => {
                 last_chunk = Instant::now();
                 c
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if !vad.in_speech() && ear.arm_expired() {
-                    assistant::cancel_if_listening(app);
-                }
-                continue;
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
                 std::thread::sleep(Duration::from_secs(2));
                 return;
             }
         };
-        // Jangan dengarkan suara Jarvis sendiri.
+        // Jangan dengarkan suara Jarvis sendiri atau saat mikrofon dibisukan;
+        // reset VAD agar sisa ucapan sebelumnya tidak terbawa setelahnya.
         if app.state::<Assistant>().is_muted() || app.state::<crate::voice::Voice>().is_playing() {
+            if vad.in_speech() || showing {
+                vad.reset();
+                showing = false;
+                segment_armed = false;
+            }
             continue;
         }
 

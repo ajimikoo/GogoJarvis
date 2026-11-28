@@ -369,7 +369,7 @@ fn play_spotify(query: Option<String>, l: &Lang) -> Outcome {
     if !media::has_session("spotify") {
         match system::find_start_app("spotify") {
             Some(app) => {
-                if let Err(e) = system::open_start_app(app) {
+                if let Err(e) = system::open_start_app(&app) {
                     return Outcome::say(e);
                 }
             }
