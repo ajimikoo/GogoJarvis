@@ -15,9 +15,10 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="suara">Suara</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="ai">Model AI</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
+      <button class="nav" role="tab" aria-selected="false" data-tab="riwayat">Riwayat</button>
       <div class="side-foot">
         <b><span class="dot"></span>Berjalan lokal</b>
-        <span id="version">Versi 0.4 · tahap 4</span>
+        <span id="version">Versi 0.5</span>
       </div>
     </nav>
 
@@ -26,6 +27,11 @@
         <div class="p-head">
           <div><h1>Umum</h1><p class="muted">Cara Jarvis berjalan di Windows. Perubahan langsung tersimpan.</p></div>
           <button class="btn primary" id="try">Coba overlay</button>
+        </div>
+        <div class="setup" id="setup" hidden>
+          <div class="lbl"><b id="setup_title">Siapkan Jarvis</b><span id="setup_note"></span>
+            <div class="progress" id="setup_progress" hidden><i id="setup_bar"></i></div></div>
+          <button class="btn primary" id="setup_start">Unduh semua</button>
         </div>
         <div class="group">
           <div class="row"><div class="lbl"><b>Jalankan saat Windows menyala</b><span>Jarvis langsung masuk ke system tray tanpa membuka jendela.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Jalankan saat Windows menyala"></button></div>
@@ -144,6 +150,17 @@
               <li><b>matikan / restart komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
             </ul></div>
         </div>
+      </section>
+      <section class="panel" data-panel="riwayat" hidden>
+        <div class="p-head">
+          <div><h1>Riwayat</h1><p class="muted">Percakapan terakhir dengan Jarvis, tersimpan hanya di PC ini.</p></div>
+          <button class="btn" id="history_clear">Hapus riwayat</button>
+        </div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Simpan riwayat</b><span>Maksimal 300 percakapan terakhir.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Simpan riwayat"></button></div>
+        </div>
+        <div class="group" id="history_list"></div>
+        <p class="muted small" id="history_empty">Belum ada percakapan.</p>
       </section>
     </main>
   </div>

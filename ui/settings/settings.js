@@ -38,6 +38,7 @@ function render(s) {
   $("sensitivity_out").textContent = s.sensitivity;
   $("mic_device").value = s.mic_device ?? "";
   $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
+  $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
   $("voice_speed_out").textContent = `${s.voice_speed}%`;
@@ -225,16 +226,101 @@ async function loadModels() {
   renderModel();
 }
 
+// ---------- Riwayat ----------
+function histRow(e) {
+  const row = document.createElement("div");
+  row.className = "hist";
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const t = new Date(e.at);
+  const when = isNaN(t) ? e.at : t.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+  meta.textContent = [when, e.action, e.latency_ms ? `${(e.latency_ms / 1000).toFixed(1).replace(".", ",")} dtk` : ""].filter(Boolean).join(" · ");
+  const you = document.createElement("div");
+  you.className = "you";
+  you.textContent = e.heard;
+  const jv = document.createElement("div");
+  jv.className = "jv";
+  jv.textContent = e.reply;
+  row.append(meta, you, jv);
+  return row;
+}
+
+async function loadHistory() {
+  const list = $("history_list");
+  const entries = await invoke("get_history");
+  list.replaceChildren(...entries.slice(0, 100).map(histRow));
+  $("history_empty").hidden = entries.length > 0;
+}
+
+$("history_clear").addEventListener("click", async () => {
+  try {
+    await invoke("clear_history");
+    await loadHistory();
+    toast("Riwayat dihapus");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
+listen("history://added", (e) => {
+  $("history_list").prepend(histRow(e.payload));
+  $("history_empty").hidden = true;
+});
+
+// ---------- Persiapan pertama ----------
+async function loadSetup() {
+  const st = await invoke("setup_status");
+  const required = st.items.filter((i) => !i.optional);
+  const box = $("setup");
+  box.hidden = required.length === 0 && !st.running;
+  if (box.hidden) return;
+  const mb = st.items.reduce((n, i) => n + i.approx_mb, 0);
+  $("setup_title").textContent = st.running ? "Menyiapkan Jarvis…" : "Siapkan Jarvis";
+  if (!st.running) $("setup_note").textContent = `Jarvis perlu mengunduh ${st.items.map((i) => i.label).join(", ")} (sekitar ${mb} MB), sekali saja.`;
+  $("setup_start").hidden = st.running;
+  $("setup_progress").hidden = !st.running;
+}
+
+$("setup_start").addEventListener("click", async () => {
+  $("setup").classList.remove("bad");
+  await invoke("setup_start");
+  await loadSetup();
+});
+listen("setup://progress", async (e) => {
+  const p = e.payload;
+  if (p.done) {
+    await loadModels();
+    await loadSetup();
+    if (p.errors.length) {
+      $("setup").hidden = false;
+      $("setup").classList.add("bad");
+      $("setup_title").textContent = "Sebagian unduhan gagal";
+      $("setup_note").textContent = p.errors.join(" ");
+      $("setup_start").hidden = false;
+      $("setup_start").textContent = "Coba lagi";
+    } else {
+      toast("Jarvis siap dipakai");
+    }
+    return;
+  }
+  $("setup").hidden = false;
+  $("setup_start").hidden = true;
+  $("setup_progress").hidden = false;
+  $("setup_title").textContent = `Menyiapkan Jarvis (${p.step} dari ${p.total})`;
+  $("setup_note").textContent = `Mengunduh ${p.label}…`;
+  $("setup_bar").style.width = "0%";
+});
+
 // Navigasi tab
 document.querySelectorAll(".nav").forEach((n) =>
   n.addEventListener("click", () => {
     document.querySelectorAll(".nav").forEach((x) => x.setAttribute("aria-selected", String(x === n)));
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.dataset.panel !== n.dataset.tab));
     if (n.dataset.tab === "prefix") loadMics();
+    if (n.dataset.tab === "riwayat") loadHistory();
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray", "voice_enabled"]) {
+for (const id of ["launch_at_startup", "close_to_tray", "voice_enabled", "history_enabled"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
@@ -354,6 +440,7 @@ $("wake_download").addEventListener("click", async () => {
 
 listen("models://progress", (e) => {
   const p = e.payload;
+  if (p.total && !$("setup_progress").hidden) $("setup_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
   if (p.total && p.key === settings?.whisper_model) $("progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
   if (p.total && p.key === settings?.whisper_model) $("model_note").textContent = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
   if (p.total && downloading === settings?.voice && (p.key === "piper" || p.key === settings.voice)) {
@@ -370,10 +457,11 @@ listen("ear://level", (e) => {
 (async () => {
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
-  $("version").textContent = `Versi ${info.version} · tahap 4`;
+  $("version").textContent = `Versi ${info.version}`;
   settings = await invoke("get_settings");
   aiProviders = await invoke("ai_providers");
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
   renderStatus(await invoke("ear_status"));
+  await loadSetup();
 })();

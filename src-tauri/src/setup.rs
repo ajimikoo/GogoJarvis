@@ -1,0 +1,124 @@
+//! Persiapan saat pertama jalan: unduh semua model yang dibutuhkan secara berurutan
+//! (Whisper, wake word prefix, mesin Piper + suara), tanpa pengguna harus mencari tombolnya.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::ear::{models, Ear};
+use crate::settings::{Settings, SettingsStore};
+
+pub const EVENT: &str = "setup://progress";
+
+#[derive(Default)]
+pub struct Setup {
+    running: AtomicBool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Item {
+    pub key: String,
+    pub label: String,
+    pub approx_mb: u32,
+    /// Gagal tidak menghentikan persiapan (mis. model wake word belum dilatih).
+    pub optional: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Progress {
+    pub running: bool,
+    /// Langkah yang sedang berjalan, mulai dari 1.
+    pub step: usize,
+    pub total: usize,
+    pub label: String,
+    pub done: bool,
+    pub errors: Vec<String>,
+}
+
+/// Model yang belum ada di PC ini, sesuai pengaturan sekarang.
+pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
+    let mut items = Vec::new();
+    let have = |key: &str| models::path(app, key).exists();
+    let whisper = models::spec(&s.whisper_model);
+    if !have(whisper.key) {
+        items.push(Item {
+            key: whisper.key.into(),
+            label: format!("Pengenalan suara ({})", whisper.key),
+            approx_mb: whisper.approx_mb,
+            optional: false,
+        });
+    }
+    let wake = models::wake_key(&s.prefix);
+    if !have(&wake) {
+        items.push(Item {
+            key: wake,
+            label: format!("Wake word “{}”", s.prefix),
+            approx_mb: 3,
+            optional: true,
+        });
+    }
+    if !have(models::PIPER.key) || !have(&s.voice) {
+        let voice = models::spec(&s.voice);
+        let engine = if have(models::PIPER.key) {
+            0
+        } else {
+            models::PIPER.approx_mb
+        };
+        items.push(Item {
+            key: voice.key.into(),
+            label: "Suara Jarvis (Piper)".into(),
+            approx_mb: voice.approx_mb + engine,
+            optional: false,
+        });
+    }
+    items
+}
+
+pub fn is_running(app: &AppHandle) -> bool {
+    app.state::<Setup>().running.load(Ordering::SeqCst)
+}
+
+/// Mulai persiapan di latar belakang. Tidak melakukan apa-apa kalau sudah berjalan
+/// atau semua model sudah ada.
+pub fn start(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    let items = missing(app, &s);
+    if items.is_empty() || app.state::<Setup>().running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let total = items.len();
+        let mut p = Progress {
+            running: true,
+            total,
+            ..Default::default()
+        };
+        for (i, item) in items.iter().enumerate() {
+            p.step = i + 1;
+            p.label = item.label.clone();
+            let _ = app.emit(EVENT, &p);
+            if let Err(e) = models::download(app.clone(), item.key.clone()).await {
+                log::warn!("persiapan {}: {e}", item.key);
+                if !item.optional {
+                    p.errors.push(format!("{}: {e}", item.label));
+                }
+            }
+        }
+        app.state::<Setup>().running.store(false, Ordering::SeqCst);
+        p.running = false;
+        p.done = true;
+        let _ = app.emit(EVENT, &p);
+        app.state::<Ear>().restart();
+        crate::voice::warm_up(&app);
+    });
+}
+
+/// Saat pertama jalan (model Whisper belum ada), langsung mulai mengunduh.
+pub fn first_run(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    if !models::path(app, &s.whisper_model).exists() {
+        start(app);
+    }
+}
