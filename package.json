@@ -2,7 +2,7 @@
   "name": "gogojarvis",
   "private": true,
   "version": "0.6.11",
-  "description": "Jarvis: asisten suara lokal untuk Windows",
+  "description": "Asisten suara Windows di system tray dengan overlay kaca transparan",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

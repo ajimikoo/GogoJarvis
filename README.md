@@ -1,39 +1,39 @@
 # Jarvis (GogoJarvis)
 
-Asisten suara lokal untuk Windows. Jarvis berjalan di system tray, dipanggil dengan prefix suara
-satu kata (misalnya "Jarvis, buka Chrome"), membalas dengan suara, dan menampilkan percakapan di
-pulau kaca transparan di tengah layar.
+Asisten suara untuk Windows yang diam di system tray. Panggil dengan "Hey Jarvis" atau pintasan `Ctrl+Space`, ucapkan perintah, lalu Jarvis membalas dengan suara Piper dan menampilkan percakapan di pulau kaca transparan di tengah layar.
 
-Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://astryx.atmeta.com/).
+Dibangun dengan Tauri 2 dan Rust; antarmukanya memakai token desain [Astryx](https://astryx.atmeta.com/).
 
-## Status
+## Apa yang bisa dilakukan
 
-| Tahap | Isi | Status |
-| --- | --- | --- |
-| 1. Kerangka | Tray, autostart, tutup ke tray, satu instance, overlay pulau kaca, pintasan Ctrl+Space, pengaturan dasar | Selesai |
-| 2. Telinga | Mikrofon, deteksi suara, Groq STT cloud & Whisper lokal, prefix suara | Selesai |
-| 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper/STT hanya setelah prefix terdengar | Selesai ("Hey Jarvis" siap pakai; kata lain bisa dilatih di [training/](training/README.md)) |
-| 3. Tangan dan suara | Tabel perintah, buka/tutup aplikasi/URL/sistem, putar Spotify/YouTube, suara Piper | Selesai |
-| 4. Otak | AI lewat Gemini, Groq, OpenRouter, atau Ollama lokal; tool calling | Selesai |
-| 5. Rapikan | Riwayat, changelog, log crash, auto-update, unduh model otomatis, installer CI | Selesai |
+- Panggilan ringan di latar lewat wake word "Hey Jarvis" (openWakeWord di CPU memakai `tract-onnx`). Pengenalan suara baru aktif setelah prefix terdengar atau `Ctrl+Space` ditekan, memakai Groq Cloud secara bawaan atau Whisper lokal offline (model Base sekitar 60 MB, Small sekitar 190 MB).
+- Perintah Windows tanpa AI: buka dan tutup aplikasi menu Start, folder, situs, atau tab jendela; atur volume dan media; cari di Google; cek jam dan tanggal; screenshot; matikan layar, kunci, tidur, restart, dan shutdown (aksi berisiko meminta konfirmasi "ya"). Mendukung perintah majemuk seperti *"buka Spotify dan play music"*, pemutaran Spotify dan YouTube, serta tabel perintah buatan sendiri.
+- Balasan suara lokal memakai Piper TTS tanpa internet, dengan pilihan suara Bahasa Indonesia (`news_tts`) dan Bahasa Inggris (`Alan`, `Lessac`).
+- Otak AI opsional untuk pertanyaan bebas atau perintah di luar tabel: sambungkan Gemini, Groq, OpenRouter (API key disimpan di Windows Credential Manager), atau Ollama lokal tanpa API key, lengkap dengan tool calling ke aksi Windows.
+- Langsung aktif di system tray saat dibuka tanpa memunculkan jendela Pengaturan (klik ikon tray untuk membukanya). Overlay pulau kaca selalu di atas, tembus klik, dan tidak mencuri fokus. Percakapan tersimpan lokal di tab Riwayat (maksimal 300 percakapan terakhir).
 
 ## Unduh dan jalankan (tanpa build)
 
-Installer Windows dibuat otomatis oleh GitHub Actions:
+Installer Windows dibuat oleh GitHub Actions:
 
-- **Versi terbaru dari main:** [Releases > Latest](https://github.com/ajimikoo/GogoJarvis/releases/latest).
-  Unduh `Jarvis_x.y.z_x64-setup.exe`, lalu jalankan. Installer tidak butuh hak admin.
-- **Dari commit tertentu di main:** buka tab *Actions*, pilih run CI, lalu unduh artifact
-  `jarvis-windows-…` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
+- Versi terbaru dari `main`: buka [Releases > Latest](https://github.com/ajimikoo/GogoJarvis/releases/latest), unduh `Jarvis_x.y.z_x64-setup.exe`, lalu jalankan. Installer berjalan di level pengguna dan tidak butuh hak admin.
+- Dari commit tertentu di `main`: buka tab *Actions*, pilih run CI, lalu unduh artifact `jarvis-windows-...` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
+
+Installer belum ditandatangani sertifikat Windows, jadi SmartScreen bisa menampilkan peringatan. Klik *More info* lalu *Run anyway* untuk melanjutkan.
+
+### Pemakaian awal
+
+Saat pertama kali dijalankan, Jarvis langsung aktif di system tray dan mulai mengunduh komponen yang diperlukan. Klik ikon Jarvis di tray untuk membuka Pengaturan:
+
+1. **Prefix suara:** "Hey Jarvis" siap pakai tanpa melatih model. Untuk mode pengenalan suara Cloud (bawaan), isi API key Groq di tab *Model AI*. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* lalu unduh model Whisper Base atau Small.
+2. **Suara:** unduh mesin Piper dan suara pilihan (sekitar 85 MB, sekali saja).
+3. **Model AI (opsional):** pilih Gemini, Groq, OpenRouter, atau Ollama lokal, lalu klik *Tes koneksi*.
 
 ### Pembaruan otomatis
 
-Mulai v0.6.0 Jarvis mengecek rilis baru saat mulai dan setiap 6 jam (tab *Umum* > *Pembaruan*).
-Kalau "Perbarui otomatis" aktif, versi baru dipasang sendiri saat Jarvis sedang diam.
-Versi 0.5.x belum punya fitur ini, jadi pasang v0.6.0 secara manual sekali.
+Mulai v0.6.0, Jarvis mengecek rilis baru saat mulai dan setiap 6 jam (tab *Umum* > *Pembaruan*). Jika *Perbarui otomatis* aktif, versi baru diunduh dan dipasang saat Jarvis sedang diam.
 
-Supaya CI bisa menandatangani update, pemilik repo perlu membuat kunci sekali
-(di PC sendiri, folder repo ini):
+Agar CI bisa menandatangani paket pembaruan, pemilik repo membuat pasangan kunci sekali di folder repo:
 
 ```powershell
 npx tauri signer generate -w "$HOME\.tauri\jarvis.key"
@@ -43,43 +43,33 @@ Lalu tambahkan tiga secret di *Settings > Secrets and variables > Actions*:
 
 | Secret | Isi |
 | --- | --- |
-| `TAURI_SIGNING_PRIVATE_KEY` | isi file `jarvis.key` |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | kata sandi yang diketik saat membuat kunci |
-| `TAURI_UPDATER_PUBKEY` | isi file `jarvis.key.pub` |
+| `TAURI_SIGNING_PRIVATE_KEY` | Isi file `jarvis.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Kata sandi saat membuat kunci |
+| `TAURI_UPDATER_PUBKEY` | Isi file `jarvis.key.pub` |
 
-Simpan `jarvis.key` baik-baik: kalau hilang, Jarvis yang sudah terpasang tidak bisa
-update otomatis lagi dan harus dipasang ulang manual. Tanpa secret, CI tetap membuat
-installer, hanya saja tanpa pembaruan otomatis.
-
-Installer belum ditandatangani, jadi Windows SmartScreen bisa menampilkan peringatan:
-klik *More info* > *Run anyway*.
+Simpan `jarvis.key` dengan aman. Jika hilang, instalasi lama tidak bisa memverifikasi pembaruan otomatis dan harus dipasang ulang manual. Tanpa ketiga secret ini, CI tetap membangun installer biasa tanpa fitur update otomatis.
 
 ## Build sendiri
 
-### Persiapan build (sekali saja)
+### Persiapan alat (sekali saja)
 
-whisper.cpp ikut dikompilasi dari kode C++, jadi selain Rust dan Node.js perlu tiga alat lagi:
+`whisper.cpp` ikut dikompilasi dari C++, jadi selain Rust dan Node.js dibutuhkan tiga alat tambahan:
 
-| Alat | Untuk apa | Pasang (winget) | Pasang (scoop) |
+| Alat | Kegunaan | Pasang (winget) | Pasang (scoop) |
 | --- | --- | --- | --- |
-| Visual Studio Build Tools, workload C++ | compiler dan linker MSVC | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` | (tidak ada) |
-| CMake | membangun whisper.cpp | `winget install Kitware.CMake` | `scoop install cmake` |
-| LLVM (libclang) | bindgen membaca header whisper.cpp | `winget install LLVM.LLVM` | `scoop install llvm` |
-| Rust stable, toolchain **MSVC** | backend | `winget install Rustlang.Rustup` | `scoop install rustup-msvc` |
+| Visual Studio Build Tools (workload C++) | Compiler dan linker MSVC | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` | (tidak ada) |
+| CMake | Membangun whisper.cpp | `winget install Kitware.CMake` | `scoop install cmake` |
+| LLVM (libclang) | `bindgen` membaca header whisper.cpp | `winget install LLVM.LLVM` | `scoop install llvm` |
+| Rust stable (toolchain MSVC) | Backend | `winget install Rustlang.Rustup` | `scoop install rustup-msvc` |
 | Node.js 18+ | Tauri CLI | `winget install OpenJS.NodeJS.LTS` | `scoop install nodejs-lts` |
 
-Setelah memasang, jalankan pengecekan. Skrip ini juga mengisi `LIBCLANG_PATH` otomatis kalau
-LLVM ketemu (termasuk LLVM dari scoop, yang tidak ditemukan bindgen dengan sendirinya):
+Setelah semua terpasang, jalankan skrip pengecekan. Skrip ini juga mengisi `LIBCLANG_PATH` otomatis jika LLVM ditemukan (termasuk LLVM dari scoop):
 
 ```powershell
 npm run cek
 ```
 
-Kalau muncul `Unable to find libclang`, berarti `LIBCLANG_PATH` belum terisi: jalankan
-`npm run cek`, tutup terminal, buka lagi, lalu build ulang. WebView2 sudah ada di Windows 11.
-
-Build dengan dukungan GPU (Vulkan, butuh [Vulkan SDK](https://vulkan.lunarg.com/)):
-`npm run tauri build -- --features gpu-vulkan`.
+Jika muncul error `Unable to find libclang`, jalankan `npm run cek`, tutup lalu buka ulang terminal, kemudian build kembali. WebView2 sudah tersedia bawaan di Windows 11.
 
 ```powershell
 npm install
@@ -87,37 +77,47 @@ npm run dev      # mode pengembangan
 npm run build    # installer NSIS + MSI di src-tauri/target/release/bundle
 ```
 
-Setelah jalan: Jarvis langsung aktif di system tray tanpa membuka jendela Pengaturan (klik ikon
-Jarvis di tray untuk membuka Pengaturan). Ucapkan "Hey Jarvis, buka Chrome" atau tekan
-**Ctrl+Space** lalu ucapkan perintahnya. Untuk suara balasan, buka Pengaturan > Suara lalu klik
-"Unduh suara" (mesin Piper dan satu suara, sekitar 85 MB). Daftar perintah bawaan dan tabel
-perintah buatan sendiri ada di Pengaturan > Perintah & aplikasi.
+Untuk build dengan akselerasi GPU Vulkan (butuh [Vulkan SDK](https://vulkan.lunarg.com/)):
 
-Untuk pertanyaan bebas ("Hey Jarvis, ibu kota Jepang apa?") atau perintah di luar tabel, pilih
-penyedia AI di Pengaturan > Model AI (Gemini, Groq, OpenRouter, atau **Ollama** lokal tanpa API
-key), lalu klik "Tes koneksi". API key disimpan aman di Windows Credential Manager.
-
-## Struktur
-
+```powershell
+npm run tauri build -- --features gpu-vulkan
 ```
+
+## Struktur kode
+
+```text
 src-tauri/
-  src/lib.rs         # setup aplikasi, plugin, perintah
-  src/assistant.rs   # mesin status: idle → listening → thinking → speaking
-  src/overlay.rs     # jendela pulau kaca: transparan, tembus klik, acrylic
-  src/tray.rs        # ikon + menu tray
-  src/windows.rs     # jendela pengaturan, tutup ke tray
-  src/hotkey.rs      # pintasan global
-  src/settings.rs    # config.toml
-  src/commands.rs    # perintah untuk UI
-  src/ear/           # mikrofon, resample, VAD, wake word, Whisper, prefix, unduh model
-  src/hands/         # pengurai perintah + aksi Windows (buka aplikasi, volume, layar, daya)
-  src/voice.rs       # Piper (proses latar belakang) + pemutar audio
-  src/brain.rs       # AI lewat API (format OpenAI) + tool calling ke hands/
-training/            # notebook Colab untuk melatih model wake word satu kata
+  src/lib.rs         # setup aplikasi, plugin, dan daftar command Tauri
+  src/assistant.rs   # mesin status: idle -> listening -> thinking -> speaking
+  src/overlay.rs     # jendela pulau kaca: transparan, tembus klik, blur Acrylic
+  src/tray.rs        # ikon dan menu system tray
+  src/windows.rs     # jendela pengaturan dan perilaku tutup ke tray
+  src/hotkey.rs      # pintasan global (bawaan Ctrl+Space)
+  src/settings.rs    # penyimpanan pengaturan di config.toml
+  src/commands.rs    # command yang dipanggil UI lewat invoke
+  src/ear/           # mikrofon, resample, VAD, openWakeWord, Whisper/Groq STT, unduh model
+  src/hands/         # pengurai perintah, aksi Windows, tutup jendela, media Spotify/YouTube
+  src/voice.rs       # proses latar Piper TTS dan pemutar audio cpal
+  src/brain.rs       # klien AI OpenAI-compatible (Gemini, Groq, OpenRouter, Ollama) + tool calling
+  src/spotify.rs     # pencarian lagu Spotify
+  src/history.rs     # riwayat percakapan lokal (history.jsonl)
+  src/setup.rs       # unduh model otomatis saat pertama jalan
+  src/updater.rs     # cek dan pasang pembaruan dari GitHub Releases
+  src/crashlog.rs    # jarvis.log, panic hook, dan handler crash native Windows
+  src/net.rs         # klien HTTP bersama
+training/            # notebook Colab untuk melatih model wake word custom
+worker/              # Cloudflare Worker opsional untuk pencarian Spotify
 ui/
-  overlay/           # pulau kaca
+  overlay/           # tampilan pulau kaca
   settings/          # jendela pengaturan
-  shared/tokens.css  # token Astryx
+  shared/tokens.css  # token desain Astryx
 ```
 
-Pengaturan disimpan di `%APPDATA%\id.gogojarvis.app\config.toml`.
+File data lokal:
+
+- Pengaturan: `%APPDATA%\id.gogojarvis.app\config.toml`
+- Model, riwayat, dan log crash: `%LOCALAPPDATA%\id.gogojarvis.app\`
+
+## Lisensi
+
+[MIT](LICENSE)
