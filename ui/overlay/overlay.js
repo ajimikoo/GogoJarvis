@@ -21,10 +21,14 @@ function render(p) {
 
   $("you").innerHTML = esc(p.partial) + (p.state === "listening" ? '<span class="caret"></span>' : "");
 
-  const showReply = p.state === "thinking" || p.state === "speaking";
+  // Saat menunggu konfirmasi ("ya"), pertanyaan Jarvis tetap terlihat.
+  const asking = p.state === "listening" && !!p.reply;
+  const showReply = p.state === "thinking" || p.state === "speaking" || asking;
   $("jv-line").hidden = !showReply;
   if (p.state === "thinking") {
     $("jv").innerHTML = '<span class="think"><i></i><i></i><i></i></span>';
+  } else if (asking) {
+    $("jv").textContent = p.reply;
   } else if (p.state === "speaking") {
     const chars = [...p.reply];
     const said = chars.slice(0, p.reply_shown).join("");

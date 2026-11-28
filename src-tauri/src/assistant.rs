@@ -4,10 +4,11 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{ear::Ear, overlay, settings::SettingsStore, tray};
+use crate::hands::{self, intent::Intent};
+use crate::{ear::Ear, overlay, settings::SettingsStore, tray, voice};
 
 pub const STATE_EVENT: &str = "assistant://state";
 
@@ -40,6 +41,8 @@ pub struct Assistant {
     generation: AtomicU64,
     muted: AtomicBool,
     current: Mutex<AssistantState>,
+    /// Aksi berisiko yang menunggu jawaban "ya" (berlaku 15 detik).
+    pending: Mutex<Option<(Intent, Instant)>>,
 }
 
 impl Assistant {
@@ -57,6 +60,19 @@ impl Assistant {
 
     fn is_current(&self, gen: u64) -> bool {
         self.generation.load(Ordering::SeqCst) == gen
+    }
+
+    fn set_pending(&self, intent: Intent) {
+        *self.pending.lock().unwrap() = Some((intent, Instant::now()));
+    }
+
+    fn take_pending(&self) -> Option<Intent> {
+        self.pending
+            .lock()
+            .unwrap()
+            .take()
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(15))
+            .map(|(i, _)| i)
     }
 
     fn state(&self) -> AssistantState {
@@ -93,12 +109,10 @@ pub fn listening(app: &AppHandle, heard: &str) {
     overlay::show(app);
 }
 
-/// Perintah lengkap sudah terdengar.
-///
-/// Tahap 2 baru sampai mendengar: balasan berupa teks konfirmasi.
-/// Tahap 3 akan menjalankan aksi dan membalas dengan suara Piper.
+/// Perintah lengkap sudah terdengar: jalankan, tampilkan balasan, lalu ucapkan dengan Piper.
 pub fn command(app: &AppHandle, heard: &str, command: &str) {
     let gen = app.state::<Assistant>().next_generation();
+    let started = Instant::now();
     let mut p = StatePayload {
         state: AssistantState::Thinking,
         partial: heard.to_string(),
@@ -108,21 +122,52 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
     overlay::show(app);
 
     let app = app.clone();
-    let reply = format!("Saya dengar: “{command}”. Menjalankan perintah hadir di tahap 3.");
-    tauri::async_runtime::spawn(async move {
-        let alive = |app: &AppHandle| app.state::<Assistant>().is_current(gen);
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        if !alive(&app) {
+    let command = command.to_string();
+    std::thread::spawn(move || {
+        let alive = || app.state::<Assistant>().is_current(gen);
+        let settings = app.state::<SettingsStore>().get();
+        let pending = app.state::<Assistant>().take_pending();
+        let outcome = hands::handle(&command, &settings, pending);
+        if !alive() {
             return;
         }
+
         p.state = AssistantState::Speaking;
-        p.reply_shown = reply.chars().count();
-        p.reply = reply;
+        p.reply_shown = outcome.reply.chars().count();
+        p.reply = outcome.reply.clone();
+        p.action = outcome.action.clone();
+        p.latency_ms = Some(started.elapsed().as_millis() as u32);
         emit(&app, &p);
 
-        let hide_after = app.state::<SettingsStore>().get().hide_after_secs as u64;
-        tokio::time::sleep(Duration::from_secs(hide_after)).await;
-        if alive(&app) {
+        if let Err(e) = voice::speak(&app, &outcome.reply, alive) {
+            log::warn!("suara: {e}");
+        }
+        if !alive() {
+            return;
+        }
+        if let Some(after) = outcome.after {
+            finish(&app);
+            after.run();
+            return;
+        }
+        if let Some(waiting) = outcome.confirm {
+            // Tunggu jawaban "ya"/"batal" tanpa perlu menyebut prefix lagi.
+            app.state::<Assistant>().set_pending(waiting);
+            app.state::<Ear>().arm();
+            p.state = AssistantState::Listening;
+            p.partial.clear();
+            emit(&app, &p);
+            return;
+        }
+
+        let until = Instant::now() + Duration::from_secs(settings.hide_after_secs as u64);
+        while Instant::now() < until {
+            if !alive() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if alive() {
             finish(&app);
         }
     });
@@ -131,6 +176,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
 /// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
     app.state::<Assistant>().next_generation();
+    app.state::<Assistant>().take_pending();
     app.state::<Ear>().disarm();
     finish(app);
 }

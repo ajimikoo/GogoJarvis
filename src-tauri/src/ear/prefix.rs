@@ -12,6 +12,26 @@ fn normalize(word: &str) -> String {
         .collect()
 }
 
+/// Prefix pendek ("Wok") terlalu mirip kata biasa ("work", "wow") untuk pencocokan
+/// kabur, jadi hanya diterima persis atau dengan vokal dobel ("Wook").
+fn matches_prefix(candidate: &str, target: &str) -> bool {
+    if target.chars().count() <= 3 {
+        let doubled: String = target
+            .chars()
+            .flat_map(|c| {
+                if "aiueo".contains(c) {
+                    vec![c, c]
+                } else {
+                    vec![c]
+                }
+            })
+            .collect();
+        return candidate == target || candidate == doubled;
+    }
+    let close_len = (candidate.len() as i64 - target.len() as i64).abs() <= 2;
+    close_len && jaro_winkler(candidate, target) >= THRESHOLD
+}
+
 /// Jika `text` diawali `prefix`, kembalikan sisa kalimat (perintahnya),
 /// yang bisa kosong kalau pengguna hanya menyebut prefix.
 pub fn strip(text: &str, prefix: &str) -> Option<String> {
@@ -44,9 +64,7 @@ pub fn strip(text: &str, prefix: &str) -> Option<String> {
         if candidate.is_empty() {
             continue;
         }
-        let score = jaro_winkler(&candidate, &target);
-        let close_len = (candidate.len() as i64 - target.len() as i64).abs() <= 2;
-        if score >= THRESHOLD && close_len {
+        if matches_prefix(&candidate, &target) {
             let rest = words[skip + take..].join(" ");
             let rest = rest
                 .trim_start_matches([',', '.', '!', '?', ' '])
@@ -97,5 +115,19 @@ mod tests {
         assert_eq!(strip("Buka Chrome", "Jarvis"), None);
         assert_eq!(strip("Friday ini libur", "Atlas"), None);
         assert_eq!(strip("", "Jarvis"), None);
+    }
+
+    #[test]
+    fn short_prefix_is_strict() {
+        assert_eq!(
+            strip("Wok, buka Chrome", "Wok").as_deref(),
+            Some("buka Chrome")
+        );
+        assert_eq!(
+            strip("wook matikan layar", "Wok").as_deref(),
+            Some("matikan layar")
+        );
+        assert_eq!(strip("work from home hari ini", "Wok"), None);
+        assert_eq!(strip("wow keren", "Wok"), None);
     }
 }

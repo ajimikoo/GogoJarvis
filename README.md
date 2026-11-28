@@ -13,8 +13,8 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 | 1. Kerangka | Tray, autostart, tutup ke tray, satu instance, overlay pulau kaca, pintasan Ctrl+Space, pengaturan dasar | Selesai |
 | 2. Telinga | Mikrofon, deteksi suara, Whisper lokal, prefix suara satu kata | Selesai |
 | 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper hanya setelah prefix terdengar | Sedang dikerjakan, model kata perlu dilatih ([training/](training/README.md)) |
-| 3. Tangan dan suara | Tabel perintah, buka aplikasi/URL/sistem, suara Piper | Belum |
-| 4. Otak | Gemini API atau Ollama lokal, tool calling, konfirmasi aksi berisiko | Belum |
+| 3. Tangan dan suara | Tabel perintah, buka aplikasi/URL/sistem, suara Piper | Sedang dikerjakan |
+| 4. Otak | AI lewat API: Gemini, Groq, atau OpenRouter; tool calling | Belum |
 | 5. Rapikan | Riwayat, unduh model saat pertama jalan, installer | Belum |
 
 ## Menjalankan
@@ -53,7 +53,9 @@ npm run build    # installer NSIS + MSI di src-tauri/target/release/bundle
 Setelah jalan: ikon Jarvis muncul di tray. Buka Pengaturan > Prefix suara, unduh model Base
 (sekitar 150 MB, sekali saja), lalu ucapkan "Jarvis, buka Chrome". Pulau kaca muncul dan
 menampilkan ucapanmu. Tanpa prefix, tekan **Ctrl+Space** lalu ucapkan perintahnya.
-Menjalankan perintah dan suara balasan hadir di tahap 3.
+Untuk suara balasan, buka Pengaturan > Suara lalu klik "Unduh suara" (mesin Piper dan satu
+suara, sekitar 85 MB). Daftar perintah bawaan dan tabel perintah buatan sendiri ada di
+Pengaturan > Perintah & aplikasi.
 
 ## Struktur
 
@@ -68,6 +70,8 @@ src-tauri/
   src/settings.rs    # config.toml
   src/commands.rs    # perintah untuk UI
   src/ear/           # mikrofon, resample, VAD, wake word, Whisper, prefix, unduh model
+  src/hands/         # pengurai perintah + aksi Windows (buka aplikasi, volume, layar, daya)
+  src/voice.rs       # Piper (proses latar belakang) + pemutar audio
 training/            # notebook Colab untuk melatih model wake word satu kata
 ui/
   overlay/           # pulau kaca

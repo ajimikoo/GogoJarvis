@@ -1,6 +1,6 @@
 # Melatih model wake word
 
-Jarvis mendeteksi prefix ("Jarvis", "Friday", "Atlas", "Nova") dengan model
+Jarvis mendeteksi prefix ("Jarvis", "Friday", "Atlas", "Nova", "Wok") dengan model
 [openWakeWord](https://github.com/dscripka/openWakeWord). Model kecil ini berjalan terus
 dengan biaya sekitar 3–4% dari satu inti CPU, jadi Whisper baru dinyalakan setelah prefix
 terdengar. Model untuk empat kata ini belum ada di openWakeWord, jadi kita melatihnya sendiri
@@ -16,7 +16,7 @@ Whisper seperti di tahap 2 (lebih berat).
 2. Jalankan semua sel. Persiapan sekitar 20 menit, latihan sekitar 1 jam per kata.
    Mulai dengan `jarvis` saja.
 3. Unggah hasilnya ke rilis GitHub bernama `wakeword-models` dengan nama file
-   `jarvis.onnx`, `friday.onnx`, `atlas.onnx`, `nova.onnx`:
+   `jarvis.onnx`, `friday.onnx`, `atlas.onnx`, `nova.onnx`, `wok.onnx`:
 
    ```bash
    gh release create wakeword-models jarvis.onnx --title "Model wake word" --notes "openWakeWord"

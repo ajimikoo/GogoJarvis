@@ -1,0 +1,308 @@
+//! Aksi ke Windows: membuka aplikasi/tautan, tombol media, layar, kunci, daya.
+//! Di luar Windows (hanya untuk pengembangan) sebagian besar aksi tidak melakukan apa-apa.
+
+use std::process::Command;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+use strsim::jaro_winkler;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Key {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PlayPause,
+    Next,
+    Prev,
+}
+
+/// Aplikasi di menu Start (termasuk aplikasi Store), dari `Get-StartApps`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StartApp {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "AppID")]
+    pub app_id: String,
+}
+
+static START_APPS: OnceLock<Vec<StartApp>> = OnceLock::new();
+
+/// Baca daftar aplikasi menu Start sekali, di latar belakang saat Jarvis mulai.
+pub fn warm_start_apps() {
+    std::thread::spawn(|| {
+        start_apps();
+    });
+}
+
+fn start_apps() -> &'static [StartApp] {
+    START_APPS.get_or_init(load_start_apps)
+}
+
+#[cfg(windows)]
+fn load_start_apps() -> Vec<StartApp> {
+    let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress";
+    let out = hidden(Command::new("powershell").args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        script,
+    ]))
+    .output();
+    let Ok(out) = out else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    if text.starts_with('[') {
+        serde_json::from_str(text).unwrap_or_default()
+    } else {
+        serde_json::from_str::<StartApp>(text)
+            .map(|a| vec![a])
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(not(windows))]
+fn load_start_apps() -> Vec<StartApp> {
+    Vec::new()
+}
+
+/// Cari aplikasi menu Start yang namanya paling cocok dengan ucapan.
+pub fn find_start_app(spoken: &str) -> Option<&'static StartApp> {
+    best_match(spoken, start_apps())
+}
+
+pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp> {
+    let spoken = spoken.to_lowercase();
+    let mut best: Option<(&StartApp, f64)> = None;
+    for app in apps {
+        let name = app.name.to_lowercase();
+        if name.contains("uninstall") || name.contains("hapus instal") {
+            continue;
+        }
+        let words: Vec<&str> = name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let score = if name == spoken {
+            1.0
+        } else if words.contains(&spoken.as_str()) || name.starts_with(&format!("{spoken} ")) {
+            // "chrome" → "Google Chrome"; nama pendek lebih diutamakan.
+            0.97 - (name.len() as f64 / 1000.0)
+        } else if spoken.contains(' ') && name.contains(&spoken) {
+            0.95
+        } else {
+            jaro_winkler(&spoken, &name)
+        };
+        if score >= 0.9 && best.map_or(true, |(_, s)| score > s) {
+            best = Some((app, score));
+        }
+    }
+    best.map(|(a, _)| a)
+}
+
+/// Buka aplikasi menu Start lewat AppID-nya.
+pub fn open_start_app(app: &StartApp) -> Result<(), String> {
+    shell_open(&format!("shell:AppsFolder\\{}", app.app_id))
+}
+
+#[cfg(windows)]
+fn hidden(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+}
+
+#[cfg(not(windows))]
+fn hidden(cmd: &mut Command) -> &mut Command {
+    cmd
+}
+
+/// Buka file, folder, aplikasi, URL, atau URI (`ms-settings:`) seperti klik dua kali.
+#[cfg(windows)]
+pub fn shell_open(target: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let verb = wide("open");
+    let file = wide(target);
+    // SAFETY: semua string diakhiri nol dan hidup sampai pemanggilan selesai.
+    let code = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows tidak bisa membuka “{target}” (kode {code})"
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn shell_open(target: &str) -> Result<(), String> {
+    Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Tidak bisa membuka “{target}”: {e}"))
+}
+
+/// Jalankan baris perintah cmd tanpa jendela.
+pub fn run_shell(line: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd");
+        c.arg("/C").raw_arg(line);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new("sh");
+        c.args(["-c", line]);
+        c
+    };
+    hidden(&mut cmd)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Perintah gagal dijalankan: {e}"))
+}
+
+#[cfg(windows)]
+fn tap(vks: &[u16]) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+    // SAFETY: keybd_event hanya mengantrikan input keyboard.
+    unsafe {
+        for &vk in vks {
+            keybd_event(vk as u8, 0, 0, 0);
+        }
+        for &vk in vks.iter().rev() {
+            keybd_event(vk as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn tap(_vks: &[u16]) {}
+
+pub fn press(key: Key, times: u32) {
+    let vk = match key {
+        Key::VolumeUp => 0xAF,
+        Key::VolumeDown => 0xAE,
+        Key::Mute => 0xAD,
+        Key::PlayPause => 0xB3,
+        Key::Next => 0xB0,
+        Key::Prev => 0xB1,
+    };
+    for _ in 0..times {
+        tap(&[vk]);
+    }
+}
+
+/// Win+D.
+pub fn show_desktop() {
+    tap(&[0x5B, 0x44]);
+}
+
+pub fn screenshot() -> Result<(), String> {
+    shell_open("ms-screenclip:")
+}
+
+#[cfg(windows)]
+pub fn screen_off() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND,
+    };
+    // SAFETY: pesan siaran standar untuk mematikan monitor (2 = mati).
+    unsafe {
+        PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn screen_off() {}
+
+#[cfg(windows)]
+pub fn lock() -> Result<(), String> {
+    // SAFETY: tanpa argumen.
+    let ok = unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err("Layar tidak bisa dikunci".into())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn lock() -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn sleep() -> Result<(), String> {
+    // SAFETY: tanpa pointer; false = tidur (bukan hibernasi).
+    let ok = unsafe { windows_sys::Win32::System::Power::SetSuspendState(0, 0, 0) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err("Komputer tidak bisa ditidurkan".into())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn sleep() -> Result<(), String> {
+    Ok(())
+}
+
+pub fn shutdown(restart: bool) -> Result<(), String> {
+    if cfg!(windows) {
+        let flag = if restart { "/r" } else { "/s" };
+        hidden(Command::new("shutdown").args([flag, "/t", "0"]))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Gagal: {e}"))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(name: &str) -> StartApp {
+        StartApp {
+            name: name.into(),
+            app_id: name.into(),
+        }
+    }
+
+    #[test]
+    fn start_app_matching() {
+        let apps = vec![
+            app("Google Chrome"),
+            app("Visual Studio Code"),
+            app("Uninstall Chrome Helper"),
+            app("Spotify"),
+            app("Kalkulator"),
+            app("Microsoft Edge"),
+        ];
+        let name = |s| best_match(s, &apps).map(|a| a.name.as_str());
+        assert_eq!(name("chrome"), Some("Google Chrome"));
+        assert_eq!(name("spotify"), Some("Spotify"));
+        assert_eq!(name("visual studio code"), Some("Visual Studio Code"));
+        assert_eq!(name("kalkulator"), Some("Kalkulator"));
+        assert_eq!(name("edge"), Some("Microsoft Edge"));
+        assert_eq!(name("photoshop"), None);
+    }
+}

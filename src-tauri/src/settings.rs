@@ -20,6 +20,28 @@ pub enum Acceleration {
     Gpu,
 }
 
+/// Jenis target perintah buatan pengguna.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CommandKind {
+    /// Aplikasi, file, atau folder: dibuka seperti klik dua kali.
+    App,
+    /// Tautan web.
+    Url,
+    /// Perintah cmd yang dijalankan tanpa jendela.
+    Shell,
+}
+
+/// Satu baris tabel perintah: ucapan → aksi.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserCommand {
+    /// Ucapan setelah prefix, mis. "mode kerja" untuk "Jarvis, mode kerja".
+    pub phrase: String,
+    pub kind: CommandKind,
+    /// Path aplikasi/folder, URL, atau baris perintah.
+    pub target: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -45,6 +67,16 @@ pub struct Settings {
     pub acceleration: Acceleration,
     /// 1..=10, makin tinggi makin mudah mendeteksi suara.
     pub sensitivity: u8,
+    /// Jarvis membalas dengan suara Piper (kalau suaranya sudah diunduh).
+    pub voice_enabled: bool,
+    /// Kunci suara Piper, mis. "voice-id" (lihat ear::models::VOICES).
+    pub voice: String,
+    /// Kecepatan bicara 50..=200 (persen).
+    pub voice_speed: u8,
+    /// Volume suara 0..=100.
+    pub voice_volume: u8,
+    /// Tabel perintah buatan pengguna, dicek sebelum perintah bawaan.
+    pub commands: Vec<UserCommand>,
 }
 
 impl Default for Settings {
@@ -62,6 +94,11 @@ impl Default for Settings {
             whisper_model: "base".into(),
             acceleration: Acceleration::Auto,
             sensitivity: 6,
+            voice_enabled: true,
+            voice: "voice-id".into(),
+            voice_speed: 100,
+            voice_volume: 80,
+            commands: Vec::new(),
         }
     }
 }
@@ -80,6 +117,13 @@ impl Settings {
         if self.prefix.trim().is_empty() {
             self.prefix = "Jarvis".into();
         }
+        self.voice_speed = self.voice_speed.clamp(50, 200);
+        self.voice_volume = self.voice_volume.min(100);
+        if !self.voice.starts_with("voice-") {
+            self.voice = Settings::default().voice;
+        }
+        self.commands
+            .retain(|c| !c.phrase.trim().is_empty() && !c.target.trim().is_empty());
         if self.hotkey.trim().is_empty() {
             self.hotkey = Settings::default().hotkey;
         }
