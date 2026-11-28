@@ -17,7 +17,19 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 | 4. Otak | Gemini API atau Ollama lokal, tool calling, konfirmasi aksi berisiko | Belum |
 | 5. Rapikan | Riwayat, unduh model saat pertama jalan, installer | Belum |
 
-## Menjalankan
+## Unduh dan jalankan (tanpa build)
+
+Installer Windows dibuat otomatis oleh GitHub Actions:
+
+- **Versi terbaru dari main:** [Releases > Build terbaru](https://github.com/ajimikoo/GogoJarvis/releases/tag/terbaru).
+  Unduh `Jarvis_x.y.z_x64-setup.exe`, lalu jalankan. Installer tidak butuh hak admin.
+- **Dari sebuah PR:** buka tab *Checks* di PR, pilih run CI, lalu unduh artifact
+  `jarvis-windows-…` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
+
+Installer belum ditandatangani, jadi Windows SmartScreen bisa menampilkan peringatan:
+klik *More info* > *Run anyway*.
+
+## Build sendiri
 
 ### Persiapan build (sekali saja)
 
