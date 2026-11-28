@@ -83,7 +83,8 @@
           <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
               <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>
             <button class="btn primary" id="download">Unduh</button></div>
-          <div class="row"><div class="lbl"><b>Akselerasi</b><span id="accel_note">Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal.</span></div>
+          <!-- Akselerasi GPU disembunyikan dulu: installer dibangun tanpa Vulkan, Whisper selalu di CPU. -->
+          <div class="row" hidden><div class="lbl"><b>Akselerasi</b><span id="accel_note">Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal.</span></div>
             <div class="seg" id="acceleration" role="group" aria-label="Akselerasi"><button data-value="auto">Otomatis</button><button data-value="cpu">CPU</button><button data-value="gpu">GPU</button></div></div>
         </div>
       </section>
