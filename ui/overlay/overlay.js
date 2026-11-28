@@ -4,7 +4,7 @@ const { invoke } = window.__TAURI__.core;
 
 const $ = (id) => document.getElementById(id);
 const island = $("island");
-const LABEL = { idle: "Jarvis", listening: "Mendengarkan…", thinking: "Memproses", speaking: "Berbicara" };
+const LABEL = { listening: "Mendengarkan…", thinking: "Memproses", speaking: "Berbicara" };
 
 function esc(text) {
   const d = document.createElement("div");
@@ -13,6 +13,8 @@ function esc(text) {
 }
 
 function render(p) {
+  // Siaga tidak punya tampilan; overlay sudah disembunyikan oleh Rust.
+  if (p.state === "idle") return;
   island.dataset.state = p.state;
   $("status").textContent = LABEL[p.state] ?? p.state;
   $("meta").textContent = p.latency_ms ? `${(p.latency_ms / 1000).toFixed(1).replace(".", ",")} dtk` : "";

@@ -1,10 +1,11 @@
 //! Jarvis: asisten suara lokal untuk Windows.
 //!
-//! Tahap 1 berisi kerangka aplikasi: tray, autostart, tutup ke tray,
-//! satu instance, overlay pulau kaca, pintasan global, dan pengaturan dasar.
+//! Tahap 1: tray, autostart, tutup ke tray, satu instance, overlay, pintasan global.
+//! Tahap 2: mikrofon, deteksi suara, Whisper lokal, dan prefix suara satu kata.
 
 mod assistant;
 mod commands;
+mod ear;
 mod hotkey;
 mod overlay;
 mod settings;
@@ -29,6 +30,7 @@ pub fn run() {
         ))
         .plugin(hotkey::plugin())
         .manage(assistant::Assistant::default())
+        .manage(ear::Ear::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let store = settings::SettingsStore::load(&handle);
@@ -42,6 +44,8 @@ pub fn run() {
                 log::warn!("{e}");
             }
 
+            ear::start(handle.clone());
+
             // Dari autostart: diam di tray. Dibuka manual: tampilkan pengaturan.
             let from_autostart = std::env::args().any(|a| a == TRAY_ARG);
             if !from_autostart {
@@ -54,6 +58,11 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::talk_now,
+            commands::list_microphones,
+            commands::model_status,
+            commands::download_model,
+            commands::ear_status,
+            commands::build_info,
             overlay::overlay_fit,
         ])
         .run(tauri::generate_context!())

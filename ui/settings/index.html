@@ -17,7 +17,7 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
       <div class="side-foot">
         <b><span class="dot"></span>Berjalan lokal</b>
-        <span>Versi 0.1 · tahap 1 (kerangka)</span>
+        <span id="version">Versi 0.2 · tahap 2</span>
       </div>
     </nav>
 
@@ -45,10 +45,33 @@
       </section>
 
       <section class="panel" data-panel="prefix" hidden>
-        <div class="p-head"><div><h1>Prefix suara</h1><p class="muted">Satu kata pembuka sebelum perintah, misalnya “Jarvis, buka Chrome”.</p></div></div>
+        <div class="p-head"><div><h1>Prefix suara</h1><p class="muted">Ucapkan prefix lalu perintahnya dalam satu kalimat, misalnya “Jarvis, buka Chrome”.</p></div></div>
+
+        <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Menyiapkan…</span></div>
+
         <div class="group">
-          <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Deteksi suara aktif mulai tahap 2. Pilihanmu sudah disimpan dari sekarang.</span></div>
+          <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Ganti prefix kalau nama yang dipilih sering terucap di percakapan biasa.</span></div>
             <div class="chips" id="prefix"><button data-value="Jarvis">Jarvis</button><button data-value="Friday">Friday</button><button data-value="Atlas">Atlas</button><button data-value="Nova">Nova</button></div></div>
+          <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>
+            <select class="select" id="language"><option value="id">Bahasa Indonesia</option><option value="en">English</option><option value="auto">Deteksi otomatis</option></select></div>
+        </div>
+
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Mikrofon</b><span id="mic_name">Mikrofon default Windows</span></div>
+            <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <select class="select" id="mic_device"></select></div>
+          <div class="row stack"><div class="lbl"><b>Sensitivitas</b><span>Tinggi lebih mudah mendengar suara pelan, tapi lebih sering menyala karena suara lain.</span></div>
+            <div class="range"><input type="range" id="sensitivity" min="1" max="10"><output id="sensitivity_out"></output></div></div>
+        </div>
+
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, sebaiknya dengan GPU.</span></div>
+            <div class="seg" id="whisper_model" role="group" aria-label="Model"><button data-value="base">Base</button><button data-value="small">Small</button></div></div>
+          <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
+              <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>
+            <button class="btn primary" id="download">Unduh</button></div>
+          <div class="row"><div class="lbl"><b>Akselerasi</b><span id="accel_note">Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal.</span></div>
+            <div class="seg" id="acceleration" role="group" aria-label="Akselerasi"><button data-value="auto">Otomatis</button><button data-value="cpu">CPU</button><button data-value="gpu">GPU</button></div></div>
         </div>
       </section>
 

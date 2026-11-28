@@ -9,6 +9,9 @@ jobs:
   rust:
     name: Rust (Windows)
     runs-on: windows-latest
+    env:
+      # bindgen (whisper-rs-sys) butuh libclang dari LLVM bawaan runner.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
     defaults:
       run:
         working-directory: src-tauri

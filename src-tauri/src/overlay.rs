@@ -1,5 +1,5 @@
 //! Jendela overlay "pulau kaca": transparan, selalu di atas, tembus klik,
-//! tidak mengambil fokus. Di Windows diberi efek Acrylic dan dipotong
+//! tidak mengambil fokus. Di Windows diberi blur Acrylic dan dipotong
 //! menjadi persegi panjang membulat agar blur hanya ada di bentuk pulau.
 
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
@@ -17,12 +17,8 @@ pub fn setup(app: &AppHandle) {
     let _ = win.set_ignore_cursor_events(true);
 
     #[cfg(windows)]
-    {
-        use window_vibrancy::{apply_acrylic, apply_blur};
-        // Tint gelap tipis; warna kaca utama tetap diatur CSS sesuai pengaturan.
-        if apply_acrylic(&win, Some((18, 20, 24, 110))).is_err() {
-            let _ = apply_blur(&win, Some((18, 20, 24, 110)));
-        }
+    if let Ok(hwnd) = win.hwnd() {
+        glass::apply(hwnd.0 as _);
     }
 }
 
@@ -103,5 +99,73 @@ fn round_region(win: &WebviewWindow, w: i32, h: i32, r: i32) {
         let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r * 2, r * 2);
         // Windows mengambil alih kepemilikan region; tidak perlu DeleteObject.
         SetWindowRgn(hwnd.0 as _, rgn, 1);
+    }
+}
+
+/// Blur Acrylic lewat `SetWindowCompositionAttribute`.
+///
+/// Backdrop resmi Windows 11 (`DWMWA_SYSTEMBACKDROP_TYPE`) hanya tampil saat
+/// jendela aktif; overlay tidak pernah aktif karena tidak boleh mencuri fokus,
+/// sehingga backdrop itu jatuh ke warna abu-abu solid. Accent policy ini tetap
+/// mem-blur meski jendela tidak aktif, di Windows 10 maupun 11.
+#[cfg(windows)]
+mod glass {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct CompositionData {
+        attribute: u32,
+        data: *mut c_void,
+        size: usize,
+    }
+
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    /// Warna tint dalam format 0xAABBGGRR: abu kebiruan gelap, alpha rendah.
+    /// Kepekatan utama diatur CSS sesuai pengaturan "Kepekatan kaca".
+    const TINT: u32 = 0x2018_1614;
+
+    type SetWca = unsafe extern "system" fn(HWND, *mut CompositionData) -> i32;
+
+    pub fn apply(hwnd: HWND) {
+        unsafe {
+            let user32 = LoadLibraryA(c"user32.dll".as_ptr().cast());
+            if user32.is_null() {
+                return;
+            }
+            let Some(proc) =
+                GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr().cast())
+            else {
+                return;
+            };
+            let set: SetWca = std::mem::transmute(proc);
+            for state in [ACCENT_ENABLE_ACRYLICBLURBEHIND, ACCENT_ENABLE_BLURBEHIND] {
+                let mut policy = AccentPolicy {
+                    accent_state: state,
+                    accent_flags: 2,
+                    gradient_color: TINT,
+                    animation_id: 0,
+                };
+                let mut data = CompositionData {
+                    attribute: WCA_ACCENT_POLICY,
+                    data: (&mut policy as *mut AccentPolicy).cast(),
+                    size: std::mem::size_of::<AccentPolicy>(),
+                };
+                if set(hwnd, &mut data) != 0 {
+                    return;
+                }
+            }
+        }
     }
 }

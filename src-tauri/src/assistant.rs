@@ -1,26 +1,27 @@
-//! Mesin status asisten. Tahap 1 belum punya audio, jadi `talk_now` memutar
-//! percakapan contoh agar alur overlay (mendengar → berpikir → berbicara) bisa dicoba.
-//! Tahap 2 mengganti `run_demo` dengan pipeline mikrofon + prefix + Whisper.
+//! Mesin status asisten: listening → thinking → speaking, lalu overlay disembunyikan.
+//! Saat siaga overlay tidak tampil sama sekali; status siaga hanya terlihat di tray.
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{overlay, settings::SettingsStore, tray};
+use crate::{ear::Ear, overlay, settings::SettingsStore, tray};
 
 pub const STATE_EVENT: &str = "assistant://state";
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AssistantState {
+    #[default]
     Idle,
     Listening,
     Thinking,
     Speaking,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct StatePayload {
     pub state: AssistantState,
     /// Teks ucapan pengguna (parsial saat mendengar).
@@ -35,9 +36,10 @@ pub struct StatePayload {
 
 #[derive(Default)]
 pub struct Assistant {
-    /// Naik setiap ada sesi baru, sehingga sesi lama berhenti sendiri.
+    /// Naik setiap ada sesi baru, sehingga tugas berjangka sesi lama berhenti sendiri.
     generation: AtomicU64,
     muted: AtomicBool,
+    current: Mutex<AssistantState>,
 }
 
 impl Assistant {
@@ -56,93 +58,92 @@ impl Assistant {
     fn is_current(&self, gen: u64) -> bool {
         self.generation.load(Ordering::SeqCst) == gen
     }
+
+    fn state(&self) -> AssistantState {
+        *self.current.lock().unwrap()
+    }
 }
 
-pub fn emit(app: &AppHandle, payload: &StatePayload) {
+fn emit(app: &AppHandle, payload: &StatePayload) {
+    *app.state::<Assistant>().current.lock().unwrap() = payload.state;
     let _ = app.emit(STATE_EVENT, payload);
     tray::reflect_state(app, payload.state);
 }
 
-/// Dipanggil dari pintasan global dan menu tray "Bicara sekarang".
+/// Ctrl+Space atau "Bicara sekarang" di tray: ucapan berikutnya langsung jadi perintah.
 pub fn talk_now(app: &AppHandle) {
-    let assistant = app.state::<Assistant>();
-    if assistant.is_muted() {
+    if app.state::<Assistant>().is_muted() {
         return;
     }
-    let gen = assistant.next_generation();
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move { run_demo(app, gen).await });
+    app.state::<Ear>().arm();
+    listening(app, "");
 }
 
-/// Hentikan sesi berjalan dan sembunyikan overlay.
+/// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
+pub fn listening(app: &AppHandle, heard: &str) {
+    app.state::<Assistant>().next_generation();
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Listening,
+            partial: heard.to_string(),
+            ..Default::default()
+        },
+    );
+    overlay::show(app);
+}
+
+/// Perintah lengkap sudah terdengar.
+///
+/// Tahap 2 baru sampai mendengar: balasan berupa teks konfirmasi.
+/// Tahap 3 akan menjalankan aksi dan membalas dengan suara Piper.
+pub fn command(app: &AppHandle, heard: &str, command: &str) {
+    let gen = app.state::<Assistant>().next_generation();
+    let mut p = StatePayload {
+        state: AssistantState::Thinking,
+        partial: heard.to_string(),
+        ..Default::default()
+    };
+    emit(app, &p);
+    overlay::show(app);
+
+    let app = app.clone();
+    let reply = format!("Saya dengar: “{command}”. Menjalankan perintah hadir di tahap 3.");
+    tauri::async_runtime::spawn(async move {
+        let alive = |app: &AppHandle| app.state::<Assistant>().is_current(gen);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if !alive(&app) {
+            return;
+        }
+        p.state = AssistantState::Speaking;
+        p.reply_shown = reply.chars().count();
+        p.reply = reply;
+        emit(&app, &p);
+
+        let hide_after = app.state::<SettingsStore>().get().hide_after_secs as u64;
+        tokio::time::sleep(Duration::from_secs(hide_after)).await;
+        if alive(&app) {
+            finish(&app);
+        }
+    });
+}
+
+/// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
     app.state::<Assistant>().next_generation();
-    emit(app, &idle());
+    app.state::<Ear>().disarm();
+    finish(app);
+}
+
+/// Tutup overlay hanya kalau Jarvis masih menunggu perintah (bukan sedang menjawab).
+pub fn cancel_if_listening(app: &AppHandle) {
+    if app.state::<Assistant>().state() == AssistantState::Listening {
+        cancel(app);
+    }
+}
+
+fn finish(app: &AppHandle) {
+    // Sembunyikan dulu, baru kosongkan isinya, agar tidak ada kedipan.
     overlay::hide(app);
-}
-
-fn idle() -> StatePayload {
-    StatePayload {
-        state: AssistantState::Idle,
-        partial: String::new(),
-        reply: String::new(),
-        reply_shown: 0,
-        action: None,
-        latency_ms: None,
-    }
-}
-
-async fn run_demo(app: AppHandle, gen: u64) {
-    const USER: &str = "Jarvis, buka Spotify dan putar playlist fokus";
-    const REPLY: &str = "Siap. Ini masih contoh tahap 1, suara asli hadir di tahap 2.";
-
-    let alive = |app: &AppHandle| app.state::<Assistant>().is_current(gen);
-    let sleep = |ms: u64| tokio::time::sleep(Duration::from_millis(ms));
-
-    overlay::show(&app);
-    let mut p = idle();
-    p.state = AssistantState::Listening;
-    emit(&app, &p);
-
-    // Teks ucapan muncul kata demi kata, seperti transkrip bertahap Whisper.
-    let words: Vec<&str> = USER.split(' ').collect();
-    for i in 1..=words.len() {
-        sleep(240).await;
-        if !alive(&app) {
-            return;
-        }
-        p.partial = words[..i].join(" ");
-        emit(&app, &p);
-    }
-
-    sleep(600).await;
-    if !alive(&app) {
-        return;
-    }
-    p.state = AssistantState::Thinking;
-    p.latency_ms = Some(300);
-    emit(&app, &p);
-
-    sleep(500).await;
-    p.state = AssistantState::Speaking;
-    p.reply = REPLY.into();
-    p.action = Some("Contoh aksi · belum dijalankan".into());
-    let total = REPLY.chars().count();
-    let mut shown = 0;
-    while shown < total {
-        if !alive(&app) {
-            return;
-        }
-        shown = (shown + 2).min(total);
-        p.reply_shown = shown;
-        emit(&app, &p);
-        sleep(45).await;
-    }
-
-    let hide_after = app.state::<SettingsStore>().get().hide_after_secs as u64;
-    sleep(hide_after * 1000).await;
-    if alive(&app) {
-        emit(&app, &idle());
-        overlay::hide(&app);
-    }
+    emit(app, &StatePayload::default());
 }

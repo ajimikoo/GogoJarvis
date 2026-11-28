@@ -1,8 +1,10 @@
 //! Perintah yang dipanggil UI lewat `invoke`.
 
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::ear::{capture, models, Ear, EarStatus};
 use crate::{
     assistant, hotkey,
     settings::{Settings, SettingsStore},
@@ -25,6 +27,16 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
     }
     let saved = store.set(settings)?;
     apply_autostart(&app, saved.launch_at_startup);
+
+    // Mikrofon, model, akselerasi, dan sensitivitas butuh telinga dibangun ulang.
+    if saved.mic_device != old.mic_device
+        || saved.whisper_model != old.whisper_model
+        || saved.acceleration != old.acceleration
+        || saved.sensitivity != old.sensitivity
+        || saved.prefix != old.prefix
+    {
+        app.state::<Ear>().restart();
+    }
     let _ = app.emit(SETTINGS_EVENT, &saved);
     Ok(saved)
 }
@@ -32,6 +44,42 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
 #[tauri::command]
 pub fn talk_now(app: AppHandle) {
     assistant::talk_now(&app);
+}
+
+#[tauri::command]
+pub fn list_microphones() -> Vec<capture::MicInfo> {
+    capture::list()
+}
+
+#[tauri::command]
+pub fn model_status(app: AppHandle) -> Vec<models::ModelStatus> {
+    models::status(&app)
+}
+
+#[tauri::command]
+pub async fn download_model(app: AppHandle, key: String) -> Result<(), String> {
+    models::download(app.clone(), key).await?;
+    app.state::<Ear>().restart();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ear_status(ear: State<'_, Ear>) -> EarStatus {
+    ear.status()
+}
+
+#[derive(Serialize)]
+pub struct BuildInfo {
+    version: &'static str,
+    gpu_build: bool,
+}
+
+#[tauri::command]
+pub fn build_info() -> BuildInfo {
+    BuildInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        gpu_build: cfg!(feature = "gpu-vulkan"),
+    }
 }
 
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
