@@ -204,3 +204,9 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) {
         log::warn!("autostart: {e}");
     }
 }
+
+/// Catatan perubahan (CHANGELOG.md di root repo, disisipkan saat build).
+#[tauri::command]
+pub fn changelog() -> &'static str {
+    include_str!("../../CHANGELOG.md")
+}

@@ -109,10 +109,14 @@ jobs:
             echo "Tag $GITHUB_REF_NAME tidak sama dengan versi $TAG di tauri.conf.json" >&2
             exit 1
           fi
+          # Catatan rilis dari CHANGELOG.md (bagian versi ini); kalau tidak ada, buat otomatis.
+          node scripts/changelog-notes.js "$VERSION" > notes.md
+          if [[ -s notes.md ]]; then NOTES=(--notes-file notes.md); else NOTES=(--generate-notes); fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            if [[ -s notes.md ]]; then gh release edit "$TAG" --notes-file notes.md; fi
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Jarvis $TAG" --generate-notes --latest
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Jarvis $TAG" "${NOTES[@]}" --latest
           fi
           # Pra-rilis lama "terbaru" diganti rilis bernomor versi.
           gh release delete terbaru --cleanup-tag -y 2>/dev/null || true

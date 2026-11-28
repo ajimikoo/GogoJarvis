@@ -156,8 +156,13 @@ fn system_prompt(s: &Settings) -> String {
         "Kamu adalah {name}, asisten suara seperti Jarvis di komputer Windows milik pengguna. \
          Jawabanmu akan dibacakan dengan suara, jadi jawab singkat (maksimal 2 kalimat), \
          tanpa markdown, tanpa daftar, tanpa emoji, tanpa URL. {lang} \
-         Kalau pengguna meminta aksi di komputer, panggil tool yang sesuai lalu beri konfirmasi singkat. \
-         Jangan mengarang hasil aksi yang tidak bisa kamu lakukan. Waktu sekarang: {now}.",
+         Teks pengguna berasal dari pengenalan suara, jadi bisa ada salah dengar: tafsirkan maksud \
+         yang paling masuk akal (mis. 'spotifai' = Spotify). \
+         Kalau pengguna meminta aksi di komputer, SELALU panggil tool yang sesuai (boleh beberapa \
+         tool berurutan untuk perintah majemuk, mis. buka Spotify lalu play_pause). \
+         Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
+         Kalau maksudnya tidak jelas, tanyakan balik dalam satu kalimat pendek. \
+         Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.",
         name = s.prefix,
     )
 }
@@ -185,6 +190,13 @@ fn tools(s: &Settings) -> Value {
             "description": "Buka aplikasi (nama di menu Start), folder (unduhan, dokumen, gambar), situs populer, atau URL lengkap.",
             "parameters": {"type": "object", "properties": {
                 "target": {"type": "string", "description": "Nama aplikasi/situs seperti diucapkan, mis. 'chrome', 'youtube', atau URL https://..."}
+            }, "required": ["target"]}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "close_target",
+            "description": "Tutup aplikasi (mis. 'spotify', 'chrome') atau tab/jendela yang judulnya memuat nama itu (mis. 'youtube').",
+            "parameters": {"type": "object", "properties": {
+                "target": {"type": "string", "description": "Nama aplikasi atau judul tab/jendela seperti diucapkan"}
             }, "required": ["target"]}
         }}),
         json!({"type": "function", "function": {
@@ -226,6 +238,9 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
     match name {
         "open_target" if !arg("target").is_empty() => {
             Some(Intent::Open(arg("target").to_lowercase()))
+        }
+        "close_target" if !arg("target").is_empty() => {
+            Some(Intent::Close(arg("target").to_lowercase()))
         }
         "web_search" if !arg("query").is_empty() => Some(Intent::Search(arg("query").to_string())),
         "run_custom_command" => s
@@ -405,7 +420,7 @@ async fn send(
     let mut body = json!({
         "model": model,
         "messages": messages,
-        "temperature": 0.4,
+        "temperature": 0.2,
         "max_tokens": 300,
     });
     if let Some(t) = tools {
@@ -652,10 +667,23 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
     let mut combined = Outcome::default();
     let mut said = Vec::new();
     let mut actions = Vec::new();
+    let mut opened = false;
     for (name, args) in &reply.calls {
         let Some(intent) = tool_intent(name, args, s) else {
+            log::warn!("AI memanggil tool tidak dikenal: {name} {args}");
             continue;
         };
+        log::info!("AI → {intent:?}");
+        // Beri waktu aplikasi yang baru dibuka sebelum tombol media dikirim.
+        if opened
+            && matches!(
+                intent,
+                Intent::PlayPause | Intent::NextTrack | Intent::PrevTrack
+            )
+        {
+            std::thread::sleep(Duration::from_millis(3000));
+        }
+        opened = matches!(intent, Intent::Open(_));
         let o = hands::act(intent, s);
         said.push(o.reply);
         actions.extend(o.action);
@@ -663,8 +691,9 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
         combined.confirm = combined.confirm.or(o.confirm);
     }
     let text_reply = speakable(&reply.text);
-    // Konfirmasi aksi berisiko harus terdengar apa adanya.
-    combined.reply = if combined.confirm.is_some() || text_reply.is_empty() {
+    // Kalau ada aksi yang dijalankan, yang diucapkan adalah hasil nyatanya (bukan klaim AI).
+    // Konfirmasi aksi berisiko juga harus terdengar apa adanya.
+    combined.reply = if !said.is_empty() || text_reply.is_empty() {
         said.join(" ")
     } else {
         text_reply
@@ -846,7 +875,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 4);
+        assert_eq!(t.as_array().unwrap().len(), 5);
         assert_eq!(
             tool_intent("run_custom_command", &json!({"phrase": "mode kerja"}), &s),
             Some(Intent::User(0))
@@ -855,7 +884,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 3);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 4);
     }
 
     #[test]

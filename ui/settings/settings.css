@@ -96,3 +96,7 @@ button, input, select { font: inherit; color: inherit; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; font-size: 12px; }
 
 .heard { margin: 8px 2px 0; font-size: 13px; }
+.changelog { padding: 14px 16px; }
+.changelog h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.changelog ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.changelog li { color: var(--text-2); line-height: 1.45; }

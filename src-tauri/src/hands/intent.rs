@@ -11,6 +11,8 @@ pub enum Intent {
     User(usize),
     /// Buka aplikasi, situs, atau folder berdasarkan nama yang diucapkan.
     Open(String),
+    /// Tutup jendela/tab (judul cocok) atau aplikasi (nama proses), mis. "YouTube", "Spotify".
+    Close(String),
     Search(String),
     Time,
     Date,
@@ -65,6 +67,19 @@ const OPEN_VERBS: &[&str] = &[
     "run",
 ];
 
+const CLOSE_VERBS: &[&str] = &[
+    "tutup",
+    "tutupkan",
+    "tutupin",
+    "close",
+    "keluar",
+    "keluarkan",
+    "hentikan",
+    "matikan",
+    "quit",
+    "exit",
+    "kill",
+];
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
 
 /// Huruf kecil, tanda baca jadi spasi, buang kata pengisi.
@@ -300,6 +315,17 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         return Intent::Date;
     }
 
+    if let Some(target) = strip_verb(&norm, CLOSE_VERBS) {
+        let target = target
+            .trim_start_matches("dari ")
+            .trim_start_matches("tab ")
+            .trim_start_matches("jendela ")
+            .trim_start_matches("window ")
+            .trim();
+        if !target.is_empty() {
+            return Intent::Close(target.to_string());
+        }
+    }
     if let Some(q) = strip_verb(&norm, SEARCH_VERBS) {
         return Intent::Search(q.to_string());
     }
@@ -316,6 +342,20 @@ mod tests {
 
     fn p(text: &str) -> Intent {
         parse(text, &[])
+    }
+
+    #[test]
+    fn close_variants() {
+        assert_eq!(p("tutup YouTube"), Intent::Close("youtube".into()));
+        assert_eq!(
+            p("coba close Spotify dong"),
+            Intent::Close("spotify".into())
+        );
+        assert_eq!(p("tutup tab YouTube"), Intent::Close("youtube".into()));
+        assert_eq!(p("keluar dari Chrome"), Intent::Close("chrome".into()));
+        // Daya tetap dikenali lebih dulu.
+        assert_eq!(p("matikan komputer"), Intent::Shutdown);
+        assert_eq!(p("matikan layar"), Intent::ScreenOff);
     }
 
     #[test]

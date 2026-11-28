@@ -90,6 +90,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::talk_now,
+            commands::changelog,
             commands::list_microphones,
             commands::model_status,
             commands::download_model,

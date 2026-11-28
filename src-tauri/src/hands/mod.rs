@@ -3,6 +3,7 @@
 //! Urutan: tabel perintah pengguna → perintah bawaan (buka, cari, volume, layar, …).
 //! Perintah yang tidak dikenali akan dijawab AI di tahap 4.
 
+pub mod close;
 pub mod intent;
 pub mod system;
 
@@ -88,6 +89,15 @@ impl Lang {
 pub fn handle(text: &str, settings: &Settings, pending: Option<Intent>) -> Outcome {
     let l = Lang(settings.language == "en");
     let intent = intent::parse(text, &settings.commands);
+    log::info!("niat: “{text}” → {intent:?}");
+
+    // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
+    // yang tidak dikenal, seluruh kalimat diserahkan ke AI (bukan digabung jadi nama app).
+    if pending.is_none() && !matches!(intent, Intent::User(_)) {
+        if let Some(steps) = compound(text, settings) {
+            return run_steps(steps, settings);
+        }
+    }
 
     if let Some(waiting) = pending {
         match intent {
@@ -97,6 +107,88 @@ pub fn handle(text: &str, settings: &Settings, pending: Option<Intent>) -> Outco
         }
     }
     act(intent, settings)
+}
+
+/// Kata penyambung antar langkah.
+const JOINERS: &[&str] = &[
+    " dan ",
+    " lalu ",
+    " terus ",
+    " kemudian ",
+    " habis itu ",
+    " setelah itu ",
+    " and ",
+    " then ",
+    ", ",
+];
+
+/// `Some` hanya kalau kalimat terdiri dari 2+ langkah yang semuanya dikenal.
+/// `Some(vec![])`-nya tidak pernah terjadi; kalimat satu langkah → `None`.
+fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
+    let mut parts = vec![format!(
+        " {} ",
+        text.to_lowercase().replace([',', ';'], ", ")
+    )];
+    for j in JOINERS {
+        parts = parts
+            .iter()
+            .flat_map(|p| p.split(j).map(str::to_string).collect::<Vec<_>>())
+            .collect();
+    }
+    let parts: Vec<&str> = parts
+        .iter()
+        .map(|p| p.trim().trim_matches(['.', '!', '?']).trim())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let steps: Vec<Intent> = parts
+        .iter()
+        .map(|p| intent::parse(p, &settings.commands))
+        .collect();
+    if steps
+        .iter()
+        .any(|i| matches!(i, Intent::Unknown | Intent::Yes | Intent::No))
+    {
+        // Ada bagian yang tidak dikenal: tandai lewat `parse` utuh = Unknown agar ke AI.
+        return Some(vec![Intent::Unknown]);
+    }
+    log::info!("langkah: {steps:?}");
+    Some(steps)
+}
+
+fn run_steps(steps: Vec<Intent>, settings: &Settings) -> Outcome {
+    let l = Lang(settings.language == "en");
+    if steps == [Intent::Unknown] {
+        return run(Intent::Unknown, settings, &l);
+    }
+    let mut total = Outcome::default();
+    let (mut said, mut actions) = (Vec::new(), Vec::new());
+    let mut opened = false;
+    for intent in steps {
+        // Beri waktu aplikasi yang baru dibuka sebelum tombol media dikirim.
+        let media = matches!(
+            intent,
+            Intent::PlayPause | Intent::NextTrack | Intent::PrevTrack
+        );
+        if opened && media {
+            std::thread::sleep(std::time::Duration::from_millis(3000));
+        }
+        opened = matches!(intent, Intent::Open(_));
+        let o = act(intent, settings);
+        said.push(o.reply);
+        actions.extend(o.action);
+        total.after = total.after.or(o.after);
+        if o.confirm.is_some() {
+            // Aksi berisiko menunggu "ya": hentikan di sini.
+            total.confirm = o.confirm;
+            break;
+        }
+    }
+    total.reply = said.join(" ");
+    total.action = (!actions.is_empty()).then(|| actions.join(" · "));
+    total
 }
 
 /// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
@@ -134,6 +226,11 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
     match intent {
         Intent::User(i) => run_user(settings, i, l),
         Intent::Open(target) => open(&target, l),
+        Intent::Close(target) => match close::close(&target) {
+            Ok(label) => Outcome::say(format!("{} {label}.", l.t("Menutup", "Closing")))
+                .with_action(format!("Tutup · {label}")),
+            Err(e) => Outcome::say(e),
+        },
         Intent::Search(q) => {
             let url = format!("https://www.google.com/search?q={}", url_encode(&q));
             match system::shell_open(&url) {
@@ -436,6 +533,25 @@ mod tests {
     fn encodes_query() {
         assert_eq!(url_encode("nasi goreng & es"), "nasi+goreng+%26+es");
         assert_eq!(url_encode("café"), "caf%C3%A9");
+    }
+
+    #[test]
+    fn compound_commands() {
+        let s = Settings::default();
+        assert_eq!(
+            compound("buka Spotify dan play music", &s),
+            Some(vec![Intent::Open("spotify".into()), Intent::PlayPause])
+        );
+        assert_eq!(
+            compound("Buka Chrome, lalu naikkan volume.", &s),
+            Some(vec![Intent::Open("chrome".into()), Intent::VolumeUp])
+        );
+        assert_eq!(compound("buka Spotify", &s), None);
+        // Bagian yang tidak dikenal: seluruh kalimat ke AI, bukan jadi nama aplikasi.
+        assert_eq!(
+            compound("buka Spotify dan ceritakan lelucon", &s),
+            Some(vec![Intent::Unknown])
+        );
     }
 
     #[test]

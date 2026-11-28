@@ -135,8 +135,14 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         let pending = app.state::<Assistant>().take_pending();
         let mut outcome = hands::handle(&command, &settings, pending);
         if outcome.unknown && brain::configured(&settings) {
+            log::info!("tidak dikenal lokal, tanya AI: “{command}”");
             outcome = brain::ask(&app, &command, &settings);
         }
+        log::info!(
+            "hasil: aksi {:?}, balasan “{}”",
+            outcome.action,
+            outcome.reply
+        );
         if !alive() {
             return;
         }
@@ -151,9 +157,13 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
             history::add(&app, &p.partial, &p.reply, p.action.clone(), p.latency_ms);
         }
 
-        if let Err(e) = voice::speak(&app, &outcome.reply, alive) {
-            log::warn!("suara: {e}");
-        }
+        let spoke = match voice::speak(&app, &outcome.reply, alive) {
+            Ok(()) => settings.voice_enabled,
+            Err(e) => {
+                log::warn!("suara: {e}");
+                false
+            }
+        };
         if !alive() {
             return;
         }
@@ -172,7 +182,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
             return;
         }
 
-        let until = Instant::now() + Duration::from_secs(settings.hide_after_secs as u64);
+        let until = Instant::now() + linger(spoke, settings.hide_after_secs);
         while Instant::now() < until {
             if !alive() {
                 return;
@@ -183,6 +193,16 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
             finish(&app);
         }
     });
+}
+
+/// Berapa lama overlay tetap tampil setelah selesai. Kalau balasannya sudah diucapkan,
+/// overlay langsung hilang; kalau tidak (suara mati), beri waktu untuk membaca.
+fn linger(spoke: bool, hide_after_secs: u8) -> Duration {
+    if spoke {
+        Duration::from_millis(600)
+    } else {
+        Duration::from_secs(hide_after_secs as u64)
+    }
 }
 
 /// Tampilkan dan ucapkan pesan singkat (mis. pengenalan suara gagal), lalu kembali siaga.
@@ -200,10 +220,14 @@ pub fn say(app: &AppHandle, message: &str) {
     std::thread::spawn(move || {
         let alive = || app.state::<Assistant>().is_current(gen);
         let settings = app.state::<SettingsStore>().get();
-        if let Err(e) = voice::speak(&app, &p.reply, alive) {
-            log::warn!("suara: {e}");
-        }
-        let until = Instant::now() + Duration::from_secs(settings.hide_after_secs as u64);
+        let spoke = match voice::speak(&app, &p.reply, alive) {
+            Ok(()) => settings.voice_enabled,
+            Err(e) => {
+                log::warn!("suara: {e}");
+                false
+            }
+        };
+        let until = Instant::now() + linger(spoke, settings.hide_after_secs);
         while Instant::now() < until {
             if !alive() {
                 return;

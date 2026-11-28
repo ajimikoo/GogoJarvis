@@ -17,6 +17,7 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="ai">Model AI</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="riwayat">Riwayat</button>
+      <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
       <div class="side-foot">
         <b><span class="dot"></span>Berjalan lokal</b>
         <span id="version">Versi 0.5</span>
@@ -169,6 +170,12 @@
         </div>
         <div class="group" id="history_list"></div>
         <p class="muted small" id="history_empty">Belum ada percakapan.</p>
+      </section>
+      <section class="panel" data-panel="changelog" hidden>
+        <div class="p-head">
+          <div><h1>Changelog</h1><p class="muted" id="changelog_current">Perubahan di tiap versi Jarvis, terbaru di atas.</p></div>
+        </div>
+        <div id="changelog"></div>
       </section>
     </main>
   </div>
