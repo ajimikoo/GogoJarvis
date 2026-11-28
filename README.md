@@ -19,10 +19,27 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 
 ## Menjalankan
 
-Kebutuhan untuk build: Windows 10/11, [Rust](https://rustup.rs) stable, Node.js 18+,
-Visual Studio Build Tools (C++), [CMake](https://cmake.org/download/), dan
-[LLVM](https://github.com/llvm/llvm-project/releases) (untuk membangun whisper.cpp).
-WebView2 sudah ada di Windows 11.
+### Persiapan build (sekali saja)
+
+whisper.cpp ikut dikompilasi dari kode C++, jadi selain Rust dan Node.js perlu tiga alat lagi:
+
+| Alat | Untuk apa | Pasang (winget) | Pasang (scoop) |
+| --- | --- | --- | --- |
+| Visual Studio Build Tools, workload C++ | compiler dan linker MSVC | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` | (tidak ada) |
+| CMake | membangun whisper.cpp | `winget install Kitware.CMake` | `scoop install cmake` |
+| LLVM (libclang) | bindgen membaca header whisper.cpp | `winget install LLVM.LLVM` | `scoop install llvm` |
+| Rust stable, toolchain **MSVC** | backend | `winget install Rustlang.Rustup` | `scoop install rustup-msvc` |
+| Node.js 18+ | Tauri CLI | `winget install OpenJS.NodeJS.LTS` | `scoop install nodejs-lts` |
+
+Setelah memasang, jalankan pengecekan. Skrip ini juga mengisi `LIBCLANG_PATH` otomatis kalau
+LLVM ketemu (termasuk LLVM dari scoop, yang tidak ditemukan bindgen dengan sendirinya):
+
+```powershell
+npm run cek
+```
+
+Kalau muncul `Unable to find libclang`, berarti `LIBCLANG_PATH` belum terisi: jalankan
+`npm run cek`, tutup terminal, buka lagi, lalu build ulang. WebView2 sudah ada di Windows 11.
 
 Build dengan dukungan GPU (Vulkan, butuh [Vulkan SDK](https://vulkan.lunarg.com/)):
 `npm run tauri build -- --features gpu-vulkan`.

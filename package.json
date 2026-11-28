@@ -6,7 +6,8 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "cek": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/cek-build.ps1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0"
