@@ -119,6 +119,18 @@ pub fn open_logs() -> Result<(), String> {
     crate::hands::system::shell_open(&dir.to_string_lossy())
 }
 
+/// Tombol "Cek pembaruan" di tab Umum.
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> crate::updater::Status {
+    crate::updater::check(&app).await
+}
+
+/// Tombol "Pasang versi X": Jarvis ditutup, diperbarui, lalu dibuka lagi.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    crate::updater::install(&app).await
+}
+
 #[tauri::command]
 pub fn ai_providers() -> Vec<crate::brain::ProviderInfo> {
     crate::brain::providers_info()

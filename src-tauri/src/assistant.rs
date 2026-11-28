@@ -76,6 +76,11 @@ impl Assistant {
             .map(|(i, _)| i)
     }
 
+    /// Sedang mendengar, berpikir, atau bicara.
+    pub fn is_busy(&self) -> bool {
+        self.state() != AssistantState::Idle
+    }
+
     fn state(&self) -> AssistantState {
         *self.current.lock().unwrap()
     }

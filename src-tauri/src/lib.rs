@@ -5,6 +5,7 @@
 //! Tahap 3: menjalankan perintah (aplikasi, situs, sistem) dan membalas dengan suara Piper.
 //! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq, OpenRouter) dengan tool calling.
 //! Tahap 5: riwayat, unduh model otomatis saat pertama jalan, installer dari CI.
+//! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 
 mod assistant;
 mod brain;
@@ -18,6 +19,7 @@ mod overlay;
 mod settings;
 mod setup;
 mod tray;
+mod updater;
 mod voice;
 mod windows;
 
@@ -48,12 +50,14 @@ pub fn run() {
             Some(vec![TRAY_ARG]),
         ))
         .plugin(hotkey::plugin())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(assistant::Assistant::default())
         .manage(ear::Ear::default())
         .manage(voice::Voice::default())
         .manage(brain::Brain::default())
         .manage(history::History::default())
         .manage(setup::Setup::default())
+        .manage(updater::Updater::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let store = settings::SettingsStore::load(&handle);
@@ -71,6 +75,7 @@ pub fn run() {
             voice::warm_up(&handle);
             setup::first_run(&handle);
             hands::system::warm_start_apps();
+            updater::start(&handle);
 
             // Dari autostart: diam di tray. Dibuka manual: tampilkan pengaturan.
             let from_autostart = std::env::args().any(|a| a == TRAY_ARG);
@@ -99,6 +104,8 @@ pub fn run() {
             commands::clear_history,
             commands::setup_status,
             commands::setup_start,
+            commands::check_update,
+            commands::install_update,
             overlay::overlay_fit,
         ])
         .run(tauri::generate_context!())

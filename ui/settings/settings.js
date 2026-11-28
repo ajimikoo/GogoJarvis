@@ -23,7 +23,7 @@ function pressed(groupId, value) {
 }
 
 function render(s) {
-  for (const id of ["launch_at_startup", "close_to_tray"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["launch_at_startup", "close_to_tray", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
   pressed("overlay_position", s.overlay_position);
@@ -320,7 +320,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray", "voice_enabled", "history_enabled"]) {
+for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_enabled", "history_enabled"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
@@ -338,6 +338,48 @@ $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textCont
 $("sensitivity").addEventListener("change", (e) => save({ sensitivity: Number(e.target.value) }));
 $("mic_device").addEventListener("change", (e) => save({ mic_device: e.target.value || null }));
 $("try").addEventListener("click", () => invoke("talk_now"));
+// Pembaruan otomatis
+let update = null;
+function renderUpdate(u) {
+  update = u;
+  const btn = $("update_btn");
+  btn.disabled = false;
+  if (!u.enabled) {
+    $("update_title").textContent = "Pembaruan";
+    $("update_note").textContent = "Build ini dibuat sendiri, jadi tidak bisa update otomatis. Pakai installer dari halaman Releases.";
+    btn.hidden = true;
+    return;
+  }
+  btn.hidden = false;
+  if (u.installing) {
+    $("update_title").textContent = `Memasang versi ${u.available}`;
+    $("update_note").textContent = u.percent == null ? "Mengunduh…" : `Mengunduh… ${u.percent}%. Jarvis akan tertutup lalu terbuka lagi.`;
+    btn.disabled = true;
+  } else if (u.available) {
+    $("update_title").textContent = `Versi ${u.available} tersedia`;
+    $("update_note").textContent = `Sekarang versi ${u.current}. Jarvis akan tertutup sebentar lalu terbuka lagi.`;
+    btn.textContent = `Pasang versi ${u.available}`;
+  } else if (u.error) {
+    $("update_title").textContent = "Gagal cek pembaruan";
+    $("update_note").textContent = u.error;
+    btn.textContent = "Coba lagi";
+  } else {
+    $("update_title").textContent = "Sudah versi terbaru";
+    $("update_note").textContent = `Versi ${u.current}.`;
+    btn.textContent = "Cek pembaruan";
+  }
+}
+$("update_btn").addEventListener("click", async () => {
+  $("update_btn").disabled = true;
+  if (update?.available) {
+    invoke("install_update").catch((e) => toast(String(e), true));
+  } else {
+    $("update_note").textContent = "Mengecek…";
+    renderUpdate(await invoke("check_update"));
+  }
+});
+listen("update://status", (e) => renderUpdate(e.payload));
+
 $("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
 $("voice").addEventListener("change", (e) => save({ voice: e.target.value }));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
@@ -465,4 +507,5 @@ listen("ear://level", (e) => {
   render(settings);
   renderStatus(await invoke("ear_status"));
   await loadSetup();
+  renderUpdate(await invoke("check_update"));
 })();
