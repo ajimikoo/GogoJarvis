@@ -34,8 +34,18 @@ keyring = { version = "3", features = ["windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [target.'cfg(windows)'.dependencies]
+# Windows Media Session (panel media taskbar): putar Spotify tanpa deteksi layar.
+windows = { version = "0.62", features = [
+    "Media_Control",
+    "Foundation",
+    "Foundation_Collections",
+    # UI Automation: tekan tombol Play hasil teratas di aplikasi Spotify.
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",
     "Win32_Graphics_Dwm",

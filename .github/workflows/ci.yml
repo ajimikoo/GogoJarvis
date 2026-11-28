@@ -26,8 +26,10 @@ jobs:
           components: rustfmt
       - run: cargo fmt --check
         working-directory: src-tauri
-      - name: Sintaks JavaScript
-        run: for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
+      - name: Sintaks JavaScript & JSON
+        run: |
+          for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
+          node -e 'for (const f of ["package.json", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json"]) JSON.parse(require("fs").readFileSync(f, "utf8"));'
 
   # Satu job Windows setelah merge: cek, tes, lalu installer. Semua memakai profil release,
   # jadi whisper.cpp dan dependensi lain cukup di-compile sekali (dan di-cache antar run).

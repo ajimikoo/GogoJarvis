@@ -197,11 +197,42 @@ pub struct ModelStatus {
     pub approx_mb: u32,
 }
 
+fn non_empty(path: &std::path::Path) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false)
+}
+
+/// Cek apakah model terpasang dan tidak kosong. Untuk suara Piper, file `.onnx.json`
+/// di sebelahnya juga harus ada.
+pub fn is_installed(app: &AppHandle, key: &str) -> bool {
+    let p = path(app, key);
+    if !non_empty(&p) {
+        return false;
+    }
+    if key.starts_with("voice-") {
+        let json = dir(app).join(format!("{}.json", spec(key).file));
+        return non_empty(&json);
+    }
+    true
+}
+
+/// Ukuran persis untuk rilis GitHub yang dipin, mencegah file korup/terpotong.
+fn expected_bytes(key: &str) -> Option<u64> {
+    match key {
+        "piper" => Some(22_477_236),
+        "oww-mel" => Some(1_087_958),
+        "oww-embed" => Some(1_326_578),
+        "wake-hey-jarvis" => Some(1_271_370),
+        _ => None,
+    }
+}
+
 pub fn status(app: &AppHandle) -> Vec<ModelStatus> {
     all()
         .map(|m| ModelStatus {
             key: m.key.into(),
-            installed: path(app, m.key).exists(),
+            installed: is_installed(app, m.key),
             approx_mb: m.approx_mb,
         })
         .collect()
@@ -223,7 +254,7 @@ pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
     // yang sama bersamaan. Yang kedua menunggu, lalu selesai kalau file sudah ada.
     let lock = key_lock(&key);
     let _guard = lock.lock().await;
-    if path(&app, &key).exists() && (!key.starts_with("voice-") || path(&app, PIPER.key).exists()) {
+    if is_installed(&app, &key) && (!key.starts_with("voice-") || is_installed(&app, PIPER.key)) {
         return Ok(());
     }
     if key.starts_with("wake-") {
@@ -318,6 +349,21 @@ async fn fetch(
         attempt += 1;
         match fetch_once(from, &spec, &part, &emit).await {
             Ok(downloaded) => {
+                // Pastikan ukuran cocok untuk berkas rilis yang dipin (tidak termasuk .json).
+                let is_sidecar_json = target.extension().is_some_and(|e| e == "json");
+                if !is_sidecar_json {
+                    if let Some(expected) = expected_bytes(spec.key) {
+                        if downloaded != expected {
+                            break Err((
+                                format!(
+                                    "Ukuran berkas {} tidak sesuai ({downloaded} != {expected} byte), kemungkinan unduhan korup.",
+                                    spec.file
+                                ),
+                                false,
+                            ));
+                        }
+                    }
+                }
                 if let Err(e) = tokio::fs::rename(&part, &target).await {
                     break Err((format!("File model tidak bisa disimpan: {e}"), false));
                 }

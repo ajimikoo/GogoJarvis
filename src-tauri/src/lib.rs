@@ -41,9 +41,9 @@ fn log_dir() -> std::path::PathBuf {
 pub fn run() {
     crashlog::init(log_dir());
     tauri::Builder::default()
-        // Harus didaftarkan pertama: membuka Jarvis lagi hanya menampilkan jendela yang ada.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            windows::show_settings(app);
+        // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
+        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
+            log::info!("instance Jarvis sudah berjalan di system tray");
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -78,11 +78,7 @@ pub fn run() {
             hands::system::warm_start_apps();
             updater::start(&handle);
 
-            // Dari autostart: diam di tray. Dibuka manual: tampilkan pengaturan.
-            let from_autostart = std::env::args().any(|a| a == TRAY_ARG);
-            if !from_autostart {
-                windows::show_settings(&handle);
-            }
+            // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
         })
         .on_window_event(windows::on_window_event)

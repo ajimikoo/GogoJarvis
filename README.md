@@ -11,11 +11,11 @@ Dibangun dengan **Tauri 2 + Rust**; UI memakai token desain [Astryx](https://ast
 | Tahap | Isi | Status |
 | --- | --- | --- |
 | 1. Kerangka | Tray, autostart, tutup ke tray, satu instance, overlay pulau kaca, pintasan Ctrl+Space, pengaturan dasar | Selesai |
-| 2. Telinga | Mikrofon, deteksi suara, Whisper lokal, prefix suara satu kata | Selesai |
-| 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper hanya setelah prefix terdengar | Selesai, model kata perlu dilatih ([training/](training/README.md)) |
-| 3. Tangan dan suara | Tabel perintah, buka aplikasi/URL/sistem, suara Piper | Sedang dikerjakan |
-| 4. Otak | AI lewat API: Gemini, Groq, atau OpenRouter; tool calling | Sedang dikerjakan |
-| 5. Rapikan | Riwayat, unduh model saat pertama jalan, installer | Sedang dikerjakan |
+| 2. Telinga | Mikrofon, deteksi suara, Groq STT cloud & Whisper lokal, prefix suara | Selesai |
+| 2b. Wake word ringan | openWakeWord di Rust (tract), Whisper/STT hanya setelah prefix terdengar | Selesai ("Hey Jarvis" siap pakai; kata lain bisa dilatih di [training/](training/README.md)) |
+| 3. Tangan dan suara | Tabel perintah, buka/tutup aplikasi/URL/sistem, putar Spotify/YouTube, suara Piper | Selesai |
+| 4. Otak | AI lewat Gemini, Groq, OpenRouter, atau Ollama lokal; tool calling | Selesai |
+| 5. Rapikan | Riwayat, changelog, log crash, auto-update, unduh model otomatis, installer CI | Selesai |
 
 ## Unduh dan jalankan (tanpa build)
 
@@ -87,16 +87,15 @@ npm run dev      # mode pengembangan
 npm run build    # installer NSIS + MSI di src-tauri/target/release/bundle
 ```
 
-Setelah jalan: ikon Jarvis muncul di tray. Buka Pengaturan > Prefix suara, unduh model Base
-(sekitar 150 MB, sekali saja), lalu ucapkan "Jarvis, buka Chrome". Pulau kaca muncul dan
-menampilkan ucapanmu. Tanpa prefix, tekan **Ctrl+Space** lalu ucapkan perintahnya.
-Untuk suara balasan, buka Pengaturan > Suara lalu klik "Unduh suara" (mesin Piper dan satu
-suara, sekitar 85 MB). Daftar perintah bawaan dan tabel perintah buatan sendiri ada di
-Pengaturan > Perintah & aplikasi.
+Setelah jalan: Jarvis langsung aktif di system tray tanpa membuka jendela Pengaturan (klik ikon
+Jarvis di tray untuk membuka Pengaturan). Ucapkan "Hey Jarvis, buka Chrome" atau tekan
+**Ctrl+Space** lalu ucapkan perintahnya. Untuk suara balasan, buka Pengaturan > Suara lalu klik
+"Unduh suara" (mesin Piper dan satu suara, sekitar 85 MB). Daftar perintah bawaan dan tabel
+perintah buatan sendiri ada di Pengaturan > Perintah & aplikasi.
 
-Untuk pertanyaan bebas ("Jarvis, ibu kota Jepang apa?") atau perintah di luar tabel, pilih
-penyedia AI di Pengaturan > Model AI (Gemini, Groq, atau OpenRouter), tempel API key-nya,
-lalu klik "Tes koneksi". API key disimpan di Windows Credential Manager.
+Untuk pertanyaan bebas ("Hey Jarvis, ibu kota Jepang apa?") atau perintah di luar tabel, pilih
+penyedia AI di Pengaturan > Model AI (Gemini, Groq, OpenRouter, atau **Ollama** lokal tanpa API
+key), lalu klik "Tes koneksi". API key disimpan aman di Windows Credential Manager.
 
 ## Struktur
 

@@ -68,6 +68,18 @@ impl Vad {
         self.level
     }
 
+    /// Kosongkan buffer ucapan aktif (mis. saat mikrofon dibisukan atau Jarvis mulai bicara)
+    /// tanpa membuang estimasi lantai derau ruangan.
+    pub fn reset(&mut self) {
+        self.pending.clear();
+        self.pre_roll.clear();
+        self.in_speech = false;
+        self.loud_run = 0;
+        self.quiet_run = 0;
+        self.segment.clear();
+        self.level = 0.0;
+    }
+
     pub fn push(&mut self, samples: &[f32]) -> Vec<VadEvent> {
         let mut events = Vec::new();
         self.pending.extend_from_slice(samples);
@@ -181,5 +193,20 @@ mod tests {
         vad.push(&noise(0.5, 0.002));
         let events = vad.push(&tone(16.0, 0.3));
         assert!(events.iter().any(|e| matches!(e, VadEvent::SpeechEnd(_))));
+    }
+
+    #[test]
+    fn reset_clears_active_speech() {
+        let mut vad = Vad::new(6, 700);
+        vad.push(&noise(0.6, 0.002));
+        let events = vad.push(&tone(0.5, 0.3));
+        assert!(events.contains(&VadEvent::SpeechStart));
+        assert!(vad.in_speech());
+        assert!(!vad.current_segment().is_empty());
+
+        vad.reset();
+        assert!(!vad.in_speech());
+        assert!(vad.current_segment().is_empty());
+        assert_eq!(vad.level(), 0.0);
     }
 }

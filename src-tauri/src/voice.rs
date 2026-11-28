@@ -6,9 +6,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -18,10 +18,13 @@ use tauri::{AppHandle, Manager};
 use crate::ear::models;
 use crate::settings::{Settings, SettingsStore};
 
+/// Batas waktu tunggu Piper menghasilkan satu file WAV sebelum proses dianggap macet.
+const SYNTH_TIMEOUT: Duration = Duration::from_secs(15);
+
 struct Piper {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    stdout_rx: mpsc::Receiver<std::io::Result<String>>,
     /// Suara + kecepatan saat proses dibuat; berubah = proses dibuat ulang.
     config: String,
 }
@@ -29,6 +32,7 @@ struct Piper {
 impl Drop for Piper {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -45,15 +49,29 @@ impl Voice {
     }
 }
 
-/// Suara siap dipakai: mesin Piper dan model suara sudah diunduh.
+/// Suara siap dipakai: mesin Piper dan model suara (.onnx + .onnx.json) sudah diunduh.
 pub fn ready(app: &AppHandle, s: &Settings) -> bool {
-    models::path(app, models::PIPER.key).exists() && models::path(app, &s.voice).exists()
+    models::is_installed(app, models::PIPER.key) && models::is_installed(app, &s.voice)
+}
+
+/// Bersihkan sisa file WAV dari sesi sebelumnya (mis. jika aplikasi pernah crash).
+fn cleanup_temp_wavs() {
+    let Ok(entries) = std::fs::read_dir(work_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "wav") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Muat Piper di latar belakang supaya balasan pertama tidak menunggu model dimuat.
 pub fn warm_up(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
+        cleanup_temp_wavs();
         let s = app.state::<SettingsStore>().get();
         if s.voice_enabled && ready(&app, &s) {
             let voice = app.state::<Voice>();
@@ -108,11 +126,32 @@ fn spawn(app: &AppHandle, s: &Settings) -> Result<Piper, String> {
         .spawn()
         .map_err(|e| format!("Piper tidak bisa dijalankan: {e}"))?;
     let stdin = child.stdin.take().ok_or("stdin Piper tidak tersedia")?;
-    let stdout = BufReader::new(child.stdout.take().ok_or("stdout Piper tidak tersedia")?);
+    let stdout = child.stdout.take().ok_or("stdout Piper tidak tersedia")?;
+    let (tx, stdout_rx) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("jarvis-piper-out".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
     Ok(Piper {
         child,
         stdin,
-        stdout,
+        stdout_rx,
         config: config_key(s),
     })
 }
@@ -133,7 +172,7 @@ fn ensure<'a>(
     Ok(slot.as_mut().expect("baru saja diisi"))
 }
 
-/// Ubah teks jadi file WAV. Satu kali coba ulang kalau proses Piper mati.
+/// Ubah teks jadi file WAV. Satu kali coba ulang kalau proses Piper mati atau macet.
 fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, String> {
     let voice = app.state::<Voice>();
     let mut guard = voice.piper.lock().unwrap();
@@ -144,15 +183,14 @@ fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, Stri
         let result = (|| -> Result<PathBuf, String> {
             writeln!(piper.stdin, "{line}").map_err(|e| e.to_string())?;
             piper.stdin.flush().map_err(|e| e.to_string())?;
-            let mut out = String::new();
-            let n = piper
-                .stdout
-                .read_line(&mut out)
-                .map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Err("Piper berhenti".into());
+            match piper.stdout_rx.recv_timeout(SYNTH_TIMEOUT) {
+                Ok(Ok(out)) => Ok(PathBuf::from(out.trim())),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    Err("Piper terlalu lama menyusun suara (timeout)".into())
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err("Piper berhenti".into()),
             }
-            Ok(PathBuf::from(out.trim()))
         })();
         match result {
             Ok(p) => return Ok(p),

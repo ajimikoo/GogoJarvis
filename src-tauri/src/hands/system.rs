@@ -2,10 +2,15 @@
 //! Di luar Windows (hanya untuk pengembangan) sebagian besar aksi tidak melakukan apa-apa.
 
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use strsim::jaro_winkler;
+
+/// Lama cache daftar aplikasi menu Start sebelum dibaca ulang (agar aplikasi yang baru
+/// dipasang tetap bisa ditemukan tanpa perlu restart Jarvis).
+const START_APPS_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Copy)]
 pub enum Key {
@@ -26,17 +31,25 @@ pub struct StartApp {
     pub app_id: String,
 }
 
-static START_APPS: OnceLock<Vec<StartApp>> = OnceLock::new();
+static START_APPS: OnceLock<Mutex<Option<(Vec<StartApp>, Instant)>>> = OnceLock::new();
 
-/// Baca daftar aplikasi menu Start sekali, di latar belakang saat Jarvis mulai.
+/// Baca daftar aplikasi menu Start di latar belakang saat Jarvis mulai.
 pub fn warm_start_apps() {
     std::thread::spawn(|| {
-        start_apps();
+        let _ = start_apps();
     });
 }
 
-fn start_apps() -> &'static [StartApp] {
-    START_APPS.get_or_init(load_start_apps)
+fn start_apps() -> Vec<StartApp> {
+    let cache = START_APPS.get_or_init(|| Mutex::new(None));
+    if let Some((apps, at)) = cache.lock().unwrap().as_ref() {
+        if at.elapsed() < START_APPS_TTL {
+            return apps.clone();
+        }
+    }
+    let fresh = load_start_apps();
+    *cache.lock().unwrap() = Some((fresh.clone(), Instant::now()));
+    fresh
 }
 
 #[cfg(windows)]
@@ -69,8 +82,9 @@ fn load_start_apps() -> Vec<StartApp> {
 }
 
 /// Cari aplikasi menu Start yang namanya paling cocok dengan ucapan.
-pub fn find_start_app(spoken: &str) -> Option<&'static StartApp> {
-    best_match(spoken, start_apps())
+pub fn find_start_app(spoken: &str) -> Option<StartApp> {
+    let apps = start_apps();
+    best_match(spoken, &apps).cloned()
 }
 
 pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp> {
