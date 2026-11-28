@@ -41,9 +41,6 @@ struct Heard {
 const END_SILENCE_MS: u32 = 700;
 /// Jeda antar transkrip parsial selama pengguna bicara.
 const PARTIAL_EVERY: Duration = Duration::from_millis(700);
-/// Panjang awal ucapan (sampel 16 kHz) yang dicek untuk prefix sebelum Jarvis dipanggil.
-const HEAD: usize = 16_000 * 5 / 2;
-const HEAD_PARTIAL: usize = 16_000 * 3 / 2;
 /// Setelah Ctrl+Space atau prefix tanpa perintah, tunggu perintah selama ini.
 pub const ARM_SECS: u64 = 7;
 
@@ -187,7 +184,8 @@ fn run(app: AppHandle) {
             }
         };
 
-        // 2. Wake word (opsional): kalau modelnya ada, Whisper hanya jalan setelah prefix terdengar.
+        // 2. Wake word: satu-satunya pendeteksi prefix. Whisper hanya menyala setelah
+        //    prefix terdengar (atau Ctrl+Space), jadi CPU tetap ringan saat diam atau ada obrolan.
         let wake_path = models::path(&app, &models::wake_key(&s.prefix));
         let mut wake = if wake_path.exists() {
             match WakeWord::load(
@@ -198,7 +196,7 @@ fn run(app: AppHandle) {
             ) {
                 Ok(w) => Some(w),
                 Err(e) => {
-                    log::warn!("{e}; memakai Whisper untuk prefix");
+                    log::warn!("wake word: {e}");
                     None
                 }
             }
@@ -221,7 +219,7 @@ fn run(app: AppHandle) {
             format!("Mendengarkan “{}” dengan wake word (hemat CPU)", s.prefix)
         } else {
             format!(
-                "Mendengarkan “{}” lewat Whisper. Pasang model wake word agar lebih hemat CPU.",
+                "Model wake word “{}” belum ada. Pilih “Hey Jarvis”, atau tekan Ctrl+Space untuk memberi perintah.",
                 s.prefix
             )
         };
@@ -239,8 +237,6 @@ fn run(app: AppHandle) {
         let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
         // Overlay sedang menampilkan ucapan ini.
         let mut showing = false;
-        // Awal ucapan sudah dicek untuk prefix (sekali per ucapan, sebelum dipanggil).
-        let mut head_checked = false;
         let mut last_partial = Instant::now();
         let mut last_level = Instant::now();
         // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
@@ -284,20 +280,17 @@ fn run(app: AppHandle) {
                     }
                     Ok(false) => {}
                     Err(e) => {
-                        log::warn!("wake word: {e}; memakai Whisper untuk prefix");
+                        log::warn!("wake word: {e}");
                         wake = None;
                     }
                 }
             }
-            // Dengan wake word, Whisper hanya bekerja saat Jarvis sudah dipanggil.
-            let whisper_on = wake.is_none() || ear.is_armed();
+            // Whisper hanya bekerja setelah dipanggil (wake word atau Ctrl+Space).
+            let whisper_on = ear.is_armed();
 
             for event in vad.push(&audio) {
                 match event {
-                    VadEvent::SpeechStart => {
-                        last_partial = Instant::now();
-                        head_checked = false;
-                    }
+                    VadEvent::SpeechStart => last_partial = Instant::now(),
                     VadEvent::SpeechEnd(_) if !whisper_on => segments += 1,
                     VadEvent::SpeechEnd(segment) if too_faint(&segment) => {
                         segments += 1;
@@ -306,18 +299,7 @@ fn run(app: AppHandle) {
                     VadEvent::SpeechEnd(segment) => {
                         segments += 1;
                         let started = Instant::now();
-                        // Belum dipanggil: prefix pasti di awal ucapan. Cek bagian awalnya
-                        // dulu, dan baru transkrip semuanya kalau prefix memang terdengar.
-                        // Obrolan, TV, dan musik jadi jauh lebih murah.
-                        let head_only = !showing && !ear.is_armed() && segment.len() > HEAD;
-                        let mut text = if head_only {
-                            run_whisper(&mut whisper, &segment[..HEAD], &settings.language)
-                        } else {
-                            String::new()
-                        };
-                        if !head_only || prefix::strip(&text, &settings.prefix).is_some() {
-                            text = run_whisper(&mut whisper, &segment, &settings.language);
-                        }
+                        let text = run_whisper(&mut whisper, &segment, &settings.language);
                         log::info!(
                             "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
                             segment.len() as f32 / 16_000.0,
@@ -331,25 +313,14 @@ fn run(app: AppHandle) {
             }
 
             // Transkrip parsial: munculkan overlay begitu prefix terdengar.
-            // Sebelum prefix terdengar cukup sekali, dari 1,5 detik pertama; setelah itu
-            // (overlay tampil atau sudah dipanggil) diperbarui berkala.
-            let following = showing || ear.is_armed();
             if whisper_on
                 && vad.in_speech()
                 && last_partial.elapsed() >= PARTIAL_EVERY
-                && vad.current_segment().len() >= HEAD_PARTIAL
-                && (following || !head_checked)
+                && vad.current_segment().len() >= 12_000
             {
                 last_partial = Instant::now();
-                head_checked = true;
-                let audio = vad.current_segment();
-                let audio = if following {
-                    audio
-                } else {
-                    &audio[..HEAD_PARTIAL]
-                };
                 let text = whisper
-                    .transcribe(audio, &settings.language)
+                    .transcribe(vad.current_segment(), &settings.language)
                     .unwrap_or_default();
                 if !text.is_empty()
                     && (showing
