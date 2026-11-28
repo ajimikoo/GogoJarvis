@@ -179,6 +179,13 @@ struct Progress {
 /// Unduh model. Model wake word ikut mengunduh dua model dasar openWakeWord;
 /// suara Piper ikut mengunduh mesin Piper dan file konfigurasinya.
 pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
+    // Satu unduhan per model: tombol manual dan persiapan otomatis bisa meminta model
+    // yang sama bersamaan. Yang kedua menunggu, lalu selesai kalau file sudah ada.
+    let lock = key_lock(&key);
+    let _guard = lock.lock().await;
+    if path(&app, &key).exists() && (!key.starts_with("voice-") || path(&app, PIPER.key).exists()) {
+        return Ok(());
+    }
     if key.starts_with("wake-") {
         for base in [OWW_MEL, OWW_EMBED] {
             if !path(&app, base.key).exists() {
@@ -199,6 +206,19 @@ pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
         return download_piper(app).await;
     }
     download_one(app, key).await
+}
+
+fn key_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .entry(key.to_string())
+        .or_default()
+        .clone()
 }
 
 /// Zip Piper diekstrak ke folder model (isinya sudah berada di subfolder `piper/`).
@@ -227,14 +247,16 @@ async fn download_one(app: AppHandle, key: String) -> Result<(), String> {
     fetch(&app, spec.key, &url(&spec), &target).await
 }
 
-/// Unduh ke file sementara lalu ganti nama, supaya unduhan yang
-/// terputus tidak meninggalkan model rusak.
+/// Unduh ke file sementara lalu ganti nama, supaya unduhan yang terputus tidak
+/// meninggalkan model rusak. Kalau koneksi putus, dilanjutkan dari byte terakhir
+/// (HTTP Range) sampai 3 kali sebelum menyerah.
 async fn fetch(
     app: &AppHandle,
     key: &str,
     from: &str,
     target: &std::path::Path,
 ) -> Result<(), String> {
+    const ATTEMPTS: u32 = 3;
     let spec = spec(key);
     let target = target.to_path_buf();
     let part = target.with_extension("part");
@@ -251,56 +273,124 @@ async fn fetch(
         );
     };
 
-    let result: Result<(), String> = async {
-        tokio::fs::create_dir_all(dir(app))
-            .await
-            .map_err(|e| format!("Folder model tidak bisa dibuat: {e}"))?;
-        let resp = reqwest::get(from)
-            .await
-            .map_err(|e| format!("Unduhan gagal, periksa koneksi internet: {e}"))?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("wake-") {
-            return Err(format!(
-                "Model wake word untuk prefix ini belum dilatih. Sementara itu Jarvis memakai Whisper. Lihat training/README.md di repo ({}).",
-                spec.file
-            ));
-        }
-        if resp.status() == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("voice-") {
-            return Err("Suara ini tidak ditemukan di server Piper. Coba pilih suara lain.".into());
-        }
-        let resp = resp
-            .error_for_status()
-            .map_err(|e| format!("Unduhan gagal: {e}"))?;
-        let total = resp.content_length();
-        let mut file = tokio::fs::File::create(&part)
-            .await
-            .map_err(|e| format!("File model tidak bisa ditulis: {e}"))?;
-        let mut stream = resp.bytes_stream();
-        let mut downloaded = 0u64;
-        let mut last_emit = 0u64;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| format!("Unduhan terputus: {e}"))?;
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| format!("File model tidak bisa ditulis: {e}"))?;
-            downloaded += chunk.len() as u64;
-            if downloaded - last_emit > 2 * 1024 * 1024 {
-                last_emit = downloaded;
-                emit(downloaded, total, false, None);
+    let mut attempt = 0;
+    let result = loop {
+        attempt += 1;
+        match fetch_once(from, &spec, &part, &emit).await {
+            Ok(downloaded) => {
+                if let Err(e) = tokio::fs::rename(&part, &target).await {
+                    break Err((format!("File model tidak bisa disimpan: {e}"), false));
+                }
+                emit(downloaded, Some(downloaded), true, None);
+                break Ok(());
             }
+            Err(Fetch::Retry(e)) if attempt < ATTEMPTS => {
+                log::warn!("unduh {key}: {e}; mencoba lagi ({attempt}/{ATTEMPTS})");
+                tokio::time::sleep(std::time::Duration::from_secs(2 * attempt as u64)).await;
+            }
+            // Sisa unduhan disimpan supaya "Coba lagi" bisa melanjutkan.
+            Err(Fetch::Retry(e)) => break Err((e, true)),
+            Err(Fetch::Fatal(e)) => break Err((e, false)),
         }
-        file.flush().await.map_err(|e| e.to_string())?;
-        drop(file);
-        tokio::fs::rename(&part, &target)
-            .await
-            .map_err(|e| format!("File model tidak bisa disimpan: {e}"))?;
-        emit(downloaded, total, true, None);
-        Ok(())
-    }
-    .await;
+    };
 
-    if let Err(e) = &result {
-        let _ = tokio::fs::remove_file(&part).await;
+    result.map_err(|(e, resumable)| {
+        log::warn!("unduh {key}: {e}");
+        if !resumable {
+            let _ = std::fs::remove_file(&part);
+        }
         emit(0, None, true, Some(e.clone()));
+        e
+    })
+}
+
+enum Fetch {
+    /// Koneksi putus atau server sibuk: boleh dicoba lagi (dilanjutkan).
+    Retry(String),
+    Fatal(String),
+}
+
+async fn fetch_once(
+    from: &str,
+    spec: &ModelSpec,
+    part: &std::path::Path,
+    emit: &impl Fn(u64, Option<u64>, bool, Option<String>),
+) -> Result<u64, Fetch> {
+    use std::time::{Duration, Instant};
+    if let Some(dir) = part.parent() {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| Fetch::Fatal(format!("Folder model tidak bisa dibuat: {e}")))?;
     }
-    result
+    let have = tokio::fs::metadata(part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| Fetch::Fatal(e.to_string()))?;
+    let mut req = client.get(from);
+    if have > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| Fetch::Retry(format!("Unduhan gagal, periksa koneksi internet: {e}")))?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("wake-") {
+        return Err(Fetch::Fatal(format!(
+            "Model wake word untuk prefix ini belum dilatih. Sementara itu Jarvis memakai Whisper. Lihat training/README.md di repo ({}).",
+            spec.file
+        )));
+    }
+    if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("voice-") {
+        return Err(Fetch::Fatal(
+            "Suara ini tidak ditemukan di server Piper. Coba pilih suara lain.".into(),
+        ));
+    }
+    if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(Fetch::Retry(format!("Server sibuk ({status})")));
+    }
+    if !status.is_success() {
+        return Err(Fetch::Fatal(format!("Unduhan gagal ({status})")));
+    }
+    // 206 = server melanjutkan dari byte `have`; 200 = mulai dari awal.
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
+    let start = if resumed { have } else { 0 };
+    let total = resp.content_length().map(|n| n + start);
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(part)
+        .await
+        .map_err(|e| Fetch::Fatal(format!("File model tidak bisa ditulis: {e}")))?;
+    let mut stream = resp.bytes_stream();
+    let mut downloaded = start;
+    let mut last_emit = Instant::now();
+    emit(downloaded, total, false, None);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| Fetch::Retry(format!("Unduhan terputus: {e}")))?;
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| Fetch::Fatal(format!("File model tidak bisa ditulis: {e}")))?;
+        downloaded += chunk.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(200) {
+            last_emit = Instant::now();
+            emit(downloaded, total, false, None);
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| Fetch::Fatal(e.to_string()))?;
+    if let Some(t) = total {
+        if downloaded < t {
+            return Err(Fetch::Retry("Unduhan terputus sebelum selesai".into()));
+        }
+    }
+    Ok(downloaded)
 }

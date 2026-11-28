@@ -32,6 +32,8 @@ pub struct Progress {
     pub step: usize,
     pub total: usize,
     pub label: String,
+    /// Kunci model yang sedang diunduh (untuk mencocokkan `models://progress`).
+    pub key: String,
     pub done: bool,
     pub errors: Vec<String>,
 }
@@ -98,6 +100,7 @@ pub fn start(app: &AppHandle) {
         for (i, item) in items.iter().enumerate() {
             p.step = i + 1;
             p.label = item.label.clone();
+            p.key = item.key.clone();
             let _ = app.emit(EVENT, &p);
             if let Err(e) = models::download(app.clone(), item.key.clone()).await {
                 log::warn!("persiapan {}: {e}", item.key);
