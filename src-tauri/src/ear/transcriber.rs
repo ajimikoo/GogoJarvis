@@ -32,13 +32,11 @@ impl Transcriber {
     }
 
     /// `language`: kode ISO ("id", "en") atau "auto".
-    /// `prompt`: teks contoh untuk mengarahkan ejaan prefix dan istilah.
-    pub fn transcribe(
-        &mut self,
-        audio: &[f32],
-        language: &str,
-        prompt: &str,
-    ) -> Result<String, String> {
+    ///
+    /// Sengaja tanpa initial prompt: dengan prompt berisi contoh perintah, Whisper
+    /// "mendengar" kalimat prompt itu saat yang masuk hanya bising (pernah terjadi:
+    /// "Wok, matikan layar." padahal tidak ada yang bicara).
+    pub fn transcribe(&mut self, audio: &[f32], language: &str) -> Result<String, String> {
         // Whisper butuh minimal ~1 detik; tambahkan hening agar ucapan pendek tetap terbaca.
         let mut padded;
         let audio = if audio.len() < 16_000 {
@@ -52,7 +50,10 @@ impl Transcriber {
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(self.threads);
         params.set_language(Some(language));
-        params.set_initial_prompt(prompt);
+        // Buang hasil yang kemungkinan besar bukan ucapan (bising, musik, hening).
+        params.set_no_speech_thold(NO_SPEECH);
+        params.set_logprob_thold(-1.0);
+        params.set_temperature_inc(0.0);
         params.set_no_context(true);
         params.set_single_segment(true);
         params.set_no_timestamps(true);
@@ -69,12 +70,46 @@ impl Transcriber {
 
         let mut text = String::new();
         for seg in self.state.as_iter() {
+            if seg.no_speech_probability() > NO_SPEECH {
+                continue;
+            }
             if let Ok(s) = seg.to_str_lossy() {
                 text.push_str(&s);
             }
         }
-        Ok(clean(&text))
+        let text = clean(&text);
+        Ok(if is_hallucination(&text) {
+            String::new()
+        } else {
+            text
+        })
     }
+}
+
+/// Peluang "bukan ucapan" di atas ini dianggap hening/bising.
+const NO_SPEECH: f32 = 0.6;
+
+/// Kalimat yang sering dikarang Whisper dari hening atau bising (bahasa Indonesia/Inggris).
+fn is_hallucination(text: &str) -> bool {
+    let t: String = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect();
+    let t = t.trim();
+    const KNOWN: [&str; 10] = [
+        "terima kasih",
+        "terima kasih sudah menonton",
+        "terima kasih telah menonton",
+        "sampai jumpa",
+        "thank you",
+        "thanks for watching",
+        "thank you for watching",
+        "you",
+        "hmm",
+        "subtitle by",
+    ];
+    t.is_empty() || KNOWN.iter().any(|k| t == *k || t.starts_with("subtitle"))
 }
 
 /// Buang penanda non-ucapan Whisper seperti "[BLANK_AUDIO]" atau "(musik)".
@@ -95,7 +130,14 @@ pub fn clean(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::clean;
+    use super::{clean, is_hallucination};
+
+    #[test]
+    fn drops_common_hallucinations() {
+        assert!(is_hallucination("Terima kasih."));
+        assert!(is_hallucination("Hmm?"));
+        assert!(!is_hallucination("Jarvis, buka Chrome."));
+    }
 
     #[test]
     fn strips_markers() {

@@ -108,6 +108,14 @@ pub fn act(intent: Intent, settings: &Settings) -> Outcome {
                 "Yakin ingin me-restart komputer? Ucapkan “ya” untuk lanjut.",
                 "Restart the computer? Say “yes” to continue.",
             ),
+            Intent::Sleep => l.t(
+                "Yakin ingin menidurkan komputer? Ucapkan “ya” untuk lanjut.",
+                "Put the computer to sleep? Say “yes” to continue.",
+            ),
+            Intent::ScreenOff => l.t(
+                "Matikan layar? Ucapkan “ya” untuk lanjut.",
+                "Turn the screen off? Say “yes” to continue.",
+            ),
             _ => l.t(
                 "Yakin ingin mematikan komputer? Ucapkan “ya” untuk lanjut.",
                 "Shut down the computer? Say “yes” to continue.",
@@ -452,7 +460,11 @@ mod tests {
             Some(Deferred::Lock)
         );
         assert_eq!(
-            handle("matikan layar", &s, None).after,
+            handle("matikan layar", &s, None).confirm,
+            Some(Intent::ScreenOff)
+        );
+        assert_eq!(
+            handle("ya", &s, Some(Intent::ScreenOff)).after,
             Some(Deferred::ScreenOff)
         );
     }

@@ -285,16 +285,19 @@ fn run(app: AppHandle) {
             }
             // Dengan wake word, Whisper hanya bekerja saat Jarvis sudah dipanggil.
             let whisper_on = wake.is_none() || ear.is_armed();
-            let prompt = format!("{p}, buka Chrome. {p}, matikan layar.", p = settings.prefix);
 
             for event in vad.push(&audio) {
                 match event {
                     VadEvent::SpeechStart => last_partial = Instant::now(),
                     VadEvent::SpeechEnd(_) if !whisper_on => segments += 1,
+                    VadEvent::SpeechEnd(segment) if too_faint(&segment) => {
+                        segments += 1;
+                        log::debug!("ucapan terlalu pendek/pelan, dilewati");
+                    }
                     VadEvent::SpeechEnd(segment) => {
                         segments += 1;
                         let started = Instant::now();
-                        let text = match whisper.transcribe(&segment, &settings.language, &prompt) {
+                        let text = match whisper.transcribe(&segment, &settings.language) {
                             Ok(t) => t,
                             Err(e) => {
                                 log::warn!("whisper: {e}");
@@ -321,7 +324,7 @@ fn run(app: AppHandle) {
             {
                 last_partial = Instant::now();
                 let text = whisper
-                    .transcribe(vad.current_segment(), &settings.language, &prompt)
+                    .transcribe(vad.current_segment(), &settings.language)
                     .unwrap_or_default();
                 if !text.is_empty()
                     && (showing
@@ -360,6 +363,18 @@ fn run(app: AppHandle) {
         }
         drop(mic);
     }
+}
+
+/// Potongan yang terlalu pendek atau pelan hampir selalu jadi halusinasi Whisper
+/// ("Terima kasih.", "Hmm?"), jadi tidak usah ditranskrip.
+fn too_faint(segment: &[f32]) -> bool {
+    const MIN_SAMPLES: usize = 16_000 * 3 / 10; // 0,3 detik
+    const MIN_RMS: f32 = 0.004;
+    if segment.len() < MIN_SAMPLES {
+        return true;
+    }
+    let rms = (segment.iter().map(|x| x * x).sum::<f32>() / segment.len() as f32).sqrt();
+    rms < MIN_RMS
 }
 
 fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool) {
