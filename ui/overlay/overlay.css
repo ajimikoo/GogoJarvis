@@ -2,13 +2,22 @@ html, body { margin: 0; background: transparent; overflow: hidden; font-family: 
 [hidden] { display: none !important; }
 
 /* Tidak ada tampilan siaga: overlay hanya muncul saat Jarvis dipanggil.
-   Jendela dipotong mengikuti ukuran pulau (lihat overlay_fit di Rust),
-   jadi pulau selalu menempel di pojok kiri atas jendela. */
+   Jendela transparan per piksel; ukurannya = pulau + ruang bayangan (--pad),
+   lihat fit() di overlay.js. Semua bentuk kaca digambar di sini supaya tepinya halus. */
+:root { --pad: 18px; }
 .island {
-  position: absolute; left: 0; top: 0; box-sizing: border-box;
-  width: 560px; color: var(--glass-text); background: var(--glass);
+  position: absolute; left: var(--pad); top: var(--pad); box-sizing: border-box;
+  width: 560px; color: var(--glass-text);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .03) 42%, rgba(255, 255, 255, 0) 100%),
+    var(--glass);
   border: 1px solid var(--glass-line); border-radius: var(--r-chat);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .22),
+    inset 0 -1px 0 rgba(0, 0, 0, .18),
+    0 8px 24px rgba(0, 0, 0, .28);
   padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
 }
 
 .top { display: flex; align-items: center; gap: 10px; }

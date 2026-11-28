@@ -40,7 +40,7 @@ function render(p) {
   $("action").textContent = p.action ?? "";
 }
 
-// Setiap ukuran pulau berubah, minta Rust menyesuaikan jendela dan area blur.
+// Setiap ukuran pulau berubah, minta Rust menyesuaikan jendela (pulau + ruang bayangan).
 let pending = false;
 let last = "";
 function fit() {
@@ -49,10 +49,13 @@ function fit() {
   requestAnimationFrame(() => {
     pending = false;
     const r = island.getBoundingClientRect();
-    const key = `${Math.ceil(r.width)}x${Math.ceil(r.height)}`;
+    const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--pad")) || 0;
+    const width = Math.ceil(r.width + pad * 2);
+    const height = Math.ceil(r.height + pad * 2);
+    const key = `${width}x${height}`;
     if (key === last) return;
     last = key;
-    invoke("overlay_fit", { width: r.width, height: r.height, radius: 28 }).catch(console.error);
+    invoke("overlay_fit", { width, height }).catch(console.error);
   });
 }
 new ResizeObserver(fit).observe(island);
