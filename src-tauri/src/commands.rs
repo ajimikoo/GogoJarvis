@@ -112,6 +112,13 @@ pub fn open_link(url: String) -> Result<(), String> {
     crate::hands::system::shell_open(&url)
 }
 
+/// Tombol "Buka folder log" di tab Umum.
+#[tauri::command]
+pub fn open_logs() -> Result<(), String> {
+    let dir = crate::crashlog::dir().ok_or("Folder log belum siap")?;
+    crate::hands::system::shell_open(&dir.to_string_lossy())
+}
+
 #[tauri::command]
 pub fn ai_providers() -> Vec<crate::brain::ProviderInfo> {
     crate::brain::providers_info()
