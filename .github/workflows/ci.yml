@@ -13,8 +13,25 @@ env:
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
 
 jobs:
+  # Di PR hanya cek ringan (beberapa detik, tanpa compile): format Rust dan sintaks JS.
+  # Build, clippy, tes, dan installer baru jalan setelah PR di-merge ke main.
+  cek-ringan:
+    name: Cek ringan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - name: Sintaks JavaScript
+        run: for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
+
   rust:
     name: Rust (Windows)
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     defaults:
       run:
@@ -31,7 +48,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
-  # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di setiap PR.
+  # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di PR.
   installer:
     name: Installer (Windows)
     if: github.event_name != 'pull_request'
@@ -50,7 +67,23 @@ jobs:
         with:
           node-version: 20
       - run: npm install
-      - run: npm run build
+
+      # Dengan secret kunci tanda tangan, installer ditandatangani dan kunci publiknya
+      # disisipkan ke aplikasi supaya Jarvis bisa update otomatis. Tanpa secret: build biasa.
+      - name: Build installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" && -n "$TAURI_UPDATER_PUBKEY" ]]; then
+            node -e 'console.log(JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.TAURI_UPDATER_PUBKEY.trim()}}}))' > updater.conf.json
+            npm run build -- --config "$(cygpath -m "$PWD/updater.conf.json")"
+          else
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY / TAURI_UPDATER_PUBKEY belum ada: installer ini tidak bisa update otomatis."
+            npm run build
+          fi
 
       - name: Kumpulkan installer
         shell: bash
@@ -58,6 +91,11 @@ jobs:
           mkdir dist
           cp src-tauri/target/release/bundle/nsis/*.exe dist/
           cp src-tauri/target/release/bundle/msi/*.msi dist/
+          # latest.json: dibaca Jarvis yang sudah terpasang untuk tahu ada versi baru.
+          if ls src-tauri/target/release/bundle/nsis/*.exe.sig >/dev/null 2>&1; then
+            node scripts/latest-json.js "${{ github.repository }}" > dist/latest.json
+            cat dist/latest.json
+          fi
           ls -l dist
 
       - uses: actions/upload-artifact@v4

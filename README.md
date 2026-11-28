@@ -26,6 +26,31 @@ Installer Windows dibuat otomatis oleh GitHub Actions:
 - **Dari commit tertentu di main:** buka tab *Actions*, pilih run CI, lalu unduh artifact
   `jarvis-windows-…` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
 
+### Pembaruan otomatis
+
+Mulai v0.6.0 Jarvis mengecek rilis baru saat mulai dan setiap 6 jam (tab *Umum* > *Pembaruan*).
+Kalau "Perbarui otomatis" aktif, versi baru dipasang sendiri saat Jarvis sedang diam.
+Versi 0.5.x belum punya fitur ini, jadi pasang v0.6.0 secara manual sekali.
+
+Supaya CI bisa menandatangani update, pemilik repo perlu membuat kunci sekali
+(di PC sendiri, folder repo ini):
+
+```powershell
+npx tauri signer generate -w "$HOME\.tauri\jarvis.key"
+```
+
+Lalu tambahkan tiga secret di *Settings > Secrets and variables > Actions*:
+
+| Secret | Isi |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | isi file `jarvis.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | kata sandi yang diketik saat membuat kunci |
+| `TAURI_UPDATER_PUBKEY` | isi file `jarvis.key.pub` |
+
+Simpan `jarvis.key` baik-baik: kalau hilang, Jarvis yang sudah terpasang tidak bisa
+update otomatis lagi dan harus dipasang ulang manual. Tanpa secret, CI tetap membuat
+installer, hanya saja tanpa pembaruan otomatis.
+
 Installer belum ditandatangani, jadi Windows SmartScreen bisa menampilkan peringatan:
 klik *More info* > *Run anyway*.
 

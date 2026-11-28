@@ -83,6 +83,8 @@ pub struct Settings {
     pub ai_model: String,
     /// Simpan percakapan di tab Riwayat.
     pub history_enabled: bool,
+    /// Unduh dan pasang versi baru otomatis saat Jarvis sedang diam.
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +110,7 @@ impl Default for Settings {
             ai_provider: "none".into(),
             ai_model: String::new(),
             history_enabled: true,
+            auto_update: true,
         }
     }
 }
