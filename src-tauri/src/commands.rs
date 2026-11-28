@@ -211,3 +211,22 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) {
 pub fn changelog() -> &'static str {
     include_str!("../../CHANGELOG.md")
 }
+
+/// Client ID + Secret Spotify milik pengguna sudah diisi (nilainya tidak pernah dikirim ke UI).
+#[tauri::command]
+pub fn spotify_status() -> bool {
+    crate::spotify::own_credentials()
+}
+
+#[tauri::command]
+pub fn set_spotify(id: String, secret: String) -> Result<bool, String> {
+    crate::spotify::set_credentials(&id, &secret)?;
+    Ok(crate::spotify::own_credentials())
+}
+
+/// Tombol "Tes" Spotify: cari satu lagu.
+#[tauri::command]
+pub async fn test_spotify() -> Result<String, String> {
+    let t = crate::spotify::search("Hindia").await?;
+    Ok(format!("{} – {}", t.name, t.artist))
+}

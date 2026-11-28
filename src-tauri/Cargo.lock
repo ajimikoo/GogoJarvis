@@ -1824,6 +1824,7 @@ dependencies = [
  "toml 0.8.2",
  "tract-onnx",
  "whisper-rs",
+ "windows",
  "windows-sys 0.59.0",
  "zip 2.6.1",
 ]

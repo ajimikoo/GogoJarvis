@@ -476,6 +476,27 @@ $("ai_key_save").addEventListener("click", async () => {
     toast(String(err), true);
   }
 });
+function renderSpotify(has) {
+  $("sp_id").placeholder = has ? "••••••••  (tersimpan)" : "Client ID";
+  $("sp_secret").placeholder = has ? "••••••••  (tersimpan)" : "Client Secret";
+}
+$("sp_save").addEventListener("click", async () => {
+  try {
+    const has = await invoke("set_spotify", { id: $("sp_id").value, secret: $("sp_secret").value });
+    $("sp_id").value = $("sp_secret").value = "";
+    renderSpotify(has);
+    toast(has ? "Spotify tersimpan" : "Data Spotify dihapus");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
+$("sp_test").addEventListener("click", async () => {
+  try {
+    toast(`Spotify tersambung: ${await invoke("test_spotify")}`);
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
 $("ai_test").addEventListener("click", async () => {
   const box = $("ai_result");
   box.hidden = false;
@@ -574,6 +595,7 @@ listen("ear://level", (e) => {
   $("version").textContent = `Versi ${info.version}`;
   settings = await invoke("get_settings");
   aiProviders = await invoke("ai_providers");
+  renderSpotify(await invoke("spotify_status"));
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
   renderStatus(await invoke("ear_status"));

@@ -20,6 +20,11 @@ pub enum Intent {
     VolumeDown,
     Mute,
     PlayPause,
+    /// Putar di Spotify: buka kalau belum jalan, tunggu siap, lalu Play. Isinya judul
+    /// yang disebut (mis. "hindia"), `None` = lanjutkan musik terakhir.
+    PlaySpotify(Option<String>),
+    /// Putar video YouTube pertama untuk judul ini. `None` = judulnya belum disebut.
+    PlayYouTube(Option<String>),
     NextTrack,
     PrevTrack,
     ScreenOff,
@@ -80,6 +85,28 @@ const CLOSE_VERBS: &[&str] = &[
     "exit",
     "kill",
 ];
+/// Kata kerja "putar" (bukan jeda).
+const PLAY_VERBS: &[&str] = &[
+    "putar", "putarkan", "putarin", "puter", "puterin", "muter", "setel", "setelin", "mainkan",
+    "play",
+];
+/// Kata yang dibuang saat mengambil judul dari "putar … di Spotify/YouTube".
+const PLAY_NOISE: &[&str] = &[
+    "di", "on", "in", "dari", "pakai", "pake", "lewat", "via", "musik", "music", "lagu", "lagunya",
+    "song", "songs", "video", "videonya", "spotify", "spotifai", "youtube", "yutub", "yang",
+    "pertama", "first", "paling", "atas", "teratas", "satu", "dan",
+];
+
+/// Judul yang disebut setelah kata kerja putar/buka, tanpa kata pelengkap.
+fn play_query(words: &[&str]) -> Option<String> {
+    let q: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !PLAY_VERBS.contains(w) && !OPEN_VERBS.contains(w) && !PLAY_NOISE.contains(w))
+        .collect();
+    (!q.is_empty()).then(|| q.join(" "))
+}
+
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
 
 /// Huruf kecil, tanda baca jadi spasi, buang kata pengisi.
@@ -224,6 +251,23 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         && strip_verb(&norm, SEARCH_VERBS).is_none()
     {
         return Intent::Lock;
+    }
+
+    // Putar di Spotify / YouTube (sebelum tombol media biasa).
+    if has_any(&w, PLAY_VERBS) {
+        if has_any(&w, &["spotify", "spotifai"]) {
+            return Intent::PlaySpotify(play_query(&w));
+        }
+        if has_any(&w, &["youtube", "yutub"]) {
+            return Intent::PlayYouTube(play_query(&w));
+        }
+        // "putar video pertama", "play video lofi" (tanpa judul = lanjutkan video yang dijeda).
+        if has_any(&w, &["video", "videonya"]) {
+            let q = play_query(&w);
+            if q.is_some() || has_any(&w, &["pertama", "first", "teratas"]) {
+                return Intent::PlayYouTube(q);
+            }
+        }
     }
 
     // Volume dan media.
@@ -424,6 +468,31 @@ mod tests {
         assert_eq!(p("bisukan"), Intent::Mute);
         assert_eq!(p("lagu berikutnya"), Intent::NextTrack);
         assert_eq!(p("jeda musik"), Intent::PlayPause);
+        assert_eq!(p("putar video"), Intent::PlayPause);
+    }
+
+    #[test]
+    fn play_on_services() {
+        assert_eq!(p("play music di spotify"), Intent::PlaySpotify(None));
+        assert_eq!(p("putar lagu di Spotify dong"), Intent::PlaySpotify(None));
+        assert_eq!(
+            p("putar Hindia di Spotify"),
+            Intent::PlaySpotify(Some("hindia".into()))
+        );
+        assert_eq!(
+            p("play lofi hip hop di YouTube"),
+            Intent::PlayYouTube(Some("lofi hip hop".into()))
+        );
+        assert_eq!(p("play video pertama"), Intent::PlayYouTube(None));
+        assert_eq!(
+            p("putar video pertama di youtube"),
+            Intent::PlayYouTube(None)
+        );
+        assert_eq!(
+            p("putar video kucing lucu"),
+            Intent::PlayYouTube(Some("kucing lucu".into()))
+        );
+        assert_eq!(p("tutup Spotify"), Intent::Close("spotify".into()));
         assert_eq!(p("jam berapa sekarang?"), Intent::Time);
         assert_eq!(p("hari apa ini"), Intent::Date);
         assert_eq!(p("tampilkan desktop"), Intent::ShowDesktop);

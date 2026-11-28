@@ -5,6 +5,7 @@
 
 pub mod close;
 pub mod intent;
+pub mod media;
 pub mod system;
 
 use chrono::{Datelike, Local, Timelike};
@@ -163,25 +164,74 @@ fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
     Some(steps)
 }
 
-fn run_steps(steps: Vec<Intent>, settings: &Settings) -> Outcome {
+/// Gabungkan "buka X" + "putar" jadi satu langkah yang tahu harus memutar di mana.
+fn fuse(steps: Vec<Intent>) -> Vec<Intent> {
+    let mut out: Vec<Intent> = Vec::new();
+    for step in steps {
+        let prev = match out.last() {
+            Some(Intent::Open(t)) => Some(t.clone()),
+            _ => None,
+        };
+        let fused = prev.as_deref().and_then(|t| match (&step, service(t)) {
+            (Intent::PlayPause | Intent::PlaySpotify(_), Some(Service::Spotify)) => {
+                Some(match step.clone() {
+                    Intent::PlaySpotify(q) => Intent::PlaySpotify(q),
+                    _ => Intent::PlaySpotify(None),
+                })
+            }
+            // Tanpa judul, YouTube tetap dibuka lalu Jarvis menanyakan judulnya.
+            (Intent::PlayYouTube(Some(q)), Some(Service::YouTube)) => {
+                Some(Intent::PlayYouTube(Some(q.clone())))
+            }
+            _ => None,
+        });
+        match fused {
+            Some(f) => *out.last_mut().unwrap() = f,
+            None => out.push(step),
+        }
+    }
+    out
+}
+
+enum Service {
+    Spotify,
+    YouTube,
+}
+
+fn service(target: &str) -> Option<Service> {
+    let t = target.to_lowercase();
+    if t.contains("spotify") || t.contains("spotifai") {
+        Some(Service::Spotify)
+    } else if t.contains("youtube") || t.contains("yutub") {
+        Some(Service::YouTube)
+    } else {
+        None
+    }
+}
+
+/// Jalankan beberapa langkah berurutan (perintah majemuk dan tool call AI).
+/// Tidak ada jeda di sini: menunggu aplikasi siap dilakukan di latar belakang.
+pub fn run_steps(steps: Vec<Intent>, settings: &Settings) -> Outcome {
     let l = Lang(settings.language == "en");
     if steps == [Intent::Unknown] {
         return run(Intent::Unknown, settings, &l);
     }
     let mut total = Outcome::default();
     let (mut said, mut actions) = (Vec::new(), Vec::new());
-    let mut opened = false;
-    for intent in steps {
-        // Beri waktu aplikasi yang baru dibuka sebelum tombol media dikirim.
-        let media = matches!(
-            intent,
-            Intent::PlayPause | Intent::NextTrack | Intent::PrevTrack
-        );
-        if opened && media {
-            std::thread::sleep(std::time::Duration::from_millis(3000));
+    let mut opened: Option<String> = None;
+    for intent in fuse(steps) {
+        let o = match (&intent, opened.take()) {
+            // "buka VLC lalu play": tunggu aplikasinya siap lalu putar, tanpa menahan jawaban.
+            (Intent::PlayPause, Some(app)) => {
+                let name = app.split_whitespace().next().unwrap_or(&app).to_string();
+                media::play_when_ready(&name, std::time::Duration::from_secs(8));
+                Outcome::say(l.t("Lalu memutarnya.", "Then playing it.")).with_action("Putar")
+            }
+            _ => act(intent.clone(), settings),
+        };
+        if let Intent::Open(t) = &intent {
+            opened = Some(t.clone());
         }
-        opened = matches!(intent, Intent::Open(_));
-        let o = act(intent, settings);
         said.push(o.reply);
         actions.extend(o.action);
         total.after = total.after.or(o.after);
@@ -270,6 +320,8 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
             system::press(Key::PlayPause, 1);
             Outcome::say(l.t("Baik.", "Done.")).with_action("Putar / jeda")
         }
+        Intent::PlaySpotify(q) => play_spotify(q, l),
+        Intent::PlayYouTube(q) => play_youtube(q, l),
         Intent::NextTrack => {
             system::press(Key::Next, 1);
             Outcome::say(l.t("Lagu berikutnya.", "Next track."))
@@ -307,6 +359,105 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
                 "Sorry, I don't know that command yet. Add it in Settings > Commands, or connect an AI in Settings > AI model.",
             ))
         },
+    }
+}
+
+fn play_spotify(query: Option<String>, l: &Lang) -> Outcome {
+    if let Some(q) = query {
+        return play_spotify_track(&q, l);
+    }
+    if !media::has_session("spotify") {
+        match system::find_start_app("spotify") {
+            Some(app) => {
+                if let Err(e) = system::open_start_app(app) {
+                    return Outcome::say(e);
+                }
+            }
+            None => {
+                return Outcome::say(l.t(
+                    "Spotify belum terpasang di komputer ini.",
+                    "Spotify isn't installed on this computer.",
+                ))
+            }
+        }
+    }
+    // Menunggu Spotify siap terjadi di latar: jawaban langsung keluar.
+    media::play_when_ready("spotify", std::time::Duration::from_secs(20));
+    Outcome::say(l.t("Memutar musik di Spotify.", "Playing music on Spotify."))
+        .with_action("Spotify · Putar")
+}
+
+/// "putar Hindia di Spotify": cari lagunya (Client ID milik pengguna), buka di aplikasi
+/// Spotify yang sudah login, lalu pastikan lagu itu yang berputar.
+fn play_spotify_track(q: &str, l: &Lang) -> Outcome {
+    let found = if crate::spotify::configured() {
+        Some(crate::spotify::search_blocking(q))
+    } else {
+        None
+    };
+    match found {
+        Some(Ok(track)) => match system::shell_open(&track.uri) {
+            Ok(()) => {
+                media::play_title_when_ready(
+                    "spotify",
+                    &track.name,
+                    std::time::Duration::from_secs(20),
+                );
+                let label = if track.artist.is_empty() {
+                    track.name.clone()
+                } else {
+                    format!("{} – {}", track.name, track.artist)
+                };
+                Outcome::say(format!("{} {label}.", l.t("Memutar", "Playing")))
+                    .with_action(format!("Spotify · {label}"))
+            }
+            Err(e) => Outcome::say(e),
+        },
+        // Tanpa Client ID (atau pencarian gagal): buka hasil pencarian di aplikasi.
+        other => {
+            if let Some(Err(e)) = &other {
+                log::warn!("spotify: {e}");
+            }
+            let uri = format!("spotify:search:{}", url_encode(q));
+            match system::shell_open(&uri) {
+                Ok(()) => Outcome::say(match (&other, l.0) {
+                    (None, false) => format!("Membuka “{q}” di Spotify. Isi Client ID Spotify di Pengaturan supaya lagunya langsung diputar."),
+                    (None, true) => format!("Opening “{q}” in Spotify. Add a Spotify Client ID in Settings to play it directly."),
+                    (_, false) => format!("Membuka hasil “{q}” di Spotify, silakan pilih lagunya."),
+                    (_, true) => format!("Opening results for “{q}” in Spotify, please pick one."),
+                })
+                .with_action(format!("Spotify · {q}")),
+                Err(e) => Outcome::say(e),
+            }
+        }
+    }
+}
+
+fn play_youtube(query: Option<String>, l: &Lang) -> Outcome {
+    let Some(q) = query else {
+        return Outcome::say(l.t(
+            "Videonya apa? Bilang misalnya, putar lofi di YouTube.",
+            "Which video? Say, for example, play lofi on YouTube.",
+        ));
+    };
+    if let Some(url) = media::youtube_first_video(&q) {
+        if system::shell_open(&url).is_ok() {
+            return Outcome::say(format!(
+                "{} “{q}” {}.",
+                l.t("Memutar", "Playing"),
+                l.t("di YouTube", "on YouTube")
+            ))
+            .with_action(format!("YouTube · {q}"));
+        }
+    }
+    match system::shell_open(&media::youtube_search_url(&q)) {
+        Ok(()) => Outcome::say(if l.0 {
+            format!("Opening YouTube results for “{q}”.")
+        } else {
+            format!("Membuka hasil YouTube untuk “{q}”.")
+        })
+        .with_action(format!("YouTube · {q}")),
+        Err(e) => Outcome::say(e),
     }
 }
 
@@ -522,7 +673,7 @@ fn date_text(en: bool) -> String {
     }
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -550,6 +701,18 @@ mod tests {
         assert_eq!(
             compound("buka Spotify dan play music", &s),
             Some(vec![Intent::Open("spotify".into()), Intent::PlayPause])
+        );
+        assert_eq!(
+            fuse(compound("buka Spotify dan play music", &s).unwrap()),
+            vec![Intent::PlaySpotify(None)]
+        );
+        assert_eq!(
+            fuse(compound("open YouTube dan play video pertama", &s).unwrap()),
+            vec![Intent::Open("youtube".into()), Intent::PlayYouTube(None)]
+        );
+        assert_eq!(
+            fuse(compound("buka YouTube lalu putar video lofi", &s).unwrap()),
+            vec![Intent::PlayYouTube(Some("lofi".into()))]
         );
         assert_eq!(
             compound("Buka Chrome, lalu naikkan volume.", &s),
