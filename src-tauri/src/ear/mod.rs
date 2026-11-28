@@ -237,6 +237,11 @@ fn run(app: AppHandle) {
         let mut showing = false; // overlay sedang menampilkan ucapan ini
         let mut last_partial = Instant::now();
         let mut last_level = Instant::now();
+        // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
+        // tidak ada ucapan, atau Whisper yang salah dengar.
+        let mut window_start = Instant::now();
+        let mut peak = 0f32;
+        let mut segments = 0u32;
 
         while ear.generation.load(Ordering::SeqCst) == gen {
             let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
@@ -285,11 +290,23 @@ fn run(app: AppHandle) {
             for event in vad.push(&audio) {
                 match event {
                     VadEvent::SpeechStart => last_partial = Instant::now(),
-                    VadEvent::SpeechEnd(_) if !whisper_on => {}
+                    VadEvent::SpeechEnd(_) if !whisper_on => segments += 1,
                     VadEvent::SpeechEnd(segment) => {
-                        let text = whisper
-                            .transcribe(&segment, &settings.language, &prompt)
-                            .unwrap_or_default();
+                        segments += 1;
+                        let started = Instant::now();
+                        let text = match whisper.transcribe(&segment, &settings.language, &prompt) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                log::warn!("whisper: {e}");
+                                String::new()
+                            }
+                        };
+                        log::info!(
+                            "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
+                            segment.len() as f32 / 16_000.0,
+                            started.elapsed().as_millis(),
+                            text.trim()
+                        );
                         on_final(&app, &text, &settings.prefix, showing);
                         showing = false;
                     }
@@ -314,6 +331,22 @@ fn run(app: AppHandle) {
                     showing = true;
                     assistant::listening(&app, &text);
                 }
+            }
+
+            peak = peak.max(vad.level());
+            if window_start.elapsed() >= Duration::from_secs(60) {
+                log::info!(
+                    "telinga 60 dtk: level puncak {:.2}, {segments} ucapan terdeteksi{}",
+                    peak,
+                    if peak < 0.05 {
+                        " (mikrofon sangat pelan atau salah pilih)"
+                    } else {
+                        ""
+                    }
+                );
+                window_start = Instant::now();
+                peak = 0.0;
+                segments = 0;
             }
 
             if last_level.elapsed() >= Duration::from_millis(100) {
