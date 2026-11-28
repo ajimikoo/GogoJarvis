@@ -13,8 +13,25 @@ env:
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
 
 jobs:
+  # Di PR hanya cek ringan (beberapa detik, tanpa compile): format Rust dan sintaks JS.
+  # Build, clippy, tes, dan installer baru jalan setelah PR di-merge ke main.
+  cek-ringan:
+    name: Cek ringan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - name: Sintaks JavaScript
+        run: for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
+
   rust:
     name: Rust (Windows)
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     defaults:
       run:
@@ -31,7 +48,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
-  # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di setiap PR.
+  # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di PR.
   installer:
     name: Installer (Windows)
     if: github.event_name != 'pull_request'
