@@ -29,13 +29,15 @@ jobs:
       - name: Sintaks JavaScript
         run: for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
 
-  rust:
-    name: Rust (Windows)
+  # Satu job Windows setelah merge: cek, tes, lalu installer. Semua memakai profil release,
+  # jadi whisper.cpp dan dependensi lain cukup di-compile sekali (dan di-cache antar run).
+  # Id job tetap "installer" supaya cache rust-cache dari run sebelumnya ikut terpakai.
+  installer:
+    name: Build & installer (Windows)
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: src-tauri
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -44,25 +46,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-
-  # Installer hanya dibuat setelah kode masuk ke main (atau tag v*), tidak di PR.
-  installer:
-    name: Installer (Windows)
-    if: github.event_name != 'pull_request'
-    needs: rust
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
           key: release-avx2
+      - name: Cek kode
+        working-directory: src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets -- -D warnings
+          cargo test --release
       - uses: actions/setup-node@v4
         with:
           node-version: 20
