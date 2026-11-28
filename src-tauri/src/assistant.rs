@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::brain;
 use crate::hands::{self, intent::Intent};
 use crate::{ear::Ear, overlay, settings::SettingsStore, tray, voice};
 
@@ -127,7 +128,10 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         let alive = || app.state::<Assistant>().is_current(gen);
         let settings = app.state::<SettingsStore>().get();
         let pending = app.state::<Assistant>().take_pending();
-        let outcome = hands::handle(&command, &settings, pending);
+        let mut outcome = hands::handle(&command, &settings, pending);
+        if outcome.unknown && brain::configured(&settings) {
+            outcome = brain::ask(&app, &command, &settings);
+        }
         if !alive() {
             return;
         }

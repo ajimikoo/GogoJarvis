@@ -103,6 +103,39 @@ pub async fn test_voice(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Buka halaman API key penyedia AI di browser (hanya alamat yang dikenal).
+#[tauri::command]
+pub fn open_link(url: String) -> Result<(), String> {
+    if !crate::brain::PROVIDERS.iter().any(|p| p.key_url == url) {
+        return Err("Tautan tidak dikenal".into());
+    }
+    crate::hands::system::shell_open(&url)
+}
+
+#[tauri::command]
+pub fn ai_providers() -> Vec<crate::brain::ProviderInfo> {
+    crate::brain::providers_info()
+}
+
+#[tauri::command]
+pub fn set_api_key(
+    provider: String,
+    key: String,
+) -> Result<Vec<crate::brain::ProviderInfo>, String> {
+    if crate::brain::provider(&provider).is_none() {
+        return Err("Penyedia tidak dikenal".into());
+    }
+    crate::brain::set_api_key(&provider, &key)?;
+    Ok(crate::brain::providers_info())
+}
+
+/// Tombol "Tes koneksi" di tab Model AI.
+#[tauri::command]
+pub async fn test_ai(store: State<'_, SettingsStore>) -> Result<String, String> {
+    let s = store.get();
+    crate::brain::test(&s).await
+}
+
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     let launcher = app.autolaunch();
     let current = launcher.is_enabled().unwrap_or(false);

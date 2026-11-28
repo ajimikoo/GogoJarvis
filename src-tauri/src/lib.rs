@@ -3,8 +3,10 @@
 //! Tahap 1: tray, autostart, tutup ke tray, satu instance, overlay, pintasan global.
 //! Tahap 2: mikrofon, deteksi suara, Whisper lokal, dan prefix suara satu kata.
 //! Tahap 3: menjalankan perintah (aplikasi, situs, sistem) dan membalas dengan suara Piper.
+//! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq, OpenRouter) dengan tool calling.
 
 mod assistant;
+mod brain;
 mod commands;
 mod ear;
 mod hands;
@@ -35,6 +37,7 @@ pub fn run() {
         .manage(assistant::Assistant::default())
         .manage(ear::Ear::default())
         .manage(voice::Voice::default())
+        .manage(brain::Brain::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let store = settings::SettingsStore::load(&handle);
@@ -70,6 +73,10 @@ pub fn run() {
             commands::ear_status,
             commands::build_info,
             commands::test_voice,
+            commands::ai_providers,
+            commands::set_api_key,
+            commands::test_ai,
+            commands::open_link,
             overlay::overlay_fit,
         ])
         .run(tauri::generate_context!())

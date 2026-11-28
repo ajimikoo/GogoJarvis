@@ -77,6 +77,10 @@ pub struct Settings {
     pub voice_volume: u8,
     /// Tabel perintah buatan pengguna, dicek sebelum perintah bawaan.
     pub commands: Vec<UserCommand>,
+    /// Penyedia AI: "none", "gemini", "groq", atau "openrouter". API key ada di Credential Manager.
+    pub ai_provider: String,
+    /// Nama model; kosong = model bawaan penyedia.
+    pub ai_model: String,
 }
 
 impl Default for Settings {
@@ -99,6 +103,8 @@ impl Default for Settings {
             voice_speed: 100,
             voice_volume: 80,
             commands: Vec::new(),
+            ai_provider: "none".into(),
+            ai_model: String::new(),
         }
     }
 }
@@ -122,6 +128,13 @@ impl Settings {
         if !self.voice.starts_with("voice-") {
             self.voice = Settings::default().voice;
         }
+        if !matches!(
+            self.ai_provider.as_str(),
+            "none" | "gemini" | "groq" | "openrouter"
+        ) {
+            self.ai_provider = "none".into();
+        }
+        self.ai_model = self.ai_model.trim().to_string();
         self.commands
             .retain(|c| !c.phrase.trim().is_empty() && !c.target.trim().is_empty());
         if self.hotkey.trim().is_empty() {
