@@ -44,6 +44,8 @@ pub struct Assistant {
     current: Mutex<AssistantState>,
     /// Aksi berisiko yang menunggu jawaban "ya" (berlaku 15 detik).
     pending: Mutex<Option<(Intent, Instant)>>,
+    /// AI baru saja bertanya balik: jawaban berikutnya langsung diteruskan ke AI.
+    followup: Mutex<Option<Instant>>,
 }
 
 impl Assistant {
@@ -65,6 +67,23 @@ impl Assistant {
 
     fn set_pending(&self, intent: Intent) {
         *self.pending.lock().unwrap() = Some((intent, Instant::now()));
+    }
+
+    fn set_followup(&self) {
+        *self.followup.lock().unwrap() = Some(Instant::now());
+    }
+
+    fn take_followup(&self) -> bool {
+        self.followup
+            .lock()
+            .unwrap()
+            .take()
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(20))
+    }
+
+    /// Ada aksi berisiko yang masih menunggu jawaban.
+    pub fn has_pending(&self) -> bool {
+        matches!(&*self.pending.lock().unwrap(), Some((_, at)) if at.elapsed() < Duration::from_secs(15))
     }
 
     fn take_pending(&self) -> Option<Intent> {
@@ -133,9 +152,20 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         let alive = || app.state::<Assistant>().is_current(gen);
         let settings = app.state::<SettingsStore>().get();
         let pending = app.state::<Assistant>().take_pending();
-        let mut outcome = hands::handle(&command, &settings, pending);
-        if outcome.unknown && brain::configured(&settings) {
+        let followup = app.state::<Assistant>().take_followup();
+        let ai = brain::configured(&settings);
+        let mut asked_ai = false;
+        // Jawaban atas pertanyaan balik AI ("iya", "yang kedua") milik percakapan AI,
+        // bukan perintah lokal.
+        let mut outcome = if followup && pending.is_none() && ai {
+            asked_ai = true;
+            brain::ask(&app, &command, &settings)
+        } else {
+            hands::handle(&command, &settings, pending)
+        };
+        if outcome.unknown && ai && !asked_ai {
             log::info!("tidak dikenal lokal, tanya AI: “{command}”");
+            asked_ai = true;
             outcome = brain::ask(&app, &command, &settings);
         }
         log::info!(
@@ -175,6 +205,15 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         if let Some(waiting) = outcome.confirm {
             // Tunggu jawaban "ya"/"batal" tanpa perlu menyebut prefix lagi.
             app.state::<Assistant>().set_pending(waiting);
+            app.state::<Ear>().arm();
+            p.state = AssistantState::Listening;
+            p.partial.clear();
+            emit(&app, &p);
+            return;
+        }
+        if asked_ai && outcome.after.is_none() && outcome.reply.trim_end().ends_with('?') {
+            // AI bertanya balik: dengarkan jawabannya tanpa perlu menyebut prefix lagi.
+            app.state::<Assistant>().set_followup();
             app.state::<Ear>().arm();
             p.state = AssistantState::Listening;
             p.partial.clear();

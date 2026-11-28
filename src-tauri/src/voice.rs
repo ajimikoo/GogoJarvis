@@ -8,7 +8,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -18,13 +19,11 @@ use tauri::{AppHandle, Manager};
 use crate::ear::models;
 use crate::settings::{Settings, SettingsStore};
 
-/// Batas waktu tunggu Piper menghasilkan satu file WAV sebelum proses dianggap macet.
-const SYNTH_TIMEOUT: Duration = Duration::from_secs(15);
-
 struct Piper {
     child: Child,
     stdin: ChildStdin,
-    stdout_rx: mpsc::Receiver<std::io::Result<String>>,
+    /// Baris stdout Piper, dibaca thread sendiri supaya bisa ditunggu dengan batas waktu.
+    lines: Receiver<String>,
     /// Suara + kecepatan saat proses dibuat; berubah = proses dibuat ulang.
     config: String,
 }
@@ -35,6 +34,10 @@ impl Drop for Piper {
         let _ = self.child.wait();
     }
 }
+
+/// Batas waktu menyusun suara: dasar + per karakter (komputer lambat tetap cukup).
+const SYNTH_BASE: Duration = Duration::from_secs(10);
+const SYNTH_PER_CHAR: Duration = Duration::from_millis(40);
 
 #[derive(Default)]
 pub struct Voice {
@@ -126,32 +129,23 @@ fn spawn(app: &AppHandle, s: &Settings) -> Result<Piper, String> {
         .spawn()
         .map_err(|e| format!("Piper tidak bisa dijalankan: {e}"))?;
     let stdin = child.stdin.take().ok_or("stdin Piper tidak tersedia")?;
-    let stdout = child.stdout.take().ok_or("stdout Piper tidak tersedia")?;
-    let (tx, stdout_rx) = mpsc::channel();
-    let _ = std::thread::Builder::new()
+    let stdout = BufReader::new(child.stdout.take().ok_or("stdout Piper tidak tersedia")?);
+    let (tx, lines) = mpsc::channel();
+    std::thread::Builder::new()
         .name("jarvis-piper-out".into())
         .spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        if tx.send(Ok(line)).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        break;
-                    }
+            for line in stdout.lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
                 }
             }
-        });
+        })
+        .map_err(|e| e.to_string())?;
     Ok(Piper {
         child,
         stdin,
-        stdout_rx,
+        lines,
         config: config_key(s),
     })
 }
@@ -183,13 +177,12 @@ fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, Stri
         let result = (|| -> Result<PathBuf, String> {
             writeln!(piper.stdin, "{line}").map_err(|e| e.to_string())?;
             piper.stdin.flush().map_err(|e| e.to_string())?;
-            match piper.stdout_rx.recv_timeout(SYNTH_TIMEOUT) {
-                Ok(Ok(out)) => Ok(PathBuf::from(out.trim())),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    Err("Piper terlalu lama menyusun suara (timeout)".into())
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => Err("Piper berhenti".into()),
+            // Piper yang macet tidak boleh menahan Jarvis selamanya.
+            let timeout = SYNTH_BASE + SYNTH_PER_CHAR * line.chars().count() as u32;
+            match piper.lines.recv_timeout(timeout) {
+                Ok(out) => Ok(PathBuf::from(out.trim())),
+                Err(RecvTimeoutError::Timeout) => Err("Piper tidak menjawab".into()),
+                Err(RecvTimeoutError::Disconnected) => Err("Piper berhenti".into()),
             }
         })();
         match result {
@@ -313,12 +306,14 @@ fn play(samples: &[f32], rate: u32, volume: f32, alive: &impl Fn() -> bool) -> R
             .collect(),
     );
     let pos = Arc::new(AtomicUsize::new(0));
+    let failed = Arc::new(AtomicBool::new(false));
+    let f = failed.clone();
 
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(&device, &config, audio.clone(), pos.clone()),
-        SampleFormat::I16 => build::<i16>(&device, &config, audio.clone(), pos.clone()),
-        SampleFormat::U16 => build::<u16>(&device, &config, audio.clone(), pos.clone()),
-        SampleFormat::I32 => build::<i32>(&device, &config, audio.clone(), pos.clone()),
+        SampleFormat::F32 => build::<f32>(&device, &config, audio.clone(), pos.clone(), f),
+        SampleFormat::I16 => build::<i16>(&device, &config, audio.clone(), pos.clone(), f),
+        SampleFormat::U16 => build::<u16>(&device, &config, audio.clone(), pos.clone(), f),
+        SampleFormat::I32 => build::<i32>(&device, &config, audio.clone(), pos.clone(), f),
         other => return Err(format!("Format speaker {other:?} belum didukung")),
     }
     .map_err(|e| format!("Speaker tidak bisa dibuka: {e}"))?;
@@ -327,7 +322,17 @@ fn play(samples: &[f32], rate: u32, volume: f32, alive: &impl Fn() -> bool) -> R
         .map_err(|e| format!("Speaker gagal memutar: {e}"))?;
 
     // Tunggu sampai habis (ditambah sisa buffer perangkat) atau sesi dibatalkan.
+    // Kalau speaker dicabut/berganti di tengah jalan, stream berhenti memanggil kita:
+    // jangan menunggu selamanya (mikrofon diabaikan selama Jarvis bicara).
+    let length = Duration::from_secs_f64(audio.len() as f64 / config.sample_rate.max(1) as f64);
+    let deadline = std::time::Instant::now() + length + Duration::from_secs(2);
     while pos.load(Ordering::Relaxed) < audio.len() && alive() {
+        if failed.load(Ordering::Relaxed) {
+            return Err("Speaker terputus saat Jarvis bicara".into());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("Speaker berhenti memutar suara".into());
+        }
         std::thread::sleep(Duration::from_millis(30));
     }
     if alive() {
@@ -341,6 +346,7 @@ fn build<T>(
     config: &StreamConfig,
     audio: Arc<Vec<f32>>,
     pos: Arc<AtomicUsize>,
+    failed: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -359,7 +365,10 @@ where
             }
             pos.store(i.min(audio.len()), Ordering::Relaxed);
         },
-        |e| log::warn!("speaker: {e}"),
+        move |e| {
+            log::warn!("speaker: {e}");
+            failed.store(true, Ordering::Relaxed);
+        },
         None,
     )
 }

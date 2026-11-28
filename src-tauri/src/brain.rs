@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 use crate::hands::{self, intent::Intent, Outcome};
 use crate::settings::Settings;
 
-const KEYRING_SERVICE: &str = "id.gogojarvis.app";
+pub(crate) const KEYRING_SERVICE: &str = "id.gogojarvis.app";
 /// Percakapan dilupakan setelah diam selama ini.
 const MEMORY: Duration = Duration::from_secs(300);
 const MAX_HISTORY: usize = 8;
@@ -135,17 +135,6 @@ pub fn configured(s: &Settings) -> bool {
     provider(&s.ai_provider).is_some_and(|p| !p.needs_key || api_key(p.id).is_some())
 }
 
-/// Satu klien HTTP dipakai ulang antar permintaan agar koneksi TLS tetap hemat.
-fn http_client() -> &'static reqwest::Client {
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .expect("gagal membuat klien HTTP")
-    })
-}
-
 // ---------- Percakapan ----------
 
 #[derive(Default)]
@@ -191,8 +180,13 @@ fn system_prompt(s: &Settings) -> String {
          Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
          Kalau maksudnya tidak jelas, tanyakan balik dalam satu kalimat pendek. \
          Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.",
-        name = s.prefix,
+        name = assistant_name(&s.prefix),
     )
+}
+
+/// Nama asisten dari prefix: "Hey Jarvis" → "Jarvis".
+fn assistant_name(prefix: &str) -> &str {
+    prefix.split_whitespace().last().unwrap_or("Jarvis")
 }
 
 const SYSTEM_ACTIONS: &[&str] = &[
@@ -469,14 +463,18 @@ async fn send(
         "model": model,
         "messages": messages,
         "temperature": 0.2,
-        "max_tokens": 300,
+        // Cukup longgar untuk model yang "berpikir" dulu (Gemini 3, gpt-oss): token berpikir
+        // ikut dihitung, dan batas 300 bisa membuat jawabannya kosong. Panjang jawaban
+        // tetap dibatasi lewat system prompt (maksimal 2 kalimat).
+        "max_tokens": 2048,
     });
     if let Some(t) = tools {
         body["tools"] = t;
     }
 
-    let mut req = http_client()
+    let mut req = crate::net::client()
         .post(p.url)
+        .timeout(Duration::from_secs(25))
         .header("content-type", "application/json")
         .header("X-Title", "Jarvis");
     if !key.is_empty() {
@@ -574,7 +572,9 @@ pub async fn list_models(provider_id: &str) -> Result<Vec<String>, String> {
 }
 
 async fn list_models_with(p: &Provider, key: &str) -> Result<Vec<String>, String> {
-    let mut req = http_client().get(p.models_url);
+    let mut req = crate::net::client()
+        .get(p.models_url)
+        .timeout(Duration::from_secs(15));
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
@@ -748,11 +748,14 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
     } else {
         text_reply
     };
+    // Tidak ada aksi dan tidak ada teks (jawaban terpotong, diblokir, atau tool tidak dikenal):
+    // jangan bilang "Sudah." seolah-olah ada yang dikerjakan.
     if combined.reply.is_empty() {
+        log::warn!("AI tidak memberi jawaban maupun aksi untuk “{text}”");
         combined.reply = if s.language == "en" {
-            "Done."
+            "Sorry, the AI gave no answer. Please try again."
         } else {
-            "Sudah."
+            "Maaf, AI tidak memberi jawaban. Coba ulangi."
         }
         .into();
     }

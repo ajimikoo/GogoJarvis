@@ -24,6 +24,7 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
 
     if settings.hotkey != old.hotkey {
         hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
+        crate::tray::set_hotkey_label(&app, &settings.hotkey);
     }
     let saved = store.set(settings)?;
     apply_autostart(&app, saved.launch_at_startup);
@@ -209,4 +210,23 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) {
 #[tauri::command]
 pub fn changelog() -> &'static str {
     include_str!("../../CHANGELOG.md")
+}
+
+/// Client ID + Secret Spotify milik pengguna sudah diisi (nilainya tidak pernah dikirim ke UI).
+#[tauri::command]
+pub fn spotify_status() -> bool {
+    crate::spotify::own_credentials()
+}
+
+#[tauri::command]
+pub fn set_spotify(id: String, secret: String) -> Result<bool, String> {
+    crate::spotify::set_credentials(&id, &secret)?;
+    Ok(crate::spotify::own_credentials())
+}
+
+/// Tombol "Tes" Spotify: cari satu lagu.
+#[tauri::command]
+pub async fn test_spotify() -> Result<String, String> {
+    let t = crate::spotify::search("Hindia").await?;
+    Ok(format!("{} – {}", t.name, t.artist))
 }

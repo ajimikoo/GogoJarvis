@@ -3,6 +3,20 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.6.11
+- Mikrofon dicabut, headset Bluetooth putus, atau mikrofon default Windows berganti: Jarvis membuka ulang mikrofon sendiri, tidak lagi tuli sampai di-restart.
+- Kalimat panjang setelah “Hey Jarvis” tidak lagi terbuang kalau lewat dari 7 detik.
+- Kata biasa tidak lagi memicu perintah: “cari kunci gitar” tidak mengunci PC, “jam berapa di Tokyo” dan “apa merek jam bagus” diteruskan ke AI.
+- “Oke, buka Chrome” dan “Tolong, buka Chrome” (dengan koma) langsung dijalankan, tidak dilempar ke AI.
+- “Kecilin suaranya” dan “gedein volumenya” dikenali.
+- Kalau AI bertanya balik, Jarvis langsung mendengarkan jawabanmu, dan “iya”/“tidak” diteruskan ke AI.
+- Jarvis tidak lagi bilang “Sudah.” kalau AI tidak memberi jawaban apa pun.
+- “Tutup word” menutup Word, bukan tab berjudul “WordPress”. Nama pendek seperti “wa” tidak menutup jendela sembarangan, dan desktop/taskbar tidak pernah ikut ditutup.
+- Aplikasi yang baru dipasang langsung bisa dibuka tanpa me-restart Jarvis.
+- Suara Jarvis tidak macet kalau speaker/headset diganti saat sedang bicara, atau kalau Piper berhenti merespons.
+- Koneksi ke Groq/Gemini/OpenRouter dipakai ulang, jadi jawaban sedikit lebih cepat.
+- Menjawab “oke” saat ditanya konfirmasi kini diterima. Label pintasan di menu tray ikut berubah.
+
 ## 0.6.10
 - Bisa menutup aplikasi dan tab: “Hey Jarvis, tutup YouTube” menutup tab YouTube yang sedang aktif, “tutup Spotify” menutup aplikasinya.
 - Perintah majemuk: “buka Spotify dan play music” dijalankan dua langkah, tidak lagi dianggap satu nama aplikasi.

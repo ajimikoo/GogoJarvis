@@ -43,6 +43,8 @@ const END_SILENCE_MS: u32 = 700;
 const PARTIAL_EVERY: Duration = Duration::from_millis(700);
 /// Setelah Ctrl+Space atau prefix tanpa perintah, tunggu perintah selama ini.
 pub const ARM_SECS: u64 = 7;
+/// Tidak ada audio sama sekali selama ini = stream mikrofon mati diam-diam.
+const MIC_SILENT_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct EarStatus {
@@ -185,188 +187,236 @@ fn run(app: AppHandle) {
             None
         };
 
-        // 3. Mikrofon
-        let (tx, rx) = mpsc::channel::<Vec<f32>>();
-        let mic = match capture::open(s.mic_device.as_deref(), tx) {
-            Ok(m) => m,
-            Err(e) => {
-                set_status(&app, false, e, None, gpu);
-                // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
-                wait_restart(&app, gen, Duration::from_secs(5));
-                continue;
-            }
-        };
-        let message = if wake.is_some() {
-            let mode = if whisper.is_some() {
-                "Whisper lokal"
-            } else if crate::brain::api_key("groq").is_some() {
-                "perintah dikenali lewat Groq"
-            } else {
-                "isi API key Groq di tab AI agar perintah bisa dikenali"
-            };
-            format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
-        } else {
-            format!(
-                "Model wake word “{}” belum ada. Pilih “Hey Jarvis”, atau tekan Ctrl+Space untuk memberi perintah.",
-                s.prefix
-            )
-        };
-        set_status_full(
-            &app,
-            true,
-            message,
-            Some(mic.name.clone()),
-            gpu,
-            wake.is_some(),
-        );
-
-        // 4. Loop pendengaran
-        let mut resampler = Resampler::new(mic.rate);
-        let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
-        // Overlay sedang menampilkan ucapan ini.
-        let mut showing = false;
-        let mut last_partial = Instant::now();
-        let mut last_level = Instant::now();
-        // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
-        // tidak ada ucapan, atau Whisper yang salah dengar.
-        let mut window_start = Instant::now();
-        let mut peak = 0f32;
-        let mut segments = 0u32;
-
+        // 3. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
+        //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
         while ear.generation.load(Ordering::SeqCst) == gen {
-            // Cek masa tunggu di setiap iterasi (bukan hanya saat recv_timeout),
-            // karena mikrofon mengirim potongan audio terus-menerus tiap ~10–20 ms.
-            if !vad.in_speech() && ear.arm_expired() {
-                showing = false;
-                assistant::cancel_if_listening(&app);
-            }
-            let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(c) => c,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    set_status(&app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
-                    std::thread::sleep(Duration::from_secs(2));
-                    break;
-                }
-            };
-            // Jangan dengarkan suara Jarvis sendiri atau saat mikrofon dibisukan;
-            // reset VAD agar sisa ucapan sebelumnya tidak terbawa setelahnya.
-            if app.state::<Assistant>().is_muted()
-                || app.state::<crate::voice::Voice>().is_playing()
-            {
-                if vad.in_speech() || showing {
-                    vad.reset();
-                    showing = false;
-                }
-                continue;
-            }
+            listen(&app, gen, &s, whisper.as_mut(), &mut wake, gpu);
+        }
+    }
+}
 
-            let audio = resampler.process(&chunk);
-            let settings = app.state::<SettingsStore>().get();
+/// Buka mikrofon lalu dengarkan sampai pengaturan berubah atau mikrofonnya hilang.
+fn listen(
+    app: &AppHandle,
+    gen: u64,
+    s: &crate::settings::Settings,
+    mut whisper: Option<&mut Transcriber>,
+    wake: &mut Option<WakeWord>,
+    gpu: bool,
+) {
+    let ear = app.state::<Ear>();
+    let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    let mic = match capture::open(s.mic_device.as_deref(), tx) {
+        Ok(m) => m,
+        Err(e) => {
+            set_status(app, false, e, None, gpu);
+            // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
+            wait_restart(app, gen, Duration::from_secs(5));
+            return;
+        }
+    };
+    let message = if wake.is_some() {
+        let mode = if whisper.is_some() {
+            "Whisper lokal"
+        } else if crate::brain::api_key("groq").is_some() {
+            "perintah dikenali lewat Groq"
+        } else {
+            "isi API key Groq di tab AI agar perintah bisa dikenali"
+        };
+        format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
+    } else {
+        format!(
+            "Model wake word “{}” belum ada. Pilih “Hey Jarvis”, atau tekan Ctrl+Space untuk memberi perintah.",
+            s.prefix
+        )
+    };
+    set_status_full(
+        app,
+        true,
+        message,
+        Some(mic.name.clone()),
+        gpu,
+        wake.is_some(),
+    );
 
-            if let Some(w) = wake.as_mut() {
-                match w.push(&audio) {
-                    Ok(true) => {
-                        log::info!("wake word terdengar (skor {:.2})", w.last_score());
-                        ear.arm();
-                        showing = true;
-                        assistant::listening(&app, "");
-                    }
-                    Ok(false) => {}
-                    Err(e) => {
-                        log::warn!("wake word: {e}");
-                        wake = None;
-                    }
-                }
-            }
-            // Whisper hanya bekerja setelah dipanggil (wake word atau Ctrl+Space).
-            let whisper_on = ear.is_armed();
+    // 4. Loop pendengaran
+    let mut resampler = Resampler::new(mic.rate);
+    let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
+    // Overlay sedang menampilkan ucapan ini.
+    let mut showing = false;
+    // Ucapan yang sedang berlangsung dimulai (atau sempat berjalan) saat Jarvis sudah
+    // dipanggil. Dipakai saat ucapan selesai, jadi kalimat panjang yang melewati batas
+    // tunggu 7 detik tidak dibuang.
+    let mut segment_armed = false;
+    let mut last_partial = Instant::now();
+    let mut last_level = Instant::now();
+    let mut last_chunk = Instant::now();
+    let mut last_device_check = Instant::now();
+    // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
+    // tidak ada ucapan, atau Whisper yang salah dengar.
+    let mut window_start = Instant::now();
+    let mut peak = 0f32;
+    let mut segments = 0u32;
 
-            for event in vad.push(&audio) {
-                match event {
-                    VadEvent::SpeechStart => last_partial = Instant::now(),
-                    VadEvent::SpeechEnd(_) if !whisper_on => segments += 1,
-                    VadEvent::SpeechEnd(segment) if too_faint(&segment) => {
-                        segments += 1;
-                        log::debug!("ucapan terlalu pendek/pelan, dilewati");
-                    }
-                    VadEvent::SpeechEnd(segment) => {
-                        segments += 1;
-                        let started = Instant::now();
-                        let text = match whisper.as_mut() {
-                            Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
-                            None => cloud::transcribe(&segment, &settings.language),
-                        };
-                        let text = match text {
-                            Ok(t) => t,
-                            Err(msg) => {
-                                log::warn!("pengenalan suara: {msg}");
-                                ear.disarm();
-                                showing = false;
-                                assistant::say(&app, &msg);
-                                continue;
-                            }
-                        };
-                        log::info!(
-                            "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
-                            segment.len() as f32 / 16_000.0,
-                            started.elapsed().as_millis(),
-                            text.trim()
-                        );
-                        on_final(&app, &text, &settings.prefix, showing);
-                        showing = false;
-                    }
-                }
-            }
-
-            // Transkrip parsial: munculkan overlay begitu prefix terdengar.
-            // Hanya Whisper lokal: di mode cloud cukup satu permintaan per perintah.
-            if let Some(w) = whisper.as_mut().filter(|_| {
-                whisper_on
-                    && vad.in_speech()
-                    && last_partial.elapsed() >= PARTIAL_EVERY
-                    && vad.current_segment().len() >= 12_000
-            }) {
-                last_partial = Instant::now();
-                let text = w
-                    .transcribe(vad.current_segment(), &settings.language)
-                    .unwrap_or_default();
-                if !text.is_empty()
-                    && (showing
-                        || ear.is_armed()
-                        || prefix::strip(&text, &settings.prefix).is_some())
-                {
-                    showing = true;
-                    assistant::listening(&app, &text);
-                }
-            }
-
-            peak = peak.max(vad.level());
-            if window_start.elapsed() >= Duration::from_secs(60) {
-                log::info!(
-                    "telinga 60 dtk: level puncak {:.2}, {segments} ucapan terdeteksi{}",
-                    peak,
-                    if peak < 0.05 {
-                        " (mikrofon sangat pelan atau salah pilih)"
-                    } else {
-                        ""
-                    }
-                );
-                window_start = Instant::now();
-                peak = 0.0;
-                segments = 0;
-            }
-
-            if last_level.elapsed() >= Duration::from_millis(100) {
-                last_level = Instant::now();
-                if let Some(win) = app.get_webview_window(crate::windows::SETTINGS) {
-                    if win.is_visible().unwrap_or(false) {
-                        let _ = win.emit(LEVEL_EVENT, vad.level());
-                    }
+    while ear.generation.load(Ordering::SeqCst) == gen {
+        // Mikrofon dicabut / headset Bluetooth putus: stream mati tanpa menutup channel.
+        if mic.failed() || last_chunk.elapsed() >= MIC_SILENT_LIMIT {
+            set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+            assistant::cancel_if_listening(app);
+            std::thread::sleep(Duration::from_secs(1));
+            return;
+        }
+        // Mikrofon default Windows berganti (mis. headset baru disambungkan).
+        if s.mic_device.is_none() && last_device_check.elapsed() >= Duration::from_secs(3) {
+            last_device_check = Instant::now();
+            if let Some(now) = capture::default_id() {
+                if mic.id.as_deref() != Some(now.as_str()) {
+                    log::info!("mikrofon default berganti, membuka ulang");
+                    return;
                 }
             }
         }
-        drop(mic);
+        // Cek masa tunggu di setiap iterasi (bukan hanya saat recv_timeout),
+        // karena mikrofon mengirim potongan audio terus-menerus tiap ~10–20 ms.
+        if !vad.in_speech() && ear.arm_expired() {
+            showing = false;
+            segment_armed = false;
+            assistant::cancel_if_listening(app);
+        }
+        let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(c) => {
+                last_chunk = Instant::now();
+                c
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+                std::thread::sleep(Duration::from_secs(2));
+                return;
+            }
+        };
+        // Jangan dengarkan suara Jarvis sendiri atau saat mikrofon dibisukan;
+        // reset VAD agar sisa ucapan sebelumnya tidak terbawa setelahnya.
+        if app.state::<Assistant>().is_muted() || app.state::<crate::voice::Voice>().is_playing() {
+            if vad.in_speech() || showing {
+                vad.reset();
+                showing = false;
+                segment_armed = false;
+            }
+            continue;
+        }
+
+        let audio = resampler.process(&chunk);
+        let settings = app.state::<SettingsStore>().get();
+
+        if let Some(w) = wake.as_mut() {
+            match w.push(&audio) {
+                Ok(true) => {
+                    log::info!("wake word terdengar (skor {:.2})", w.last_score());
+                    ear.arm();
+                    showing = true;
+                    assistant::listening(app, "");
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    log::warn!("wake word: {e}");
+                    *wake = None;
+                }
+            }
+        }
+        // Whisper hanya bekerja setelah dipanggil (wake word atau Ctrl+Space).
+        let whisper_on = ear.is_armed();
+        if whisper_on && vad.in_speech() {
+            segment_armed = true;
+        }
+
+        for event in vad.push(&audio) {
+            match event {
+                VadEvent::SpeechStart => {
+                    last_partial = Instant::now();
+                    segment_armed = whisper_on;
+                }
+                VadEvent::SpeechEnd(segment) => {
+                    segments += 1;
+                    let for_jarvis = std::mem::take(&mut segment_armed) || ear.is_armed();
+                    if !for_jarvis {
+                        continue;
+                    }
+                    if too_faint(&segment) {
+                        log::debug!("ucapan terlalu pendek/pelan, dilewati");
+                        continue;
+                    }
+                    let started = Instant::now();
+                    let text = match whisper.as_deref_mut() {
+                        Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
+                        None => cloud::transcribe(&segment, &settings.language),
+                    };
+                    let text = match text {
+                        Ok(t) => t,
+                        Err(msg) => {
+                            log::warn!("pengenalan suara: {msg}");
+                            ear.disarm();
+                            showing = false;
+                            assistant::say(app, &msg);
+                            continue;
+                        }
+                    };
+                    log::info!(
+                        "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
+                        segment.len() as f32 / 16_000.0,
+                        started.elapsed().as_millis(),
+                        text.trim()
+                    );
+                    on_final(app, &text, &settings.prefix, showing, true);
+                    showing = false;
+                }
+            }
+        }
+
+        // Transkrip parsial: munculkan overlay begitu prefix terdengar.
+        // Hanya Whisper lokal: di mode cloud cukup satu permintaan per perintah.
+        if let Some(w) = whisper.as_deref_mut().filter(|_| {
+            segment_armed
+                && vad.in_speech()
+                && last_partial.elapsed() >= PARTIAL_EVERY
+                && vad.current_segment().len() >= 12_000
+        }) {
+            last_partial = Instant::now();
+            let text = w
+                .transcribe(vad.current_segment(), &settings.language)
+                .unwrap_or_default();
+            if !text.is_empty()
+                && (showing || segment_armed || prefix::strip(&text, &settings.prefix).is_some())
+            {
+                showing = true;
+                assistant::listening(app, &text);
+            }
+        }
+
+        peak = peak.max(vad.level());
+        if window_start.elapsed() >= Duration::from_secs(60) {
+            log::info!(
+                "telinga 60 dtk: level puncak {:.2}, {segments} ucapan terdeteksi{}",
+                peak,
+                if peak < 0.05 {
+                    " (mikrofon sangat pelan atau salah pilih)"
+                } else {
+                    ""
+                }
+            );
+            window_start = Instant::now();
+            peak = 0.0;
+            segments = 0;
+        }
+
+        if last_level.elapsed() >= Duration::from_millis(100) {
+            last_level = Instant::now();
+            if let Some(win) = app.get_webview_window(crate::windows::SETTINGS) {
+                if win.is_visible().unwrap_or(false) {
+                    let _ = win.emit(LEVEL_EVENT, vad.level());
+                }
+            }
+        }
     }
 }
 
@@ -414,14 +464,20 @@ fn too_faint(segment: &[f32]) -> bool {
     rms < MIN_RMS
 }
 
-fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool) {
+/// `armed` = ucapan ini dimulai atau berlangsung saat Jarvis sudah dipanggil.
+fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool, armed: bool) {
     let ear = app.state::<Ear>();
-    let armed = ear.is_armed();
+    // Saat Jarvis menunggu "ya"/"batal", jawaban seperti "oke" adalah jawaban, bukan sisa wake word.
+    let confirming = app.state::<Assistant>().has_pending();
     let matched = prefix::strip(text, prefix_word);
     let command = match matched.clone() {
         Some(rest) => Some(rest),
         // Sisa wake word ("Hai.", "Vis?") bukan perintah: tetap menunggu, tanpa ke AI.
-        None if armed && !text.trim().is_empty() && prefix::is_only_wake(text, prefix_word) => {
+        None if armed
+            && !confirming
+            && !text.trim().is_empty()
+            && prefix::is_only_wake(text, prefix_word) =>
+        {
             Some(String::new())
         }
         None if armed && !text.is_empty() => Some(text.to_string()),

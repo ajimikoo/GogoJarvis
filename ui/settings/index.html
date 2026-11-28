@@ -136,6 +136,15 @@
             <select class="select" id="ai_model"></select></div>
         </div>
         <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
+        <div class="group">
+          <div class="row stack"><div class="lbl"><b>Spotify (opsional)</b><span id="sp_note">Untuk “putar Hindia di Spotify”. Biasanya tidak perlu diisi. Isi Client ID dan Secret dari developer.spotify.com kalau ingin pakai milikmu sendiri. Tersimpan di Windows Credential Manager.</span></div></div>
+          <div class="row"><div class="lbl"><b>Client ID</b></div>
+            <input class="input mono" id="sp_id" type="password" autocomplete="off" spellcheck="false" placeholder="Client ID"></div>
+          <div class="row"><div class="lbl"><b>Client Secret</b></div>
+            <input class="input mono" id="sp_secret" type="password" autocomplete="off" spellcheck="false" placeholder="Client Secret">
+            <button class="btn primary" id="sp_save">Simpan</button>
+            <button class="btn" id="sp_test">Tes</button></div>
+        </div>
       </section>
 
       <section class="panel" data-panel="perintah" hidden>
@@ -153,6 +162,7 @@
               <li><b>cari …</b> mencari di Google</li>
               <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
               <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
+              <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
               <li><b>jam berapa</b>, <b>hari apa ini</b></li>
               <li><b>tampilkan desktop</b>, <b>screenshot</b></li>
               <li><b>matikan layar</b>, <b>kunci komputer</b>, <b>tidurkan komputer</b></li>

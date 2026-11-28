@@ -6,7 +6,6 @@
 pub mod close;
 pub mod intent;
 pub mod media;
-pub mod spotify_ui;
 pub mod system;
 
 use chrono::{Datelike, Local, Timelike};
@@ -137,10 +136,15 @@ fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
             .flat_map(|p| p.split(j).map(str::to_string).collect::<Vec<_>>())
             .collect();
     }
+    // Potongan yang hanya kata pengisi/sapaan ("Oke, buka Chrome", "Tolong, …", "…, ya")
+    // bukan langkah tersendiri: pengenalan suara sering menambahkan koma di sana.
     let parts: Vec<&str> = parts
         .iter()
         .map(|p| p.trim().trim_matches(['.', '!', '?']).trim())
         .filter(|p| !p.is_empty())
+        .filter(|p| {
+            !intent::normalize(p).is_empty() && intent::parse(p, &settings.commands) != Intent::Yes
+        })
         .collect();
     if parts.len() < 2 {
         return None;
@@ -343,7 +347,11 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
             Outcome::say(l.t("Mematikan komputer. Sampai jumpa.", "Shutting down. Goodbye.")).then(Deferred::Shutdown)
         }
         Intent::Restart => Outcome::say(l.t("Me-restart komputer.", "Restarting.")).then(Deferred::Restart),
-        Intent::Yes | Intent::No => Outcome::say(l.t("Tidak ada yang perlu dikonfirmasi.", "Nothing to confirm.")),
+        // Tanpa aksi yang menunggu, "ya"/"tidak" kemungkinan menjawab pertanyaan AI: serahkan ke AI.
+        Intent::Yes | Intent::No => Outcome {
+            unknown: true,
+            ..Outcome::say(l.t("Tidak ada yang perlu dikonfirmasi.", "Nothing to confirm."))
+        },
         Intent::Unknown => Outcome {
             unknown: true,
             ..Outcome::say(l.t(
@@ -356,16 +364,7 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
 
 fn play_spotify(query: Option<String>, l: &Lang) -> Outcome {
     if let Some(q) = query {
-        // Tanpa Web API: buka pencarian di aplikasi, lalu tekan Play hasil teratas.
-        return match spotify_ui::play_search(&q) {
-            Ok(()) => Outcome::say(if l.0 {
-                format!("Playing “{q}” on Spotify.")
-            } else {
-                format!("Memutar “{q}” di Spotify.")
-            })
-            .with_action(format!("Spotify · {q}")),
-            Err(e) => Outcome::say(e),
-        };
+        return play_spotify_track(&q, l);
     }
     if !media::has_session("spotify") {
         match system::find_start_app("spotify") {
@@ -386,6 +385,52 @@ fn play_spotify(query: Option<String>, l: &Lang) -> Outcome {
     media::play_when_ready("spotify", std::time::Duration::from_secs(20));
     Outcome::say(l.t("Memutar musik di Spotify.", "Playing music on Spotify."))
         .with_action("Spotify · Putar")
+}
+
+/// "putar Hindia di Spotify": cari lagunya (Client ID milik pengguna), buka di aplikasi
+/// Spotify yang sudah login, lalu pastikan lagu itu yang berputar.
+fn play_spotify_track(q: &str, l: &Lang) -> Outcome {
+    let found = if crate::spotify::configured() {
+        Some(crate::spotify::search_blocking(q))
+    } else {
+        None
+    };
+    match found {
+        Some(Ok(track)) => match system::shell_open(&track.uri) {
+            Ok(()) => {
+                media::play_title_when_ready(
+                    "spotify",
+                    &track.name,
+                    std::time::Duration::from_secs(20),
+                );
+                let label = if track.artist.is_empty() {
+                    track.name.clone()
+                } else {
+                    format!("{} – {}", track.name, track.artist)
+                };
+                Outcome::say(format!("{} {label}.", l.t("Memutar", "Playing")))
+                    .with_action(format!("Spotify · {label}"))
+            }
+            Err(e) => Outcome::say(e),
+        },
+        // Tanpa Client ID (atau pencarian gagal): buka hasil pencarian di aplikasi.
+        other => {
+            if let Some(Err(e)) = &other {
+                log::warn!("spotify: {e}");
+            }
+            let uri = format!("spotify:search:{}", url_encode(q));
+            match system::shell_open(&uri) {
+                Ok(()) => Outcome::say(match (&other, l.0) {
+                    (None, false) => format!("Membuka “{q}” di Spotify. Isi Client ID Spotify di Pengaturan supaya lagunya langsung diputar."),
+                    (None, true) => format!("Opening “{q}” in Spotify. Add a Spotify Client ID in Settings to play it directly."),
+                    (_, false) => format!("Membuka hasil “{q}” di Spotify, silakan pilih lagunya."),
+                    (_, true) => format!("Opening results for “{q}” in Spotify, please pick one."),
+                })
+                .with_action(format!("Spotify · {q}")),
+                Err(e) => Outcome::say(e),
+            }
+        }
+    }
 }
 
 fn play_youtube(query: Option<String>, l: &Lang) -> Outcome {
@@ -628,7 +673,7 @@ fn date_text(en: bool) -> String {
     }
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -674,6 +719,10 @@ mod tests {
             Some(vec![Intent::Open("chrome".into()), Intent::VolumeUp])
         );
         assert_eq!(compound("buka Spotify", &s), None);
+        // Koma dari pengenalan suara di sekitar kata pengisi bukan perintah majemuk.
+        assert_eq!(compound("Oke, buka Chrome.", &s), None);
+        assert_eq!(compound("Tolong, buka Chrome.", &s), None);
+        assert_eq!(compound("Buka Chrome, ya.", &s), None);
         // Bagian yang tidak dikenal: seluruh kalimat ke AI, bukan jadi nama aplikasi.
         assert_eq!(
             compound("buka Spotify dan ceritakan lelucon", &s),

@@ -28,6 +28,14 @@ const BROWSERS: &[&str] = &[
 ];
 
 /// Nama yang sering diucapkan → nama proses.
+/// Singkatan yang sering diucapkan → nama lengkap yang dicari di judul/proses.
+const SHORT_NAMES: &[(&str, &str)] = &[
+    ("wa", "whatsapp"),
+    ("yt", "youtube"),
+    ("ig", "instagram"),
+    ("fb", "facebook"),
+];
+
 const PROCESS_ALIASES: &[(&str, &str)] = &[
     ("google chrome", "chrome.exe"),
     ("edge", "msedge.exe"),
@@ -54,12 +62,34 @@ fn squash(s: &str) -> String {
 
 /// Rencanakan apa yang ditutup untuk `target` (sudah huruf kecil). `None` kalau tidak ada.
 pub fn plan(target: &str, windows: &[Win]) -> Option<(Plan, String)> {
+    let target = SHORT_NAMES
+        .iter()
+        .find(|(short, _)| *short == target)
+        .map_or(target, |(_, full)| *full);
     let t = squash(target);
     if t.is_empty() {
         return None;
     }
-    // 1. Judul jendela memuat nama yang diucapkan ("YouTube - Google Chrome").
-    if let Some(w) = windows.iter().find(|w| squash(&w.title).contains(&t)) {
+    // 1. Nama proses persis ("word" → winword.exe, "spotify" → spotify.exe). Dicek sebelum
+    //    judul, supaya "tutup word" tidak menutup tab "WordPress" di browser.
+    let alias = PROCESS_ALIASES
+        .iter()
+        .find(|(name, _)| squash(name) == t)
+        .map(|(_, exe)| *exe);
+    let exact: Vec<isize> = windows
+        .iter()
+        .filter(|w| alias == Some(w.exe.as_str()) || squash(w.exe.trim_end_matches(".exe")) == t)
+        .map(|w| w.id)
+        .collect();
+    if !exact.is_empty() {
+        return Some((Plan::Windows(exact), title_case(target)));
+    }
+    // 2. Judul jendela memuat nama yang diucapkan ("YouTube - Google Chrome"). Nama yang
+    //    terlalu pendek ("x", "wa") cocok dengan hampir semua judul, jadi tidak dipakai.
+    if let Some(w) = windows
+        .iter()
+        .find(|w| t.chars().count() >= 3 && squash(&w.title).contains(&t))
+    {
         let label = w.title.split(" - ").next().unwrap_or(&w.title).trim();
         let label = if label.is_empty() { target } else { label };
         let plan = if BROWSERS.contains(&w.exe.as_str()) && !is_browser_name(&t) {
@@ -69,11 +99,7 @@ pub fn plan(target: &str, windows: &[Win]) -> Option<(Plan, String)> {
         };
         return Some((plan, label.to_string()));
     }
-    // 2. Nama proses ("spotify" → spotify.exe, "word" → winword.exe).
-    let alias = PROCESS_ALIASES
-        .iter()
-        .find(|(name, _)| squash(name) == t)
-        .map(|(_, exe)| *exe);
+    // 3. Nama proses yang diawali nama itu ("spot" → spotify.exe).
     let ids: Vec<isize> = windows
         .iter()
         .filter(|w| {
@@ -142,15 +168,26 @@ mod imp {
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindow, GW_OWNER,
-        SW_RESTORE, WM_CLOSE,
+        EnumWindows, GetClassNameW, GetWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow,
+        ShowWindow, GW_OWNER, SW_RESTORE, WM_CLOSE,
     };
 
     unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let out = &mut *(lparam as *mut Vec<Win>);
         // Hanya jendela utama yang terlihat dan punya judul.
         if IsWindowVisible(hwnd) == 0 || !GetWindow(hwnd, GW_OWNER).is_null() {
+            return 1;
+        }
+        // Desktop dan taskbar milik explorer.exe: WM_CLOSE ke "Program Manager" membuka
+        // dialog Shut Down Windows, jadi jangan pernah ikut ditutup.
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
             return 1;
         }
         let len = GetWindowTextLengthW(hwnd);
@@ -272,5 +309,16 @@ mod tests {
         assert_eq!(plan("spotify", &wins).unwrap().0, Plan::Windows(vec![2]));
         assert_eq!(plan("word", &wins).unwrap().0, Plan::Windows(vec![3]));
         assert!(plan("discord", &wins).is_none());
+
+        // Nama proses menang atas judul tab yang kebetulan memuat kata itu.
+        let mut more = wins.clone();
+        more.insert(0, w(5, "WordPress - Google Chrome", "chrome.exe"));
+        assert_eq!(plan("word", &more).unwrap().0, Plan::Windows(vec![3]));
+        // Nama pendek tidak dicocokkan ke sembarang judul.
+        let short = vec![w(6, "Berita Jawa Pos - Google Chrome", "chrome.exe")];
+        assert!(plan("x", &short).is_none());
+        assert!(plan("wa", &short).is_none());
+        let wa = vec![w(7, "(3) WhatsApp - Google Chrome", "chrome.exe")];
+        assert_eq!(plan("wa", &wa).unwrap().0, Plan::Tab(7));
     }
 }
