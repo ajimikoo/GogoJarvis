@@ -33,6 +33,8 @@ CONFUSABLES = {
     "friday": ["fried", "frida", "pride", "fly day", "freddy", "friendly"],
     "atlas": ["at last", "atlas mountains", "address", "a class", "outlast"],
     "nova": ["no va", "noah", "over", "nopa", "novel", "lova"],
+    # Satu suku kata: paling rawan salah terpicu, jadi contoh negatifnya lebih banyak.
+    "wok": ["work", "walk", "woke", "wow", "look", "rock", "ok", "bok", "cok", "wak", "what"],
 }
 
 

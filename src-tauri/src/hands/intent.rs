@@ -1,0 +1,391 @@
+//! Mengubah kalimat perintah (setelah prefix) menjadi niat yang bisa dijalankan.
+//! Murni teks, tanpa efek samping, supaya mudah dites.
+
+use strsim::jaro_winkler;
+
+use crate::settings::UserCommand;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Intent {
+    /// Baris tabel perintah buatan pengguna (indeks).
+    User(usize),
+    /// Buka aplikasi, situs, atau folder berdasarkan nama yang diucapkan.
+    Open(String),
+    Search(String),
+    Time,
+    Date,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    ScreenOff,
+    Lock,
+    ShowDesktop,
+    Screenshot,
+    Sleep,
+    Shutdown,
+    Restart,
+    Yes,
+    No,
+    Unknown,
+}
+
+impl Intent {
+    /// Aksi yang menghilangkan pekerjaan yang belum disimpan: minta konfirmasi dulu.
+    pub fn is_risky(&self) -> bool {
+        matches!(self, Intent::Shutdown | Intent::Restart)
+    }
+}
+
+/// Kata pengisi yang tidak mengubah makna perintah.
+const FILLERS: &[&str] = &[
+    "oke", "ok", "okay", "hei", "tolong", "dong", "donk", "ya", "yah", "deh", "sih", "coba", "kak",
+    "bang", "please", "pls", "can", "you", "could", "would", "the", "untuk", "saya", "aku", "gue",
+    "mau", "ingin", "pengen", "sekarang", "now", "for", "me", "nya", "aja", "saja", "kamu",
+];
+
+/// Kata kerja "buka" dalam berbagai bentuk.
+const OPEN_VERBS: &[&str] = &[
+    "buka",
+    "bukakan",
+    "bukain",
+    "bukain",
+    "jalankan",
+    "jalanin",
+    "nyalakan",
+    "luncurkan",
+    "open",
+    "launch",
+    "start",
+    "run",
+];
+
+const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
+
+/// Huruf kecil, tanda baca jadi spasi, buang kata pengisi.
+pub fn normalize(text: &str) -> String {
+    normalize_with(text, FILLERS)
+}
+
+fn normalize_with(text: &str, fillers: &[&str]) -> String {
+    let cleaned: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '.' || c == '\'' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    cleaned
+        .split_whitespace()
+        .map(|w| w.trim_matches('.'))
+        .filter(|w| !w.is_empty() && !fillers.contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn has_any(words: &[&str], set: &[&str]) -> bool {
+    words.iter().any(|w| set.contains(w))
+}
+
+fn has_all(words: &[&str], set: &[&str]) -> bool {
+    set.iter().all(|s| words.contains(s))
+}
+
+/// Cocokkan dengan tabel perintah pengguna: sama persis, "buka <frasa>", atau sangat mirip.
+fn match_user(norm: &str, commands: &[UserCommand]) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, c) in commands.iter().enumerate() {
+        let phrase = normalize(&c.phrase);
+        if phrase.is_empty() {
+            continue;
+        }
+        let stripped = strip_verb(norm, OPEN_VERBS).unwrap_or(norm);
+        let score = if norm == phrase || stripped == phrase {
+            1.0
+        } else {
+            jaro_winkler(norm, &phrase).max(jaro_winkler(stripped, &phrase))
+        };
+        if score >= 0.93 && best.map_or(true, |(_, s)| score > s) {
+            best = Some((i, score));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// Kalau kalimat diawali salah satu kata kerja, kembalikan sisanya.
+fn strip_verb<'a>(norm: &'a str, verbs: &[&str]) -> Option<&'a str> {
+    let (first, rest) = norm.split_once(' ').unwrap_or((norm, ""));
+    if verbs.contains(&first) {
+        let rest = rest
+            .trim_start_matches("aplikasi ")
+            .trim_start_matches("app ")
+            .trim_start_matches("situs ")
+            .trim_start_matches("website ")
+            .trim_start_matches("web ")
+            .trim_start_matches("tentang ")
+            .trim_start_matches("about ")
+            .trim();
+        (!rest.is_empty()).then_some(rest)
+    } else {
+        None
+    }
+}
+
+pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
+    // Jawaban singkat dicek sebelum kata pengisi dibuang ("ya" juga pengisi).
+    // Hanya kalau semua katanya kata jawaban, supaya "oke buka Chrome" tetap perintah.
+    const NO: &[&str] = &[
+        "batal", "batalkan", "tidak", "nggak", "gak", "enggak", "jangan", "no", "cancel", "jadi",
+    ];
+    const YES: &[&str] = &[
+        "ya",
+        "iya",
+        "yes",
+        "yup",
+        "lanjut",
+        "lanjutkan",
+        "oke",
+        "ok",
+        "betul",
+        "benar",
+        "boleh",
+    ];
+    let raw = normalize_with(text, &[]);
+    let raw_words: Vec<&str> = raw.split(' ').filter(|w| !w.is_empty()).collect();
+    let answer_only = !raw_words.is_empty()
+        && raw_words
+            .iter()
+            .all(|w| NO.contains(w) || YES.contains(w) || FILLERS.contains(w));
+    if answer_only {
+        if has_any(&raw_words, NO) {
+            return Intent::No;
+        }
+        if has_any(&raw_words, YES) {
+            return Intent::Yes;
+        }
+    }
+    let norm = normalize(text);
+    if norm.is_empty() {
+        return Intent::Unknown;
+    }
+    if let Some(i) = match_user(&norm, commands) {
+        return Intent::User(i);
+    }
+    let w: Vec<&str> = norm.split(' ').collect();
+
+    let is_pc = has_any(&w, &["komputer", "laptop", "pc", "computer", "windows"]);
+    let turn_off = has_any(&w, &["matikan", "matiin", "shutdown", "shut"]);
+
+    // Daya dan layar.
+    if has_any(&w, &["restart", "reboot"])
+        || (has_any(&w, &["mulai", "nyalakan"]) && has_any(&w, &["ulang"]))
+    {
+        return Intent::Restart;
+    }
+    if has_any(&w, &["layar", "monitor", "screen", "display"])
+        && (turn_off || has_any(&w, &["off"]))
+    {
+        return Intent::ScreenOff;
+    }
+    if (turn_off && is_pc) || norm == "shutdown" || has_all(&w, &["shut", "down"]) {
+        return Intent::Shutdown;
+    }
+    if has_any(&w, &["tidurkan", "sleep"]) || (has_any(&w, &["mode"]) && has_any(&w, &["tidur"])) {
+        return Intent::Sleep;
+    }
+    if has_any(&w, &["kunci", "lock"]) {
+        return Intent::Lock;
+    }
+
+    // Volume dan media.
+    let volume = has_any(&w, &["volume", "suara", "sound", "audio"]);
+    if has_any(&w, &["bisukan", "mute", "unmute", "senyap"]) {
+        return Intent::Mute;
+    }
+    if volume
+        && has_any(
+            &w,
+            &[
+                "naikkan",
+                "naikin",
+                "besarkan",
+                "kencangkan",
+                "keraskan",
+                "naik",
+                "up",
+                "louder",
+                "tambah",
+                "gedein",
+            ],
+        )
+    {
+        return Intent::VolumeUp;
+    }
+    if volume
+        && has_any(
+            &w,
+            &[
+                "turunkan", "turunin", "kecilkan", "pelankan", "turun", "down", "kurangi",
+                "kecilin", "quieter",
+            ],
+        )
+    {
+        return Intent::VolumeDown;
+    }
+    if has_any(&w, &["lagu", "musik", "music", "track", "song", "video"]) {
+        if has_any(
+            &w,
+            &[
+                "berikutnya",
+                "selanjutnya",
+                "next",
+                "skip",
+                "lewati",
+                "ganti",
+            ],
+        ) {
+            return Intent::NextTrack;
+        }
+        if has_any(&w, &["sebelumnya", "previous", "prev", "kembali"]) {
+            return Intent::PrevTrack;
+        }
+        if has_any(
+            &w,
+            &[
+                "putar",
+                "play",
+                "jeda",
+                "pause",
+                "lanjutkan",
+                "hentikan",
+                "stop",
+                "resume",
+            ],
+        ) {
+            return Intent::PlayPause;
+        }
+    }
+    if matches!(norm.as_str(), "play" | "pause" | "jeda" | "putar") {
+        return Intent::PlayPause;
+    }
+
+    // Lain-lain.
+    if has_any(&w, &["screenshot", "tangkapan"]) || has_all(&w, &["potong", "layar"]) {
+        return Intent::Screenshot;
+    }
+    if has_any(&w, &["desktop"])
+        && has_any(
+            &w,
+            &["tampilkan", "lihat", "show", "kecilkan", "minimize", "ke"],
+        )
+    {
+        return Intent::ShowDesktop;
+    }
+    if has_any(&w, &["jam", "pukul", "time"]) && has_any(&w, &["berapa", "what", "apa"]) {
+        return Intent::Time;
+    }
+    if (has_any(&w, &["tanggal", "date"]) && has_any(&w, &["berapa", "what", "apa"]))
+        || norm.contains("hari apa")
+        || norm.contains("what day")
+    {
+        return Intent::Date;
+    }
+
+    if let Some(q) = strip_verb(&norm, SEARCH_VERBS) {
+        return Intent::Search(q.to_string());
+    }
+    if let Some(target) = strip_verb(&norm, OPEN_VERBS) {
+        return Intent::Open(target.to_string());
+    }
+    Intent::Unknown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::CommandKind;
+
+    fn p(text: &str) -> Intent {
+        parse(text, &[])
+    }
+
+    #[test]
+    fn open_variants() {
+        assert_eq!(p("buka Chrome."), Intent::Open("chrome".into()));
+        assert_eq!(
+            p("Tolong bukakan YouTube dong"),
+            Intent::Open("youtube".into())
+        );
+        assert_eq!(p("open notepad please"), Intent::Open("notepad".into()));
+        assert_eq!(
+            p("buka aplikasi Visual Studio Code"),
+            Intent::Open("visual studio code".into())
+        );
+        assert_eq!(p("buka kompas.com"), Intent::Open("kompas.com".into()));
+    }
+
+    #[test]
+    fn search() {
+        assert_eq!(
+            p("cari resep nasi goreng"),
+            Intent::Search("resep nasi goreng".into())
+        );
+        assert_eq!(
+            p("search about rust tauri"),
+            Intent::Search("rust tauri".into())
+        );
+    }
+
+    #[test]
+    fn system() {
+        assert_eq!(p("matikan layar"), Intent::ScreenOff);
+        assert_eq!(p("matikan komputer"), Intent::Shutdown);
+        assert_eq!(p("restart laptop"), Intent::Restart);
+        assert_eq!(p("kunci komputer"), Intent::Lock);
+        assert_eq!(p("naikkan volume"), Intent::VolumeUp);
+        assert_eq!(p("kecilkan suaranya"), Intent::Unknown); // "suaranya" bukan "suara"
+        assert_eq!(p("kecilkan suara"), Intent::VolumeDown);
+        assert_eq!(p("bisukan"), Intent::Mute);
+        assert_eq!(p("lagu berikutnya"), Intent::NextTrack);
+        assert_eq!(p("jeda musik"), Intent::PlayPause);
+        assert_eq!(p("jam berapa sekarang?"), Intent::Time);
+        assert_eq!(p("hari apa ini"), Intent::Date);
+        assert_eq!(p("tampilkan desktop"), Intent::ShowDesktop);
+    }
+
+    #[test]
+    fn confirm() {
+        assert_eq!(p("ya"), Intent::Yes);
+        assert_eq!(p("iya lanjut"), Intent::Yes);
+        assert_eq!(p("jangan"), Intent::No);
+        assert_eq!(p("batal"), Intent::No);
+        assert_eq!(p("tidak jadi"), Intent::No);
+        assert_eq!(p("oke buka chrome"), Intent::Open("chrome".into()));
+        assert!(Intent::Shutdown.is_risky());
+        assert!(!Intent::Lock.is_risky());
+    }
+
+    #[test]
+    fn user_table_wins() {
+        let cmds = vec![UserCommand {
+            phrase: "mode kerja".into(),
+            kind: CommandKind::Shell,
+            target: "start slack".into(),
+        }];
+        assert_eq!(parse("Mode kerja.", &cmds), Intent::User(0));
+        assert_eq!(parse("buka mode kerja", &cmds), Intent::User(0));
+        assert_eq!(parse("buka chrome", &cmds), Intent::Open("chrome".into()));
+    }
+
+    #[test]
+    fn unknown() {
+        assert_eq!(p("apa kabar hari ini"), Intent::Unknown);
+        assert_eq!(p(""), Intent::Unknown);
+    }
+}

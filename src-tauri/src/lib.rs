@@ -2,14 +2,17 @@
 //!
 //! Tahap 1: tray, autostart, tutup ke tray, satu instance, overlay, pintasan global.
 //! Tahap 2: mikrofon, deteksi suara, Whisper lokal, dan prefix suara satu kata.
+//! Tahap 3: menjalankan perintah (aplikasi, situs, sistem) dan membalas dengan suara Piper.
 
 mod assistant;
 mod commands;
 mod ear;
+mod hands;
 mod hotkey;
 mod overlay;
 mod settings;
 mod tray;
+mod voice;
 mod windows;
 
 use tauri::Manager;
@@ -31,6 +34,7 @@ pub fn run() {
         .plugin(hotkey::plugin())
         .manage(assistant::Assistant::default())
         .manage(ear::Ear::default())
+        .manage(voice::Voice::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let store = settings::SettingsStore::load(&handle);
@@ -45,6 +49,8 @@ pub fn run() {
             }
 
             ear::start(handle.clone());
+            voice::warm_up(&handle);
+            hands::system::warm_start_apps();
 
             // Dari autostart: diam di tray. Dibuka manual: tampilkan pengaturan.
             let from_autostart = std::env::args().any(|a| a == TRAY_ARG);
@@ -63,6 +69,7 @@ pub fn run() {
             commands::download_model,
             commands::ear_status,
             commands::build_info,
+            commands::test_voice,
             overlay::overlay_fit,
         ])
         .run(tauri::generate_context!())

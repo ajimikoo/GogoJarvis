@@ -17,7 +17,7 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
       <div class="side-foot">
         <b><span class="dot"></span>Berjalan lokal</b>
-        <span id="version">Versi 0.2 · tahap 2</span>
+        <span id="version">Versi 0.3 · tahap 3</span>
       </div>
     </nav>
 
@@ -51,7 +51,7 @@
 
         <div class="group">
           <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Ganti prefix kalau nama yang dipilih sering terucap di percakapan biasa.</span></div>
-            <div class="chips" id="prefix"><button data-value="Jarvis">Jarvis</button><button data-value="Friday">Friday</button><button data-value="Atlas">Atlas</button><button data-value="Nova">Nova</button></div></div>
+            <div class="chips" id="prefix"><button data-value="Jarvis">Jarvis</button><button data-value="Friday">Friday</button><button data-value="Atlas">Atlas</button><button data-value="Nova">Nova</button><button data-value="Wok">Wok</button></div></div>
           <div class="row"><div class="lbl"><b id="wake_title">Model wake word</b><span id="wake_note"></span></div>
             <button class="btn primary" id="wake_download">Unduh</button></div>
           <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>
@@ -78,8 +78,28 @@
       </section>
 
       <section class="panel" data-panel="suara" hidden>
-        <div class="p-head"><div><h1>Suara</h1><p class="muted">Suara balasan dengan Piper, berjalan di PC.</p></div></div>
-        <div class="soon"><b>Hadir di tahap 3</b><span>Pilihan suara Piper, kecepatan bicara, dan volume.</span></div>
+        <div class="p-head">
+          <div><h1>Suara</h1><p class="muted">Suara balasan dengan Piper, berjalan di PC tanpa internet.</p></div>
+          <button class="btn primary" id="test_voice">Tes suara</button>
+        </div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Jarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
+          <div class="row"><div class="lbl"><b>Pilihan suara</b><span>Pilih suara yang sesuai dengan bahasa perintahmu.</span></div>
+            <select class="select" id="voice">
+              <option value="voice-id">Bahasa Indonesia (news_tts)</option>
+              <option value="voice-en-gb">English, Inggris (Alan)</option>
+              <option value="voice-en-us">English, Amerika (Lessac)</option>
+            </select></div>
+          <div class="row"><div class="lbl"><b id="voice_title">Suara</b><span id="voice_note"></span>
+              <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div></div>
+            <button class="btn primary" id="voice_download">Unduh</button></div>
+        </div>
+        <div class="group">
+          <div class="row stack"><div class="lbl"><b>Kecepatan bicara</b></div>
+            <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="10"><output id="voice_speed_out"></output></div></div>
+          <div class="row stack"><div class="lbl"><b>Volume</b></div>
+            <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5"><output id="voice_volume_out"></output></div></div>
+        </div>
       </section>
 
       <section class="panel" data-panel="ai" hidden>
@@ -88,8 +108,26 @@
       </section>
 
       <section class="panel" data-panel="perintah" hidden>
-        <div class="p-head"><div><h1>Perintah &amp; aplikasi</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI.</p></div></div>
-        <div class="soon"><b>Hadir di tahap 3</b><span>Tabel perintah untuk membuka aplikasi, folder, tautan, dan aksi sistem.</span></div>
+        <div class="p-head">
+          <div><h1>Perintah &amp; aplikasi</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI. Tabel ini dicek lebih dulu.</p></div>
+          <button class="btn primary" id="cmd_add">Tambah perintah</button>
+        </div>
+        <div class="group" id="cmd_list"></div>
+        <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
+
+        <div class="group">
+          <div class="row stack"><div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Jarvis, buka YouTube”.</span></div>
+            <ul class="builtin">
+              <li><b>buka …</b> aplikasi di menu Start, folder (unduhan, dokumen), atau situs (YouTube, Gmail, WhatsApp, kompas.com)</li>
+              <li><b>cari …</b> mencari di Google</li>
+              <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
+              <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
+              <li><b>jam berapa</b>, <b>hari apa ini</b></li>
+              <li><b>tampilkan desktop</b>, <b>screenshot</b></li>
+              <li><b>matikan layar</b>, <b>kunci komputer</b>, <b>tidurkan komputer</b></li>
+              <li><b>matikan / restart komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
+            </ul></div>
+        </div>
       </section>
     </main>
   </div>

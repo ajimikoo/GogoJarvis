@@ -82,6 +82,27 @@ pub fn build_info() -> BuildInfo {
     }
 }
 
+/// Tombol "Tes suara" di Pengaturan.
+#[tauri::command]
+pub async fn test_voice(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<SettingsStore>().get();
+        let text = if s.language == "en" {
+            "Good day. I am ready to help."
+        } else {
+            "Halo, saya siap membantu."
+        };
+        let mut s2 = s;
+        s2.voice_enabled = true;
+        if !crate::voice::ready(&app, &s2) {
+            return Err("Unduh suaranya dulu.".to_string());
+        }
+        crate::voice::speak_with(&app, &s2, text, || true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     let launcher = app.autolaunch();
     let current = launcher.is_enabled().unwrap_or(false);

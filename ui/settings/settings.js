@@ -36,7 +36,95 @@ function render(s) {
   $("sensitivity").value = s.sensitivity;
   $("sensitivity_out").textContent = s.sensitivity;
   $("mic_device").value = s.mic_device ?? "";
+  $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
+  $("voice").value = s.voice;
+  $("voice_speed").value = s.voice_speed;
+  $("voice_speed_out").textContent = `${s.voice_speed}%`;
+  $("voice_volume").value = s.voice_volume;
+  $("voice_volume_out").textContent = `${s.voice_volume}%`;
   renderModel();
+  renderCommands();
+}
+
+const VOICE_NAMES = { "voice-id": "Bahasa Indonesia", "voice-en-gb": "English (Alan)", "voice-en-us": "English (Lessac)" };
+
+function renderVoice() {
+  if (!settings) return;
+  const m = models.find((x) => x.key === settings.voice);
+  const engine = models.find((x) => x.key === "piper");
+  const busy = downloading === settings.voice;
+  const installed = !!m?.installed && !!engine?.installed;
+  const mb = (m ? m.approx_mb : 0) + (engine && !engine.installed ? engine.approx_mb : 0);
+  $("voice_title").textContent = `Suara ${VOICE_NAMES[settings.voice] ?? ""}`;
+  $("voice_note").textContent = installed
+    ? "Terpasang di PC ini."
+    : `Belum diunduh (sekitar ${mb} MB${engine && !engine.installed ? ", termasuk mesin Piper" : ""}). Sekali saja, setelah itu tanpa internet.`;
+  $("voice_download").hidden = installed;
+  $("voice_download").disabled = busy;
+  $("voice_download").textContent = busy ? "Mengunduh…" : "Unduh suara";
+  $("voice_progress").hidden = !busy;
+  $("test_voice").disabled = !installed;
+}
+
+const KIND_LABEL = { app: "Aplikasi / folder", url: "Situs", shell: "Perintah" };
+const KIND_HINT = { app: "C:\\Program Files\\…\\app.exe", url: "https://…", shell: "start slack & start chrome" };
+
+function renderCommands() {
+  const list = $("cmd_list");
+  list.innerHTML = "";
+  const cmds = settings?.commands ?? [];
+  $("cmd_empty").hidden = cmds.length > 0;
+  cmds.forEach((c, i) => {
+    const row = document.createElement("div");
+    row.className = "cmd";
+    const phrase = document.createElement("input");
+    phrase.className = "input";
+    phrase.placeholder = "Ucapan, mis. mode kerja";
+    phrase.value = c.phrase;
+    phrase.setAttribute("aria-label", "Ucapan");
+    const kind = document.createElement("select");
+    kind.className = "select";
+    kind.setAttribute("aria-label", "Jenis");
+    for (const [v, label] of Object.entries(KIND_LABEL)) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = label;
+      kind.append(o);
+    }
+    kind.value = c.kind;
+    const target = document.createElement("input");
+    target.className = "input mono";
+    target.placeholder = KIND_HINT[c.kind];
+    target.value = c.target;
+    target.setAttribute("aria-label", "Target");
+    const del = document.createElement("button");
+    del.className = "icon-btn";
+    del.textContent = "×";
+    del.title = "Hapus";
+    del.setAttribute("aria-label", "Hapus perintah");
+
+    const update = () => {
+      const next = settings.commands.map((x, j) =>
+        j === i ? { phrase: phrase.value.trim(), kind: kind.value, target: target.value.trim() } : x,
+      );
+      // Baris yang belum lengkap disimpan nanti, saat kedua kolom terisi.
+      if (next[i].phrase && next[i].target) saveCommands(next);
+      else settings = { ...settings, commands: next };
+    };
+    phrase.addEventListener("change", update);
+    target.addEventListener("change", update);
+    kind.addEventListener("change", () => {
+      target.placeholder = KIND_HINT[kind.value];
+      update();
+    });
+    del.addEventListener("click", () => saveCommands(settings.commands.filter((_, j) => j !== i)));
+    row.append(phrase, kind, target, del);
+    list.append(row);
+  });
+}
+
+async function saveCommands(commands) {
+  await save({ commands });
 }
 
 function renderWake() {
@@ -56,6 +144,7 @@ function renderWake() {
 function renderModel() {
   if (!settings) return;
   renderWake();
+  renderVoice();
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
   $("model_title").textContent = `Model ${name}`;
@@ -123,7 +212,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray"]) {
+for (const id of ["launch_at_startup", "close_to_tray", "voice_enabled"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
@@ -141,6 +230,43 @@ $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textCont
 $("sensitivity").addEventListener("change", (e) => save({ sensitivity: Number(e.target.value) }));
 $("mic_device").addEventListener("change", (e) => save({ mic_device: e.target.value || null }));
 $("try").addEventListener("click", () => invoke("talk_now"));
+$("voice").addEventListener("change", (e) => save({ voice: e.target.value }));
+$("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
+$("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));
+$("voice_volume").addEventListener("input", (e) => ($("voice_volume_out").textContent = `${e.target.value}%`));
+$("voice_volume").addEventListener("change", (e) => save({ voice_volume: Number(e.target.value) }));
+$("test_voice").addEventListener("click", async () => {
+  $("test_voice").disabled = true;
+  try {
+    await invoke("test_voice");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    renderVoice();
+  }
+});
+$("voice_download").addEventListener("click", async () => {
+  const key = settings.voice;
+  downloading = key;
+  $("voice_progress_bar").style.width = "0%";
+  renderVoice();
+  try {
+    await invoke("download_model", { key });
+    toast("Suara terpasang");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    downloading = null;
+    await loadModels();
+  }
+});
+$("cmd_add").addEventListener("click", () => {
+  // Tambah baris kosong di UI saja; disimpan saat ucapan dan target terisi.
+  settings = { ...settings, commands: [...settings.commands, { phrase: "", kind: "app", target: "" }] };
+  renderCommands();
+  const inputs = $("cmd_list").querySelectorAll(".cmd:last-child .input");
+  inputs[0]?.focus();
+});
 
 $("download").addEventListener("click", async () => {
   const key = settings.whisper_model;
@@ -177,6 +303,10 @@ listen("models://progress", (e) => {
   const p = e.payload;
   if (p.total && p.key === settings?.whisper_model) $("progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
   if (p.total && p.key === settings?.whisper_model) $("model_note").textContent = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
+  if (p.total && downloading === settings?.voice && (p.key === "piper" || p.key === settings.voice)) {
+    $("voice_progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
+    $("voice_note").textContent = `${p.key === "piper" ? "Mesin Piper" : "Suara"}: ${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
+  }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
 listen("ear://level", (e) => {
@@ -187,7 +317,7 @@ listen("ear://level", (e) => {
 (async () => {
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
-  $("version").textContent = `Versi ${info.version} · tahap 2`;
+  $("version").textContent = `Versi ${info.version} · tahap 3`;
   settings = await invoke("get_settings");
   await Promise.all([loadMics(), loadModels()]);
   render(settings);

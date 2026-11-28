@@ -239,7 +239,10 @@ fn run(app: AppHandle) {
                     break;
                 }
             };
-            if app.state::<Assistant>().is_muted() {
+            // Jangan dengarkan suara Jarvis sendiri.
+            if app.state::<Assistant>().is_muted()
+                || app.state::<crate::voice::Voice>().is_playing()
+            {
                 continue;
             }
 
