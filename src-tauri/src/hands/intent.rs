@@ -33,9 +33,12 @@ pub enum Intent {
 }
 
 impl Intent {
-    /// Aksi yang menghilangkan pekerjaan yang belum disimpan: minta konfirmasi dulu.
+    /// Aksi yang mengganggu kalau salah dengar: minta konfirmasi dulu.
     pub fn is_risky(&self) -> bool {
-        matches!(self, Intent::Shutdown | Intent::Restart)
+        matches!(
+            self,
+            Intent::Shutdown | Intent::Restart | Intent::Sleep | Intent::ScreenOff
+        )
     }
 }
 

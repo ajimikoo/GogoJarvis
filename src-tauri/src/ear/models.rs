@@ -21,15 +21,15 @@ pub struct ModelSpec {
 pub const WHISPER_MODELS: [ModelSpec; 2] = [
     ModelSpec {
         key: "base",
-        file: "ggml-base.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
-        approx_mb: 148,
+        file: "ggml-base-q5_1.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+        approx_mb: 60,
     },
     ModelSpec {
         key: "small",
-        file: "ggml-small.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
-        approx_mb: 488,
+        file: "ggml-small-q5_1.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+        approx_mb: 190,
     },
 ];
 
@@ -148,6 +148,36 @@ pub fn dir(app: &AppHandle) -> PathBuf {
 
 pub fn path(app: &AppHandle, key: &str) -> PathBuf {
     dir(app).join(spec(key).file)
+}
+
+/// Versi lama memakai model Whisper penuh (f16). Model terkuantisasi q5_1 hampir sama
+/// akuratnya, tetapi RAM-nya kurang dari separuh.
+fn legacy_whisper(key: &str) -> Option<&'static str> {
+    match key {
+        "base" => Some("ggml-base.bin"),
+        "small" => Some("ggml-small.bin"),
+        _ => None,
+    }
+}
+
+/// File Whisper yang dipakai: model q5_1 kalau sudah ada (file lama lalu dihapus),
+/// kalau belum, model lama selama model baru diunduh.
+pub fn whisper_path(app: &AppHandle, key: &str) -> PathBuf {
+    let new = path(app, key);
+    let old = legacy_whisper(key).map(|f| dir(app).join(f));
+    match old {
+        Some(old) if new.exists() => {
+            if old.exists() {
+                match std::fs::remove_file(&old) {
+                    Ok(()) => log::info!("model lama {} dihapus", old.display()),
+                    Err(e) => log::warn!("hapus model lama: {e}"),
+                }
+            }
+            new
+        }
+        Some(old) if old.exists() => old,
+        _ => new,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
