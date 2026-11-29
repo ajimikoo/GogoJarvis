@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0.3 -1.5 60 60">
-<style>.b{stroke:#b86e00}.j{stroke:#121110}@media (prefers-color-scheme: dark){.b{stroke:#f0a030}.j{stroke:#ede7db}}</style>
-<g class="b" stroke-width="6" stroke-linecap="round"><path d="M10 26V38"/><path d="M21 16V46"/><path d="M32 22V32"/></g><path class="j" d="M50 15V42A10 10 0 0 1 30 42V39" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="50" cy="5.5" r="3.6" fill="#e5483b"/>
+<style>.b{stroke:#ff5a1f}.j{stroke:#111317}.d{fill:#111317}@media (prefers-color-scheme: dark){.b{stroke:#ff6a33}.j{stroke:#f4f5f6}.d{fill:#f4f5f6}}</style>
+<g class="b" stroke-width="6" stroke-linecap="round"><path d="M10 26V38"/><path d="M21 16V46"/><path d="M32 22V32"/></g><path class="j" d="M50 15V42A10 10 0 0 1 30 42V39" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle class="d" cx="50" cy="5.5" r="3.6"/>
 </svg>

@@ -94,11 +94,11 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     }
 }
 
-const ISL: u32 = 0x0c0b0a;
+const ISL: u32 = 0x0b0c0e;
 const WHITE: u32 = 0xffffff;
-const AMBER: u32 = 0xf0a030;
-const SIGNAL_RED: u32 = 0xe5483b;
-const J_BONE: u32 = 0xede7db;
+const SIGNAL: u32 = 0xff6a33;
+const MIC_DOT: u32 = 0xf4f5f6;
+const J_PAPER: u32 = 0xf4f5f6;
 const SPOTIFY: u32 = 0x1ed760;
 const BROWSER: u32 = 0xd6dde8;
 
@@ -838,8 +838,8 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar amber bergerak
-    /// sesuai status, titik merah saat mikrofon mendengarkan.
+    /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar oranye bergerak
+    /// sesuai status, titik putih saat mikrofon mendengarkan.
     fn logo(&self, x: f32, y: f32, size: f32, state: AssistantState, t: f32) -> Result<()> {
         let k = size / 56.0;
         let px = |vx: f32| x + (vx - 5.0) * k;
@@ -847,9 +847,9 @@ impl Painter<'_> {
         let scales = bar_scales(state, t);
         let bars = [(10.0, 26.0, 38.0), (21.0, 16.0, 46.0), (32.0, 22.0, 32.0)];
         let stroke = self.stroke()?;
-        // Glow tipis: garis amber transparan yang sedikit lebih lebar di bawah bar.
-        let glow = self.brush(AMBER, 0.16)?;
-        let amber = self.brush(AMBER, 1.0)?;
+        // Glow tipis: garis oranye transparan yang sedikit lebih lebar di bawah bar.
+        let glow = self.brush(SIGNAL, 0.16)?;
+        let signal = self.brush(SIGNAL, 1.0)?;
         for ((bx, top, bottom), s) in bars.into_iter().zip(scales) {
             let mid = (top + bottom) / 2.0;
             let half = (bottom - top) / 2.0 * s;
@@ -866,7 +866,7 @@ impl Painter<'_> {
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
                 self.dc.DrawLine(a, b, &glow, 10.0 * k, &stroke);
-                self.dc.DrawLine(a, b, &amber, 6.0 * k, &stroke);
+                self.dc.DrawLine(a, b, &signal, 6.0 * k, &stroke);
             }
         }
         let thinking = state == AssistantState::Thinking;
@@ -898,13 +898,13 @@ impl Painter<'_> {
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
         })?;
-        let jb = self.brush(J_BONE, j_alpha)?;
+        let jb = self.brush(J_PAPER, j_alpha)?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe { self.dc.DrawGeometry(&j, &jb, 6.0 * k, &stroke) };
         if state == AssistantState::Listening {
             let a = 0.7 + 0.3 * wave(t, 1.6, 0.0);
             self.circle(px(50.0), py(5.5), 3.6 * k + 1.5, ISL, 1.0)?;
-            self.circle(px(50.0), py(5.5), 3.6 * k, SIGNAL_RED, a)?;
+            self.circle(px(50.0), py(5.5), 3.6 * k, MIC_DOT, a)?;
         }
         Ok(())
     }
@@ -1078,7 +1078,7 @@ impl Painter<'_> {
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
         let r = 8.0;
         let bg = self.brush(WHITE, 0.14)?;
-        let fg = self.brush(AMBER, 1.0)?;
+        let fg = self.brush(SIGNAL, 1.0)?;
         let stroke = self.stroke()?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe {
