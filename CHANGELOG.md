@@ -9,6 +9,7 @@ sebagai catatan rilis di GitHub.
 - Deteksi suara lebih akurat dengan Silero VAD (model ~1 MB, diunduh otomatis). Kipas, ketikan keyboard, dan musik tidak lagi dianggap ucapan, dan akhir kalimat terdeteksi lebih tepat. Saat ruangan sepi modelnya tidak dijalankan sama sekali, jadi tetap ringan. Kalau modelnya belum ada, Jarvis memakai deteksi lama.
 - Jawaban lebih cepat terdengar: balasan AI diucapkan kalimat per kalimat selagi AI masih menulis, dan jawaban panjang (briefing, Wikipedia) mulai dibacakan tanpa menunggu seluruh teks selesai disusun.
 - Dikte: “Hey Jarvis, ketik halo, rapat jam 3 ya?” mengetik teks itu di aplikasi yang sedang aktif (chat, dokumen, kolom pencarian). Kalau AI aktif, “tuliskan balasan sopan bahwa aku telat” juga bisa langsung diketik.
+- Logo baru “J-Wave”: huruf J dari gelombang suara, dipakai di ikon aplikasi, installer, tray, dan pengaturan. Ikon tray berubah cyan dengan titik merah saat Jarvis mendengar, dan abu-abu saat mic dibisukan.
 - Clipboard dan jendela aktif, hanya kalau kamu minta: “bacakan clipboard”, “jendela apa ini”, atau dengan AI “ringkas teks yang aku copy”, “terjemahkan isi clipboard ke Inggris”. Isinya tidak pernah dibaca kalau tidak disebut.
 
 ## 0.6.12
