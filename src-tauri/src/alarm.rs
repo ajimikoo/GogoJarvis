@@ -1,0 +1,288 @@
+//! Alarm dan timer lokal Jarvis, disimpan di `%LOCALAPPDATA%\id.gogojarvis.app\alarms.json`.
+//!
+//! Thread latar memeriksa tiap detik: begitu waktunya tiba, Jarvis membunyikan nada
+//! pemberitahuan lalu mengucapkan pengingat di pulau overlay.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use chrono::{DateTime, Local, TimeZone, Timelike};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::settings::SettingsStore;
+
+pub const MAX: usize = 20;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Alarm {
+    pub id: u64,
+    /// Waktu bunyi dalam epoch detik UTC.
+    pub fire_at: i64,
+    /// Keterangan opsional (mis. "bangun", "rapat").
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlarmSpec {
+    At {
+        hour: u32,
+        minute: u32,
+        label: String,
+    },
+    In {
+        seconds: u64,
+        label: String,
+    },
+}
+
+struct Store {
+    path: Option<PathBuf>,
+    next_id: u64,
+    alarms: Vec<Alarm>,
+}
+
+fn store() -> &'static Mutex<Store> {
+    static S: OnceLock<Mutex<Store>> = OnceLock::new();
+    S.get_or_init(|| {
+        Mutex::new(Store {
+            path: None,
+            next_id: 1,
+            alarms: Vec::new(),
+        })
+    })
+}
+
+/// Muat `alarms.json` dari folder data Jarvis. Dipanggil sekali saat mulai.
+pub fn init(dir: PathBuf) {
+    let path = dir.join("alarms.json");
+    let now = Local::now().timestamp();
+    // Abaikan alarm lama yang sudah terlewat lebih dari 1 menit saat PC mati.
+    let mut alarms: Vec<Alarm> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<Alarm>>(&t).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.fire_at >= now - 60)
+        .collect();
+    alarms.sort_by_key(|a| a.fire_at);
+    alarms.truncate(MAX);
+    let next_id = alarms.iter().map(|a| a.id).max().unwrap_or(0) + 1;
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    s.path = Some(path);
+    s.next_id = next_id;
+    s.alarms = alarms;
+}
+
+fn save(s: &Store) {
+    let Some(path) = &s.path else { return };
+    let result = (|| -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        fs::write(
+            &tmp,
+            serde_json::to_string_pretty(&s.alarms).unwrap_or_default(),
+        )?;
+        fs::rename(&tmp, path)
+    })();
+    if let Err(e) = result {
+        log::warn!("alarm: gagal menyimpan alarms.json: {e}");
+    }
+}
+
+/// Hitung epoch detik untuk alarm relatif (`In`) atau jam tertentu (`At`, besok bila sudah lewat).
+pub fn resolve_fire_at(spec: &AlarmSpec, now: DateTime<Local>) -> Option<i64> {
+    match spec {
+        AlarmSpec::In { seconds, .. } => {
+            if *seconds == 0 {
+                return None;
+            }
+            Some(now.timestamp().saturating_add(*seconds as i64))
+        }
+        AlarmSpec::At { hour, minute, .. } => {
+            if *hour >= 24 || *minute >= 60 {
+                return None;
+            }
+            let today = now.date_naive().and_hms_opt(*hour, *minute, 0)?;
+            let candidate = Local
+                .from_local_datetime(&today)
+                .earliest()
+                .or_else(|| Local.from_local_datetime(&today).latest())?;
+            if candidate.timestamp() > now.timestamp() {
+                Some(candidate.timestamp())
+            } else {
+                let tomorrow = (now.date_naive() + chrono::Duration::days(1))
+                    .and_hms_opt(*hour, *minute, 0)?;
+                let next = Local
+                    .from_local_datetime(&tomorrow)
+                    .earliest()
+                    .or_else(|| Local.from_local_datetime(&tomorrow).latest())?;
+                Some(next.timestamp())
+            }
+        }
+    }
+}
+
+/// Tambah alarm baru dan simpan ke disk.
+pub fn add(fire_at: i64, label: String) -> Alarm {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let alarm = Alarm {
+        id: s.next_id,
+        fire_at,
+        label: label.trim().to_string(),
+    };
+    s.next_id += 1;
+    s.alarms.push(alarm.clone());
+    s.alarms.sort_by_key(|a| a.fire_at);
+    s.alarms.truncate(MAX);
+    save(&s);
+    alarm
+}
+
+/// Daftar alarm yang sedang aktif, diurutkan dari yang paling dekat.
+pub fn list() -> Vec<Alarm> {
+    let s = store().lock().unwrap_or_else(|e| e.into_inner());
+    s.alarms.clone()
+}
+
+/// Batalkan alarm yang cocok dengan `filter` (atau semua alarm bila `filter` kosong).
+pub fn cancel(filter: Option<&str>) -> usize {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let before = s.alarms.len();
+    match filter.map(str::trim).filter(|q| !q.is_empty()) {
+        None => s.alarms.clear(),
+        Some(q) => {
+            let needle = q.to_lowercase();
+            s.alarms.retain(|a| {
+                let time_id = format_clock(a.fire_at, false);
+                let time_colon = time_id.replace('.', ":");
+                let label = a.label.to_lowercase();
+                !label.contains(&needle)
+                    && !time_id.contains(&needle)
+                    && !time_colon.contains(&needle)
+            });
+        }
+    }
+    let removed = before - s.alarms.len();
+    if removed > 0 {
+        save(&s);
+    }
+    removed
+}
+
+/// Format jam lokal dari epoch detik (`"07.30"` untuk ID, `"7:30 AM"` untuk EN).
+pub fn format_clock(fire_at: i64, en: bool) -> String {
+    let Some(dt) = Local.timestamp_opt(fire_at, 0).single() else {
+        return String::new();
+    };
+    if en {
+        let (pm, h) = dt.hour12();
+        format!("{h}:{:02} {}", dt.minute(), if pm { "PM" } else { "AM" })
+    } else {
+        format!("{:02}.{:02}", dt.hour(), dt.minute())
+    }
+}
+
+/// Ambil semua alarm yang waktunya sudah tiba dan hapus dari penyimpanan.
+fn take_due(now: i64) -> Vec<Alarm> {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let (due, keep): (Vec<Alarm>, Vec<Alarm>) = s.alarms.drain(..).partition(|a| a.fire_at <= now);
+    s.alarms = keep;
+    if !due.is_empty() {
+        save(&s);
+    }
+    due
+}
+
+/// Mulai pemantau alarm di latar belakang.
+pub fn start(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("jarvis-alarm".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let due = take_due(Local::now().timestamp());
+            if due.is_empty() {
+                continue;
+            }
+            let en = app.state::<SettingsStore>().get().language == "en";
+            for a in due {
+                let clock = format_clock(a.fire_at, en);
+                let msg = if a.label.is_empty() {
+                    if en {
+                        format!("Alarm for {clock}!")
+                    } else {
+                        format!("Alarm jam {clock} berbunyi!")
+                    }
+                } else if en {
+                    format!("Alarm for {clock}: {}!", a.label)
+                } else {
+                    format!("Alarm jam {clock}: {}!", a.label)
+                };
+                log::info!("alarm berbunyi: {msg}");
+                crate::voice::chime(&app);
+                crate::assistant::say(&app, &msg);
+            }
+        })
+        .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_relative_and_clock_alarms() {
+        let now = Local.with_ymd_and_hms(2026, 11, 29, 10, 0, 0).unwrap();
+        let rel = resolve_fire_at(
+            &AlarmSpec::In {
+                seconds: 600,
+                label: "teh".into(),
+            },
+            now,
+        );
+        assert_eq!(rel, Some(now.timestamp() + 600));
+
+        // 15:30 hari yang sama
+        let later = resolve_fire_at(
+            &AlarmSpec::At {
+                hour: 15,
+                minute: 30,
+                label: String::new(),
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(later, now.timestamp() + (5 * 3600 + 30 * 60));
+
+        // 07:00 sudah lewat → dijadwalkan besok
+        let next_day = resolve_fire_at(
+            &AlarmSpec::At {
+                hour: 7,
+                minute: 0,
+                label: String::new(),
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(next_day, now.timestamp() + 21 * 3600);
+
+        // Jam/menit tidak valid ditolak
+        assert_eq!(
+            resolve_fire_at(
+                &AlarmSpec::At {
+                    hour: 25,
+                    minute: 0,
+                    label: String::new(),
+                },
+                now,
+            ),
+            None
+        );
+    }
+}
