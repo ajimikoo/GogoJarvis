@@ -1,7 +1,7 @@
 {
   "name": "gogojarvis",
   "private": true,
-  "version": "0.6.15",
+  "version": "0.6.16",
   "description": "Asisten suara Windows di system tray dengan overlay kaca transparan",
   "scripts": {
     "tauri": "tauri",
