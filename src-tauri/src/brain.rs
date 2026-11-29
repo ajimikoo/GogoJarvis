@@ -1251,7 +1251,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 6);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 7);
         assert_eq!(
             tool_intent("type_text", &json!({"text": "Halo, Bos!"}), &s),
             Some(Intent::Type("Halo, Bos!".into()))
