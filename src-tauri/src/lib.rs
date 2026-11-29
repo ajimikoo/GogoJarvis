@@ -98,7 +98,7 @@ pub fn run() {
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
         })
-        .on_window_event(windows::on_window_event)
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
@@ -132,7 +132,17 @@ pub fn run() {
             commands::clear_misses,
             commands::briefing_now,
             island::media_control,
+            tray::tray_action,
         ])
-        .run(tauri::generate_context!())
-        .expect("gagal menjalankan Jarvis");
+        .build(tauri::generate_context!())
+        .expect("gagal menyiapkan Jarvis")
+        .run(|_, event| {
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                // Menutup jendela terakhir tidak mengakhiri proses tray.
+                api.prevent_exit();
+            }
+        });
 }

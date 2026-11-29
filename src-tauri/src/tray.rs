@@ -4,10 +4,15 @@ use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU8, Ordering},
+    Mutex,
+};
+use std::time::{Duration, Instant};
 
 use crate::{assistant, assistant::AssistantState, windows};
 
@@ -99,21 +104,45 @@ fn watch_theme(app: AppHandle) {
     }
 }
 
-/// Item "Bicara sekarang", supaya label pintasannya bisa diperbarui.
-struct TalkItem(MenuItem<tauri::Wry>);
+const PANEL: &str = "tray-panel";
+const PANEL_WIDTH: f64 = 218.0;
+const PANEL_HEIGHT: f64 = 144.0;
+
+struct MuteItem(CheckMenuItem<tauri::Wry>);
+
+#[derive(Default)]
+struct PanelClick {
+    dismissed_over_icon: Option<Instant>,
+    closes_on_release: bool,
+}
+
+impl PanelClick {
+    fn take_recent_dismissal(&mut self) -> bool {
+        self.dismissed_over_icon
+            .take()
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(400))
+    }
+
+    fn press(&mut self, visible: bool) {
+        let dismissed = self.take_recent_dismissal();
+        self.closes_on_release = visible || dismissed;
+    }
+
+    fn release(&mut self) -> bool {
+        let dismissed = self.take_recent_dismissal();
+        std::mem::take(&mut self.closes_on_release) || dismissed
+    }
+}
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let hotkey = app.state::<crate::settings::SettingsStore>().get().hotkey;
-    let talk = MenuItem::with_id(app, "talk", "Bicara sekarang", true, Some(hotkey.as_str()))?;
     let mute = CheckMenuItem::with_id(app, "mute", "Bisukan mikrofon", true, false, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Buka Pengaturan", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Keluar dari Jarvis", true, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&talk, &mute, &sep1, &open, &sep2, &quit])?;
-    app.manage(TalkItem(talk.clone()));
+    let open = MenuItem::with_id(app, "open", "Pengaturan", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&mute, &open, &separator, &quit])?;
+    app.manage(MuteItem(mute.clone()));
+    app.manage(Mutex::new(PanelClick::default()));
 
-    let mute_item = mute.clone();
     let light = light_taskbar();
     LIGHT.store(light, Ordering::Relaxed);
     TrayIconBuilder::with_id(TRAY_ID)
@@ -122,31 +151,48 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "talk" => assistant::talk_now(app),
-            "mute" => {
-                let muted = mute_item.is_checked().unwrap_or(false);
-                app.state::<assistant::Assistant>().set_muted(muted);
-                if muted {
-                    assistant::cancel(app);
-                }
-                set_icon(
-                    app,
-                    if muted { Icon::Muted } else { Icon::Idle },
-                    muted_tooltip(muted),
-                );
-            }
+            "mute" => set_muted(app, mute.is_checked().unwrap_or(false)),
             "open" => windows::show_settings(app),
             "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                windows::show_settings(tray.app_handle());
+            let app = tray.app_handle();
+            let click = app.state::<Mutex<PanelClick>>();
+            match event {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Down,
+                    ..
+                } => {
+                    let visible = app
+                        .get_webview_window(PANEL)
+                        .is_some_and(|panel| panel.is_visible().unwrap_or(false));
+                    click.lock().unwrap().press(visible);
+                }
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    position,
+                    ..
+                } => {
+                    let close = click.lock().unwrap().release();
+                    if let Some(panel) = app
+                        .get_webview_window(PANEL)
+                        .filter(|panel| panel.is_visible().unwrap_or(false))
+                    {
+                        let _ = panel.hide();
+                    } else if !close {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            if let Err(e) = show_panel(&app, position) {
+                                log::warn!("panel tray: {e}");
+                            }
+                        });
+                    }
+                }
+                TrayIconEvent::Leave { .. } => *click.lock().unwrap() = PanelClick::default(),
+                _ => {}
             }
         })
         .build(app)?;
@@ -154,13 +200,125 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Pintasan diganti di Pengaturan: perbarui label di menu tray.
-pub fn set_hotkey_label(app: &AppHandle, hotkey: &str) {
-    if let Some(item) = app.try_state::<TalkItem>() {
-        if let Err(e) = item.0.set_accelerator(Some(hotkey)) {
-            log::warn!("label pintasan tray: {e}");
+fn show_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<()> {
+    static OPENING: Mutex<()> = Mutex::new(());
+    let Ok(_guard) = OPENING.try_lock() else {
+        return Ok(());
+    };
+    let panel = if let Some(panel) = app.get_webview_window(PANEL) {
+        panel
+    } else {
+        WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("tray/index.html".into()))
+            .title("Menu Jarvis")
+            .decorations(false)
+            .resizable(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .visible(false)
+            .inner_size(PANEL_WIDTH, PANEL_HEIGHT)
+            .build()?
+    };
+
+    if let Some(monitor) = app.monitor_from_point(anchor.x, anchor.y)? {
+        let scale = monitor.scale_factor();
+        let size = PhysicalSize::new(
+            (PANEL_WIDTH * scale).round() as u32,
+            (PANEL_HEIGHT * scale).round() as u32,
+        );
+        let area = monitor.work_area();
+        let gap = (8.0 * scale).round() as i32;
+        let min = area.position;
+        let right = min.x + area.size.width.saturating_sub(size.width) as i32;
+        let bottom = min.y + area.size.height.saturating_sub(size.height) as i32;
+        let x = (anchor.x.round() as i32 - size.width as i32 / 2).clamp(min.x, right);
+        let above = anchor.y.round() as i32 - size.height as i32 - gap;
+        let y = if above >= min.y {
+            above
+        } else {
+            anchor.y.round() as i32 + gap
         }
+        .clamp(min.y, bottom);
+        panel.set_position(PhysicalPosition::new(x, y))?;
+        panel.set_size(size)?;
     }
+    panel.show()?;
+    panel.set_focus()
+}
+
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != PANEL
+        || !matches!(event, WindowEvent::Focused(false))
+        || !window.is_visible().unwrap_or(false)
+    {
+        return;
+    }
+
+    let app = window.app_handle();
+    if cursor_over_icon(app) {
+        // Explorer can move focus away before it sends the corresponding tray click.
+        app.state::<Mutex<PanelClick>>()
+            .lock()
+            .unwrap()
+            .dismissed_over_icon = Some(Instant::now());
+    }
+    let _ = window.hide();
+}
+
+fn cursor_over_icon(app: &AppHandle) -> bool {
+    let (Ok(cursor), Some(rect)) = (
+        app.cursor_position(),
+        app.tray_by_id(TRAY_ID)
+            .and_then(|tray| tray.rect().ok().flatten()),
+    ) else {
+        return false;
+    };
+    // TrayIcon::rect and cursor_position both report physical screen coordinates on Windows.
+    let position = rect.position.to_physical::<f64>(1.0);
+    let size = rect.size.to_physical::<f64>(1.0);
+    (position.x..position.x + size.width).contains(&cursor.x)
+        && (position.y..position.y + size.height).contains(&cursor.y)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    State,
+    ToggleMute,
+    Settings,
+    Exit,
+    Dismiss,
+}
+
+#[tauri::command]
+pub fn tray_action(window: WebviewWindow, action: Action) -> Result<bool, String> {
+    if window.label() != PANEL {
+        return Err("Aksi ini hanya tersedia di panel tray".into());
+    }
+    let app = window.app_handle();
+    match action {
+        Action::State => {}
+        Action::ToggleMute => set_muted(app, !app.state::<assistant::Assistant>().is_muted()),
+        Action::Settings => {
+            window.hide().map_err(|e| e.to_string())?;
+            windows::show_settings(app);
+        }
+        Action::Exit => app.exit(0),
+        Action::Dismiss => window.hide().map_err(|e| e.to_string())?,
+    }
+    Ok(app.state::<assistant::Assistant>().is_muted())
+}
+
+fn set_muted(app: &AppHandle, muted: bool) {
+    app.state::<assistant::Assistant>().set_muted(muted);
+    if muted {
+        assistant::cancel(app);
+    }
+    let _ = app.state::<MuteItem>().0.set_checked(muted);
+    set_icon(
+        app,
+        if muted { Icon::Muted } else { Icon::Idle },
+        muted_tooltip(muted),
+    );
 }
 
 fn muted_tooltip(muted: bool) -> &'static str {
@@ -192,5 +350,39 @@ pub fn reflect_state(app: &AppHandle, state: AssistantState) {
     match state {
         AssistantState::Idle => set_icon(app, Icon::Idle, "Jarvis · siaga"),
         _ => set_icon(app, Icon::Listening, "Jarvis · aktif"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_release_does_not_reopen_panel_dismissed_before_press() {
+        let mut click = PanelClick {
+            dismissed_over_icon: Some(Instant::now()),
+            ..PanelClick::default()
+        };
+        click.press(false);
+        assert!(click.release());
+        click.press(false);
+        assert!(!click.release());
+    }
+
+    #[test]
+    fn tray_release_closes_panel_visible_when_pressed() {
+        let mut click = PanelClick::default();
+        click.press(true);
+        assert!(click.release());
+    }
+
+    #[test]
+    fn old_focus_loss_does_not_consume_new_click() {
+        let mut click = PanelClick {
+            dismissed_over_icon: Some(Instant::now() - Duration::from_secs(1)),
+            ..PanelClick::default()
+        };
+        click.press(false);
+        assert!(!click.release());
     }
 }

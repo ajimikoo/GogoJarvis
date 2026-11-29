@@ -23,7 +23,7 @@ function pressed(groupId, value) {
 }
 
 function render(s) {
-  for (const id of ["launch_at_startup", "close_to_tray", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
   $("island_media").setAttribute("aria-checked", String(s.island_media));
@@ -393,7 +393,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "island_media", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "island_media", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));

@@ -28,7 +28,6 @@ pub fn save_settings(
 
     if settings.hotkey != old.hotkey {
         hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
-        crate::tray::set_hotkey_label(&app, &settings.hotkey);
     }
     let saved = store.set(settings)?;
     crate::island::wake(crate::island::Wake::Settings);
