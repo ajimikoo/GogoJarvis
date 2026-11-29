@@ -939,9 +939,7 @@ mod imp {
     }
 
     fn has_pending_restore() -> bool {
-        let st = SUPPRESSION_STATE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
         st.original_profile.is_some() || st.pending_legacy_reg.is_some()
     }
 

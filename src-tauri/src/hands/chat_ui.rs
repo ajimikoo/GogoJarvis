@@ -308,10 +308,9 @@ pub fn open_whatsapp_contact(
 
     // Tunggu ruang chat selesai dimuat dan verifikasi bahwa kontak tujuan benar-benar terbuka.
     let hints = [matched_label.as_str(), clean_name.as_str()];
-    let chat = wait_for_whatsapp_contact_chat(3000, prev_identity.as_deref(), &hints)
-        .ok_or_else(|| {
-            format!("Ruang chat untuk “{matched_label}” belum bisa dipastikan terbuka di WhatsApp.")
-        })?;
+    let chat = wait_for_whatsapp_contact_chat(3000, prev_identity.as_deref(), &hints).ok_or_else(
+        || format!("Ruang chat untuk “{matched_label}” belum bisa dipastikan terbuka di WhatsApp."),
+    )?;
     Ok((chat, matched_label))
 }
 

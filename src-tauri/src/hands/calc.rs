@@ -168,9 +168,8 @@ pub fn format_number(val: f64, en: bool) -> String {
 
 /// Parse angka mentah (`"450.000"`, `"12,5"`, `"12.5"`, `"1,234.5"`, `"-40"`).
 fn parse_raw_number(tok: &str) -> Option<f64> {
-    let trimmed = tok.trim_matches(|c: char| {
-        !c.is_ascii_digit() && !matches!(c, '.' | ',' | '+' | '-')
-    });
+    let trimmed =
+        tok.trim_matches(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | ',' | '+' | '-'));
     let (neg, t) = if let Some(rest) = trimmed.strip_prefix('-') {
         (true, rest)
     } else if let Some(rest) = trimmed.strip_prefix('+') {
