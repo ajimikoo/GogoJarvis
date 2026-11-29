@@ -468,17 +468,15 @@ fn play_spotify(query: Option<String>, l: &Lang, alive: &dyn Fn() -> bool) -> Ou
 /// "putar Hindia di Spotify": tanpa Web API (butuh Premium) dan tanpa Client ID.
 /// Buka pencarian di aplikasi Spotify yang sudah login, lalu tekan Play hasil teratas.
 fn play_spotify_track(q: &str, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
-    if !alive() {
-        return Outcome::default();
-    }
     let fail = if l.0 {
         format!("I couldn't play “{q}” automatically. Please pick it in Spotify.")
     } else {
         format!("“{q}” tidak bisa diputar otomatis. Silakan pilih lagunya di Spotify.")
     };
-    match spotify_ui::play_search(q, fail) {
+    match spotify_ui::play_search(q, fail, alive) {
+        Ok(false) => Outcome::default(),
         // Belum pasti berputar: tombolnya ditekan di latar, gagalnya dikabari lewat on_failure.
-        Ok(()) => Outcome::say(if l.0 {
+        Ok(true) => Outcome::say(if l.0 {
             format!("Searching Spotify for “{q}” and playing the top result.")
         } else {
             format!("Mencari “{q}” di Spotify dan memutar hasil teratas.")

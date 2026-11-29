@@ -97,9 +97,7 @@ pub fn run() {
                     move || h1.state::<assistant::Assistant>().generation(),
                     move |session, msg| {
                         // Sudah ada perintah baru: jangan potong dengan kabar lama.
-                        if h2.state::<assistant::Assistant>().is_current(session) {
-                            assistant::say(&h2, msg);
-                        }
+                        assistant::say_if_current(&h2, session, msg);
                     },
                 );
             }

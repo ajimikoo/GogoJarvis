@@ -370,6 +370,25 @@ fn linger(spoke: bool, hide_after_secs: u8) -> Duration {
 /// Tampilkan dan ucapkan pesan singkat (mis. pengenalan suara gagal), lalu kembali siaga.
 pub fn say(app: &AppHandle, message: &str) {
     let gen = app.state::<Assistant>().next_generation();
+    speak_message(app, gen, message);
+}
+
+/// Seperti [`say`], tapi hanya kalau `session` masih sesi terbaru. Klaim generasinya
+/// dalam satu langkah atomik, supaya kabar basi tidak memotong perintah yang lebih baru.
+pub fn say_if_current(app: &AppHandle, session: u64, message: &str) -> bool {
+    let gen = session.wrapping_add(1);
+    let claimed = app
+        .state::<Assistant>()
+        .generation
+        .compare_exchange(session, gen, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok();
+    if claimed {
+        speak_message(app, gen, message);
+    }
+    claimed
+}
+
+fn speak_message(app: &AppHandle, gen: u64, message: &str) {
     let p = StatePayload {
         state: AssistantState::Speaking,
         reply: message.to_string(),

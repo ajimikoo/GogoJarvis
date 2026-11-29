@@ -30,12 +30,22 @@ pub fn on_failure(
     });
 }
 
-/// Buka pencarian lalu putar hasil teratas di latar belakang. `Ok` hanya berarti
+/// Buka pencarian lalu putar hasil teratas di latar belakang. `Ok(true)` hanya berarti
 /// pencarian sudah dibuka; kalau tombolnya tidak ketemu, `fail_msg` diucapkan nanti.
-pub fn play_search(query: &str, fail_msg: String) -> Result<(), String> {
+/// `alive` adalah cek milik perintah pemanggil: sesi dicatat dulu, baru `alive` dicek,
+/// jadi sesi yang tercatat pasti milik perintah ini (bukan perintah lebih baru).
+/// Kalau perintahnya sudah basi, tidak ada yang dibuka dan hasilnya `Ok(false)`.
+pub fn play_search(
+    query: &str,
+    fail_msg: String,
+    alive: &dyn Fn() -> bool,
+) -> Result<bool, String> {
+    let session = ON_FAIL.get().map(|n| (n.session)());
+    if !alive() {
+        return Ok(false);
+    }
     system::shell_open(&format!("spotify:search:{}", super::url_encode(query)))?;
     let query = query.to_string();
-    let session = ON_FAIL.get().map(|n| (n.session)());
     std::thread::spawn(move || {
         let ok = click_until(&query, Duration::from_secs(15));
         log::info!("spotify: putar “{query}” → {ok}");
@@ -43,7 +53,7 @@ pub fn play_search(query: &str, fail_msg: String) -> Result<(), String> {
             (n.notify)(session, &fail_msg);
         }
     });
-    Ok(())
+    Ok(true)
 }
 
 fn click_until(query: &str, timeout: Duration) -> bool {
