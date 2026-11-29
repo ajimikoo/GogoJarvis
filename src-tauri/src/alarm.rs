@@ -218,14 +218,16 @@ fn take_due(now: i64) -> Vec<Alarm> {
 }
 
 /// Mulai pemantau alarm di latar belakang.
+/// Setiap alarm yang jatuh tempo diumumkan sampai tuntas secara berurutan lewat
+/// `assistant::say_blocking` agar alarm berikutnya tidak memotong pengingat sebelumnya.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     std::thread::Builder::new()
         .name("jarvis-alarm".into())
         .spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(1));
             let due = take_due(Local::now().timestamp());
             if due.is_empty() {
+                std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
             let en = app.state::<SettingsStore>().get().language == "en";
@@ -249,7 +251,7 @@ pub fn start(app: &AppHandle) {
             let combined = msgs.join(" ");
             log::info!("alarm berbunyi: {combined}");
             crate::voice::chime(&app);
-            crate::assistant::say(&app, &combined);
+            crate::assistant::say_blocking(&app, &combined);
         })
         .ok();
 }

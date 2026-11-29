@@ -434,7 +434,7 @@ fn split_alarm_label<'a>(raw: &'a [&'a str]) -> (&'a [&'a str], String) {
         if w == "buat" && matches!(next, "alarm" | "timer" | "weker") {
             continue;
         }
-        if matches!(w, "for" | "untuk") && looks_like_time_start(next) {
+        if matches!(w, "for" | "untuk" | "buat") && looks_like_time_start(next) {
             continue;
         }
         return (&raw[..pos], raw[pos + 1..].join(" ").trim().to_string());
@@ -508,27 +508,35 @@ fn duration_qty(words: &[&str], idx: usize) -> Option<u32> {
 /// Parse perintah alarm & timer ("pasang alarm jam 7 pagi", "atur alarm 10 menit lagi",
 /// "cek alarm", "batalkan semua alarm").
 fn parse_alarm(raw: &[&str]) -> Option<Intent> {
+    let (time_words, label) = split_alarm_label(raw);
+
     // Jangan mengambil alih perintah putar media, pencarian, atau buka aplikasi eksplisit.
-    if has_any(raw, PLAY_VERBS)
-        || has_any(raw, SEARCH_VERBS)
+    // Dicek pada bagian perintah (sebelum label) agar kata di label seperti "putar musik"
+    // dan kata "setel" pada "setel timer" tetap diproses sebagai alarm.
+    let explicit_media_verb = time_words.iter().any(|w| {
+        matches!(
+            *w,
+            "putar" | "putarkan" | "putarin" | "puter" | "puterin" | "muter" | "mainkan" | "play"
+        )
+    });
+    if explicit_media_verb
+        || has_any(time_words, SEARCH_VERBS)
         || has_any(
-            raw,
+            time_words,
             &[
                 "buka", "bukakan", "bukain", "open", "youtube", "yutub", "spotify", "spotifai",
-                "google",
+                "google", "video", "lagu", "musik", "music", "song",
             ],
         )
     {
         return None;
     }
 
-    let mentions_alarm = has_any(raw, &["alarm", "timer", "weker"]);
-    let wake_verb = has_any(raw, &["bangunkan", "bangunin", "ingatkan", "ingetin"]);
+    let mentions_alarm = has_any(time_words, &["alarm", "timer", "weker"]);
+    let wake_verb = has_any(time_words, &["bangunkan", "bangunin", "ingatkan", "ingetin"]);
     if !mentions_alarm && !wake_verb {
         return None;
     }
-
-    let (time_words, label) = split_alarm_label(raw);
 
     let has_set_verb = has_any(
         time_words,
@@ -811,11 +819,25 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(t) = parse_dictation(text) {
         return Intent::Type(t);
     }
+    if let Some(memory) = parse_memory(&raw_words) {
+        let start = raw_words
+            .iter()
+            .position(|w| !matches!(*w, "tolong" | "coba" | "please" | "oke" | "ok" | "hei"));
+        let is_ingetin_reminder = start.is_some_and(|i| {
+            raw_words[i] == "ingetin"
+                && !matches!(
+                    raw_words.get(i + 1).copied(),
+                    Some("bahwa" | "kalau" | "kalo" | "that")
+                )
+        });
+        return if is_ingetin_reminder {
+            parse_alarm(&raw_words).unwrap_or(memory)
+        } else {
+            memory
+        };
+    }
     if let Some(alarm) = parse_alarm(&raw_words) {
         return alarm;
-    }
-    if let Some(memory) = parse_memory(&raw_words) {
-        return memory;
     }
     let w: Vec<&str> = norm.split(' ').collect();
 
@@ -1312,6 +1334,13 @@ mod tests {
             }
         );
         assert_eq!(
+            p("pasang alarm 10 menit untuk putar musik"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: "putar musik".into(),
+            }
+        );
+        assert_eq!(
             p("ingetin 10 menit lagi"),
             Intent::SetAlarmIn {
                 seconds: 600,
@@ -1319,7 +1348,23 @@ mod tests {
             }
         );
         assert_eq!(
+            p("ingat bahwa alarm saya jam 7"),
+            Intent::Remember("alarm saya jam 7".into())
+        );
+        assert_eq!(
+            p("ingetin bahwa alarm saya jam 7"),
+            Intent::Remember("alarm saya jam 7".into())
+        );
+        assert_eq!(
+            p("ingetin saya suka kopi"),
+            Intent::Remember("saya suka kopi".into())
+        );
+        assert_eq!(
             p("putar video alarm 10 menit di youtube"),
+            Intent::PlayYouTube(Some("alarm 10 menit".into()))
+        );
+        assert_eq!(
+            p("setel video alarm 10 menit di youtube"),
             Intent::PlayYouTube(Some("alarm 10 menit".into()))
         );
         assert_eq!(p("jam berapa sekarang"), Intent::Time);
