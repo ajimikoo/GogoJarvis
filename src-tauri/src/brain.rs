@@ -1305,7 +1305,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 8);
+        assert_eq!(t.as_array().unwrap().len(), 9);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
@@ -1326,7 +1326,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 7);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 8);
         assert_eq!(
             tool_intent(
                 "window_action",
