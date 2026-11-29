@@ -225,10 +225,7 @@ fn matches_acronym(spoken_compact: &str, app_words: &[String]) -> bool {
     if app_words.len() < 2 || spoken_compact.len() < 3 {
         return false;
     }
-    let initials: String = app_words
-        .iter()
-        .filter_map(|w| w.chars().next())
-        .collect();
+    let initials: String = app_words.iter().filter_map(|w| w.chars().next()).collect();
     if initials == spoken_compact {
         return true;
     }

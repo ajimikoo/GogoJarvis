@@ -501,8 +501,18 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
     let has_set_verb = has_any(
         raw,
         &[
-            "pasang", "pasangkan", "pasangin", "atur", "aturkan", "set", "setel", "buat",
-            "buatkan", "bikin", "tambah", "nyalakan",
+            "pasang",
+            "pasangkan",
+            "pasangin",
+            "atur",
+            "aturkan",
+            "set",
+            "setel",
+            "buat",
+            "buatkan",
+            "bikin",
+            "tambah",
+            "nyalakan",
         ],
     );
     if mentions_alarm
