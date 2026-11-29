@@ -3,8 +3,7 @@
 //! lagu diputar.
 //!
 //! Digambar langsung oleh kartu grafis (Direct2D + DirectComposition di `island_view`),
-//! tanpa webview. Hanya menggambar saat ada yang bergerak; saat diam tidak ada frame sama
-//! sekali, dan saat tidak ada yang ditampilkan jendelanya disembunyikan.
+//! tanpa webview. Saat siaga, maskot menunggu di antara kedipan dan merespons posisi kursor.
 //!
 //! Modul ini hanya menyimpan "apa yang harus tampil" (model) lalu membangunkan thread
 //! penggambar. Di luar Windows semuanya tidak melakukan apa-apa.
@@ -54,7 +53,7 @@ pub fn show(_app: &AppHandle) {
     update(|m| m.active = true);
 }
 
-/// Jarvis selesai: sembunyikan pulau, atau kembali ke pemutar mini kalau ada lagu.
+/// Jarvis selesai: kembali ke maskot siaga atau pemutar mini kalau ada lagu.
 pub fn rest(_app: &AppHandle) {
     update(|m| m.active = false);
 }

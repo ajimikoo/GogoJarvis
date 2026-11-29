@@ -41,6 +41,20 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::TAU * (t / p - delay)).cos()
 }
 
+/// Bukaan mata dan waktu tunggu frame berikutnya. Diam menunggu di antara kedipan.
+pub fn idle_blink(elapsed: std::time::Duration) -> (f32, u32) {
+    let ms = elapsed.as_millis() as u64;
+    if ms < 900 {
+        return (1.0, (900 - ms) as u32);
+    }
+    let phase = (ms - 900) % 4900;
+    if phase >= 240 {
+        return (1.0, (4900 - phase) as u32);
+    }
+    let scale = 1.0 - 0.8 * (std::f32::consts::PI * phase as f32 / 240.0).sin();
+    (scale, 33)
+}
+
 /// Skala tinggi tiap bar logo untuk status `state` pada waktu `t`.
 pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
     match state {
@@ -54,6 +68,7 @@ pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     None,
+    Idle,
     Compact,
     Card,
     Mini,
@@ -76,7 +91,7 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
             Mode::Mini
         }
     } else {
-        Mode::None
+        Mode::Idle
     }
 }
 
@@ -113,9 +128,19 @@ mod tests {
     }
 
     #[test]
+    fn idle_blink_sleeps_between_blinks() {
+        let at = |ms| idle_blink(std::time::Duration::from_millis(ms));
+        assert_eq!(at(0), (1.0, 900));
+        let (eyes, next) = at(1020);
+        assert!(eyes < 0.25);
+        assert_eq!(next, 33);
+        assert_eq!(at(1140), (1.0, 4660));
+    }
+
+    #[test]
     fn mode_follows_state() {
         let mut m = Model::default();
-        assert_eq!(mode_of(&m, false), Mode::None);
+        assert_eq!(mode_of(&m, false), Mode::Idle);
         m.media = Some(NowPlaying::default());
         assert_eq!(mode_of(&m, false), Mode::Mini);
         assert_eq!(mode_of(&m, true), Mode::Player);

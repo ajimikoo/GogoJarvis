@@ -3,19 +3,20 @@
 //! - Satu thread dengan antrean pesan sendiri. Model diubah lewat `overlay::update`, lalu
 //!   `wake()` mengirim pesan ke thread ini.
 //! - Frame hanya digambar selama ada yang bergerak (ukuran berubah, logo beranimasi saat
-//!   Jarvis aktif, equalizer beberapa detik setelah lagu mulai). Begitu diam, timer frame
-//!   dimatikan dan GPU tidak dipakai sama sekali. Tidak ada yang tampil → jendela disembunyikan.
+//!   Jarvis aktif, equalizer saat musik bermain, dan kedipan maskot sesekali).
+//! - Saat siaga, padamkan frame di antara kedipan. Layar penuh menyembunyikan maskot.
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -45,8 +46,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::assistant::AssistantState;
-use crate::island::NowPlaying;
-use crate::island_anim::{bar_scales, mode_of, wave, Mode, Smooth};
+use crate::island::{self, Artwork, NowPlaying};
+use crate::island_anim::{bar_scales, idle_blink, mode_of, wave, Mode, Smooth};
 use crate::overlay::{self, Model};
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
@@ -112,6 +113,7 @@ struct Gfx {
     dcomp: IDCompositionDevice,
     dw: IDWriteFactory,
     dpi: u32,
+    cover: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
 }
 
 struct View {
@@ -133,13 +135,14 @@ struct View {
     /// Hitung mundur menunggu jawaban dimulai kapan (kunci: balasan + detik).
     wait_key: String,
     wait_since: Instant,
-    /// Equalizer bergerak sampai waktu ini (lagu baru mulai/berganti).
-    eq_key: String,
-    eq_until: Instant,
+    idle_since: Instant,
+    awake_from_idle: Option<Instant>,
+    gaze: (f32, f32),
     /// Lagu terakhir diterima (untuk memperkirakan posisi progres).
     media_at: Instant,
     /// Tombol pemutar (x, y, ukuran, aksi) dalam DIP, dari frame terakhir.
     buttons: Vec<(f32, f32, f32, &'static str)>,
+    seek_area: Option<(D2D_RECT_F, u64)>,
     transparent: bool,
 }
 
@@ -193,10 +196,12 @@ fn run() -> Result<()> {
             timer_ms: 0,
             wait_key: String::new(),
             wait_since: now,
-            eq_key: String::new(),
-            eq_until: now,
+            idle_since: now,
+            awake_from_idle: None,
+            gaze: (0.0, 0.0),
             media_at: now,
             buttons: Vec::new(),
+            seek_area: None,
             transparent: true,
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
@@ -247,7 +252,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 view.tracking = true;
             }
-            if !view.hover {
+            if view.mode == Mode::Idle {
+                let scale = view.scale();
+                let x = (lp.0 & 0xffff) as i16 as f32 / scale;
+                let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
+                view.gaze = (
+                    ((x - WIN_W / 2.0) / 9.0).clamp(-5.0, 5.0),
+                    ((y - 11.5) / 5.0).clamp(-2.0, 2.0),
+                );
+                view.schedule(16);
+            } else if !view.hover {
                 view.hover = true;
                 view.on_model();
             }
@@ -255,6 +269,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         MOUSE_LEAVE => {
             view.tracking = false;
+            if view.mode == Mode::Idle {
+                view.gaze = (0.0, 0.0);
+                view.schedule(16);
+            }
             if view.hover {
                 view.hover = false;
                 view.on_model();
@@ -280,17 +298,6 @@ impl View {
     fn on_model(&mut self) {
         let model = overlay::snapshot();
         let was = self.mode;
-        // Lagu baru (atau mulai diputar): equalizer bergerak sebentar.
-        let key = model
-            .media
-            .as_ref()
-            .filter(|m| m.playing)
-            .map(|m| format!("{}|{}", m.title, m.artist))
-            .unwrap_or_default();
-        if key != self.eq_key {
-            self.eq_key = key;
-            self.eq_until = Instant::now() + std::time::Duration::from_secs(6);
-        }
         if model.media != self.model.media {
             self.media_at = Instant::now();
         }
@@ -299,6 +306,23 @@ impl View {
         }
         self.model = model;
         self.mode = mode_of(&self.model, self.hover);
+        if self.mode == Mode::Idle && island::fullscreen_busy() {
+            self.mode = Mode::None;
+        }
+        if self.mode == Mode::Idle && was != Mode::Idle {
+            self.idle_since = Instant::now();
+            self.gaze = (0.0, 0.0);
+        }
+        if was == Mode::Idle && matches!(self.mode, Mode::Compact | Mode::Card) {
+            self.awake_from_idle = Some(Instant::now());
+        } else if !matches!(self.mode, Mode::Compact | Mode::Card) {
+            self.awake_from_idle = None;
+        }
+        if self.model.media.is_none() {
+            if let Some(gfx) = self.gfx.as_mut() {
+                gfx.cover = None;
+            }
+        }
 
         if self.mode == Mode::None {
             // Naik kembali ke luar layar, lalu jendela disembunyikan (lihat frame()).
@@ -402,6 +426,18 @@ impl View {
     }
 
     fn frame(&mut self) {
+        if self.mode == Mode::None && !self.shown {
+            if island::fullscreen_busy() {
+                self.schedule(2000);
+            } else {
+                self.on_model();
+            }
+            return;
+        }
+        if self.mode == Mode::Idle && island::fullscreen_busy() {
+            self.on_model();
+            return;
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
@@ -412,11 +448,14 @@ impl View {
             self.h.target = h;
             self.r.target = r;
         }
+        let previous = (self.w.value, self.h.value, self.y.value);
         let mut moving = false;
         for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.y] {
             moving |= s.step(dt);
         }
-        self.region();
+        if previous != (self.w.value, self.h.value, self.y.value) {
+            self.region();
+        }
 
         if self.mode == Mode::None && !self.y.moving() {
             // Sudah naik ke luar layar: sembunyikan dan berhenti menggambar.
@@ -425,7 +464,7 @@ impl View {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
-            self.schedule(0);
+            self.schedule(2000);
             return;
         }
 
@@ -436,7 +475,8 @@ impl View {
         } else {
             match self.mode {
                 Mode::Compact | Mode::Card => 33,
-                Mode::Mini if now < self.eq_until => 50,
+                Mode::Idle => idle_blink(self.idle_since.elapsed()).1,
+                Mode::Mini if self.model.media.as_ref().is_some_and(|m| m.playing) => 80,
                 Mode::Player if self.model.media.as_ref().is_some_and(|m| m.playing) => 1000,
                 _ => 0,
             }
@@ -464,17 +504,28 @@ impl View {
     }
 
     fn click(&mut self, x: f32, y: f32) {
+        if let Some((r, duration)) = self.seek_area {
+            if (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y) {
+                let fraction = (x - r.left) / (r.right - r.left);
+                let position = (duration as f64 * f64::from(fraction)) as u64;
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(e) = island::seek(position) {
+                        log::warn!("pulau: {e}");
+                    }
+                });
+                return;
+            }
+        }
         let hit = self
             .buttons
             .iter()
             .find(|(bx, by, s, _)| x >= *bx && x <= bx + s && y >= *by && y <= by + s)
             .map(|b| b.3);
         if let Some(action) = hit {
-            if let Err(e) = crate::island::media_control(action.to_string()) {
-                log::warn!("pulau: {e}");
-            }
-            if action == "toggle" {
-                overlay::toggled_locally();
+            match island::media_control(action.to_string()) {
+                Ok(()) if action == "toggle" => overlay::toggled_locally(),
+                Ok(()) => {}
+                Err(e) => log::warn!("pulau: {e}"),
             }
         }
     }
@@ -503,10 +554,18 @@ impl View {
     fn draw_inner(&mut self) -> Result<Option<(f32, f32, f32)>> {
         let t = self.started.elapsed().as_secs_f32();
         let mode = self.mode;
-        let g = self.gfx.as_ref().expect("gfx");
+        let g = self.gfx.as_mut().expect("gfx");
+        if mode == Mode::Player {
+            g.load_cover(self.model.media.as_ref().and_then(|m| m.artwork.as_ref()));
+        }
         let dc = &g.dc;
-        let p = Painter { dc, dw: &g.dw };
+        let p = Painter {
+            dc,
+            dw: &g.dw,
+            cover: g.cover.as_ref().map(|(_, bitmap)| bitmap),
+        };
         let mut buttons = Vec::new();
+        let mut seek_area = None;
         // SAFETY: menggambar ke target milik swap chain jendela ini.
         let want = unsafe {
             dc.BeginDraw();
@@ -525,25 +584,36 @@ impl View {
                 },
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             );
+            let waking = self
+                .awake_from_idle
+                .map(|at| (at.elapsed().as_secs_f32() / 0.22).min(1.0));
             let want = match mode {
-                Mode::Compact => Some(p.compact(&self.model, x0, x1, t)?),
+                Mode::Idle => {
+                    p.mascot(
+                        WIN_W / 2.0,
+                        self.gaze,
+                        idle_blink(self.idle_since.elapsed()).0,
+                        1.0,
+                    )?;
+                    Some((88.0, 23.0, 10.0))
+                }
+                Mode::Compact => {
+                    p.active_mark(x0 + 12.0, 9.0, 26.0, AssistantState::Listening, t, waking)?;
+                    Some(p.compact(&self.model, x0, x1)?)
+                }
                 Mode::Card => {
                     let (since, key) = (&mut self.wait_since, &mut self.wait_key);
+                    p.active_mark(x0 + 22.0, 10.0, 24.0, self.model.assistant.state, t, waking)?;
                     Some(p.card(&self.model, x0, x1, t, since, key)?)
                 }
-                Mode::Mini => Some(p.mini(
-                    self.model.media.as_ref().expect("media"),
-                    x0,
-                    x1,
-                    t,
-                    Instant::now() < self.eq_until,
-                )?),
+                Mode::Mini => Some(p.mini(self.model.media.as_ref().expect("media"), x0, x1, t)?),
                 Mode::Player => Some(p.player(
                     self.model.media.as_ref().expect("media"),
                     self.media_at,
                     x0,
                     x1,
                     &mut buttons,
+                    &mut seek_area,
                 )?),
                 Mode::None => None,
             };
@@ -555,11 +625,49 @@ impl View {
             want
         };
         self.buttons = buttons;
+        self.seek_area = seek_area;
         Ok(want)
     }
 }
 
 impl Gfx {
+    fn load_cover(&mut self, artwork: Option<&Arc<Artwork>>) {
+        let Some(artwork) = artwork else {
+            self.cover = None;
+            return;
+        };
+        if self
+            .cover
+            .as_ref()
+            .is_some_and(|(loaded, _)| Arc::ptr_eq(artwork, loaded))
+        {
+            return;
+        }
+        let properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        // SAFETY: BGRA penuh dari decoder. Direct2D menyalin buffer dengan pitch 4 byte per piksel.
+        self.cover = unsafe {
+            self.dc.CreateBitmap(
+                D2D_SIZE_U {
+                    width: artwork.side,
+                    height: artwork.side,
+                },
+                Some(artwork.pixels.as_ptr().cast()),
+                artwork.side * 4,
+                &properties,
+            )
+        }
+        .ok()
+        .map(|bitmap| (artwork.clone(), bitmap));
+    }
+
     fn new(hwnd: HWND, dpi: u32) -> Result<Self> {
         let scale = dpi as f32 / 96.0;
         let (pw, ph) = ((WIN_W * scale) as u32, (WIN_H * scale) as u32);
@@ -633,6 +741,7 @@ impl Gfx {
                 dcomp,
                 dw,
                 dpi,
+                cover: None,
             })
         }
     }
@@ -643,6 +752,7 @@ impl Gfx {
 struct Painter<'a> {
     dc: &'a ID2D1DeviceContext,
     dw: &'a IDWriteFactory,
+    cover: Option<&'a ID2D1Bitmap1>,
 }
 
 /// Teks satu gaya untuk diukur/digambar.
@@ -838,9 +948,53 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn mascot(&self, center: f32, gaze: (f32, f32), scale: f32, alpha: f32) -> Result<()> {
+        let (x, y) = (center + gaze.0, 11.5 + gaze.1);
+        for offset in [-6.0, 6.0] {
+            let eye = x + offset;
+            self.fill_round(
+                [eye - 2.5, y - 4.0 * scale, eye + 2.5, y + 4.0 * scale],
+                2.0,
+                J_PAPER,
+                alpha,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn active_mark(
+        &self,
+        x: f32,
+        y: f32,
+        size: f32,
+        state: AssistantState,
+        t: f32,
+        wake_progress: Option<f32>,
+    ) -> Result<()> {
+        let p = wake_progress.unwrap_or(1.0);
+        let center = (WIN_W / 2.0) * (1.0 - p) + (x + size / 2.0) * p;
+        if p < 1.0 {
+            self.mascot(
+                center,
+                (0.0, 0.0),
+                1.0 + 0.25 * (p * std::f32::consts::PI).sin(),
+                1.0 - p,
+            )?;
+        }
+        self.logo(center - size / 2.0, y, size, state, t, p)
+    }
+
     /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar oranye bergerak
     /// sesuai status, titik putih saat mikrofon mendengarkan.
-    fn logo(&self, x: f32, y: f32, size: f32, state: AssistantState, t: f32) -> Result<()> {
+    fn logo(
+        &self,
+        x: f32,
+        y: f32,
+        size: f32,
+        state: AssistantState,
+        t: f32,
+        alpha: f32,
+    ) -> Result<()> {
         let k = size / 56.0;
         let px = |vx: f32| x + (vx - 5.0) * k;
         let py = |vy: f32| y + vy * k;
@@ -848,8 +1002,8 @@ impl Painter<'_> {
         let bars = [(10.0, 26.0, 38.0), (21.0, 16.0, 46.0), (32.0, 22.0, 32.0)];
         let stroke = self.stroke()?;
         // Glow tipis: garis oranye transparan yang sedikit lebih lebar di bawah bar.
-        let glow = self.brush(SIGNAL, 0.16)?;
-        let signal = self.brush(SIGNAL, 1.0)?;
+        let glow = self.brush(SIGNAL, 0.16 * alpha)?;
+        let signal = self.brush(SIGNAL, alpha)?;
         for ((bx, top, bottom), s) in bars.into_iter().zip(scales) {
             let mid = (top + bottom) / 2.0;
             let half = (bottom - top) / 2.0 * s;
@@ -898,13 +1052,13 @@ impl Painter<'_> {
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
         })?;
-        let jb = self.brush(J_PAPER, j_alpha)?;
+        let jb = self.brush(J_PAPER, j_alpha * alpha)?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe { self.dc.DrawGeometry(&j, &jb, 6.0 * k, &stroke) };
         if state == AssistantState::Listening {
             let a = 0.7 + 0.3 * wave(t, 1.6, 0.0);
-            self.circle(px(50.0), py(5.5), 3.6 * k + 1.5, ISL, 1.0)?;
-            self.circle(px(50.0), py(5.5), 3.6 * k, MIC_DOT, a)?;
+            self.circle(px(50.0), py(5.5), 3.6 * k + 1.5, ISL, alpha)?;
+            self.circle(px(50.0), py(5.5), 3.6 * k, MIC_DOT, a * alpha)?;
         }
         Ok(())
     }
@@ -928,9 +1082,8 @@ impl Painter<'_> {
     }
 
     /// Mendengarkan (satu baris): logo, label, lalu ucapanmu yang sedang terdengar.
-    fn compact(&self, m: &Model, x0: f32, x1: f32, t: f32) -> Result<(f32, f32, f32)> {
+    fn compact(&self, m: &Model, x0: f32, x1: f32) -> Result<(f32, f32, f32)> {
         let h = 44.0;
-        self.logo(x0 + 12.0, 9.0, 26.0, AssistantState::Listening, t)?;
         let label = self.text(
             "Mendengarkan…",
             13.0,
@@ -967,7 +1120,6 @@ impl Painter<'_> {
         let a = &m.assistant;
         let asking = a.state == AssistantState::Listening;
         let (pad, top) = (22.0, 10.0);
-        self.logo(x0 + pad, top, 24.0, a.state, t)?;
         let status = match a.state {
             _ if asking => "Menunggu jawabanmu…",
             AssistantState::Thinking => "Memproses",
@@ -1137,14 +1289,7 @@ impl Painter<'_> {
     }
 
     /// Pemutar mini ringkas: titik sumber, judul · artis, equalizer di kanan.
-    fn mini(
-        &self,
-        np: &NowPlaying,
-        x0: f32,
-        x1: f32,
-        t: f32,
-        eq_on: bool,
-    ) -> Result<(f32, f32, f32)> {
+    fn mini(&self, np: &NowPlaying, x0: f32, x1: f32, t: f32) -> Result<(f32, f32, f32)> {
         let h = 36.0;
         let color = Self::source_color(np);
         self.circle(x0 + 20.0, h / 2.0, 6.0, color, 0.18)?;
@@ -1177,11 +1322,11 @@ impl Painter<'_> {
             self.color_range(&txt, start, len, WHITE, 0.62)?;
         }
         self.draw_text(&txt, x0 + 34.0, (h - txt.h) / 2.0, WHITE, 1.0)?;
-        // Equalizer: bergerak beberapa detik setelah lagu mulai, lalu diam.
+        // Equalizer tetap bergerak selama media sedang diputar.
         let stroke = self.stroke()?;
         let b = self.brush(color, 1.0)?;
         for i in 0..4 {
-            let level = if eq_on && np.playing {
+            let level = if np.playing {
                 0.25 + 0.75 * wave(t, 1.1, [0.0, 0.18, 0.36, 0.09][i])
             } else {
                 [0.45, 0.8, 0.6, 0.35][i]
@@ -1208,6 +1353,40 @@ impl Painter<'_> {
         Ok((300.0, h, 18.0))
     }
 
+    fn draw_cover(&self, cover: &ID2D1Bitmap1, tile: D2D_RECT_F) -> Result<()> {
+        // SAFETY: bitmap dan geometri hidup hingga layer dilepas di dalam BeginDraw/EndDraw.
+        unsafe {
+            let round =
+                self.dc
+                    .GetFactory()?
+                    .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                        rect: tile,
+                        radiusX: 10.0,
+                        radiusY: 10.0,
+                    })?;
+            let mut layer = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: tile,
+                geometricMask: std::mem::ManuallyDrop::new(Some(round.cast()?)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            self.dc.PushLayer(&layer, None::<&ID2D1Layer>);
+            self.dc.DrawBitmap(
+                cover,
+                Some(&tile),
+                1.0,
+                D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                None,
+            );
+            self.dc.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
+        }
+        Ok(())
+    }
+
     /// Pemutar saat kursor di atas pulau: sampul, judul, artis · sumber, tombol, progres.
     fn player(
         &self,
@@ -1216,23 +1395,34 @@ impl Painter<'_> {
         x0: f32,
         x1: f32,
         buttons: &mut Vec<(f32, f32, f32, &'static str)>,
+        seek_area: &mut Option<(D2D_RECT_F, u64)>,
     ) -> Result<(f32, f32, f32)> {
         let (pad, top) = (18.0, 10.0);
         let color = Self::source_color(np);
-        self.fill_round(
-            [x0 + pad, top, x0 + pad + 40.0, top + 40.0],
-            10.0,
-            color,
-            0.28,
-        )?;
-        let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 40.0, false)?;
-        self.draw_text(
-            &note,
-            x0 + pad + (40.0 - note.w) / 2.0,
-            top + (40.0 - note.h) / 2.0,
-            WHITE,
-            0.95,
-        )?;
+        let tile = D2D_RECT_F {
+            left: x0 + pad,
+            top,
+            right: x0 + pad + 40.0,
+            bottom: top + 40.0,
+        };
+        if let Some(cover) = self.cover {
+            self.draw_cover(cover, tile)?;
+        } else {
+            self.fill_round(
+                [tile.left, tile.top, tile.right, tile.bottom],
+                10.0,
+                color,
+                0.28,
+            )?;
+            let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 40.0, false)?;
+            self.draw_text(
+                &note,
+                tile.left + (40.0 - note.w) / 2.0,
+                tile.top + (40.0 - note.h) / 2.0,
+                WHITE,
+                0.95,
+            )?;
+        }
 
         let ctrl_w = 3.0 * 32.0 + 4.0;
         let tx = x0 + pad + 52.0;
@@ -1337,6 +1527,17 @@ impl Painter<'_> {
             self.draw_text(&b, x1 - pad - b.w, y, WHITE, 0.4)?;
             let (l, r) = (x0 + pad + a.w + 8.0, x1 - pad - b.w - 8.0);
             let mid = y + a.h / 2.0;
+            if np.can_seek && r > l {
+                *seek_area = Some((
+                    D2D_RECT_F {
+                        left: l,
+                        right: r,
+                        top: mid - 8.0,
+                        bottom: mid + 8.0,
+                    },
+                    np.duration_ms,
+                ));
+            }
             self.fill_round([l, mid - 1.5, r, mid + 1.5], 1.5, WHITE, 0.12)?;
             let frac = pos as f32 / np.duration_ms as f32;
             self.fill_round(
