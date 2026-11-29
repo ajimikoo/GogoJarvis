@@ -90,7 +90,11 @@ pub fn run() {
             });
             handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
-            overlay::setup(current.island_fullscreen_line, current.island_clock);
+            overlay::setup(
+                current.island_fullscreen_line,
+                current.island_clock,
+                current.island_battery,
+            );
             commands::apply_autostart(&handle, current.launch_at_startup);
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");
@@ -156,6 +160,10 @@ pub fn run() {
             commands::top_misses,
             commands::clear_misses,
             commands::briefing_now,
+            commands::pick_alarm_audio,
+            commands::remove_alarm_audio,
+            commands::preview_alarm_ringtone,
+            commands::stop_alarm_preview,
             commands::alarms_list,
             commands::alarm_add,
             commands::alarm_cancel,

@@ -27,7 +27,7 @@ function render(s) {
   for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["island_media", "island_clock", "island_notifications", "island_hide_windows_banner", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["island_media", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("island_hide_banner_row").hidden = !s.island_notifications;
   pressed("prefix", s.prefix);
   pressed("whisper_model", s.whisper_model);
@@ -51,6 +51,8 @@ function render(s) {
   for (const id of ["briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) $(id).setAttribute("aria-checked", String(s[id]));
   for (const id of ["briefing_city", "briefing_calendar", "music_dir"]) if (document.activeElement !== $(id)) $(id).value = s[id];
   renderPersonas();
+  renderAlarmRingtones();
+  renderContacts();
   renderModel();
   renderCommands();
   renderAi();
@@ -473,7 +475,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "island_media", "island_clock", "island_notifications", "island_hide_windows_banner", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "island_media", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
@@ -841,6 +843,123 @@ async function loadMisses() {
 $("miss_clear").addEventListener("click", async () => {
   await invoke("clear_misses").catch((err) => toast(String(err), true));
   await loadMisses();
+});
+
+// ---------- Nada dering alarm kustom ----------
+const BUILTIN_RINGTONES = [
+  ["classic", "Lonceng Klasik (bawaan)"],
+  ["radar", "Radar (bawaan)"],
+  ["gentle", "Lembut (bawaan)"],
+  ["digital", "Digital (bawaan)"],
+  ["morning", "Pagi Cerah (bawaan)"],
+];
+
+function renderAlarmRingtones() {
+  if (!settings) return;
+  const sel = $("alarm_ringtone");
+  const custom = settings.alarm_custom_tones ?? [];
+  sel.replaceChildren(
+    ...BUILTIN_RINGTONES.map(([val, label]) => new Option(label, val)),
+    ...custom.map((t) => new Option(`${t.name} (kustom)`, `custom:${t.id}`)),
+  );
+  sel.value = settings.alarm_ringtone || "classic";
+  $("alarm_custom_list").replaceChildren(
+    ...custom.map((t) =>
+      factRow(t.name, async () => {
+        try {
+          settings = await invoke("remove_alarm_audio", { id: t.id });
+          render(settings);
+          toast("Nada kustom dihapus");
+        } catch (err) {
+          toast(String(err), true);
+        }
+      }, "Audio kustom"),
+    ),
+  );
+}
+
+$("alarm_ringtone").addEventListener("change", (e) => save({ alarm_ringtone: e.target.value }));
+$("alarm_preview").addEventListener("click", async () => {
+  const btn = $("alarm_preview");
+  if (btn.dataset.playing === "1") {
+    await invoke("stop_alarm_preview").catch(() => {});
+    btn.dataset.playing = "0";
+    btn.textContent = "Tes";
+    return;
+  }
+  btn.dataset.playing = "1";
+  btn.textContent = "Hentikan";
+  try {
+    await invoke("preview_alarm_ringtone", { ringtone: $("alarm_ringtone").value });
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    btn.dataset.playing = "0";
+    btn.textContent = "Tes";
+  }
+});
+$("alarm_add_audio").addEventListener("click", async () => {
+  const btn = $("alarm_add_audio");
+  btn.disabled = true;
+  try {
+    const updated = await invoke("pick_alarm_audio");
+    if (updated) {
+      settings = updated;
+      render(settings);
+      toast("Nada dering kustom ditambahkan");
+    }
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------- Daftar alias kontak WhatsApp ----------
+function renderContacts() {
+  const list = $("contact_list");
+  list.innerHTML = "";
+  const contacts = settings?.contacts ?? [];
+  $("contact_empty").hidden = contacts.length > 0;
+  contacts.forEach((c, i) => {
+    const row = document.createElement("div");
+    row.className = "contact-row";
+    const name = document.createElement("input");
+    name.className = "input";
+    name.placeholder = "Nama panggilan, mis. Budi / Mama";
+    name.value = c.name;
+    name.setAttribute("aria-label", "Nama kontak");
+    const phone = document.createElement("input");
+    phone.className = "input mono";
+    phone.placeholder = "Nomor WA, mis. 081234567890";
+    phone.value = c.phone;
+    phone.setAttribute("aria-label", "Nomor WhatsApp");
+    const del = document.createElement("button");
+    del.className = "icon-btn";
+    del.textContent = "×";
+    del.title = "Hapus kontak";
+    del.setAttribute("aria-label", "Hapus kontak");
+
+    const update = () => {
+      const next = settings.contacts.map((x, j) =>
+        j === i ? { name: name.value.trim(), phone: phone.value.trim() } : x,
+      );
+      if (next[i].name && next[i].phone) save({ contacts: next });
+      else settings = { ...settings, contacts: next };
+    };
+    name.addEventListener("change", update);
+    phone.addEventListener("change", update);
+    del.addEventListener("click", () => save({ contacts: settings.contacts.filter((_, j) => j !== i) }));
+    row.append(name, phone, del);
+    list.append(row);
+  });
+}
+
+$("contact_add").addEventListener("click", () => {
+  settings = { ...settings, contacts: [...(settings.contacts ?? []), { name: "", phone: "" }] };
+  renderContacts();
+  const inputs = $("contact_list").querySelectorAll(".contact-row:last-child .input");
+  inputs[0]?.focus();
 });
 
 // Timer & alarm (disimpan modul alarm, sama dengan perintah suara)

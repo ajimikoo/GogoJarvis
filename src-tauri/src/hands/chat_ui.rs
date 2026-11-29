@@ -7,6 +7,8 @@
 //! - Memverifikasi ulang fokus jendela sebelum mengetik dan sebelum menekan Enter.
 
 use super::{close, system};
+use crate::settings::ContactAlias;
+use strsim::jaro_winkler;
 
 const BROWSERS: &[&str] = &[
     "chrome.exe",
@@ -112,6 +114,204 @@ pub fn active_chat_window() -> Option<ChatWindow> {
         app,
         identity,
     })
+}
+
+/// Cocokkan nama kontak yang diucapkan dengan daftar alias kontak di Pengaturan.
+pub fn match_contact_alias<'a>(
+    query: &str,
+    contacts: &'a [ContactAlias],
+) -> Option<&'a ContactAlias> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(exact) = contacts.iter().find(|c| c.name.trim().to_lowercase() == q) {
+        return Some(exact);
+    }
+    if let Some(sub) = contacts.iter().find(|c| {
+        let name = c.name.trim().to_lowercase();
+        !name.is_empty() && (name.starts_with(&q) || q.starts_with(&name))
+    }) {
+        return Some(sub);
+    }
+    contacts
+        .iter()
+        .filter_map(|c| {
+            let score = jaro_winkler(&q, &c.name.trim().to_lowercase());
+            (score >= 0.88).then_some((score, c))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, c)| c)
+}
+
+/// Skor kecocokan kotak pencarian kontak di WhatsApp (berbeda dari kotak ketik pesan).
+pub fn score_search_candidate(name: &str, top: i32, win_h: i32) -> i32 {
+    let lower = name.trim().to_ascii_lowercase();
+    const SEARCH_HINTS: &[&str] = &[
+        "search or start new chat",
+        "cari atau mulai chat",
+        "search input",
+        "kotak pencarian",
+        "pencarian",
+        "search",
+        "cari",
+    ];
+    if !SEARCH_HINTS.iter().any(|h| lower.contains(h)) {
+        return -1000;
+    }
+    // Tolak address bar browser.
+    if lower.contains("address") || lower.contains("alamat") || lower.contains("url") {
+        return -1000;
+    }
+    // Kotak pencarian selalu berada di separuh atas jendela WhatsApp.
+    if win_h > 0 && top > win_h / 2 {
+        return -500;
+    }
+    let mut score = 200;
+    if lower.contains("chat") || lower.contains("kontak") || lower.contains("contact") {
+        score += 100;
+    }
+    score
+}
+
+fn find_whatsapp_window() -> Option<close::Win> {
+    if let Some(active) = close::active_win() {
+        let is_wa = detect_desktop_chat_app(&active.exe) == Some("WhatsApp")
+            || (BROWSERS.contains(&active.exe.trim().to_ascii_lowercase().as_str())
+                && imp::browser_address_url(active.id).and_then(|u| verify_browser_chat_url(&u))
+                    == Some("WhatsApp"));
+        if is_wa {
+            return Some(active);
+        }
+    }
+    let all = close::windows();
+    if let Some(desktop) = all
+        .iter()
+        .find(|w| detect_desktop_chat_app(&w.exe) == Some("WhatsApp"))
+    {
+        return Some(desktop.clone());
+    }
+    all.into_iter().find(|w| {
+        BROWSERS.contains(&w.exe.trim().to_ascii_lowercase().as_str())
+            && imp::browser_address_url(w.id).and_then(|u| verify_browser_chat_url(&u))
+                == Some("WhatsApp")
+    })
+}
+
+fn identity_matches_contact(identity: &str, hints: &[&str]) -> bool {
+    let lower = identity.to_lowercase();
+    let digits: String = identity.chars().filter(|c| c.is_ascii_digit()).collect();
+    for hint in hints {
+        let h = hint.trim().to_lowercase();
+        if h.len() >= 2 && lower.contains(&h) {
+            return true;
+        }
+        let h_digits: String = h.chars().filter(|c| c.is_ascii_digit()).collect();
+        if h_digits.len() >= 8 {
+            let tail = &h_digits[h_digits.len() - 8..];
+            if digits.contains(tail) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn wait_for_whatsapp_contact_chat(
+    timeout_ms: u64,
+    prev_identity: Option<&str>,
+    hints: &[&str],
+) -> Option<ChatWindow> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    while std::time::Instant::now() < deadline {
+        let ready = find_whatsapp_window().and_then(|win| {
+            let (app, identity) = identify_chat_window(&win)?;
+            if app != "WhatsApp" || imp::composer_name(win.id).is_none() {
+                return None;
+            }
+            let verified = identity_matches_contact(&identity, hints)
+                || imp::chat_header_matches(win.id, hints)
+                || prev_identity.is_some_and(|prev| prev != identity);
+            verified.then_some(ChatWindow {
+                hwnd: win.id,
+                app,
+                identity,
+            })
+        });
+        if ready.is_some() {
+            return ready;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    None
+}
+
+/// Buka ruang chat kontak tertentu di WhatsApp (belum mengetik/mengirim pesan).
+/// Jalur 1: cocokkan alias kontak di Pengaturan → buka langsung lewat `whatsapp://send?phone=...`.
+/// Jalur 2: fokus/buka WhatsApp → cari kontak otomatis lewat kotak Search UI Automation.
+pub fn open_whatsapp_contact(
+    recipient: &str,
+    contacts: &[ContactAlias],
+) -> Result<(ChatWindow, String), String> {
+    let clean_name = sanitize_chat_text(recipient);
+    if clean_name.is_empty() {
+        return Err("Nama kontak tujuan kosong.".into());
+    }
+    let prev_identity = find_whatsapp_window()
+        .and_then(|w| identify_chat_window(&w))
+        .map(|(_, id)| id);
+
+    // Jalur 1: alias kontak tersimpan di Pengaturan (akurasi 100%).
+    if let Some(alias) = match_contact_alias(&clean_name, contacts) {
+        let phone: String = alias.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+        if (8..=15).contains(&phone.len()) {
+            let uri = format!("whatsapp://send?phone={phone}");
+            system::shell_open(&uri)
+                .map_err(|e| format!("Gagal membuka WhatsApp untuk {}: {e}", alias.name))?;
+            let hints = [alias.name.as_str(), phone.as_str()];
+            if let Some(chat) =
+                wait_for_whatsapp_contact_chat(5500, prev_identity.as_deref(), &hints)
+            {
+                let _ = close::focus_window(chat.hwnd);
+                return Ok((chat, alias.name.clone()));
+            }
+            return Err(format!(
+                "Ruang chat {} di WhatsApp belum bisa dipastikan terbuka. Pastikan chat-nya tampil lalu coba ulangi.",
+                alias.name
+            ));
+        }
+    }
+
+    // Jalur 2: pencarian kontak otomatis di jendela WhatsApp.
+    let win = match find_whatsapp_window() {
+        Some(w) => w,
+        None => {
+            let _ = system::open_app("WhatsApp").or_else(|_| system::shell_open("whatsapp:"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut found = None;
+            while std::time::Instant::now() < deadline {
+                if let Some(w) = find_whatsapp_window() {
+                    found = Some(w);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            found.ok_or(
+                "WhatsApp tidak terbuka. Buka WhatsApp dulu atau simpan nomor kontak di Pengaturan.",
+            )?
+        }
+    };
+
+    close::focus_window(win.id)?;
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    let matched_label = imp::search_and_open_whatsapp_contact(win.id, &clean_name)?;
+
+    // Tunggu ruang chat selesai dimuat dan verifikasi bahwa kontak tujuan benar-benar terbuka.
+    let hints = [matched_label.as_str(), clean_name.as_str()];
+    let chat = wait_for_whatsapp_contact_chat(3000, prev_identity.as_deref(), &hints).ok_or_else(
+        || format!("Ruang chat untuk “{matched_label}” belum bisa dipastikan terbuka di WhatsApp."),
+    )?;
+    Ok((chat, matched_label))
 }
 
 /// Bersihkan baris baru agar `type_text` tidak mengirim Enter prematur di tengah pesan.
@@ -238,16 +438,22 @@ enum ComposerReady {
 
 #[cfg(windows)]
 mod imp {
-    use super::{score_input_candidate, ComposerReady, COMPOSER_MIN_SCORE};
+    use super::{
+        identity_matches_contact, score_input_candidate, score_search_candidate, system,
+        ComposerReady, COMPOSER_MIN_SCORE,
+    };
+    use strsim::jaro_winkler;
     use windows::core::Interface;
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
-        IUIAutomationValuePattern, TreeScope_Descendants, UIA_DocumentControlTypeId,
-        UIA_EditControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+        IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
+        TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_DocumentControlTypeId,
+        UIA_EditControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
+        UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowThreadProcessId};
 
@@ -533,6 +739,254 @@ mod imp {
             Ok(ComposerReady::Ready)
         }
     }
+
+    fn clear_focused_input() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        };
+        let key = |vk: u16, flags: u32| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        // Ctrl+A lalu Backspace untuk mengosongkan kotak pencarian.
+        let inputs = [
+            key(0x11, 0),
+            key(0x41, 0),
+            key(0x41, KEYEVENTF_KEYUP),
+            key(0x11, KEYEVENTF_KEYUP),
+            key(0x08, 0),
+            key(0x08, KEYEVENTF_KEYUP),
+        ];
+        // SAFETY: `inputs` valid sepanjang pemanggilan `SendInput`.
+        unsafe {
+            let _ = SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            );
+        }
+    }
+
+    fn activate_uia_item(el: &IUIAutomationElement) -> bool {
+        // SAFETY: memanggil pola UIA standar (Invoke / SelectionItem) atau fokus + Enter.
+        unsafe {
+            let invoked = el
+                .GetCurrentPattern(UIA_InvokePatternId)
+                .ok()
+                .and_then(|p| p.cast::<IUIAutomationInvokePattern>().ok())
+                .is_some_and(|inv| inv.Invoke().is_ok());
+            if invoked {
+                return true;
+            }
+            let selected = el
+                .GetCurrentPattern(UIA_SelectionItemPatternId)
+                .ok()
+                .and_then(|p| p.cast::<IUIAutomationSelectionItemPattern>().ok())
+                .is_some_and(|sel| sel.Select().is_ok());
+            if selected {
+                return true;
+            }
+            if el.SetFocus().is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                return system::press_enter().is_ok();
+            }
+            false
+        }
+    }
+
+    /// Cari kontak `query` lewat kotak pencarian WhatsApp lalu buka ruang chat-nya.
+    pub fn search_and_open_whatsapp_contact(hwnd: isize, query: &str) -> Result<String, String> {
+        let raw_hwnd = HWND(hwnd as *mut _);
+        // SAFETY: traversing elemen UI Automation pada jendela WhatsApp yang sudah aktif.
+        unsafe {
+            let mut win_rect = RECT::default();
+            GetWindowRect(raw_hwnd, &mut win_rect)
+                .map_err(|_| "Gagal membaca posisi jendela WhatsApp.".to_string())?;
+            let win_h = win_rect.bottom - win_rect.top;
+
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("UI Automation tidak tersedia: {e}"))?;
+            let root = uia
+                .ElementFromHandle(raw_hwnd)
+                .map_err(|e| format!("Gagal membaca jendela WhatsApp: {e}"))?;
+            let cond = uia
+                .CreateTrueCondition()
+                .map_err(|e| format!("UI Automation: {e}"))?;
+            let all = root
+                .FindAll(TreeScope_Descendants, &cond)
+                .map_err(|e| format!("Gagal memindai kotak pencarian WhatsApp: {e}"))?;
+
+            // 1. Cari kotak Search / Cari di bagian atas WhatsApp.
+            let mut best_search: Option<(i32, RECT, IUIAutomationElement)> = None;
+            let count = all.Length().unwrap_or(0);
+            for i in 0..count {
+                let Ok(el) = all.GetElement(i) else {
+                    continue;
+                };
+                if is_editable_control(&el).is_none() {
+                    continue;
+                }
+                let Ok(r) = el.CurrentBoundingRectangle() else {
+                    continue;
+                };
+                if !rect_inside(r, win_rect) {
+                    continue;
+                }
+                let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                let score = score_search_candidate(&name, r.top - win_rect.top, win_h);
+                let better = match &best_search {
+                    Some((b, _, _)) => score > *b,
+                    None => true,
+                };
+                if score > 0 && better {
+                    best_search = Some((score, r, el));
+                }
+            }
+            let Some((_, search_rect, search_el)) = best_search else {
+                return Err(
+                    "Kotak pencarian kontak di WhatsApp tidak ditemukan. Tambahkan nomor kontak di Pengaturan agar lebih akurat."
+                        .into(),
+                );
+            };
+
+            search_el
+                .SetFocus()
+                .map_err(|e| format!("Gagal memfokuskan pencarian WhatsApp: {e}"))?;
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            clear_focused_input();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            system::type_text(query)?;
+            std::thread::sleep(std::time::Duration::from_millis(650));
+
+            // 2. Cari hasil kontak yang cocok tepat di bawah kotak pencarian.
+            let results = root
+                .FindAll(TreeScope_Descendants, &cond)
+                .map_err(|e| format!("Gagal membaca hasil pencarian WhatsApp: {e}"))?;
+            let needle = query.trim().to_lowercase();
+            let mut best_contact: Option<(f64, String, IUIAutomationElement)> = None;
+            let rcount = results.Length().unwrap_or(0);
+            for i in 0..rcount {
+                let Ok(el) = results.GetElement(i) else {
+                    continue;
+                };
+                let Ok(ct) = el.CurrentControlType() else {
+                    continue;
+                };
+                if ct != UIA_ListItemControlTypeId && ct != UIA_ButtonControlTypeId {
+                    continue;
+                }
+                let Ok(r) = el.CurrentBoundingRectangle() else {
+                    continue;
+                };
+                if r.top < search_rect.bottom - 4 || r.bottom <= r.top || !rect_inside(r, win_rect)
+                {
+                    continue;
+                }
+                let label = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                let trimmed = label.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                // Ambil baris/segmen pertama sebagai nama kontak (hilangkan cuplikan pesan/jam).
+                let first_line = trimmed
+                    .lines()
+                    .next()
+                    .unwrap_or(trimmed)
+                    .split(',')
+                    .next()
+                    .unwrap_or(trimmed)
+                    .trim();
+                let lower = first_line.to_lowercase();
+                let score = if lower == needle {
+                    1.0
+                } else if lower.starts_with(&needle) {
+                    0.96
+                } else if lower.contains(&needle) {
+                    0.90
+                } else {
+                    jaro_winkler(&needle, &lower)
+                };
+                let better = match &best_contact {
+                    Some((b, _, _)) => score > *b,
+                    None => true,
+                };
+                if score >= 0.82 && better {
+                    best_contact = Some((score, first_line.to_string(), el));
+                }
+            }
+
+            let Some((_, matched_name, contact_el)) = best_contact else {
+                return Err(format!(
+                    "Kontak “{query}” tidak ditemukan di WhatsApp. Tambahkan nomornya di Pengaturan agar selalu tepat."
+                ));
+            };
+            if !activate_uia_item(&contact_el) {
+                return Err(format!(
+                    "Gagal membuka ruang chat “{matched_name}” di WhatsApp."
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            Ok(matched_name)
+        }
+    }
+
+    /// Cek apakah header ruang chat (panel kanan atas WhatsApp) memuat nama/nomor kontak target.
+    pub fn chat_header_matches(hwnd: isize, hints: &[&str]) -> bool {
+        let raw_hwnd = HWND(hwnd as *mut _);
+        // SAFETY: baca-saja elemen header ruang chat melalui UI Automation.
+        unsafe {
+            let mut win_rect = RECT::default();
+            if GetWindowRect(raw_hwnd, &mut win_rect).is_err() {
+                return false;
+            }
+            let win_w = win_rect.right - win_rect.left;
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Ok(uia): windows::core::Result<IUIAutomation> =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(root) = uia.ElementFromHandle(raw_hwnd) else {
+                return false;
+            };
+            let Ok(cond) = uia.CreateTrueCondition() else {
+                return false;
+            };
+            let Ok(all) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let count = all.Length().unwrap_or(0);
+            for i in 0..count {
+                let Ok(el) = all.GetElement(i) else {
+                    continue;
+                };
+                let Ok(r) = el.CurrentBoundingRectangle() else {
+                    continue;
+                };
+                // Header kontak berada di area atas panel ruang chat (kanan daftar chat).
+                if r.top < win_rect.top
+                    || (r.top - win_rect.top) > 160
+                    || (win_w > 400 && (r.left - win_rect.left) < win_w / 4)
+                {
+                    continue;
+                }
+                let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                if !name.trim().is_empty() && identity_matches_contact(&name, hints) {
+                    return true;
+                }
+            }
+            false
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -553,6 +1007,14 @@ mod imp {
 
     pub fn focus_clean_composer(_hwnd: isize) -> Result<ComposerReady, String> {
         Ok(ComposerReady::Ready)
+    }
+
+    pub fn search_and_open_whatsapp_contact(_hwnd: isize, query: &str) -> Result<String, String> {
+        Ok(query.to_string())
+    }
+
+    pub fn chat_header_matches(_hwnd: isize, _hints: &[&str]) -> bool {
+        true
     }
 }
 
@@ -628,5 +1090,33 @@ mod tests {
             sanitize_chat_text("  halo\nbentar lagi\r\nsampai  "),
             "halo bentar lagi sampai"
         );
+    }
+
+    #[test]
+    fn matches_saved_contact_aliases_and_scores_search_box() {
+        let contacts = vec![
+            ContactAlias {
+                name: "Budi".into(),
+                phone: "6281234567890".into(),
+            },
+            ContactAlias {
+                name: "Mama".into(),
+                phone: "6285712345678".into(),
+            },
+        ];
+        assert_eq!(
+            match_contact_alias("budi", &contacts).map(|c| c.phone.as_str()),
+            Some("6281234567890")
+        );
+        assert_eq!(
+            match_contact_alias("Budy", &contacts).map(|c| c.name.as_str()),
+            Some("Budi")
+        );
+        assert!(match_contact_alias("Andi", &contacts).is_none());
+
+        assert!(score_search_candidate("Search or start new chat", 90, 800) > 0);
+        assert!(score_search_candidate("Cari atau mulai chat baru", 90, 800) > 0);
+        assert!(score_search_candidate("Address and search bar", 50, 800) < 0);
+        assert!(score_search_candidate("Type a message", 740, 800) < 0);
     }
 }

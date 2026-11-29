@@ -51,8 +51,9 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    bar_scales, idle_blink, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
-    wave, Mode, Smooth, WindowMode, ANIMATION_MS, MINI_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    bar_scales, idle_blink, idle_dimensions, mini_width, mode_with_display, ms_until_next_minute,
+    player_reveal, wave, Mode, Smooth, WindowMode, ANIMATION_MS, MINI_WIDTH, NOTIFY_WIDTH,
+    PLAYER_WIDTH,
 };
 use crate::overlay::{self, Model, NotificationBanner};
 
@@ -68,9 +69,8 @@ const FRAME_TIMER: usize = 1;
 const WINDOW_MODE_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
+const BATTERY_REFRESH_MS: u32 = 15_000;
 const TIMER_WIDTH: f32 = 250.0;
-const IDLE_CLOCK_WIDTH: f32 = 134.0;
-const IDLE_CLOCK_HEIGHT: f32 = 26.0;
 const CARD_WIDTH: f32 = 520.0;
 const COLLAPSED_LINE_WIDTH: f32 = 108.0;
 const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
@@ -182,6 +182,32 @@ struct Scene {
     media_at: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BatteryInfo {
+    percent: Option<u8>,
+    plugged_in: bool,
+}
+
+fn read_battery_status() -> Option<BatteryInfo> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: `SYSTEM_POWER_STATUS` adalah struct POD Win32 murni.
+    let mut st: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: pointer valid ke `st`.
+    if unsafe { GetSystemPowerStatus(&mut st) } == 0 {
+        return None;
+    }
+    // Bit 128 menandakan perangkat tidak memiliki baterai (PC desktop tanpa baterai).
+    if (st.BatteryFlag & 128) != 0 && st.BatteryLifePercent == 255 {
+        return None;
+    }
+    let percent = (st.BatteryLifePercent <= 100).then_some(st.BatteryLifePercent);
+    let plugged_in = st.ACLineStatus == 1;
+    Some(BatteryInfo {
+        percent,
+        plugged_in,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct SceneFrame {
     width: f32,
@@ -193,6 +219,7 @@ struct SceneFrame {
     player_reveal: f32,
     media_position: u64,
     clock_now: DateTime<Local>,
+    battery: Option<BatteryInfo>,
 }
 
 struct FadingScene {
@@ -402,6 +429,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_REPOSITION
             | WM_WINDOW_MODE
             | WM_TIMER
+            | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
             | WM_MOUSEMOVE
             | MOUSE_LEAVE
@@ -440,6 +468,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             view.refresh_window_mode();
             LRESULT(0)
         }
+        WM_POWERBROADCAST => {
+            view.frame();
+            LRESULT(1)
+        }
         // Klik di pemutar mini tidak boleh merebut fokus dari aplikasi yang sedang dipakai.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
@@ -460,8 +492,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let scale = view.scale();
                 let x = (lp.0 & 0xffff) as i16 as f32 / scale;
                 let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
-                let (mx, my) = if view.scene.model.clock {
-                    ((WIN_W - IDLE_CLOCK_WIDTH) / 2.0 + 28.0, 13.0)
+                let show_batt = view.scene.model.battery && read_battery_status().is_some();
+                let (w, h, _) = idle_dimensions(view.scene.model.clock, show_batt);
+                let (mx, my) = if view.scene.model.clock || show_batt {
+                    ((WIN_W - w) / 2.0 + 28.0, h / 2.0)
                 } else {
                     (WIN_W / 2.0, 11.5)
                 };
@@ -567,7 +601,12 @@ impl View {
                 return;
             }
         } else {
-            let frame = self.scene_frame(now, Local::now());
+            let old_battery = if self.scene.model.battery {
+                read_battery_status()
+            } else {
+                None
+            };
+            let frame = self.scene_frame(now, Local::now(), old_battery);
             let old = std::mem::replace(
                 &mut self.scene,
                 Scene {
@@ -752,22 +791,30 @@ impl View {
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
+        let battery = if self.scene.model.battery {
+            read_battery_status()
+        } else {
+            None
+        };
+        let show_battery = battery.is_some();
+
         match mode {
             Mode::CollapsedLine => {
                 self.target_size(COLLAPSED_LINE_WIDTH, COLLAPSED_LINE_HEIGHT, 2.0)
             }
             Mode::Idle => {
-                if self.scene.model.clock {
-                    self.target_size(IDLE_CLOCK_WIDTH, IDLE_CLOCK_HEIGHT, 13.0)
-                } else {
-                    self.target_size(88.0, 23.0, 10.0)
-                }
+                let (w, h, r) = idle_dimensions(self.scene.model.clock, show_battery);
+                self.target_size(w, h, r)
             }
             Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
             Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0),
-            Mode::Mini => self.target_size(mini_width(self.scene.model.clock), MINI_HEIGHT, 18.0),
+            Mode::Mini => self.target_size(
+                mini_width(self.scene.model.clock, show_battery),
+                MINI_HEIGHT,
+                18.0,
+            ),
             Mode::Player => {
                 let has_timeline = self
                     .scene
@@ -807,7 +854,7 @@ impl View {
         }
 
         let clock_now = Local::now();
-        let frame = self.scene_frame(now, clock_now);
+        let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
             Ok(None) => {}
@@ -830,18 +877,19 @@ impl View {
         let next = if busy {
             ANIMATION_MS
         } else {
+            let status_refresh = self.status_interval(clock_now);
             match mode {
                 Mode::Compact | Mode::Card => 33,
                 Mode::Idle => {
                     let blink = idle_blink(self.idle_since.elapsed()).1;
-                    let clk = self.clock_interval(clock_now);
-                    if clk > 0 {
-                        blink.min(clk)
+                    if status_refresh > 0 {
+                        blink.min(status_refresh)
                     } else {
                         blink
                     }
                 }
-                Mode::Mini | Mode::Notify => self.clock_interval(clock_now),
+                Mode::Mini => status_refresh,
+                Mode::Notify => self.clock_interval(clock_now),
                 // Hitung mundur: cukup sekali per detik.
                 Mode::Timer => 1000,
                 Mode::Player => self.scene.timeline_interval(frame.media_position),
@@ -856,6 +904,20 @@ impl View {
             return 0;
         }
         ms_until_next_minute(now.second(), now.timestamp_subsec_millis())
+    }
+
+    fn status_interval(&self, now: DateTime<Local>) -> u32 {
+        let clk = self.clock_interval(now);
+        let batt = if self.scene.model.battery {
+            BATTERY_REFRESH_MS
+        } else {
+            0
+        };
+        match (clk, batt) {
+            (0, b) => b,
+            (c, 0) => c,
+            (c, b) => c.min(b),
+        }
     }
 
     fn target_size(&mut self, w: f32, h: f32, r: f32) {
@@ -970,7 +1032,12 @@ impl View {
         }
     }
 
-    fn scene_frame(&self, now: Instant, clock_now: DateTime<Local>) -> SceneFrame {
+    fn scene_frame(
+        &self,
+        now: Instant,
+        clock_now: DateTime<Local>,
+        battery: Option<BatteryInfo>,
+    ) -> SceneFrame {
         SceneFrame {
             width: self.w.value,
             time: now.duration_since(self.started).as_secs_f32(),
@@ -985,6 +1052,7 @@ impl View {
             player_reveal: player_reveal(self.scene.player_open.value),
             media_position: self.scene.position_at(now),
             clock_now,
+            battery,
         }
     }
 
@@ -1140,31 +1208,43 @@ impl Gfx {
                 0.55,
             )?,
             Mode::Idle => {
-                if scene.model.clock {
-                    let x0 = (WIN_W - IDLE_CLOCK_WIDTH) / 2.0;
-                    let x1 = x0 + IDLE_CLOCK_WIDTH;
-                    p.mascot_at(x0 + 28.0, 13.0, frame.gaze, frame.eyes_open, 1.0)?;
+                let show_clock = scene.model.clock;
+                let batt = frame.battery.filter(|_| scene.model.battery);
+                let show_batt = batt.is_some();
+                if show_clock || show_batt {
+                    let (w, h, _) = idle_dimensions(show_clock, show_batt);
+                    let x0 = (WIN_W - w) / 2.0;
+                    let x1 = x0 + w;
+                    let cy = h / 2.0;
+                    p.mascot_at(x0 + 28.0, cy, frame.gaze, frame.eyes_open, 1.0)?;
                     p.fill_round([x0 + 54.0, 7.0, x0 + 55.0, 19.0], 0.5, WHITE, 0.16)?;
-                    let now_txt = frame.clock_now.format("%H:%M").to_string();
-                    let clk = &scene
-                        .text
-                        .clock
-                        .get(
-                            &self.dw,
-                            &now_txt,
-                            12.5,
-                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                            68.0,
-                            false,
-                        )?
-                        .text;
-                    p.draw_text(
-                        clk,
-                        x1 - 16.0 - clk.w,
-                        (IDLE_CLOCK_HEIGHT - clk.h) / 2.0 - 0.5,
-                        WHITE,
-                        0.94,
-                    )?;
+                    if show_clock {
+                        let now_txt = frame.clock_now.format("%H:%M").to_string();
+                        let clk = &scene
+                            .text
+                            .clock
+                            .get(
+                                &self.dw,
+                                &now_txt,
+                                12.5,
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                68.0,
+                                false,
+                            )?
+                            .text;
+                        let right_pad = if show_batt { 38.0 } else { 16.0 };
+                        p.draw_text(
+                            clk,
+                            x1 - right_pad - clk.w,
+                            (h - clk.h) / 2.0 - 0.5,
+                            WHITE,
+                            0.94,
+                        )?;
+                    }
+                    if let Some(info) = batt {
+                        let bx = if show_clock { x1 - 19.0 } else { x1 - 24.0 };
+                        p.battery_ring(bx, cy, 8.5, info, &mut scene.text.battery_pct)?;
+                    }
                 } else {
                     p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?;
                 }
@@ -1213,6 +1293,8 @@ impl Gfx {
                         scene.model.clock,
                         frame.clock_now,
                         &mut scene.text.clock,
+                        frame.battery.filter(|_| scene.model.battery),
+                        &mut scene.text.battery_pct,
                     )?;
                 }
                 if reveal > 0.0 {
@@ -1405,6 +1487,7 @@ struct AssistantLayouts {
     reply: LayoutSlot,
     action: LayoutSlot,
     clock: LayoutSlot,
+    battery_pct: LayoutSlot,
     notify_app: LayoutSlot,
     notify_title: LayoutSlot,
     notify_body: LayoutSlot,
@@ -2132,6 +2215,139 @@ impl Painter<'_> {
         }
     }
 
+    /// Ikon baterai melingkar: busur progres sesuai persentase, dan ikon petir di tengah
+    /// saat terhubung ke pengisi daya (tanpa teks "plug in").
+    fn battery_ring(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        info: BatteryInfo,
+        pct_slot: &mut LayoutSlot,
+    ) -> Result<()> {
+        let pct = info.percent.map(|p| p.min(100));
+        let color = if info.plugged_in {
+            0x34d399
+        } else {
+            match pct {
+                Some(p) if p <= 10 => 0xf87171,
+                Some(p) if p <= 20 => 0xfbbf24,
+                Some(_) => 0x4ade80,
+                None => 0x94a3b8,
+            }
+        };
+        let bg = self.brush(WHITE, 0.16)?;
+        let fg = self.brush(color, 0.96)?;
+        let stroke = self.stroke()?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &bg,
+                2.0,
+                &stroke,
+            );
+        }
+        if pct == Some(100) {
+            // SAFETY: menggambar cincin penuh saat baterai 100%.
+            unsafe {
+                self.dc.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy },
+                        radiusX: r,
+                        radiusY: r,
+                    },
+                    &fg,
+                    2.0,
+                    &stroke,
+                );
+            }
+        } else if let Some(val) = pct.filter(|&p| p > 0) {
+            let frac = val as f32 / 100.0;
+            let ang = frac.min(0.999) * std::f32::consts::TAU;
+            let end = Vector2 {
+                X: cx + r * ang.sin(),
+                Y: cy - r * ang.cos(),
+            };
+            let arc = self.path(|s| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_FILLED);
+                    s.AddArc(&D2D1_ARC_SEGMENT {
+                        point: end,
+                        size: D2D_SIZE_F {
+                            width: r,
+                            height: r,
+                        },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: if val > 50 {
+                            D2D1_ARC_SIZE_LARGE
+                        } else {
+                            D2D1_ARC_SIZE_SMALL
+                        },
+                    });
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            // SAFETY: menggambar busur progres baterai.
+            unsafe { self.dc.DrawGeometry(&arc, &fg, 2.0, &stroke) };
+        }
+        if info.plugged_in {
+            // Gambar petir vektor di tengah lingkaran saat charger tercolok.
+            let s = r * 0.60;
+            let bolt = self.path(|sink| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    sink.BeginFigure(
+                        Vector2 {
+                            X: cx + 0.14 * s,
+                            Y: cy - 0.96 * s,
+                        },
+                        D2D1_FIGURE_BEGIN_FILLED,
+                    );
+                }
+                Self::line(sink, cx - 0.66 * s, cy + 0.10 * s);
+                Self::line(sink, cx - 0.04 * s, cy + 0.10 * s);
+                Self::line(sink, cx - 0.16 * s, cy + 0.96 * s);
+                Self::line(sink, cx + 0.66 * s, cy - 0.10 * s);
+                Self::line(sink, cx + 0.04 * s, cy - 0.10 * s);
+                // SAFETY: sink terbuka.
+                unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) };
+            })?;
+            let bolt_brush = self.brush(WHITE, 0.96)?;
+            // SAFETY: mengisi ikon petir di tengah cincin baterai.
+            unsafe { self.dc.FillGeometry(&bolt, &bolt_brush, None) };
+        } else {
+            let (txt, font_size, alpha) = match pct {
+                Some(val) => (format!("{val}"), if val >= 100 { 6.2 } else { 7.4 }, 0.92),
+                None => ("?".to_string(), 7.4, 0.72),
+            };
+            let layout = &pct_slot
+                .get(
+                    self.dw,
+                    &txt,
+                    font_size,
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    r * 2.4,
+                    false,
+                )?
+                .text;
+            self.draw_text(
+                layout,
+                cx - layout.w / 2.0,
+                cy - layout.h / 2.0 - 0.2,
+                WHITE,
+                alpha,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Hitung mundur: lingkar sisa waktu (aksen), angka sisa, lalu nama alarm/timer.
     fn timer(&self, tv: &overlay::IslandTimer) -> Result<()> {
         let x0 = (WIN_W - TIMER_WIDTH) / 2.0;
@@ -2193,7 +2409,8 @@ impl Painter<'_> {
         self.draw_text(&name, name_x, (h - name.h) / 2.0, WHITE, 0.62)
     }
 
-    /// Pemutar mini ringkas: titik sumber, judul · artis, jam opsional, dan not musik di kanan.
+    /// Pemutar mini ringkas: titik sumber, judul · artis, jam & baterai opsional, dan not musik di kanan.
+    #[allow(clippy::too_many_arguments)]
     fn mini(
         &self,
         np: &NowPlaying,
@@ -2201,8 +2418,11 @@ impl Painter<'_> {
         show_clock: bool,
         clock_now: DateTime<Local>,
         clock_slot: &mut LayoutSlot,
+        battery: Option<BatteryInfo>,
+        battery_slot: &mut LayoutSlot,
     ) -> Result<()> {
-        let w = mini_width(show_clock);
+        let has_batt = battery.is_some();
+        let w = mini_width(show_clock, has_batt);
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let cy = MINI_HEIGHT / 2.0;
@@ -2226,7 +2446,17 @@ impl Painter<'_> {
                     false,
                 )?
                 .text;
-            self.draw_text(clk, x1 - 44.0 - clk.w, cy - clk.h / 2.0, WHITE, 0.78)?;
+            let right_offset = if has_batt { 66.0 } else { 44.0 };
+            self.draw_text(
+                clk,
+                x1 - right_offset - clk.w,
+                cy - clk.h / 2.0,
+                WHITE,
+                0.78,
+            )?;
+        }
+        if let Some(info) = battery {
+            self.battery_ring(x1 - 46.0, cy, 9.0, info, battery_slot)?;
         }
         self.draw_text(
             &label.note,

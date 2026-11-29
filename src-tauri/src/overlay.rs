@@ -37,6 +37,8 @@ pub struct Model {
     pub notification: Option<NotificationBanner>,
     /// Tampilkan jam lokal (HH:MM) di pulau saat siaga & pemutar mini.
     pub clock: bool,
+    /// Tampilkan ikon baterai melingkar (dengan petir saat terhubung ke daya) di pulau.
+    pub battery: bool,
     pub fullscreen_line: bool,
     /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
     pub timer: Option<IslandTimer>,
@@ -79,10 +81,11 @@ pub fn update(change: impl FnOnce(&mut Model)) {
     crate::island_view::wake();
 }
 
-pub fn setup(fullscreen_line: bool, clock: bool) {
+pub fn setup(fullscreen_line: bool, clock: bool, battery: bool) {
     update(|m| {
         m.fullscreen_line = fullscreen_line;
         m.clock = clock;
+        m.battery = battery;
     });
     #[cfg(windows)]
     crate::island_view::start();
@@ -94,6 +97,10 @@ pub fn set_fullscreen_line(enabled: bool) {
 
 pub fn set_clock(enabled: bool) {
     update(|m| m.clock = enabled);
+}
+
+pub fn set_battery(enabled: bool) {
+    update(|m| m.battery = enabled);
 }
 
 /// Tampilkan (atau hilangkan bila `None`) banner notifikasi di pulau.

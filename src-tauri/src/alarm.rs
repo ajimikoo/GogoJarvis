@@ -304,7 +304,8 @@ pub fn start(app: &AppHandle) {
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
-            let en = app.state::<SettingsStore>().get().language == "en";
+            let s = app.state::<SettingsStore>().get();
+            let en = s.language == "en";
             let msgs: Vec<String> = due
                 .into_iter()
                 .map(|a| {
@@ -324,7 +325,13 @@ pub fn start(app: &AppHandle) {
                 .collect();
             let combined = msgs.join(" ");
             log::info!("alarm berbunyi: {combined}");
-            crate::voice::chime(&app);
+            crate::voice::play_alarm_ringtone(
+                &app,
+                &s.alarm_ringtone,
+                &s.alarm_custom_tones,
+                6,
+                false,
+            );
             crate::assistant::say_blocking(&app, &combined);
         })
         .ok();

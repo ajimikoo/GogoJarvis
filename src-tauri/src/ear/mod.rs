@@ -64,10 +64,20 @@ pub struct EarStatus {
 }
 
 #[derive(Default)]
+struct ArmState {
+    /// Naik setiap kali Jarvis dibangunkan (wake word, pintasan, atau pertanyaan balik)
+    /// agar buffer VAD sebelum bangun langsung dikosongkan.
+    seq: u64,
+    /// Waktu aktivasi terakhir: sampel mikrofon yang direkam sebelum waktu ini dibuang.
+    armed_at: Option<Instant>,
+    /// Ucapan berikutnya langsung dianggap perintah sampai waktu ini.
+    armed_until: Option<Instant>,
+}
+
+#[derive(Default)]
 pub struct Ear {
     generation: AtomicU64,
-    /// Ucapan berikutnya langsung dianggap perintah sampai waktu ini.
-    armed_until: Mutex<Option<Instant>>,
+    arm: Mutex<ArmState>,
     status: Mutex<EarStatus>,
 }
 
@@ -83,22 +93,33 @@ impl Ear {
 
     /// Seperti `arm`, dengan masa tunggu sendiri (mis. menunggu jawaban pertanyaan balik).
     pub fn arm_for(&self, secs: u64) {
-        *self.armed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(secs));
+        let now = Instant::now();
+        let mut st = self.arm.lock().unwrap();
+        st.seq = st.seq.wrapping_add(1);
+        st.armed_at = Some(now);
+        st.armed_until = Some(now + Duration::from_secs(secs));
     }
 
     pub fn disarm(&self) {
-        *self.armed_until.lock().unwrap() = None;
+        self.arm.lock().unwrap().armed_until = None;
     }
 
-    fn is_armed(&self) -> bool {
-        matches!(*self.armed_until.lock().unwrap(), Some(t) if t > Instant::now())
+    pub fn is_armed(&self) -> bool {
+        matches!(self.arm.lock().unwrap().armed_until, Some(t) if t > Instant::now())
+    }
+
+    /// Ambil snapshot konsisten `(seq, cutoff)` saat aktivasi masih berlangsung.
+    fn arm_snapshot(&self) -> (u64, Option<Instant>) {
+        let st = self.arm.lock().unwrap();
+        let active = matches!(st.armed_until, Some(t) if t > Instant::now());
+        (st.seq, if active { st.armed_at } else { None })
     }
 
     /// True sekali saat masa tunggu habis tanpa perintah.
     fn arm_expired(&self) -> bool {
-        let mut guard = self.armed_until.lock().unwrap();
-        if matches!(*guard, Some(t) if t <= Instant::now()) {
-            *guard = None;
+        let mut st = self.arm.lock().unwrap();
+        if matches!(st.armed_until, Some(t) if t <= Instant::now()) {
+            st.armed_until = None;
             return true;
         }
         false
@@ -107,6 +128,26 @@ impl Ear {
     pub fn status(&self) -> EarStatus {
         self.status.lock().unwrap().clone()
     }
+}
+
+/// Buang sampel yang direkam sebelum aktivasi (`cut`).
+/// Mengembalikan `None` bila seluruh buffer direkam sebelum aktivasi.
+fn trim_pre_activation(
+    captured_at: Instant,
+    mut chunk: Vec<f32>,
+    rate: u32,
+    cut: Instant,
+) -> Option<Vec<f32>> {
+    if captured_at >= cut {
+        return Some(chunk);
+    }
+    let elapsed = cut.duration_since(captured_at);
+    let skip = (elapsed.as_secs_f64() * rate as f64).ceil() as usize;
+    if skip >= chunk.len() {
+        return None;
+    }
+    chunk.drain(..skip);
+    Some(chunk)
 }
 
 pub fn start(app: AppHandle) {
@@ -260,7 +301,7 @@ fn listen(
 ) {
     let ear = app.state::<Ear>();
     let stt = cloud::engine(&s.stt);
-    let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    let (tx, rx) = mpsc::channel::<(Instant, Vec<f32>)>();
     let mut wanted_present = s.mic_device.as_deref().is_some_and(capture::has_device);
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
@@ -311,6 +352,7 @@ fn listen(
     // dipanggil. Dipakai saat ucapan selesai, jadi kalimat panjang yang melewati batas
     // tunggu 7 detik tidak dibuang.
     let mut segment_armed = false;
+    let (mut last_arm_seq, mut min_chunk_at) = ear.arm_snapshot();
     let mut last_partial = Instant::now();
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
@@ -372,7 +414,7 @@ fn listen(
             segment_armed = false;
             assistant::cancel_if_listening(app);
         }
-        let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
+        let (chunk_at, raw_chunk) = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(c) => {
                 last_chunk = Instant::now();
                 c
@@ -383,6 +425,23 @@ fn listen(
                 std::thread::sleep(Duration::from_secs(2));
                 return;
             }
+        };
+        // Jika Jarvis baru saja dibangunkan (Ctrl+Space, wake word, atau pertanyaan balik),
+        // cek ulang tepat setelah chunk diterima agar sampel sebelum aktivasi selalu dibuang
+        // sebelum sempat masuk ke VAD.
+        let (cur_arm_seq, cur_armed_at) = ear.arm_snapshot();
+        if cur_arm_seq != last_arm_seq {
+            last_arm_seq = cur_arm_seq;
+            min_chunk_at = cur_armed_at;
+            vad.reset();
+            segment_armed = false;
+        }
+        let chunk = match min_chunk_at {
+            Some(cut) => match trim_pre_activation(chunk_at, raw_chunk, mic.rate, cut) {
+                Some(kept) => kept,
+                None => continue,
+            },
+            None => raw_chunk,
         };
         // Jangan dengarkan suara Jarvis sendiri atau saat mikrofon dibisukan;
         // reset VAD agar sisa ucapan sebelumnya tidak terbawa setelahnya.
@@ -435,8 +494,14 @@ fn listen(
                     log::info!("wake word terdengar (skor {:.2})", w.last_score());
                     crate::voice::chime(app);
                     ear.arm();
+                    (last_arm_seq, min_chunk_at) = ear.arm_snapshot();
+                    // Kosongkan buffer VAD agar suara sebelum wake word tidak ikut masuk
+                    // ke perintah, sementara chunk yang direkam setelah aktivasi tetap disimpan.
+                    vad.reset();
+                    segment_armed = false;
                     showing = true;
                     assistant::listening(app, "");
+                    continue;
                 }
                 Ok(false) => {}
                 Err(e) => {
@@ -675,5 +740,41 @@ fn on_final(
         Some(cmd) => {
             assistant::command(app, text, &cmd, session);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trims_only_pre_activation_audio_samples() {
+        let base = Instant::now();
+        let cut = base + Duration::from_millis(20);
+        // Seluruh buffer direkam sebelum aktivasi (10 ms @ 1000 Hz = 10 sampel) -> dibuang.
+        assert!(trim_pre_activation(base, vec![1.0; 10], 1000, cut).is_none());
+        // Buffer melintasi batas aktivasi (30 ms @ 1000 Hz, 20 ms sebelum aktivasi) -> sisa 10.
+        let mut buf: Vec<f32> = (0..30).map(|i| i as f32).collect();
+        let expected: Vec<f32> = buf.drain(20..).collect();
+        let full: Vec<f32> = (0..30).map(|i| i as f32).collect();
+        assert_eq!(trim_pre_activation(base, full, 1000, cut), Some(expected));
+        // Buffer setelah aktivasi -> utuh.
+        let after = cut + Duration::from_millis(5);
+        assert_eq!(
+            trim_pre_activation(after, vec![0.5; 12], 1000, cut),
+            Some(vec![0.5; 12])
+        );
+    }
+
+    #[test]
+    fn arm_snapshot_returns_cutoff_only_while_armed() {
+        let ear = Ear::default();
+        assert_eq!(ear.arm_snapshot(), (0, None));
+        ear.arm_for(5);
+        let (seq, cutoff) = ear.arm_snapshot();
+        assert_eq!(seq, 1);
+        assert!(cutoff.is_some());
+        ear.disarm();
+        assert_eq!(ear.arm_snapshot(), (1, None));
     }
 }

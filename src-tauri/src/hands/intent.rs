@@ -56,15 +56,25 @@ pub enum Intent {
     CancelAlarm(Option<String>),
     /// "ketik …": ketik teks (huruf besar dan tanda baca apa adanya) ke jendela aktif.
     Type(String),
-    /// "kirim pesan …" / "balas …": minta konfirmasi dulu, lalu ketik & tekan Enter di chat aktif.
-    SendMessage(String),
+    /// "kirim pesan …" / "kirim pesan … ke Budi di WhatsApp": minta konfirmasi dulu, lalu kirim.
+    SendMessage {
+        text: String,
+        recipient: Option<String>,
+    },
     /// Pesan yang sudah dikonfirmasi "ya" oleh pengguna untuk dikirim ke jendela chat tertentu.
     SendMessageConfirmed {
         text: String,
         hwnd: isize,
         app: String,
         identity: String,
+        recipient: Option<String>,
     },
+    /// Kalkulator & konversi satuan suara offline ("berapa 125 kali 18", "20 persen dari 450 ribu").
+    Calculate(String),
+    /// Atur kecerahan layar naik / turun / ke persentase tertentu (`0..=100`).
+    BrightnessUp(u8),
+    BrightnessDown(u8),
+    BrightnessSet(u8),
     /// "bacakan clipboard".
     ReadClipboard,
     /// "jendela apa ini" / "aplikasi apa ini".
@@ -338,8 +348,164 @@ fn next_word_sep(s: &str) -> (String, bool, &str) {
     (word, explicit_sep, trimmed)
 }
 
-/// "kirim pesan Halo, bentar lagi sampai!" / "balas di WhatsApp oke siap" → isi pesan asli.
-fn parse_send_message(text: &str) -> Option<String> {
+fn is_chat_app_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "whatsapp" | "wa" | "discord" | "chat" | "pesan" | "sini" | "here" | "this"
+    )
+}
+
+fn clean_recipient_name(raw: &str) -> Option<String> {
+    let mut s = raw.trim().trim_matches(|c: char| !c.is_alphanumeric());
+    for prefix in ["kontak ", "contact ", "nomor ", "no "] {
+        if let Some(rest) = s
+            .to_lowercase()
+            .strip_prefix(prefix)
+            .map(|_| &s[prefix.len()..])
+        {
+            s = rest.trim();
+        }
+    }
+    let words: Vec<&str> = s.split_whitespace().collect();
+    if words.is_empty() || words.len() > 4 || is_chat_app_keyword(&words[0].to_lowercase()) {
+        return None;
+    }
+    Some(words.join(" "))
+}
+
+/// Ekstrak pola `"<isi> ke [kontak] <nama> di whatsapp/wa"` di akhir kalimat.
+fn split_suffix_whatsapp_recipient(body: &str) -> Option<(String, String)> {
+    let trimmed = body.trim_end().trim_end_matches(['.', '!', '?']).trim_end();
+    let lower = trimmed.to_lowercase();
+    let wa_suffixes = [
+        " di whatsapp",
+        " di wa",
+        " via whatsapp",
+        " via wa",
+        " lewat whatsapp",
+        " lewat wa",
+        " on whatsapp",
+        " on wa",
+    ];
+    let before_wa_len = wa_suffixes
+        .iter()
+        .find_map(|suf| lower.strip_suffix(suf).map(str::len))?;
+    let before_wa = &trimmed[..before_wa_len];
+    let lower_before = before_wa.to_lowercase();
+    let (split_pos, sep_len) = lower_before
+        .rfind(" ke ")
+        .map(|p| (p, 4))
+        .or_else(|| lower_before.rfind(" to ").map(|p| (p, 4)))?;
+    let msg = before_wa[..split_pos]
+        .trim()
+        .trim_end_matches([',', ':', ';'])
+        .trim();
+    let recipient = clean_recipient_name(&before_wa[split_pos + sep_len..])?;
+    Some((msg.to_string(), recipient))
+}
+
+/// Ekstrak pola `"ke [kontak] <nama> di whatsapp/wa <isi>"` atau (jika `explicit_wa`)
+/// `"ke [kontak] <nama> [:|bilang|bahwa|isinya] <isi>"` di awal `body`.
+fn split_prefix_whatsapp_recipient(body: &str, explicit_wa: bool) -> Option<(String, String)> {
+    let (w1, sep1, a1) = next_word_sep(body);
+    if sep1 || !matches!(w1.as_str(), "ke" | "to") {
+        return None;
+    }
+    let (first, _, _) = next_word_sep(a1);
+    if first.is_empty() || is_chat_app_keyword(&first) {
+        return None;
+    }
+    let lower_a1 = a1.to_lowercase();
+    let wa_markers = [
+        " di whatsapp",
+        " di wa",
+        " via whatsapp",
+        " via wa",
+        " lewat whatsapp",
+        " lewat wa",
+        " on whatsapp",
+        " on wa",
+    ];
+    for marker in wa_markers {
+        if let Some(idx) = lower_a1.find(marker) {
+            let after_idx = idx + marker.len();
+            let boundary = match a1.as_bytes().get(after_idx) {
+                Some(b) => !b.is_ascii_alphanumeric(),
+                None => true,
+            };
+            if !boundary {
+                continue;
+            }
+            if let Some(name) = clean_recipient_name(&a1[..idx]) {
+                let rest = a1[after_idx..].trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-')
+                });
+                return Some((strip_msg_connector(rest).to_string(), name));
+            }
+        }
+    }
+    if explicit_wa {
+        // Mis. "kirim WA ke Mama: aku sudah pulang" atau "kirim WA ke Budi bilang oke siap".
+        let mut cursor = a1;
+        let mut name_words: Vec<&str> = Vec::new();
+        for _ in 0..4 {
+            let (word, has_sep, after) = next_word_sep(cursor);
+            if word.is_empty() {
+                break;
+            }
+            if !name_words.is_empty()
+                && matches!(
+                    word.as_str(),
+                    "bilang"
+                        | "bahwa"
+                        | "dengan"
+                        | "isi"
+                        | "isinya"
+                        | "pesan"
+                        | "saying"
+                        | "that"
+                        | "with"
+                )
+            {
+                let name = clean_recipient_name(&name_words.join(" "))?;
+                return Some((after.trim().to_string(), name));
+            }
+            let raw_end = cursor
+                .find(|c: char| !c.is_alphanumeric())
+                .unwrap_or(cursor.len());
+            name_words.push(&cursor[..raw_end]);
+            cursor = after;
+            if has_sep {
+                let name = clean_recipient_name(&name_words.join(" "))?;
+                return Some((cursor.trim().to_string(), name));
+            }
+        }
+        // Mis. "kirim WA ke Budi halo" (tanpa tanda baca / kata penghubung → nama 1 kata).
+        if name_words.len() >= 2 {
+            let first_end = a1.find(|c: char| !c.is_alphanumeric()).unwrap_or(a1.len());
+            let name = clean_recipient_name(&a1[..first_end])?;
+            let rest = a1[first_end..].trim();
+            return Some((strip_msg_connector(rest).to_string(), name));
+        }
+    }
+    None
+}
+
+fn strip_msg_connector(s: &str) -> &str {
+    let (w, _, after) = next_word_sep(s);
+    if matches!(
+        w.as_str(),
+        "bilang" | "bahwa" | "dengan" | "isi" | "isinya" | "saying" | "that" | "with"
+    ) && !after.is_empty()
+    {
+        after.trim()
+    } else {
+        s.trim()
+    }
+}
+
+/// "kirim pesan Halo!" / "kirim pesan halo ke Budi di WhatsApp" → `(isi_pesan, kontak_opsional)`.
+fn parse_send_message(text: &str) -> Option<(String, Option<String>)> {
     let mut rest = text.trim_start_matches(|c: char| !c.is_alphanumeric());
     // Lewati kata pengisi di awal kalimat.
     loop {
@@ -355,6 +521,7 @@ fn parse_send_message(text: &str) -> Option<String> {
     }
 
     let (verb, verb_sep, after_verb) = next_word_sep(rest);
+    let mut explicit_wa = false;
     let (mut body, mut after_sep) = match verb.as_str() {
         "kirim" | "kirimkan" | "kirimin" => {
             let (next, next_sep, after_next) = next_word_sep(after_verb);
@@ -363,11 +530,19 @@ fn parse_send_message(text: &str) -> Option<String> {
             } else if matches!(next.as_str(), "ke" | "di") {
                 let (dest, dest_sep, after_dest) = next_word_sep(after_next);
                 if matches!(dest.as_str(), "whatsapp" | "wa" | "discord" | "chat") {
+                    explicit_wa = matches!(dest.as_str(), "whatsapp" | "wa");
                     (after_dest, dest_sep)
                 } else {
-                    return None;
+                    // Cek pola "kirim ke Budi di WhatsApp ..."
+                    let lower_tail = after_verb.to_lowercase();
+                    if lower_tail.contains(" di whatsapp") || lower_tail.contains(" di wa") {
+                        (after_verb, verb_sep)
+                    } else {
+                        return None;
+                    }
                 }
             } else if matches!(next.as_str(), "whatsapp" | "wa" | "discord") {
+                explicit_wa = matches!(next.as_str(), "whatsapp" | "wa");
                 (after_next, next_sep)
             } else {
                 return None;
@@ -395,6 +570,9 @@ fn parse_send_message(text: &str) -> Option<String> {
                 }
             } else if matches!(next.as_str(), "message" | "chat" | "reply") {
                 (after_next, next_sep)
+            } else if matches!(next.as_str(), "whatsapp" | "wa") {
+                explicit_wa = true;
+                (after_next, next_sep)
             } else {
                 return None;
             }
@@ -412,6 +590,13 @@ fn parse_send_message(text: &str) -> Option<String> {
         }
         _ => return None,
     };
+
+    if let Some((msg, recipient)) = (!after_sep)
+        .then(|| split_prefix_whatsapp_recipient(body, explicit_wa))
+        .flatten()
+    {
+        return Some((msg, Some(recipient)));
+    }
 
     // Buang penyebutan target aplikasi atau kata penghubung opsional sebelum isi pesan,
     // kecuali sudah melewati pemisah eksplisit (`:` / `,` / `;`).
@@ -451,7 +636,153 @@ fn parse_send_message(text: &str) -> Option<String> {
         break;
     }
 
-    Some(body.trim().to_string())
+    if let Some((msg, recipient)) = split_suffix_whatsapp_recipient(body) {
+        return Some((msg, Some(recipient)));
+    }
+
+    Some((body.trim().to_string(), None))
+}
+
+/// Perubahan kecerahan bawaan (persen) bila pengguna tidak menyebut angka.
+pub const DEFAULT_BRIGHTNESS_STEP: u8 = 15;
+
+fn parse_brightness(w: &[&str]) -> Option<Intent> {
+    let mentions_brightness = has_any(
+        w,
+        &[
+            "kecerahan",
+            "brightness",
+            "terangkan",
+            "terangin",
+            "redupkan",
+            "redupin",
+            "gelapkan",
+            "gelapin",
+        ],
+    );
+    let screen_word = has_any(
+        w,
+        &[
+            "layar",
+            "screen",
+            "monitor",
+            "display",
+            "kecerahan",
+            "brightness",
+        ],
+    );
+    let light_adj = has_any(
+        w,
+        &[
+            "terang", "redup", "gelap", "silau", "brighter", "dimmer", "dim",
+        ],
+    );
+    if !mentions_brightness && !(screen_word && light_adj) {
+        return None;
+    }
+    if has_any(
+        w,
+        &["maksimal", "maksimum", "penuh", "full", "max", "tertinggi"],
+    ) {
+        return Some(Intent::BrightnessSet(100));
+    }
+    if has_any(w, &["minimal", "minimum", "terendah", "min"]) {
+        return Some(Intent::BrightnessSet(10));
+    }
+    let up = has_any(
+        w,
+        &[
+            "naik",
+            "naikkan",
+            "naikin",
+            "tingkatkan",
+            "besarkan",
+            "tambah",
+            "tambahkan",
+            "terangkan",
+            "terangin",
+            "terang",
+            "brighter",
+            "up",
+            "increase",
+            "raise",
+        ],
+    );
+    let down = has_any(
+        w,
+        &[
+            "turun", "turunkan", "turunin", "kecilkan", "kurangi", "kurang", "redupkan", "redupin",
+            "redup", "gelapkan", "gelapin", "gelap", "silau", "dim", "dimmer", "down", "decrease",
+            "lower",
+        ],
+    );
+    let explicit_set = has_any(w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
+    let amount = extract_percent(w);
+    if let Some(pct) = amount.filter(|_| explicit_set || (!up && !down)) {
+        return Some(Intent::BrightnessSet(pct.min(100)));
+    }
+    if up && !down {
+        return Some(Intent::BrightnessUp(
+            amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP),
+        ));
+    }
+    if down && !up {
+        return Some(Intent::BrightnessDown(
+            amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP),
+        ));
+    }
+    amount.map(|p| Intent::BrightnessSet(p.min(100)))
+}
+
+fn extract_percent(words: &[&str]) -> Option<u8> {
+    for (i, &w) in words.iter().enumerate() {
+        let stripped = w.trim_end_matches('%');
+        if let Ok(n) = stripped.parse::<u16>() {
+            return Some(n.min(100) as u8);
+        }
+        let val = match w {
+            "nol" | "zero" => Some(0),
+            "setengah" | "half" => Some(50),
+            "seratus" | "hundred" => Some(100),
+            "sepuluh" | "ten" => Some(10),
+            "sebelas" | "eleven" => Some(11),
+            "twelve" => Some(12),
+            "thirteen" => Some(13),
+            "fourteen" => Some(14),
+            "fifteen" => Some(15),
+            "sixteen" => Some(16),
+            "seventeen" => Some(17),
+            "eighteen" => Some(18),
+            "nineteen" => Some(19),
+            "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" => {
+                let tens = match w {
+                    "twenty" => 20,
+                    "thirty" => 30,
+                    "forty" => 40,
+                    "fifty" => 50,
+                    "sixty" => 60,
+                    "seventy" => 70,
+                    "eighty" => 80,
+                    _ => 90,
+                };
+                let ones = words.get(i + 1).and_then(|&n| unit_word(n)).unwrap_or(0);
+                Some((tens + ones).min(100))
+            }
+            _ => unit_word(w).map(|u| match words.get(i + 1).copied() {
+                Some("belas") => 10 + u,
+                Some("puluh") => {
+                    let ones = words.get(i + 2).and_then(|&n| unit_word(n)).unwrap_or(0);
+                    (u * 10 + ones).min(100)
+                }
+                Some("ratus" | "hundred") => 100,
+                _ => u,
+            }),
+        };
+        if let Some(n) = val {
+            return Some(n.min(100));
+        }
+    }
+    None
 }
 
 /// Perubahan volume bawaan (persen) bila pengguna tidak menyebut angka.
@@ -964,8 +1295,11 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(t) = parse_dictation(text) {
         return Intent::Type(t);
     }
-    if let Some(msg) = parse_send_message(text) {
-        return Intent::SendMessage(msg);
+    if let Some((msg, recipient)) = parse_send_message(text) {
+        return Intent::SendMessage {
+            text: msg,
+            recipient,
+        };
     }
     if let Some(memory) = parse_memory(&raw_words) {
         let start = raw_words
@@ -987,7 +1321,14 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(alarm) = parse_alarm(&raw_words) {
         return alarm;
     }
+    if super::calc::evaluate(text, false).is_some() {
+        return Intent::Calculate(text.trim().to_string());
+    }
     let w: Vec<&str> = norm.split(' ').collect();
+
+    if let Some(bright) = parse_brightness(&w) {
+        return bright;
+    }
 
     if has_any(&w, &["briefing", "brifing"])
         || (has_any(&w, &["rangkuman", "ringkasan"]) && has_any(&w, &["pagi", "hari"]))
@@ -1545,42 +1886,73 @@ mod tests {
 
     #[test]
     fn send_message_keeps_original_text_and_skips_non_chat() {
+        let msg = |t: &str, r: Option<&str>| Intent::SendMessage {
+            text: t.into(),
+            recipient: r.map(str::to_string),
+        };
         assert_eq!(
             p("Kirim pesan Halo, aku bentar lagi sampai!"),
-            Intent::SendMessage("Halo, aku bentar lagi sampai!".into())
+            msg("Halo, aku bentar lagi sampai!", None)
         );
         assert_eq!(
             p("tolong kirimkan pesan ke WhatsApp: Oke siap"),
-            Intent::SendMessage("Oke siap".into())
+            msg("Oke siap", None)
         );
         assert_eq!(
             p("balas di Discord bilang lagi otw nih"),
-            Intent::SendMessage("lagi otw nih".into())
+            msg("lagi otw nih", None)
         );
-        assert_eq!(
-            p("balas oke, makasih ya"),
-            Intent::SendMessage("oke, makasih ya".into())
-        );
+        assert_eq!(p("balas oke, makasih ya"), msg("oke, makasih ya", None));
         assert_eq!(
             p("send message Hey, be right there!"),
-            Intent::SendMessage("Hey, be right there!".into())
+            msg("Hey, be right there!", None)
         );
-        assert_eq!(
-            p("reply on Discord: sounds good"),
-            Intent::SendMessage("sounds good".into())
-        );
-        assert_eq!(
-            p("Kirim pesan: Ini penting!"),
-            Intent::SendMessage("Ini penting!".into())
-        );
+        assert_eq!(p("reply on Discord: sounds good"), msg("sounds good", None));
+        assert_eq!(p("Kirim pesan: Ini penting!"), msg("Ini penting!", None));
         assert_eq!(
             p("Kirim pesan: Dengan hormat, saya izin"),
-            Intent::SendMessage("Dengan hormat, saya izin".into())
+            msg("Dengan hormat, saya izin", None)
         );
-        assert_eq!(p("kirim pesan"), Intent::SendMessage(String::new()));
+        assert_eq!(
+            p("kirim pesan bentar lagi sampai ke Budi di WhatsApp"),
+            msg("bentar lagi sampai", Some("Budi"))
+        );
+        assert_eq!(
+            p("kirim pesan halo ke kontak Mama di WA"),
+            msg("halo", Some("Mama"))
+        );
+        assert_eq!(
+            p("kirim pesan ke Budi di WhatsApp: Halo bos"),
+            msg("Halo bos", Some("Budi"))
+        );
+        assert_eq!(
+            p("kirim WA ke Mama bilang aku sudah pulang"),
+            msg("aku sudah pulang", Some("Mama"))
+        );
+        assert_eq!(p("kirim pesan"), msg("", None));
         assert_eq!(p("kirim email ke bos"), Intent::Unknown);
         assert_eq!(p("kirim file laporan"), Intent::Unknown);
         assert_eq!(p("balas dendam itu buruk"), Intent::Unknown);
+    }
+
+    #[test]
+    fn parses_offline_calculator_and_brightness_intents() {
+        assert!(matches!(p("Berapa 125 kali 18?"), Intent::Calculate(_)));
+        assert!(matches!(
+            p("20 persen dari 450 ribu berapa?"),
+            Intent::Calculate(_)
+        ));
+        assert_eq!(
+            p("naikkan kecerahan"),
+            Intent::BrightnessUp(DEFAULT_BRIGHTNESS_STEP)
+        );
+        assert_eq!(
+            p("redupkan layar"),
+            Intent::BrightnessDown(DEFAULT_BRIGHTNESS_STEP)
+        );
+        assert_eq!(p("atur kecerahan 60 persen"), Intent::BrightnessSet(60));
+        assert_eq!(p("kecerahan maksimal"), Intent::BrightnessSet(100));
+        assert_eq!(p("set brightness to 40%"), Intent::BrightnessSet(40));
     }
 
     #[test]

@@ -49,16 +49,29 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
 
 pub const MINI_WIDTH: f32 = 300.0;
 pub const MINI_CLOCK_EXTRA: f32 = 48.0;
+pub const MINI_BATTERY_EXTRA: f32 = 28.0;
 pub const PLAYER_WIDTH: f32 = 380.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 
-/// Lebar pemutar mini (sedikit lebih lebar bila jam ditampilkan).
-pub fn mini_width(show_clock: bool) -> f32 {
-    if show_clock {
-        MINI_WIDTH + MINI_CLOCK_EXTRA
-    } else {
-        MINI_WIDTH
+/// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
+pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
+    match (show_clock, show_battery) {
+        (true, true) => (166.0, 26.0, 13.0),
+        (true, false) => (134.0, 26.0, 13.0),
+        (false, true) => (114.0, 26.0, 13.0),
+        (false, false) => (88.0, 23.0, 10.0),
     }
+}
+
+/// Lebar pemutar mini (sedikit lebih lebar bila jam dan/atau ikon baterai ditampilkan).
+pub fn mini_width(show_clock: bool, show_battery: bool) -> f32 {
+    MINI_WIDTH
+        + if show_clock { MINI_CLOCK_EXTRA } else { 0.0 }
+        + if show_battery {
+            MINI_BATTERY_EXTRA
+        } else {
+            0.0
+        }
 }
 
 /// Milidetik hingga pergantian menit berikutnya (untuk memperbarui jam tanpa polling boros).
@@ -287,6 +300,19 @@ mod tests {
         assert_eq!(ms_until_next_minute(0, 0), 60_000);
         assert_eq!(ms_until_next_minute(30, 500), 29_500);
         assert_eq!(ms_until_next_minute(59, 980), 50);
+    }
+
+    #[test]
+    fn idle_and_mini_sizes_adapt_to_clock_and_battery() {
+        assert_eq!(idle_dimensions(false, false), (88.0, 23.0, 10.0));
+        assert_eq!(idle_dimensions(true, false), (134.0, 26.0, 13.0));
+        assert_eq!(idle_dimensions(false, true), (114.0, 26.0, 13.0));
+        assert_eq!(idle_dimensions(true, true), (166.0, 26.0, 13.0));
+        assert_eq!(mini_width(false, false), MINI_WIDTH);
+        assert_eq!(
+            mini_width(true, true),
+            MINI_WIDTH + MINI_CLOCK_EXTRA + MINI_BATTERY_EXTRA
+        );
     }
 
     #[test]

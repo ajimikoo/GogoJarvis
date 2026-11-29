@@ -4,6 +4,7 @@
 //! → lanjutan perintah terakhir ("lagi dong") → tebakan model lokal (`guess.rs`).
 //! Yang masih tidak dikenali dijawab AI.
 
+pub mod calc;
 pub mod chat_ui;
 pub mod close;
 mod followup;
@@ -124,7 +125,8 @@ pub fn handle(
             intent,
             Intent::User(_)
                 | Intent::Type(_)
-                | Intent::SendMessage(_)
+                | Intent::Calculate(_)
+                | Intent::SendMessage { .. }
                 | Intent::SendMessageConfirmed { .. }
         )
     {
@@ -333,9 +335,6 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
 
 /// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
 fn act(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
-    if let Intent::SendMessage(text) = intent {
-        return prepare_send_message(&text, &Lang(settings.language == "en"));
-    }
     if intent.is_risky() {
         let key = match intent {
             Intent::Restart => "confirm_restart",
@@ -468,19 +467,63 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(format!("Ketik · {}", text.chars().take(40).collect::<String>())),
             Err(e) => Outcome::say(e),
         },
-        Intent::SendMessage(text) => prepare_send_message(&text, l),
+        Intent::SendMessage { text, recipient } => {
+            prepare_send_message(&text, recipient.as_deref(), settings, l)
+        }
         Intent::SendMessageConfirmed {
             text,
             hwnd,
             app,
             identity,
+            recipient,
         } => match chat_ui::send_to_window(hwnd, &app, &identity, &text) {
-            Ok(()) => Outcome::say(if l.0 {
-                format!("Message sent to {app}.")
+            Ok(()) => {
+                let msg = match recipient.as_deref() {
+                    Some(name) if l.0 => format!("Message sent to {name} on {app}."),
+                    Some(name) => format!("Pesan terkirim ke {name} di {app}."),
+                    None if l.0 => format!("Message sent to {app}."),
+                    None => format!("Pesan terkirim ke {app}."),
+                };
+                let label = match recipient.as_deref() {
+                    Some(name) => format!("{app} · {name}"),
+                    None => format!("{app} · {}", l.t("Terkirim", "Sent")),
+                };
+                Outcome::say(msg).with_action(label)
+            }
+            Err(e) => Outcome::say(e),
+        },
+        Intent::Calculate(expr) => match calc::evaluate(&expr, l.0) {
+            Some(res) => Outcome::say(res.reply).with_action(res.action),
+            None => Outcome {
+                unknown: true,
+                ..Outcome::say(l.t("Tidak bisa menghitung itu.", "Could not calculate that."))
+            },
+        },
+        Intent::BrightnessUp(step) => match system::adjust_brightness(i16::from(step)) {
+            Ok(level) => Outcome::say(if l.0 {
+                format!("Brightness increased to {level} percent.")
             } else {
-                format!("Pesan terkirim ke {app}.")
+                format!("Kecerahan layar dinaikkan ke {level} persen.")
             })
-            .with_action(format!("{app} · {}", l.t("Terkirim", "Sent"))),
+            .with_action(format!("{} · {level}%", l.t("Kecerahan", "Brightness"))),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::BrightnessDown(step) => match system::adjust_brightness(-i16::from(step)) {
+            Ok(level) => Outcome::say(if l.0 {
+                format!("Brightness lowered to {level} percent.")
+            } else {
+                format!("Kecerahan layar diturunkan ke {level} persen.")
+            })
+            .with_action(format!("{} · {level}%", l.t("Kecerahan", "Brightness"))),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::BrightnessSet(target) => match system::set_brightness(target) {
+            Ok(level) => Outcome::say(if l.0 {
+                format!("Brightness set to {level} percent.")
+            } else {
+                format!("Kecerahan layar diatur ke {level} persen.")
+            })
+            .with_action(format!("{} · {level}%", l.t("Kecerahan", "Brightness"))),
             Err(e) => Outcome::say(e),
         },
         Intent::ReadClipboard => match crate::context::clipboard_text() {
@@ -534,7 +577,12 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
     }
 }
 
-fn prepare_send_message(text: &str, l: &Lang) -> Outcome {
+fn prepare_send_message(
+    text: &str,
+    recipient: Option<&str>,
+    settings: &Settings,
+    l: &Lang,
+) -> Outcome {
     let clean = chat_ui::sanitize_chat_text(text);
     if clean.is_empty() {
         return Outcome::say(l.t(
@@ -542,31 +590,57 @@ fn prepare_send_message(text: &str, l: &Lang) -> Outcome {
             "What message should I send?",
         ));
     }
-    let Some(chat) = chat_ui::active_chat_window() else {
-        return Outcome::say(l.t(
-            "Buka dulu ruang chat WhatsApp atau Discord di layar, lalu ulangi perintahnya.",
-            "Open a WhatsApp or Discord chat on screen first, then try again.",
-        ));
+    let (chat, target_name) = if let Some(person) =
+        recipient.map(str::trim).filter(|s| !s.is_empty())
+    {
+        match chat_ui::open_whatsapp_contact(person, &settings.contacts) {
+            Ok((c, resolved)) => (c, Some(resolved)),
+            Err(e) => return Outcome::say(e),
+        }
+    } else {
+        let Some(c) = chat_ui::active_chat_window() else {
+            return Outcome::say(l.t(
+                "Buka dulu ruang chat WhatsApp atau Discord di layar, atau sebutkan nama kontak WhatsApp-nya.",
+                "Open a WhatsApp or Discord chat on screen first, or specify a WhatsApp contact name.",
+            ));
+        };
+        (c, None)
     };
-    let prompt = if l.0 {
-        format!(
+    let prompt = match target_name.as_deref() {
+        Some(name) if l.0 => {
+            format!(
+                "Send “{clean}” to {name} on {}? Say yes to send, or cancel.",
+                chat.app
+            )
+        }
+        Some(name) => {
+            format!(
+                "Kirim ke {name} di {}: “{clean}”. Jawab ya untuk kirim, atau batal.",
+                chat.app
+            )
+        }
+        None if l.0 => format!(
             "Send “{clean}” to {}? Say yes to send, or cancel.",
             chat.app
-        )
-    } else {
-        format!(
+        ),
+        None => format!(
             "Kirim pesan “{clean}” ke {}? Jawab ya untuk kirim, atau batal.",
             chat.app
-        )
+        ),
+    };
+    let action_label = match target_name.as_deref() {
+        Some(name) => format!("{} · {name}", l.t("Konfirmasi", "Confirm")),
+        None => format!("{} · {}", l.t("Konfirmasi", "Confirm"), chat.app),
     };
     Outcome {
         reply: prompt,
-        action: Some(format!("{} · {}", l.t("Konfirmasi", "Confirm"), chat.app)),
+        action: Some(action_label),
         confirm: Some(Intent::SendMessageConfirmed {
             text: clean,
             hwnd: chat.hwnd,
             app: chat.app.to_string(),
             identity: chat.identity,
+            recipient: target_name,
         }),
         ..Default::default()
     }

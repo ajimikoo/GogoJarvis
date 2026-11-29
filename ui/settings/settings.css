@@ -80,6 +80,8 @@ button, input, select { font: inherit; color: inherit; }
 .cmd { display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1.4fr) 32px; gap: 8px; align-items: center; padding: 10px 12px; }
 .cmd + .cmd { border-top: 1px solid var(--border); }
 .cmd .input, .cmd .select { width: 100%; min-width: 0; }
+.contact-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 32px; gap: 8px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--border); }
+.contact-row .input { width: 100%; min-width: 0; }
 .icon-btn { width: 32px; height: 32px; border: 0; border-radius: var(--r-el); background: transparent; cursor: pointer; color: var(--text-2); font-size: 18px; line-height: 1; }
 .icon-btn:hover { background: var(--hover); color: var(--error); }
 #cmd_list:empty { display: none; }
