@@ -17,6 +17,10 @@ mod ear;
 mod hands;
 mod history;
 mod hotkey;
+mod island;
+mod island_anim;
+#[cfg(windows)]
+mod island_view;
 mod memory;
 mod misses;
 mod net;
@@ -89,6 +93,7 @@ pub fn run() {
             hands::system::warm_start_apps();
             updater::start(&handle);
             briefing::start(&handle);
+            island::start(&handle);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -126,7 +131,7 @@ pub fn run() {
             commands::top_misses,
             commands::clear_misses,
             commands::briefing_now,
-            overlay::overlay_fit,
+            island::media_control,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Jarvis");

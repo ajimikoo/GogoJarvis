@@ -1,0 +1,449 @@
+//! Pemutar mini di pulau: lagu yang sedang diputar dari Windows Media Session (panel media
+//! di taskbar), jadi Spotify, YouTube di browser, dan pemutar lain terbaca tanpa API.
+//!
+//! Ringan: tidak ada pengecekan berkala. Windows memberi tahu (event sesi media) saat lagu
+//! berganti, diputar/dijeda, digeser, atau aplikasinya berganti; baru saat itu sesi dibaca.
+//! Satu-satunya pengecekan berjangka adalah layar penuh, dan itu hanya berjalan selama ada
+//! lagu yang tampil. Tidak ada lagu atau mode pemutar mati → thread tidur sampai dibangunkan.
+
+use serde::Serialize;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+use crate::overlay;
+use crate::settings::SettingsStore;
+
+/// Selama pemutar mini tampil: cek aplikasi layar penuh sesering ini.
+const FULLSCREEN_CHECK: Duration = Duration::from_secs(2);
+/// Musik dijeda lebih lama dari ini → pemutar mini disembunyikan.
+const PAUSE_KEEP: Duration = Duration::from_secs(10);
+
+/// Alasan thread pemutar dibangunkan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    /// Lagu, status putar, atau posisi berubah.
+    Media,
+    /// Aplikasi yang memegang sesi media berganti: pasang ulang pendengar event.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Session,
+    /// Pengaturan berubah (mode pulau / pemutar dinyalakan atau dimatikan).
+    Settings,
+}
+
+static WAKE: OnceLock<Mutex<Sender<Wake>>> = OnceLock::new();
+
+/// Bangunkan thread pemutar (dipanggil event Windows dan saat pengaturan disimpan).
+pub fn wake(why: Wake) {
+    if let Some(tx) = WAKE.get() {
+        let _ = tx.lock().unwrap().send(why);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct NowPlaying {
+    /// Nama sumber yang mudah dikenali, mis. "Spotify", "Chrome".
+    pub source: String,
+    /// Sumbernya Spotify (warna titik di pulau).
+    pub spotify: bool,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    /// Posisi dan durasi lagu (ms) saat dibaca; 0 = tidak diketahui.
+    pub position_ms: u64,
+    pub duration_ms: u64,
+}
+
+impl NowPlaying {
+    /// Sama secara tampilan (posisi lagu diabaikan, overlay menghitungnya sendiri).
+    fn same_view(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.title == other.title
+            && self.artist == other.artist
+            && self.playing == other.playing
+            && self.duration_ms == other.duration_ms
+    }
+}
+
+pub fn start(app: &AppHandle) {
+    let (tx, rx) = mpsc::channel();
+    let _ = WAKE.set(Mutex::new(tx.clone()));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut reader = imp::Reader::new(tx);
+        let mut last: Option<(NowPlaying, Instant)> = None;
+        let mut paused_since: Option<Instant> = None;
+        let mut why = Wake::Settings;
+        loop {
+            let s = app.state::<SettingsStore>().get();
+            let enabled = s.island_media;
+            if !enabled {
+                reader.stop();
+            } else if why != Wake::Media {
+                reader.listen();
+            }
+            let now = if enabled { reader.read() } else { None };
+
+            // Dijeda: tetap tampil sebentar, lalu hilang. `until` = kapan perlu bangun lagi.
+            let mut until: Option<Duration> = None;
+            let visible = now.filter(|np| {
+                if np.playing {
+                    paused_since = None;
+                    return true;
+                }
+                let since = paused_since.get_or_insert_with(Instant::now).elapsed();
+                until = PAUSE_KEEP.checked_sub(since);
+                until.is_some()
+            });
+            // Game, video, atau presentasi layar penuh: jangan tutupi.
+            let fullscreen = visible.is_some() && imp::fullscreen_busy();
+            let shown = visible.clone().filter(|_| !fullscreen);
+
+            if changed(last.as_ref(), shown.as_ref()) {
+                last = shown.clone().map(|np| (np, Instant::now()));
+                overlay::set_media(&app, shown);
+            }
+
+            // Ada lagu (tampil atau tertutup layar penuh): cek layar penuh berkala.
+            // Tidak ada: tidur sampai Windows atau pengaturan membangunkan.
+            let timeout = match (visible.is_some(), until) {
+                (true, Some(u)) => Some(u.min(FULLSCREEN_CHECK)),
+                (true, None) => Some(FULLSCREEN_CHECK),
+                (false, _) => None,
+            };
+            let next = match timeout {
+                Some(t) => match rx.recv_timeout(t) {
+                    Ok(w) => Some(w),
+                    Err(RecvTimeoutError::Timeout) => Some(Wake::Media),
+                    Err(RecvTimeoutError::Disconnected) => None,
+                },
+                None => rx.recv().ok(),
+            };
+            let Some(mut w) = next else { return };
+            // Event sering datang beruntun (judul, artis, sampul): kumpulkan dulu sebentar.
+            std::thread::sleep(Duration::from_millis(120));
+            while let Ok(more) = rx.try_recv() {
+                if more != Wake::Media {
+                    w = more;
+                }
+            }
+            why = w;
+        }
+    });
+}
+
+/// Perlu kirim ulang ke overlay? Ya kalau tampilannya berubah, atau posisinya melompat
+/// (lagu digeser) lebih dari 2 detik dari perkiraan overlay.
+fn changed(last: Option<&(NowPlaying, Instant)>, now: Option<&NowPlaying>) -> bool {
+    match (last, now) {
+        (None, None) => false,
+        (Some((a, at)), Some(b)) => {
+            if !a.same_view(b) {
+                return true;
+            }
+            let expected = if a.playing {
+                a.position_ms + at.elapsed().as_millis() as u64
+            } else {
+                a.position_ms
+            };
+            b.duration_ms > 0 && expected.abs_diff(b.position_ms) > 2000
+        }
+        _ => true,
+    }
+}
+
+/// Tombol di pemutar mini: "prev", "toggle", atau "next".
+#[tauri::command]
+pub fn media_control(action: String) -> Result<(), String> {
+    imp::control(&action)
+}
+
+/// Nama sumber dari AppUserModelId sesi media, mis. "Spotify.exe" → "Spotify",
+/// "Chrome" → "Chrome", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic" → "Media Player".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn source_label(app_id: &str) -> (String, bool) {
+    let id = app_id.to_lowercase();
+    let known: &[(&str, &str)] = &[
+        ("spotify", "Spotify"),
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("zunemusic", "Media Player"),
+        ("zunevideo", "Film & TV"),
+        ("vlc", "VLC"),
+    ];
+    if let Some((_, name)) = known.iter().find(|(k, _)| id.contains(k)) {
+        return (name.to_string(), *name == "Spotify");
+    }
+    let last = app_id
+        .rsplit(['!', '\\', '/'])
+        .next()
+        .unwrap_or(app_id)
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE");
+    let mut chars = last.chars();
+    let name = match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => "Media".to_string(),
+    };
+    (name, false)
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::{source_label, NowPlaying};
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSession as Session,
+        GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+    };
+
+    use super::{wake, Wake};
+    use std::sync::mpsc::Sender;
+    use windows::Foundation::TypedEventHandler;
+
+    /// Pendengar event yang hanya membangunkan thread pemutar.
+    fn ping<S, A>() -> TypedEventHandler<S, A>
+    where
+        S: windows::core::RuntimeType + 'static,
+        A: windows::core::RuntimeType + 'static,
+    {
+        TypedEventHandler::new(|_, _| {
+            wake(Wake::Media);
+            Ok(())
+        })
+    }
+
+    /// Pembaca sesi media yang mendengarkan event Windows, bukan mengecek berkala.
+    pub struct Reader {
+        tx: Sender<Wake>,
+        manager: Option<(Manager, i64)>,
+        /// Sesi yang sedang didengarkan + token event-nya (untuk dilepas saat berganti).
+        session: Option<(Session, [i64; 3])>,
+    }
+
+    impl Reader {
+        pub fn new(tx: Sender<Wake>) -> Self {
+            Self {
+                tx,
+                manager: None,
+                session: None,
+            }
+        }
+
+        /// Pasang pendengar: sesi aktif berganti (manager) dan perubahan di sesi aktif.
+        pub fn listen(&mut self) {
+            if self.manager.is_none() {
+                let Some(m) = Manager::RequestAsync().ok().and_then(|op| op.join().ok()) else {
+                    return;
+                };
+                let tx = self.tx.clone();
+                let handler = TypedEventHandler::new(move |_, _| {
+                    let _ = tx.send(Wake::Session);
+                    Ok(())
+                });
+                match m.CurrentSessionChanged(&handler) {
+                    Ok(token) => self.manager = Some((m, token)),
+                    Err(e) => log::warn!("pulau: event sesi media gagal dipasang: {e}"),
+                }
+            }
+            self.drop_session();
+            let Some((m, _)) = &self.manager else { return };
+            let Ok(s) = m.GetCurrentSession() else { return };
+            let on = |s: &Session| -> windows::core::Result<[i64; 3]> {
+                Ok([
+                    s.MediaPropertiesChanged(&ping())?,
+                    s.PlaybackInfoChanged(&ping())?,
+                    s.TimelinePropertiesChanged(&ping())?,
+                ])
+            };
+            match on(&s) {
+                Ok(tokens) => self.session = Some((s, tokens)),
+                Err(e) => log::warn!("pulau: event lagu gagal dipasang: {e}"),
+            }
+        }
+
+        fn drop_session(&mut self) {
+            if let Some((s, [a, b, c])) = self.session.take() {
+                let _ = s.RemoveMediaPropertiesChanged(a);
+                let _ = s.RemovePlaybackInfoChanged(b);
+                let _ = s.RemoveTimelinePropertiesChanged(c);
+            }
+        }
+
+        /// Mode pemutar dimatikan: lepas semua pendengar.
+        pub fn stop(&mut self) {
+            self.drop_session();
+            if let Some((m, token)) = self.manager.take() {
+                let _ = m.RemoveCurrentSessionChanged(token);
+            }
+        }
+
+        pub fn read(&mut self) -> Option<NowPlaying> {
+            snapshot(&self.session.as_ref()?.0)
+        }
+    }
+
+    fn snapshot(s: &Session) -> Option<NowPlaying> {
+        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        let title = props.Title().ok()?.to_string_lossy().trim().to_string();
+        if title.is_empty() {
+            return None;
+        }
+        let artist = props
+            .Artist()
+            .map(|a| a.to_string_lossy().trim().to_string())
+            .unwrap_or_default();
+        let id = s
+            .SourceAppUserModelId()
+            .map(|i| i.to_string_lossy())
+            .unwrap_or_default();
+        let (source, spotify) = source_label(&id);
+        let playing = s
+            .GetPlaybackInfo()
+            .and_then(|i| i.PlaybackStatus())
+            .map(|st| st == Status::Playing)
+            .unwrap_or(false);
+        let (position_ms, duration_ms) = timeline(s, playing);
+        Some(NowPlaying {
+            source,
+            spotify,
+            title,
+            artist,
+            playing,
+            position_ms,
+            duration_ms,
+        })
+    }
+
+    /// Posisi saat ini (ditambah waktu sejak aplikasi terakhir melapor, kalau sedang
+    /// berputar) dan durasi lagu, dalam milidetik.
+    fn timeline(s: &Session, playing: bool) -> (u64, u64) {
+        let Ok(t) = s.GetTimelineProperties() else {
+            return (0, 0);
+        };
+        let ticks_ms = |d: i64| (d.max(0) / 10_000) as u64;
+        let end = t.EndTime().map(|d| ticks_ms(d.Duration)).unwrap_or(0);
+        let mut pos = t.Position().map(|d| ticks_ms(d.Duration)).unwrap_or(0);
+        if playing {
+            if let Ok(updated) = t.LastUpdatedTime() {
+                // DateTime = 100 ns sejak 1601-01-01 UTC.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64 + 11_644_473_600_000)
+                    .unwrap_or(0);
+                let since = now - updated.UniversalTime / 10_000;
+                if (0..6 * 3_600_000).contains(&since) {
+                    pos += since as u64;
+                }
+            }
+        }
+        if end > 0 {
+            pos = pos.min(end);
+        }
+        (pos, end)
+    }
+
+    pub fn control(action: &str) -> Result<(), String> {
+        let manager = Manager::RequestAsync()
+            .and_then(|op| op.join())
+            .map_err(|e| e.to_string())?;
+        let s = manager
+            .GetCurrentSession()
+            .map_err(|_| "Tidak ada media yang diputar.".to_string())?;
+        let op = match action {
+            "prev" => s.TrySkipPreviousAsync(),
+            "next" => s.TrySkipNextAsync(),
+            _ => s.TryTogglePlayPauseAsync(),
+        };
+        op.and_then(|o| o.join()).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Ada aplikasi layar penuh (game, video, presentasi) di depan?
+    pub fn fullscreen_busy() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        let mut state = 0;
+        // SAFETY: menulis satu nilai enum ke variabel lokal.
+        let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+        hr == 0
+            && matches!(
+                state,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            )
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::NowPlaying;
+
+    pub struct Reader;
+
+    impl Reader {
+        pub fn new(_tx: std::sync::mpsc::Sender<super::Wake>) -> Self {
+            Self
+        }
+        pub fn listen(&mut self) {}
+        pub fn stop(&mut self) {}
+        pub fn read(&mut self) -> Option<NowPlaying> {
+            None
+        }
+    }
+
+    pub fn control(_action: &str) -> Result<(), String> {
+        Err("Kontrol media hanya tersedia di Windows.".into())
+    }
+
+    pub fn fullscreen_busy() -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_sources() {
+        assert_eq!(source_label("Spotify.exe"), ("Spotify".into(), true));
+        assert_eq!(source_label("Chrome"), ("Chrome".into(), false));
+        assert_eq!(source_label("MSEdge"), ("Edge".into(), false));
+        assert_eq!(
+            source_label("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic").0,
+            "Media Player"
+        );
+        assert_eq!(source_label("C:\\Apps\\foobar2000.exe").0, "Foobar2000");
+    }
+
+    #[test]
+    fn resends_only_on_change_or_seek() {
+        let a = NowPlaying {
+            title: "Evaluasi".into(),
+            playing: false,
+            position_ms: 10_000,
+            duration_ms: 240_000,
+            ..Default::default()
+        };
+        let last = (a.clone(), Instant::now());
+        assert!(!changed(Some(&last), Some(&a)));
+        let seeked = NowPlaying {
+            position_ms: 60_000,
+            ..a.clone()
+        };
+        assert!(changed(Some(&last), Some(&seeked)));
+        let next = NowPlaying {
+            title: "Secukupnya".into(),
+            ..a.clone()
+        };
+        assert!(changed(Some(&last), Some(&next)));
+        assert!(changed(Some(&last), None));
+        assert!(!changed(None, None));
+    }
+}

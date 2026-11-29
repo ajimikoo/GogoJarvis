@@ -20,21 +20,6 @@
         "minHeight": 520,
         "center": true,
         "visible": false
-      },
-      {
-        "label": "overlay",
-        "title": "Jarvis Overlay",
-        "url": "overlay/index.html",
-        "width": 600,
-        "height": 220,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "resizable": false,
-        "focus": false,
-        "shadow": false,
-        "visible": false
       }
     ],
     "security": {
@@ -53,7 +38,7 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "shortDescription": "Asisten suara Windows di system tray dengan overlay kaca transparan",
+    "shortDescription": "Asisten suara Windows di system tray dengan pulau di tepi atas layar",
     "windows": {
       "nsis": {
         "installMode": "currentUser"

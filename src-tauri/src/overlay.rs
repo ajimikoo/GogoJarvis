@@ -1,111 +1,81 @@
-//! Jendela overlay "pulau kaca": transparan, selalu di atas, tembus klik,
-//! tidak mengambil fokus.
+//! Overlay "pulau": menyatu dengan tepi atas layar dan melebar sesuai status Jarvis
+//! (mendengarkan, memproses, bicara, menunggu jawaban), lalu jadi pemutar mini saat ada
+//! lagu diputar.
 //!
-//! Jendelanya transparan per piksel dan bentuk kaca (sudut bulat, tint, garis tepi,
-//! bayangan) digambar CSS, jadi tepinya halus. Versi sebelumnya memakai blur Acrylic dan
-//! `SetWindowRgn`: region Windows tidak punya anti-aliasing (sudutnya bergerigi seperti
-//! kotak-kotak) dan Acrylic tetap mengisi kotak jendela di Windows 11.
+//! Digambar langsung oleh kartu grafis (Direct2D + DirectComposition di `island_view`),
+//! tanpa webview. Hanya menggambar saat ada yang bergerak; saat diam tidak ada frame sama
+//! sekali, dan saat tidak ada yang ditampilkan jendelanya disembunyikan.
+//!
+//! Modul ini hanya menyimpan "apa yang harus tampil" (model) lalu membangunkan thread
+//! penggambar. Di luar Windows semuanya tidak melakukan apa-apa.
 
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
+use std::sync::{Mutex, OnceLock};
+use tauri::AppHandle;
 
-use crate::settings::{OverlayPosition, SettingsStore};
+use crate::assistant::StatePayload;
+use crate::island::NowPlaying;
 
-pub const LABEL: &str = "overlay";
-
-fn window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.get_webview_window(LABEL)
+/// Apa yang harus digambar pulau.
+#[derive(Debug, Clone, Default)]
+pub struct Model {
+    /// Jarvis sedang mendengar, berpikir, atau bicara (overlay tembus klik).
+    pub active: bool,
+    pub assistant: StatePayload,
+    /// Lagu untuk pemutar mini (sudah disaring: dijeda lama atau layar penuh = None).
+    pub media: Option<NowPlaying>,
 }
 
-pub fn setup(app: &AppHandle) {
-    let Some(win) = window(app) else { return };
-    let _ = win.set_ignore_cursor_events(true);
+static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();
 
+fn model() -> &'static Mutex<Model> {
+    MODEL.get_or_init(|| Mutex::new(Model::default()))
+}
+
+/// Salinan model saat ini (dibaca thread penggambar).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn snapshot() -> Model {
+    model().lock().unwrap().clone()
+}
+
+/// Ubah model lalu bangunkan penggambar.
+pub fn update(change: impl FnOnce(&mut Model)) {
+    change(&mut model().lock().unwrap());
     #[cfg(windows)]
-    if let Ok(hwnd) = win.hwnd() {
-        plain_frame(hwnd.0 as _);
-    }
+    crate::island_view::wake();
 }
 
-pub fn show(app: &AppHandle) {
-    if let Some(win) = window(app) {
-        reposition(app, &win);
-        let _ = win.show();
-        // Pastikan tetap tembus klik setelah ditampilkan ulang.
-        let _ = win.set_ignore_cursor_events(true);
-    }
+pub fn setup(_app: &AppHandle) {
+    #[cfg(windows)]
+    crate::island_view::start();
 }
 
-pub fn hide(app: &AppHandle) {
-    if let Some(win) = window(app) {
-        let _ = win.hide();
-    }
+/// Jarvis aktif: tampilkan pulau di monitor tempat kursor berada.
+pub fn show(_app: &AppHandle) {
+    update(|m| m.active = true);
 }
 
-/// Dipanggil UI overlay setiap ukuran pulau berubah, agar jendela selalu pas
-/// dengan pulau (plus ruang bayangan yang sudah dihitung UI).
-#[tauri::command]
-pub fn overlay_fit(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
-    let win = window(&app).ok_or("overlay tidak ditemukan")?;
-    let width = width.clamp(120.0, 800.0).ceil();
-    let height = height.clamp(40.0, 560.0).ceil();
-    win.set_size(LogicalSize::new(width, height))
-        .map_err(|e| e.to_string())?;
-    reposition(&app, &win);
-    Ok(())
+/// Jarvis selesai: sembunyikan pulau, atau kembali ke pemutar mini kalau ada lagu.
+pub fn rest(_app: &AppHandle) {
+    update(|m| m.active = false);
 }
 
-/// Letakkan overlay di monitor tempat kursor berada: tengah horizontal,
-/// vertikal sesuai pengaturan (atas, tengah, bawah).
-fn reposition(app: &AppHandle, win: &WebviewWindow) {
-    let pos = app.state::<SettingsStore>().get().overlay_position;
-    let Ok(size) = win.outer_size() else { return };
-
-    let monitor = app
-        .cursor_position()
-        .ok()
-        .and_then(|c| app.monitor_from_point(c.x, c.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
-    let Some(m) = monitor else { return };
-
-    let (mx, my) = (m.position().x, m.position().y);
-    let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-    let (w, h) = (size.width as i32, size.height as i32);
-
-    let x = mx + (mw - w) / 2;
-    // Tepi atas pulau tetap di tempat saat tingginya bertambah (kecuali posisi bawah).
-    let y = match pos {
-        OverlayPosition::Top => my + mh * 8 / 100,
-        OverlayPosition::Center => my + mh * 36 / 100,
-        OverlayPosition::Bottom => my + mh * 86 / 100 - h,
-    };
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+/// Status asisten terbaru (transkrip, balasan, aksi).
+pub fn state(p: &StatePayload) {
+    let p = p.clone();
+    update(|m| m.assistant = p);
 }
 
-/// Windows 11 memberi jendela tanpa bingkai sudut bulat kecil dan garis tepi 1 px.
-/// Keduanya dimatikan supaya hanya bentuk dari CSS yang terlihat.
-#[cfg(windows)]
-fn plain_frame(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_DONOTROUND,
-    };
-    /// `DWMWA_COLOR_NONE`: tanpa garis tepi.
-    const COLOR_NONE: u32 = 0xFFFF_FFFE;
-    // SAFETY: hwnd milik jendela overlay yang masih hidup; ukuran data sesuai atributnya.
-    // Di Windows 10 atribut ini tidak dikenal dan panggilannya gagal tanpa efek.
-    unsafe {
-        let corner = DWMWCP_DONOTROUND;
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            (&corner as *const i32).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_BORDER_COLOR as u32,
-            (&COLOR_NONE as *const u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-        );
-    }
+/// Dipanggil pembaca media setiap lagu yang tampil berubah (atau hilang).
+pub fn set_media(_app: &AppHandle, media: Option<NowPlaying>) {
+    update(|m| m.media = media);
+}
+
+/// Tombol pemutar mini ditekan: ganti ikon langsung, lagu sebenarnya menyusul dari event.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn toggled_locally() {
+    update(|m| {
+        if let Some(np) = m.media.as_mut() {
+            np.playing = !np.playing;
+        }
+    });
 }

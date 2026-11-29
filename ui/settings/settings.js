@@ -26,13 +26,11 @@ function render(s) {
   for (const id of ["launch_at_startup", "close_to_tray", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  pressed("overlay_position", s.overlay_position);
+  $("island_media").setAttribute("aria-checked", String(s.island_media));
   pressed("prefix", s.prefix);
   pressed("whisper_model", s.whisper_model);
   pressed("stt", s.stt);
   pressed("acceleration", s.acceleration);
-  $("glass_opacity").value = s.glass_opacity;
-  $("glass_opacity_out").textContent = `${s.glass_opacity}%`;
   $("hide_after_secs").value = String(s.hide_after_secs);
   $("language").value = s.language;
   $("sensitivity").value = s.sensitivity;
@@ -391,18 +389,16 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "island_media", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
-for (const id of ["overlay_position", "prefix", "stt", "whisper_model", "acceleration"]) {
+for (const id of ["prefix", "stt", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (b) save({ [id]: b.dataset.value });
   });
 }
-$("glass_opacity").addEventListener("input", (e) => ($("glass_opacity_out").textContent = `${e.target.value}%`));
-$("glass_opacity").addEventListener("change", (e) => save({ glass_opacity: Number(e.target.value) }));
 $("hide_after_secs").addEventListener("change", (e) => save({ hide_after_secs: Number(e.target.value) }));
 $("language").addEventListener("change", (e) => save({ language: e.target.value }));
 $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textContent = e.target.value));
