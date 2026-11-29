@@ -70,6 +70,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-core = "0.62"
 windows-numerics = "0.3"
 rusqlite = { version = "0.32", features = ["backup", "bundled"] }
 windows-sys = { version = "0.59", features = [
