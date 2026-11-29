@@ -612,6 +612,7 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
 
     // 1. Durasi relatif: "10 menit lagi", "1 jam 30 menit", "setengah jam", "30 detik".
     let mut seconds: u64 = 0;
+    let mut saw_duration = false;
     for (i, &w) in time_words.iter().enumerate() {
         let mult: u64 = match w {
             "detik" | "second" | "seconds" | "sec" => 1,
@@ -623,15 +624,17 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
             continue;
         }
         if matches!(time_words[i - 1], "setengah" | "half") && mult == 3600 {
+            saw_duration = true;
             seconds = seconds.saturating_add(1800);
             continue;
         }
         if let Some(q) = duration_qty(time_words, i) {
+            saw_duration = true;
             seconds = seconds.saturating_add(u64::from(q) * mult);
         }
     }
-    if seconds > 0 {
-        return Some(Intent::SetAlarmIn { seconds, label });
+    if saw_duration {
+        return (seconds > 0).then_some(Intent::SetAlarmIn { seconds, label });
     }
 
     // 2. Jam tertentu: "setengah 7 pagi", "jam 06.30", "jam 7 malam", "7:30 pm".
@@ -657,13 +660,11 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
             .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
         {
             let hour = apply_period(h, time_words);
-            if hour < 24 && m < 60 {
-                return Some(Intent::SetAlarmAt {
-                    hour,
-                    minute: m,
-                    label,
-                });
-            }
+            return (hour < 24 && m < 60).then_some(Intent::SetAlarmAt {
+                hour,
+                minute: m,
+                label,
+            });
         }
     }
     for (i, &w) in time_words.iter().enumerate() {
@@ -673,12 +674,11 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         if h >= 24 {
             continue;
         }
-        let minute = time_words
-            .get(i + 1)
-            .copied()
-            .and_then(parse_number_token)
-            .filter(|&m| m < 60)
-            .unwrap_or(0);
+        let minute = match time_words.get(i + 1).copied().and_then(parse_number_token) {
+            Some(m) if m < 60 => m,
+            Some(_) => return None,
+            None => 0,
+        };
         let hour = apply_period(h, time_words);
         if hour < 24 {
             return Some(Intent::SetAlarmAt {
@@ -1380,6 +1380,9 @@ mod tests {
             p("setel video alarm 10 menit di youtube"),
             Intent::PlayYouTube(Some("alarm 10 menit".into()))
         );
+        assert_eq!(p("set timer 0 minutes"), Intent::Unknown);
+        assert_eq!(p("set alarm 7:60 am"), Intent::Unknown);
+        assert_eq!(p("pasang alarm jam 07.60"), Intent::Unknown);
         assert_eq!(p("jam berapa sekarang"), Intent::Time);
     }
 
