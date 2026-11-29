@@ -380,6 +380,19 @@ fn linger(spoke: bool, hide_after_secs: u8) -> Duration {
 
 /// Tampilkan dan ucapkan pesan singkat (mis. pengenalan suara gagal), lalu kembali siaga.
 pub fn say(app: &AppHandle, message: &str) {
+    let (gen, reply) = begin_say(app, message);
+    let app = app.clone();
+    std::thread::spawn(move || finish_say(&app, gen, &reply));
+}
+
+/// Tampilkan dan ucapkan pesan singkat secara berurutan hingga selesai (atau terpotong sesi baru).
+/// Dipakai pemantau alarm agar pengingat yang jatuh berdekatan tidak saling memotong.
+pub fn say_blocking(app: &AppHandle, message: &str) {
+    let (gen, reply) = begin_say(app, message);
+    finish_say(app, gen, &reply);
+}
+
+fn begin_say(app: &AppHandle, message: &str) -> (u64, String) {
     let gen = app.state::<Assistant>().next_generation();
     let p = StatePayload {
         state: AssistantState::Speaking,
@@ -389,28 +402,29 @@ pub fn say(app: &AppHandle, message: &str) {
     };
     emit(app, &p);
     overlay::show(app);
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let alive = || app.state::<Assistant>().is_current(gen);
-        let settings = app.state::<SettingsStore>().get();
-        let spoke = match voice::speak(&app, &p.reply, alive) {
-            Ok(()) => settings.voice_enabled,
-            Err(e) => {
-                log::warn!("suara: {e}");
-                false
-            }
-        };
-        let until = Instant::now() + linger(spoke, settings.hide_after_secs);
-        while Instant::now() < until {
-            if !alive() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+    (gen, p.reply)
+}
+
+fn finish_say(app: &AppHandle, gen: u64, reply: &str) {
+    let alive = || app.state::<Assistant>().is_current(gen);
+    let settings = app.state::<SettingsStore>().get();
+    let spoke = match voice::speak(app, reply, alive) {
+        Ok(()) => settings.voice_enabled,
+        Err(e) => {
+            log::warn!("suara: {e}");
+            false
         }
-        if alive() {
-            finish(&app);
+    };
+    let until = Instant::now() + linger(spoke, settings.hide_after_secs);
+    while Instant::now() < until {
+        if !alive() {
+            return;
         }
-    });
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if alive() {
+        finish(app);
+    }
 }
 
 /// Batalkan sesi berjalan dan kembali siaga.

@@ -7,6 +7,7 @@
 //! Tahap 5: riwayat, unduh model otomatis saat pertama jalan, installer dari CI.
 //! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 
+mod alarm;
 mod assistant;
 mod brain;
 mod briefing;
@@ -57,6 +58,7 @@ fn log_dir() -> std::path::PathBuf {
 pub fn run() {
     crashlog::init(log_dir());
     memory::init(data_dir());
+    alarm::init(data_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
@@ -113,6 +115,7 @@ pub fn run() {
             }
             updater::start(&handle);
             briefing::start(&handle);
+            alarm::start(&handle);
             island::start(&handle);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.

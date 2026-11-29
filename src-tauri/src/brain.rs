@@ -263,6 +263,18 @@ fn tools(s: &Settings) -> Value {
                 "amount": {"type": "integer", "description": "Persentase perubahan volume (1-100, bawaan 10)"}
             }, "required": ["action"]}
         }}),
+        json!({"type": "function", "function": {
+            "name": "manage_alarm",
+            "description": "Atur, lihat, atau batalkan alarm/timer. Pakai action='set_at' (isi hour 0-23, minute 0-59), 'set_in' (isi minutes/seconds dari sekarang), 'list', atau 'cancel' (label opsional).",
+            "parameters": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["set_at", "set_in", "list", "cancel"]},
+                "hour": {"type": "integer", "description": "Jam 0-23 untuk set_at"},
+                "minute": {"type": "integer", "description": "Menit 0-59 untuk set_at"},
+                "minutes": {"type": "integer", "description": "Durasi menit untuk set_in"},
+                "seconds": {"type": "integer", "description": "Durasi detik untuk set_in"},
+                "label": {"type": "string", "description": "Keterangan alarm opsional, mis. 'rapat' atau 'bangun'"}
+            }, "required": ["action"]}
+        }}),
     ];
     let phrases: Vec<&str> = s.commands.iter().map(|c| c.phrase.trim()).collect();
     if !phrases.is_empty() {
@@ -327,6 +339,39 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             .iter()
             .position(|c| c.phrase.trim().eq_ignore_ascii_case(arg("phrase")))
             .map(Intent::User),
+        "manage_alarm" => {
+            let num = |k: &str| {
+                args.get(k).and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                })
+            };
+            let label = arg("label").to_string();
+            match arg("action") {
+                "set_at" => {
+                    let hour = num("hour")? as u32;
+                    let minute = num("minute").unwrap_or(0) as u32;
+                    (hour < 24 && minute < 60).then_some(Intent::SetAlarmAt {
+                        hour,
+                        minute,
+                        label,
+                    })
+                }
+                "set_in" => {
+                    let total = num("minutes")
+                        .unwrap_or(0)
+                        .saturating_mul(60)
+                        .saturating_add(num("seconds").unwrap_or(0));
+                    (total > 0).then_some(Intent::SetAlarmIn {
+                        seconds: total,
+                        label,
+                    })
+                }
+                "list" => Some(Intent::ListAlarms),
+                "cancel" => Some(Intent::CancelAlarm((!label.is_empty()).then_some(label))),
+                _ => None,
+            }
+        }
         "system_action" => {
             let amount = args
                 .get("amount")
@@ -1184,6 +1229,29 @@ mod tests {
             ),
             Some(Intent::VolumeDown(25))
         );
+        assert_eq!(
+            tool_intent(
+                "manage_alarm",
+                &json!({"action": "set_at", "hour": 6, "minute": 30, "label": "kuliah"}),
+                &s
+            ),
+            Some(Intent::SetAlarmAt {
+                hour: 6,
+                minute: 30,
+                label: "kuliah".into(),
+            })
+        );
+        assert_eq!(
+            tool_intent(
+                "manage_alarm",
+                &json!({"action": "set_in", "minutes": 10}),
+                &s
+            ),
+            Some(Intent::SetAlarmIn {
+                seconds: 600,
+                label: String::new(),
+            })
+        );
 
         let plain =
             json!({"choices": [{"message": {"content": " Ibu kota Jepang adalah **Tokyo**. "}}]});
@@ -1237,7 +1305,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 8);
+        assert_eq!(t.as_array().unwrap().len(), 9);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
@@ -1258,7 +1326,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 7);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 8);
         assert_eq!(
             tool_intent(
                 "window_action",
