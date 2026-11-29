@@ -38,6 +38,8 @@ jobs:
         run: |
           for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
           node -e 'for (const f of ["package.json", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json"]) JSON.parse(require("fs").readFileSync(f, "utf8"));'
+      - name: Uji penomoran installer
+        run: node --test scripts/build-version.test.js
 
   # Satu job Windows setelah merge: cek, tes, lalu installer. Semua memakai profil release,
   # jadi whisper.cpp dan dependensi lain cukup di-compile sekali (dan di-cache antar run).
@@ -48,8 +50,12 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.build-version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -57,15 +63,19 @@ jobs:
         with:
           workspaces: src-tauri
           key: release-avx2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # Hitung versi setelah cache Rust mengambil kunci dari manifest repo.
+      - name: Tentukan versi installer
+        id: build-version
+        run: node scripts/build-version.js
       - name: Cek kode
         working-directory: src-tauri
         run: |
           cargo fmt --check
           cargo clippy --release --all-targets -- -D warnings
           cargo test --release
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
       - run: npm install
 
       # Dengan secret kunci tanda tangan, installer ditandatangani dan kunci publiknya
@@ -134,4 +144,5 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.installer.outputs.version }}
         run: bash scripts/publish-release.sh

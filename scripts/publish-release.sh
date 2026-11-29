@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+version=${RELEASE_VERSION:?Versi installer belum diberikan}
 tag="v$version"
 if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "$tag" ]]; then
-  echo "Tag $GITHUB_REF_NAME tidak sama dengan versi $tag di tauri.conf.json" >&2
+  echo "Tag $GITHUB_REF_NAME tidak sama dengan versi installer $tag" >&2
   exit 1
 fi
 
@@ -66,6 +66,10 @@ assets=(dist/*.exe dist/*.msi)
 for asset in "${assets[@]}"; do
   [[ -f "$asset" ]] || { echo "Installer tidak ditemukan: $asset" >&2; exit 1; }
 done
+if [[ -f dist/latest.json && $(jq -r '.version' dist/latest.json) != "$version" ]]; then
+  echo "Versi latest.json tidak sama dengan versi installer $version." >&2
+  exit 1
+fi
 notes_file=$(mktemp)
 trap 'rm -f "$notes_file"' EXIT
 node scripts/changelog-notes.js "$version" > "$notes_file"
