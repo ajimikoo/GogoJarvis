@@ -162,6 +162,8 @@ struct View {
     idle_since: Instant,
     gaze: [Smooth; 2],
     hit: PlayerHit,
+    painted_notify_id: Option<u64>,
+    pressed_notify_id: Option<u64>,
     transparent: bool,
 }
 
@@ -268,6 +270,8 @@ fn run() -> Result<()> {
             idle_since: now,
             gaze: [Smooth::new(0.0); 2],
             hit: PlayerHit::default(),
+            painted_notify_id: None,
+            pressed_notify_id: None,
             transparent: true,
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
@@ -386,6 +390,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_MOUSEACTIVATE
             | WM_MOUSEMOVE
             | MOUSE_LEAVE
+            | WM_LBUTTONDOWN
             | WM_LBUTTONUP
     ) {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
@@ -457,6 +462,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         MOUSE_LEAVE => {
             view.tracking = false;
+            view.pressed_notify_id = None;
             if view.scene.mode == Mode::Idle {
                 view.update_gaze([0.0; 2]);
             }
@@ -465,6 +471,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 view.fullscreen_hover = false;
                 view.on_model();
             }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let scale = view.scale();
+            let x = (lp.0 & 0xffff) as i16 as f32 / scale;
+            let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
+            view.press(x, y);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
@@ -768,6 +781,8 @@ impl View {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
+            self.painted_notify_id = None;
+            self.pressed_notify_id = None;
             self.outgoing.clear();
             self.schedule(0);
             return;
@@ -857,21 +872,30 @@ impl View {
         }
     }
 
+    fn press(&mut self, x: f32, y: f32) {
+        let y = y - self.y.value;
+        let x0 = (WIN_W - self.w.value) / 2.0;
+        let inside = (0.0..=self.h.value).contains(&y) && (x0..=x0 + self.w.value).contains(&x);
+        self.pressed_notify_id = if self.scene.mode == Mode::Notify && inside {
+            self.painted_notify_id
+        } else {
+            None
+        };
+    }
+
     fn click(&mut self, x: f32, y: f32) {
+        let pressed = self.pressed_notify_id.take();
         let y = y - self.y.value;
         if !(0.0..=self.h.value).contains(&y) {
             return;
         }
         if self.scene.mode == Mode::Notify {
             let x0 = (WIN_W - self.w.value) / 2.0;
-            if let Some(notif) = self
-                .scene
-                .model
-                .notification
-                .as_ref()
+            if let Some(id) = pressed
+                .filter(|&id| Some(id) == self.painted_notify_id)
                 .filter(|_| (x0..=x0 + self.w.value).contains(&x))
             {
-                overlay::dismiss_notification(notif.id);
+                overlay::dismiss_notification(id);
             }
             return;
         }
@@ -999,6 +1023,9 @@ impl View {
             let want = draw?;
             end?;
             g.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            self.painted_notify_id = (self.scene.mode == Mode::Notify)
+                .then(|| self.scene.model.notification.as_ref().map(|n| n.id))
+                .flatten();
             if self.outgoing.is_empty() && self.scene.model.media.is_none() {
                 g.cover = None;
                 g.mini_label = None;

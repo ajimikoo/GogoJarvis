@@ -203,7 +203,7 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
             break;
         };
         let content_end = content_start + rel_close;
-        let cleaned = clean_text(&decode_xml_entities(&stripped[content_start..content_end]));
+        let cleaned = clean_text(&extract_xml_text(&stripped[content_start..content_end]));
         if !cleaned.is_empty() {
             texts.push(cleaned);
         }
@@ -222,7 +222,7 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
 
     let title = texts.remove(0);
     let body = texts.join(" · ");
-    let silent_in_xml = has_silent_audio_tag(&lower);
+    let silent_in_xml = has_silent_audio_tag(&strip_cdata(&lower));
 
     Some(ParsedToast {
         title,
@@ -231,19 +231,75 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
     })
 }
 
-/// Buang komentar XML (`<!-- ... -->`) agar tag di dalam komentar tidak ikut terbaca.
-fn strip_xml_comments(xml: &str) -> String {
-    let mut out = String::with_capacity(xml.len());
-    let mut rest = xml;
-    while let Some(start) = rest.find("<!--") {
+fn strip_cdata(lower_xml: &str) -> String {
+    let mut out = String::with_capacity(lower_xml.len());
+    let mut rest = lower_xml;
+    while let Some(start) = rest.find("<![cdata[") {
         out.push_str(&rest[..start]);
-        let after = &rest[start + 4..];
-        let Some(end) = after.find("-->") else {
+        let after = &rest[start + 9..];
+        let Some(end) = after.find("]]>") else {
             return out;
         };
         rest = &after[end + 3..];
     }
     out.push_str(rest);
+    out
+}
+
+/// Buang komentar XML (`<!-- ... -->`) di luar bagian CDATA agar tag di dalam komentar
+/// tidak ikut terbaca, sekaligus tetap mempertahankan isi `<![CDATA[...]]>`.
+fn strip_xml_comments(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while !rest.is_empty() {
+        let next_comment = rest.find("<!--");
+        let next_cdata = rest.find("<![CDATA[");
+        match (next_comment, next_cdata) {
+            (Some(c), Some(cd)) if cd < c => {
+                out.push_str(&rest[..cd]);
+                let after = &rest[cd + 9..];
+                if let Some(end) = after.find("]]>") {
+                    out.push_str(&rest[cd..cd + 9 + end + 3]);
+                    rest = &after[end + 3..];
+                } else {
+                    out.push_str(&rest[cd..]);
+                    break;
+                }
+            }
+            (Some(c), _) => {
+                out.push_str(&rest[..c]);
+                let after = &rest[c + 4..];
+                let Some(end) = after.find("-->") else {
+                    break;
+                };
+                rest = &after[end + 3..];
+            }
+            (None, _) => {
+                out.push_str(rest);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Urai isi elemen `<text>`: bagian `<![CDATA[...]]>` diambil apa adanya tanpa delimiter,
+/// sedangkan teks biasa di luar CDATA di-unescape entitas XML-nya.
+fn extract_xml_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<![CDATA[") {
+        out.push_str(&decode_xml_entities(&rest[..start]));
+        let after = &rest[start + 9..];
+        if let Some(end) = after.find("]]>") {
+            out.push_str(&after[..end]);
+            rest = &after[end + 3..];
+        } else {
+            out.push_str(after);
+            return out;
+        }
+    }
+    out.push_str(&decode_xml_entities(rest));
     out
 }
 
@@ -529,13 +585,16 @@ mod imp {
     };
     use crate::overlay::NotificationBanner;
     use crate::settings::SettingsStore;
-    use rusqlite::{backup::Backup, Connection, OpenFlags};
+    use rusqlite::{
+        backup::{Backup, StepResult},
+        Connection, OpenFlags,
+    };
     use serde::{Deserialize, Serialize};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
     use std::sync::Mutex;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tauri::{AppHandle, Manager};
 
     const NOTIFY_REG_SUBKEY: &str =
@@ -556,6 +615,8 @@ mod imp {
     #[derive(Debug, Serialize, Deserialize)]
     struct RegBackup {
         value: Option<u32>,
+        #[serde(default)]
+        restored: bool,
     }
 
     static SUPPRESSION_STATE: Mutex<SuppressionState> = Mutex::new(SuppressionState {
@@ -597,7 +658,12 @@ mod imp {
                     let _ = queue_tx.send(QueueEvent::ClearAll);
                     was_enabled = false;
                 }
-                if settings_rx.recv().is_err() {
+                if has_pending_restore() {
+                    match settings_rx.recv_timeout(Duration::from_secs(2)) {
+                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                } else if settings_rx.recv().is_err() {
                     break;
                 }
                 while settings_rx.try_recv().is_ok() {}
@@ -692,7 +758,7 @@ mod imp {
             .join(BACKUP_FILE)
     }
 
-    fn write_backup_file(original: Option<u32>) -> bool {
+    fn write_backup_file(original: Option<u32>, restored: bool) -> bool {
         let path = backup_file_path();
         if path
             .parent()
@@ -700,7 +766,10 @@ mod imp {
         {
             return false;
         }
-        let Ok(json) = serde_json::to_vec(&RegBackup { value: original }) else {
+        let Ok(json) = serde_json::to_vec(&RegBackup {
+            value: original,
+            restored,
+        }) else {
             return false;
         };
         let tmp = path.with_extension("json.tmp");
@@ -714,23 +783,37 @@ mod imp {
         true
     }
 
-    fn read_backup_file() -> Option<Option<u32>> {
+    fn read_backup_file() -> Option<RegBackup> {
         let data = std::fs::read(backup_file_path()).ok()?;
-        serde_json::from_slice::<RegBackup>(&data)
-            .ok()
-            .map(|b| b.value)
+        serde_json::from_slice::<RegBackup>(&data).ok()
     }
 
-    fn remove_backup_file() {
-        let _ = std::fs::remove_file(backup_file_path());
+    fn remove_backup_file() -> bool {
+        match std::fs::remove_file(backup_file_path()) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+        }
+    }
+
+    fn has_pending_restore() -> bool {
+        SUPPRESSION_STATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .original
+            .is_some()
     }
 
     fn recover_stale_backup() {
         let should_broadcast = {
             let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
             match (st.original, read_backup_file()) {
-                (None, Some(prev)) => {
-                    st.original = Some(prev);
+                (None, Some(b)) if b.restored => {
+                    let _ = remove_backup_file();
+                    false
+                }
+                (None, Some(b)) => {
+                    st.original = Some(b.value);
                     restore_locked(&mut st)
                 }
                 _ => false,
@@ -741,7 +824,7 @@ mod imp {
         }
     }
 
-    fn with_wpn_conn<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+    fn with_wpn_conn<T>(f: impl Fn(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
         let dir = wpn_dir().ok_or("LOCALAPPDATA tidak ditemukan")?;
         let db = dir.join("wpndatabase.db");
         if !db.exists() {
@@ -753,13 +836,31 @@ mod imp {
         match f(&conn) {
             Ok(res) => Ok(res),
             Err(first_err) => {
-                // Fallback konsisten di memori via SQLite Backup API (tanpa file temp di disk).
+                // Fallback konsisten di memori via SQLite Backup API berbatas waktu.
                 let mut mem = Connection::open_in_memory().map_err(|e| e.to_string())?;
                 {
+                    let deadline = Instant::now() + Duration::from_millis(500);
                     let backup = Backup::new(&conn, &mut mem).map_err(|_| first_err.to_string())?;
-                    backup
-                        .run_to_completion(32, Duration::from_millis(10), None)
-                        .map_err(|e| e.to_string())?;
+                    loop {
+                        match backup.step(64).map_err(|e| e.to_string())? {
+                            StepResult::Done => break,
+                            StepResult::More => {}
+                            StepResult::Busy | StepResult::Locked => {
+                                if Instant::now() >= deadline {
+                                    return Err("batas waktu snapshot notifikasi habis".into());
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            _ => {
+                                if Instant::now() >= deadline {
+                                    return Err("batas waktu snapshot notifikasi habis".into());
+                                }
+                            }
+                        }
+                        if Instant::now() >= deadline {
+                            return Err("batas waktu snapshot notifikasi habis".into());
+                        }
+                    }
                 }
                 f(&mem).map_err(|e| e.to_string())
             }
@@ -956,7 +1057,7 @@ mod imp {
                 } else {
                     match read_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE) {
                         Ok(prev) => {
-                            if write_backup_file(prev)
+                            if write_backup_file(prev, false)
                                 && write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, 0)
                             {
                                 st.original = Some(prev);
@@ -965,7 +1066,9 @@ mod imp {
                                 );
                                 true
                             } else {
-                                remove_backup_file();
+                                if !remove_backup_file() {
+                                    let _ = write_backup_file(prev, true);
+                                }
                                 false
                             }
                         }
@@ -997,7 +1100,11 @@ mod imp {
         };
         if ok {
             st.original = None;
-            remove_backup_file();
+            if !remove_backup_file() {
+                // Tandai pemulihan sudah selesai agar startup berikutnya hanya menghapus file,
+                // bukan menulis ulang Registry pengguna.
+                let _ = write_backup_file(prev, true);
+            }
             log::info!("notifikasi: setelan banner bawaan Windows dikembalikan ({prev:?})");
             true
         } else {
@@ -1323,6 +1430,14 @@ mod tests {
             <text>Hello</text></binding></visual>\
             <audio src=\"ms-winsoundevent:Notification.Default\" silent = 'true' /></toast>";
         assert!(parse_toast_xml(real_attr, "App").unwrap().silent_in_xml);
+
+        let cdata = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text><![CDATA[A & B <tag> <!-- keep -->]]></text>\
+            <text>A &amp;amp; B</text>\
+            </binding></visual></toast>";
+        let parsed = parse_toast_xml(cdata, "App").unwrap();
+        assert_eq!(parsed.title, "A & B <tag> <!-- keep -->");
+        assert_eq!(parsed.body, "A &amp; B");
     }
 
     #[test]
