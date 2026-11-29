@@ -250,9 +250,16 @@ fn tools(s: &Settings) -> Value {
         }}),
         json!({"type": "function", "function": {
             "name": "type_text",
-            "description": "Ketik teks ke aplikasi/jendela yang sedang aktif (dikte), mis. pengguna minta 'ketik ...' atau 'tuliskan balasan ... di sini'. Isi text persis dengan teks yang harus diketik.",
+            "description": "Ketik teks ke aplikasi/jendela yang sedang aktif (dikte) tanpa menekan Enter, mis. pengguna minta 'ketik ...'. Isi text persis dengan teks yang harus diketik.",
             "parameters": {"type": "object", "properties": {
                 "text": {"type": "string"}
+            }, "required": ["text"]}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "send_message",
+            "description": "Ketik dan kirim pesan ke ruang chat WhatsApp atau Discord yang sedang terbuka di layar. Jarvis otomatis membacakan isi pesan dan meminta konfirmasi pengguna sebelum mengirim.",
+            "parameters": {"type": "object", "properties": {
+                "text": {"type": "string", "description": "Isi pesan yang akan dikirim"}
             }, "required": ["text"]}
         }}),
         json!({"type": "function", "function": {
@@ -334,6 +341,11 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             .and_then(Value::as_str)
             .filter(|t| !t.trim().is_empty())
             .map(|t| Intent::Type(t.to_string())),
+        "send_message" => args
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| Intent::SendMessage(t.to_string())),
         "run_custom_command" => s
             .commands
             .iter()
@@ -1305,7 +1317,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 9);
+        assert_eq!(t.as_array().unwrap().len(), 10);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
@@ -1326,7 +1338,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 8);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 9);
         assert_eq!(
             tool_intent(
                 "window_action",
@@ -1338,6 +1350,10 @@ mod tests {
         assert_eq!(
             tool_intent("type_text", &json!({"text": "Halo, Bos!"}), &s),
             Some(Intent::Type("Halo, Bos!".into()))
+        );
+        assert_eq!(
+            tool_intent("send_message", &json!({"text": "Bentar lagi sampai"}), &s),
+            Some(Intent::SendMessage("Bentar lagi sampai".into()))
         );
     }
 

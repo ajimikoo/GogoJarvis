@@ -4,6 +4,7 @@
 //! → lanjutan perintah terakhir ("lagi dong") → tebakan model lokal (`guess.rs`).
 //! Yang masih tidak dikenali dijawab AI.
 
+pub mod chat_ui;
 pub mod close;
 mod followup;
 mod guess;
@@ -118,7 +119,15 @@ pub fn handle(
     // yang tidak dikenal, seluruh kalimat dianggap tidak dikenal (bukan digabung jadi
     // nama app), lalu masih bisa ditebak model sebagai satu kalimat utuh.
     // Teks dikte boleh berisi "dan"/koma: jangan dipecah jadi beberapa langkah.
-    if pending.is_none() && !matches!(intent, Intent::User(_) | Intent::Type(_)) {
+    if pending.is_none()
+        && !matches!(
+            intent,
+            Intent::User(_)
+                | Intent::Type(_)
+                | Intent::SendMessage(_)
+                | Intent::SendMessageConfirmed { .. }
+        )
+    {
         match compound(text, settings) {
             Some(steps) if steps == [Intent::Unknown] => intent = Intent::Unknown,
             Some(steps) => return run_steps(steps, settings, alive),
@@ -130,6 +139,11 @@ pub fn handle(
         return Outcome::default();
     }
     if let Some(waiting) = pending {
+        let confirm_send = matches!(waiting, Intent::SendMessageConfirmed { .. })
+            && matches!(intent::normalize(text).as_str(), "kirim" | "send");
+        if confirm_send {
+            return run(waiting, settings, alive);
+        }
         match intent {
             Intent::Yes => return run(waiting, settings, alive),
             Intent::No => return Outcome::say(reply(settings, "cancelled", &[])),
@@ -319,6 +333,9 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
 
 /// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
 fn act(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
+    if let Intent::SendMessage(text) = intent {
+        return prepare_send_message(&text, &Lang(settings.language == "en"));
+    }
     if intent.is_risky() {
         let key = match intent {
             Intent::Restart => "confirm_restart",
@@ -451,6 +468,18 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(format!("Ketik · {}", text.chars().take(40).collect::<String>())),
             Err(e) => Outcome::say(e),
         },
+        Intent::SendMessage(text) => prepare_send_message(&text, l),
+        Intent::SendMessageConfirmed { text, hwnd, app } => {
+            match chat_ui::send_to_window(hwnd, &app, &text) {
+                Ok(()) => Outcome::say(if l.0 {
+                    format!("Message sent to {app}.")
+                } else {
+                    format!("Pesan terkirim ke {app}.")
+                })
+                .with_action(format!("{app} · {}", l.t("Terkirim", "Sent"))),
+                Err(e) => Outcome::say(e),
+            }
+        }
         Intent::ReadClipboard => match crate::context::clipboard_text() {
             Some(text) => {
                 let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -499,6 +528,37 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 "Sorry, I don't know that command yet. Add it in Settings > Commands, or connect an AI in Settings > AI model.",
             ))
         },
+    }
+}
+
+fn prepare_send_message(text: &str, l: &Lang) -> Outcome {
+    let clean = chat_ui::sanitize_chat_text(text);
+    if clean.is_empty() {
+        return Outcome::say(l.t("Pesan apa yang mau saya kirim?", "What message should I send?"));
+    }
+    let Some(chat) = chat_ui::active_chat_window() else {
+        return Outcome::say(l.t(
+            "Buka dulu ruang chat WhatsApp atau Discord di layar, lalu ulangi perintahnya.",
+            "Open a WhatsApp or Discord chat on screen first, then try again.",
+        ));
+    };
+    let prompt = if l.0 {
+        format!("Send “{clean}” to {}? Say yes to send, or cancel.", chat.app)
+    } else {
+        format!(
+            "Kirim pesan “{clean}” ke {}? Jawab ya untuk kirim, atau batal.",
+            chat.app
+        )
+    };
+    Outcome {
+        reply: prompt,
+        action: Some(format!("{} · {}", l.t("Konfirmasi", "Confirm"), chat.app)),
+        confirm: Some(Intent::SendMessageConfirmed {
+            text: clean,
+            hwnd: chat.hwnd,
+            app: chat.app.to_string(),
+        }),
+        ..Default::default()
     }
 }
 
