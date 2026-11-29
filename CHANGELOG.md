@@ -4,6 +4,10 @@ Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga d
 sebagai catatan rilis di GitHub.
 
 ## Belum dirilis
+- Potong Jarvis dengan suara: ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU). Bisa dimatikan di Pengaturan > Prefix suara.
+- Voice Match (bawaan mati): Jarvis hanya menurut ke suara yang didaftarkan, jadi suara TV, YouTube, atau orang lain tidak bisa memberi perintah. Nyalakan di Pengaturan > Prefix suara, lalu ucapkan 3 kalimat pendek. Unduhan sekali 26 MB; modelnya hanya dimuat sebentar setelah wake word terdengar (sekitar 70 MB RAM, dilepas setelah 2 menit), jadi saat siaga tidak menambah RAM.
+- Wake word dua tahap: bagian termahal dari pendeteksi wake word kini hanya berjalan saat ada suara yang menonjol. Di ruangan tenang, CPU untuk mendengarkan wake word turun sekitar 97% dengan akurasi yang sama.
+- Timer dan alarm tanpa internet: “Hey Jarvis, pasang timer 10 menit”, “alarm jam 6 pagi”, “sisa timer berapa”, “batalkan alarm”. Hitung mundurnya tampil di pulau, berbunyi saat selesai, dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga diatur di Pengaturan > Timer & alarm.
 - Panel tray kini dibuka dengan klik kanan. Klik kiri pada ikon tray tidak melakukan apa pun, dan menu bawaan Windows yang lama diganti panel yang sama.
 - Perintah jendela: “Hey Jarvis, minimize Chrome”, “kecilkan jendela ini”, “maximize Word”, atau “maksimalkan jendela” untuk jendela yang sedang aktif. “Minimize semua jendela” menampilkan desktop.
 - Saat mikrofon dibisukan, Jarvis benar-benar melepas mikrofon, jadi Windows tidak lagi menampilkan “Microphone used by Jarvis”. Mikrofon dibuka lagi begitu bisu dimatikan, tanpa memuat ulang model.

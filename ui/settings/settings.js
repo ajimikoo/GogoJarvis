@@ -469,6 +469,7 @@ document.querySelectorAll(".nav").forEach((n) =>
     if (n.dataset.tab === "prefix") loadMics();
     if (n.dataset.tab === "suara") loadVoiceStatus();
     if (n.dataset.tab === "riwayat") loadHistory();
+    if (n.dataset.tab === "timer") loadTimers();
     if (n.dataset.tab === "ai") loadMemory();
     if (n.dataset.tab === "perintah") loadMisses();
     if (n.dataset.tab === "changelog") loadChangelog();
@@ -959,3 +960,57 @@ listen("models://progress", (e) => {
   $("vm_progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
 });
 loadVoiceMatch();
+
+// Timer & alarm
+let timerTick;
+function timerLeft(t) {
+  const secs = Math.max(0, Math.ceil((t.due_ms - Date.now()) / 1000));
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+function renderTimers(list) {
+  clearInterval(timerTick);
+  const rows = list.map((t) =>
+    factRow(
+      t.kind === "alarm" ? `Alarm jam ${t.label}` : `Timer ${t.label}`,
+      () => invoke("timer_cancel", { id: t.id }).catch((err) => toast(String(err), true)),
+      `sisa ${timerLeft(t)}`,
+    ),
+  );
+  $("timer_list").replaceChildren(...rows);
+  $("timer_note").textContent = list.length ? "Klik × untuk membatalkan." : "Belum ada timer atau alarm.";
+  // Perbarui angka sisa saja, supaya tombol × tidak dibuat ulang tiap detik.
+  if (list.length) {
+    timerTick = setInterval(() => {
+      rows.forEach((row, i) => (row.querySelector(".count").textContent = `sisa ${timerLeft(list[i])}`));
+    }, 1000);
+  }
+}
+async function loadTimers() {
+  try {
+    renderTimers(await invoke("timers_list"));
+  } catch (err) {
+    toast(String(err), true);
+  }
+}
+listen("timers://changed", (e) => renderTimers(e.payload));
+$("timer_add").addEventListener("click", async () => {
+  const minutes = Number($("timer_minutes").value);
+  if (!(minutes > 0)) return toast("Isi lama timer dalam menit", true);
+  try {
+    await invoke("timer_add", { secs: Math.round(minutes * 60) });
+    toast("Timer dimulai");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
+$("alarm_add").addEventListener("click", async () => {
+  const [hour, minute] = ($("alarm_time").value || "").split(":").map(Number);
+  if (Number.isNaN(hour) || Number.isNaN(minute)) return toast("Pilih jam alarm", true);
+  try {
+    await invoke("alarm_add", { hour, minute });
+    toast("Alarm dipasang");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});

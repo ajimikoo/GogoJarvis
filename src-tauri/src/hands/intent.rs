@@ -363,8 +363,8 @@ pub(crate) fn parse_timer(w: &[&str]) -> Option<Intent> {
         _ => None,
     };
     if (timer || alarm) && has_any(w, TIMER_CANCEL) {
-        let all = has_any(w, &["semua", "semuanya", "all"]);
-        return Some(Intent::TimerCancel(if all { None } else { kind }));
+        // "hapus semua alarm" = semua alarm; tanpa jenis ("batalkan timer dan alarm") = semuanya.
+        return Some(Intent::TimerCancel(kind));
     }
     let secs = timeparse::duration_secs(w);
     let (h, m) = now_hm();
@@ -838,6 +838,43 @@ mod tests {
 
     fn p(text: &str) -> Intent {
         parse(text, &[])
+    }
+
+    #[test]
+    fn timers_and_alarms() {
+        assert_eq!(p("pasang timer 10 menit"), Intent::TimerSet(Some(600)));
+        assert_eq!(p("Timer lima belas menit ya"), Intent::TimerSet(Some(900)));
+        assert_eq!(
+            p("hitung mundur setengah jam"),
+            Intent::TimerSet(Some(1800))
+        );
+        assert_eq!(p("set a timer for 5 minutes"), Intent::TimerSet(Some(300)));
+        assert_eq!(p("pasang timer"), Intent::TimerSet(None));
+        assert_eq!(p("ingatkan aku 10 menit lagi"), Intent::TimerSet(Some(600)));
+        assert_eq!(p("alarm jam 6 pagi"), Intent::AlarmSet(Some((6, 0))));
+        assert_eq!(
+            p("bangunkan aku jam 5.30 pagi"),
+            Intent::AlarmSet(Some((5, 30)))
+        );
+        assert_eq!(p("pasang alarm"), Intent::AlarmSet(None));
+        assert_eq!(p("alarm 20 menit lagi"), Intent::TimerSet(Some(1200)));
+        assert_eq!(
+            p("batalkan timer"),
+            Intent::TimerCancel(Some(TimerKind::Timer))
+        );
+        assert_eq!(
+            p("matikan alarm"),
+            Intent::TimerCancel(Some(TimerKind::Alarm))
+        );
+        assert_eq!(
+            p("hapus semua alarm"),
+            Intent::TimerCancel(Some(TimerKind::Alarm))
+        );
+        assert_eq!(p("batalkan timer dan alarm"), Intent::TimerCancel(None));
+        assert_eq!(p("sisa timer berapa"), Intent::TimerList);
+        assert_eq!(p("alarm apa saja yang aktif"), Intent::TimerList);
+        // Bukan timer.
+        assert_eq!(p("jam berapa sekarang"), Intent::Time);
     }
 
     #[test]
