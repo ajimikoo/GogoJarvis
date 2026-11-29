@@ -414,16 +414,6 @@ fn listen(
             segment_armed = false;
             assistant::cancel_if_listening(app);
         }
-        // Jika Jarvis baru saja dibangunkan (Ctrl+Space atau konfirmasi/pertanyaan balik),
-        // kosongkan buffer VAD dan tandai batas waktu agar hanya audio sebelum aktivasi
-        // yang dibuang (perintah yang diucapkan setelah aktivasi tetap dipertahankan).
-        let (cur_arm_seq, cur_armed_at) = ear.arm_snapshot();
-        if cur_arm_seq != last_arm_seq {
-            last_arm_seq = cur_arm_seq;
-            min_chunk_at = cur_armed_at;
-            vad.reset();
-            segment_armed = false;
-        }
         let (chunk_at, raw_chunk) = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(c) => {
                 last_chunk = Instant::now();
@@ -436,6 +426,16 @@ fn listen(
                 return;
             }
         };
+        // Jika Jarvis baru saja dibangunkan (Ctrl+Space, wake word, atau pertanyaan balik),
+        // cek ulang tepat setelah chunk diterima agar sampel sebelum aktivasi selalu dibuang
+        // sebelum sempat masuk ke VAD.
+        let (cur_arm_seq, cur_armed_at) = ear.arm_snapshot();
+        if cur_arm_seq != last_arm_seq {
+            last_arm_seq = cur_arm_seq;
+            min_chunk_at = cur_armed_at;
+            vad.reset();
+            segment_armed = false;
+        }
         let chunk = match min_chunk_at {
             Some(cut) => match trim_pre_activation(chunk_at, raw_chunk, mic.rate, cut) {
                 Some(kept) => kept,

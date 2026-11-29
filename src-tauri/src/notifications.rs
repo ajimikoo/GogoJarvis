@@ -764,6 +764,7 @@ mod imp {
             Some(cur) if cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) => !profile_is_dnd(&prev),
             Some(_) => {
                 st.original_profile = None;
+                st.user_overrode_profile = true;
                 if !remove_backup_file() {
                     let _ = write_backup_file(&prev, true);
                 }
@@ -780,6 +781,9 @@ mod imp {
         shutting_down: bool,
         /// Profil QuietHours awal sebelum diubah Jarvis (`None` = belum diubah).
         original_profile: Option<String>,
+        /// True bila pengguna mengganti profil Windows sendiri selama blokir banner aktif;
+        /// cegah Jarvis mengambil alih lagi sampai opsi dimatikan lalu dinyalakan ulang.
+        user_overrode_profile: bool,
         /// Sisa cadangan Registry versi lama yang belum berhasil dipulihkan.
         pending_legacy_reg: Option<Option<u32>>,
     }
@@ -798,6 +802,7 @@ mod imp {
     static SUPPRESSION_STATE: Mutex<SuppressionState> = Mutex::new(SuppressionState {
         shutting_down: false,
         original_profile: None,
+        user_overrode_profile: false,
         pending_legacy_reg: None,
     });
 
@@ -1352,7 +1357,7 @@ mod imp {
                 return;
             }
             SUPPRESS_ACTIVE.store(true, Ordering::SeqCst);
-            if st.original_profile.is_some() {
+            if st.original_profile.is_some() || st.user_overrode_profile {
                 return;
             }
             let Some(prev) = quiet_hours::get_profile() else {
@@ -1375,6 +1380,7 @@ mod imp {
             }
         } else {
             SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+            st.user_overrode_profile = false;
             let _ = restore_locked(&mut st);
         }
     }
