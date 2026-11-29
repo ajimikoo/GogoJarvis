@@ -85,11 +85,15 @@ async fn fetch(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, 
 
 /// Unduh dan pasang versi terbaru. Di Windows, installer menutup Jarvis lalu membukanya lagi.
 pub async fn install(app: &AppHandle) -> Result<(), String> {
+    install_with_mode(app, false).await
+}
+
+async fn install_with_mode(app: &AppHandle, automatic: bool) -> Result<(), String> {
     let state = app.state::<Updater>();
     if state.busy.swap(true, Ordering::SeqCst) {
         return Err("Pembaruan sedang berjalan".into());
     }
-    let result = install_inner(app).await;
+    let result = install_inner(app, automatic).await;
     app.state::<Updater>().busy.store(false, Ordering::SeqCst);
     if let Err(e) = &result {
         let mut st = base(app);
@@ -99,7 +103,7 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     result
 }
 
-async fn install_inner(app: &AppHandle) -> Result<(), String> {
+async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
     let Some(update) = fetch(app).await? else {
         return Err("Sudah versi terbaru".into());
     };
@@ -127,6 +131,17 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| e.to_string())?;
+    if automatic {
+        while app.state::<SettingsStore>().get().auto_update && !is_idle(app) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        if !app.state::<SettingsStore>().get().auto_update {
+            st.installing = false;
+            st.percent = None;
+            let _ = app.emit(EVENT, &st);
+            return Ok(());
+        }
+    }
     update.install(bytes).map_err(|e| e.to_string())?;
     // Di Windows `install` sudah keluar dari proses; ini untuk OS lain.
     app.restart();
@@ -147,7 +162,7 @@ pub fn start(app: &AppHandle) {
                 let auto = app.state::<SettingsStore>().get().auto_update;
                 if auto && is_idle(&app) {
                     log::info!("versi {v} tersedia, memasang otomatis");
-                    if let Err(e) = install(&app).await {
+                    if let Err(e) = install_with_mode(&app, true).await {
                         log::warn!("pembaruan gagal: {e}");
                     }
                 } else {

@@ -239,8 +239,8 @@ pub fn extract_in_background(text: &str, settings: &Settings) {
         match tauri::async_runtime::block_on(crate::brain::chat(&settings, messages, false)) {
             Ok(reply) => {
                 for fact in parse_facts(&reply.text) {
-                    if let Some(saved) = remember(&fact) {
-                        log::info!("memori: ingat “{saved}”");
+                    if remember(&fact).is_some() {
+                        log::info!("memori: fakta disimpan");
                     }
                 }
             }

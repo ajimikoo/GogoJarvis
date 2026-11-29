@@ -94,20 +94,27 @@ impl Lang {
 }
 
 /// Jalankan perintah. `pending` = aksi berisiko yang sedang menunggu "ya".
-pub fn handle(text: &str, settings: &Settings, pending: Option<Intent>) -> Outcome {
+pub fn handle(
+    text: &str,
+    settings: &Settings,
+    pending: Option<Intent>,
+    alive: &dyn Fn() -> bool,
+) -> Outcome {
     let l = Lang(settings.language == "en");
     let intent = intent::parse(text, &settings.commands);
-    log::info!("niat: “{text}” → {intent:?}");
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
     // yang tidak dikenal, seluruh kalimat diserahkan ke AI (bukan digabung jadi nama app).
     // Teks dikte boleh berisi "dan"/koma: jangan dipecah jadi beberapa langkah.
     if pending.is_none() && !matches!(intent, Intent::User(_) | Intent::Type(_)) {
         if let Some(steps) = compound(text, settings) {
-            return run_steps(steps, settings);
+            return run_steps(steps, settings, alive);
         }
     }
 
+    if !alive() {
+        return Outcome::default();
+    }
     if let Some(waiting) = pending {
         match intent {
             Intent::Yes => return run(waiting, settings, &l),
@@ -168,7 +175,6 @@ fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
         // Ada bagian yang tidak dikenal: tandai lewat `parse` utuh = Unknown agar ke AI.
         return Some(vec![Intent::Unknown]);
     }
-    log::info!("langkah: {steps:?}");
     Some(steps)
 }
 
@@ -219,7 +225,7 @@ fn service(target: &str) -> Option<Service> {
 
 /// Jalankan beberapa langkah berurutan (perintah majemuk dan tool call AI).
 /// Tidak ada jeda di sini: menunggu aplikasi siap dilakukan di latar belakang.
-pub fn run_steps(steps: Vec<Intent>, settings: &Settings) -> Outcome {
+pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
     let l = Lang(settings.language == "en");
     if steps == [Intent::Unknown] {
         return run(Intent::Unknown, settings, &l);
@@ -228,6 +234,9 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings) -> Outcome {
     let (mut said, mut actions) = (Vec::new(), Vec::new());
     let mut opened: Option<String> = None;
     for intent in fuse(steps) {
+        if !alive() {
+            break;
+        }
         let o = match (&intent, opened.take()) {
             // "buka VLC lalu play": tunggu aplikasinya siap lalu putar, tanpa menahan jawaban.
             (Intent::PlayPause, Some(app)) => {
@@ -766,6 +775,23 @@ pub(crate) fn url_encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_sessions_skip_remaining_steps() {
+        let calls = std::cell::Cell::new(0);
+        let alive = || {
+            calls.set(calls.get() + 1);
+            calls.get() == 1
+        };
+        let expected = run_steps(vec![Intent::Time], &Settings::default(), &|| true);
+        let actual = run_steps(
+            vec![Intent::Time, Intent::Date],
+            &Settings::default(),
+            &alive,
+        );
+        assert_eq!(actual.action, expected.action);
+        assert_eq!(calls.get(), 2);
+    }
 
     #[test]
     fn encodes_query() {

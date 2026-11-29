@@ -395,11 +395,22 @@ fn listen(
                         log::debug!("ucapan terlalu pendek/pelan, dilewati");
                         continue;
                     }
+                    let assistant = app.state::<Assistant>();
+                    let session = assistant.generation();
+                    if assistant.is_muted() {
+                        continue;
+                    }
                     let started = Instant::now();
                     let text = match whisper.as_deref_mut() {
                         Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
                         None => cloud::transcribe(stt, &segment, &settings),
                     };
+                    if assistant.is_muted()
+                        || !assistant.is_current(session)
+                        || ear.generation.load(Ordering::SeqCst) != gen
+                    {
+                        continue;
+                    }
                     let text = match text {
                         Ok(t) => t,
                         Err(msg) => {
@@ -411,12 +422,11 @@ fn listen(
                         }
                     };
                     log::info!(
-                        "ucapan {:.1} dtk ditranskrip dalam {} ms: “{}”",
+                        "ucapan {:.1} dtk ditranskrip dalam {} ms",
                         segment.len() as f32 / 16_000.0,
-                        started.elapsed().as_millis(),
-                        text.trim()
+                        started.elapsed().as_millis()
                     );
-                    on_final(app, &text, &settings.prefix, showing, true);
+                    on_final(app, &text, &settings.prefix, showing, true, session);
                     showing = false;
                 }
             }
@@ -514,7 +524,14 @@ fn too_faint(segment: &[f32]) -> bool {
 }
 
 /// `armed` = ucapan ini dimulai atau berlangsung saat Jarvis sudah dipanggil.
-fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool, armed: bool) {
+fn on_final(
+    app: &AppHandle,
+    text: &str,
+    prefix_word: &str,
+    showing: bool,
+    armed: bool,
+    session: u64,
+) {
     let ear = app.state::<Ear>();
     // Saat Jarvis menunggu "ya"/"batal", jawaban seperti "oke" adalah jawaban, bukan sisa wake word.
     let confirming = app.state::<Assistant>().has_pending();
@@ -534,16 +551,6 @@ fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool, armed
     };
     // Untuk diagnosa "dipanggil tidak menyahut": apa yang didengar Whisper.
     if !text.trim().is_empty() {
-        log::info!(
-            "terdengar: “{text}” → {}",
-            if matched.is_some() {
-                "prefix cocok"
-            } else if armed {
-                "perintah (sudah dipanggil)"
-            } else {
-                "bukan untuk Jarvis"
-            }
-        );
         let _ = app.emit(
             HEARD_EVENT,
             Heard {
@@ -566,8 +573,7 @@ fn on_final(app: &AppHandle, text: &str, prefix_word: &str, showing: bool, armed
             assistant::listening(app, text);
         }
         Some(cmd) => {
-            ear.disarm();
-            assistant::command(app, text, &cmd);
+            assistant::command(app, text, &cmd, session);
         }
     }
 }

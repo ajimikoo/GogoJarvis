@@ -202,10 +202,9 @@ pub fn answer(text: &str, language: &str, ai_failed: bool) -> Option<String> {
         }
     });
     let Some((title, extract)) = found else {
-        log::info!("wikipedia: tidak ada hasil untuk “{q}”");
+        log::info!("wikipedia: tidak ada hasil");
         return None;
     };
-    log::info!("wikipedia: “{q}” → {title}");
     let body = speakable(&extract);
     Some(match (en, ai_failed) {
         (true, true) => format!("The AI is unavailable, so from Wikipedia: {body}"),

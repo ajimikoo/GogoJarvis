@@ -45,7 +45,7 @@ Notes:
 | Logs, crash log, unrecognized commands | `%LOCALAPPDATA%\id.gogojarvis.app\logs\` |
 | Downloaded models and voices | `%LOCALAPPDATA%\id.gogojarvis.app\` |
 
-Logs can contain the text of commands you spoke. They stay on your computer and are never uploaded. If you report a bug, you choose what to share.
+Jarvis records unrecognized commands only while Save history is on. You can clear those entries in Settings under Commands & apps. Diagnostic logs stay on your computer and are never uploaded. Logs from older versions can contain the text of spoken commands and replies.
 
 ## Start with Windows
 

@@ -18,9 +18,13 @@ pub fn get_settings(store: State<'_, SettingsStore>) -> Settings {
 }
 
 #[tauri::command]
-pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+pub fn save_settings(
+    app: AppHandle,
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> Result<Settings, String> {
     let store = app.state::<SettingsStore>();
     let old = store.get();
+    let settings = old.with_patch(patch)?;
 
     if settings.hotkey != old.hotkey {
         hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
