@@ -10,12 +10,33 @@ fi
 
 find_release() {
   local response
-  if response=$(gh release view "$@" --json body,isDraft,tagName 2>&1); then
+  if response=$(gh release view "$@" --json body,isDraft,tagName,targetCommitish 2>&1); then
     printf '%s\n' "$response"
   elif [[ "$response" != 'release not found' ]]; then
     printf '%s\n' "$response" >&2
     return 1
   fi
+}
+
+release_marker() {
+  sed -nE "s/^<!-- jarvis-$1: ([0-9a-f]{40}) -->$/\1/p" <<< "$2" | tail -n 1
+}
+
+release_commit() {
+  local release_info="$1" ref
+  ref=$(release_marker build "$(jq -r '.body // ""' <<< "$release_info")")
+  if [[ -z "$ref" ]]; then
+    if [[ $(jq -r '.isDraft' <<< "$release_info") == true ]]; then
+      # Draft lama mungkin belum punya tag. Target-nya bisa berupa SHA atau nama cabang.
+      ref=$(jq -er '.targetCommitish | select(. != "")' <<< "$release_info")
+      if git show-ref --verify --quiet "refs/remotes/origin/$ref"; then
+        ref="refs/remotes/origin/$ref"
+      fi
+    else
+      ref="refs/tags/$(jq -r '.tagName' <<< "$release_info")"
+    fi
+  fi
+  git rev-parse --verify --end-of-options "$ref^{commit}"
 }
 
 # gh release view juga menemukan draft jika publikasi terputus saat upload.
@@ -24,23 +45,23 @@ draft=false
 if [[ -n "$release" ]]; then
   draft=$(jq -r '.isDraft' <<< "$release")
   previous_notes=$(jq -r '.body // ""' <<< "$release")
-  previous_sha=$(sed -nE 's/^<!-- jarvis-build: ([0-9a-f]{40}) -->$/\1/p' <<< "$previous_notes" | tail -n 1)
-  # Rilis dari workflow lama hanya punya tag sebagai acuan commit.
-  previous_commit=$(git rev-parse --verify "${previous_sha:-refs/tags/$tag}^{commit}")
+  pending_sha=$(release_marker pending-build "$previous_notes")
+  if [[ -n "$pending_sha" ]]; then
+    previous_commit=$(git rev-parse --verify "$pending_sha^{commit}")
+  else
+    previous_commit=$(release_commit "$release")
+  fi
   if ! git merge-base --is-ancestor "$previous_commit" "$GITHUB_SHA"; then
     echo "Publikasi $tag dilewati. Rilis sudah mencatat commit $previous_commit."
     exit 0
   fi
+  previous_notes=$(sed -E '/^<!-- jarvis-pending-build: [0-9a-f]{40} -->$/d' <<< "$previous_notes")
 fi
 
 assets=(dist/*.exe dist/*.msi)
 for asset in "${assets[@]}"; do
   [[ -f "$asset" ]] || { echo "Installer tidak ditemukan: $asset" >&2; exit 1; }
 done
-if [[ -f dist/latest.json ]]; then
-  assets+=(dist/latest.json)
-fi
-
 notes_file=$(mktemp)
 trap 'rm -f "$notes_file"' EXIT
 node scripts/changelog-notes.js "$version" > "$notes_file"
@@ -54,30 +75,44 @@ if [[ ! -s "$notes_file" ]]; then
 fi
 printf '\n<!-- jarvis-build: %s -->\n' "$GITHUB_SHA" >> "$notes_file"
 
+latest=false
 if [[ -z "$release" || "$draft" == true ]]; then
-  # Versi lama yang selesai belakangan tidak boleh menggantikan Latest.
-  latest=true
-  latest_release=$(find_release)
-  if [[ -n "$latest_release" ]]; then
-    latest_tag=$(jq -r '.tagName' <<< "$latest_release")
-    latest_commit=$(git rev-parse --verify "refs/tags/$latest_tag^{commit}")
-    if ! git merge-base --is-ancestor "$latest_commit" "$GITHUB_SHA"; then
-      latest=false
+  # Hanya build dari riwayat main yang dapat menjadi target auto-update.
+  if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+    latest=true
+    latest_release=$(find_release)
+    if [[ -n "$latest_release" ]]; then
+      latest_commit=$(release_commit "$latest_release")
+      if ! git merge-base --is-ancestor "$latest_commit" "$GITHUB_SHA"; then
+        latest=false
+      fi
     fi
   fi
 fi
 
 if [[ -n "$release" ]]; then
-  # Simpan commit sebelum mengganti aset. Retry commit yang sama boleh melanjutkan upload.
-  gh release edit "$tag" --notes-file "$notes_file"
-  gh release upload "$tag" "${assets[@]}" --clobber
+  # Tahan build lama selama penggantian aset. Update catatan akhir setelah semua upload selesai.
+  printf '%s\n\n<!-- jarvis-pending-build: %s -->\n' "$previous_notes" "$GITHUB_SHA" |
+    gh release edit "$tag" --notes-file -
+  if ! gh release upload "$tag" "${assets[@]}" --clobber ||
+    { [[ -f dist/latest.json ]] && ! gh release upload "$tag" dist/latest.json --clobber; }; then
+    echo "::error::Upload $tag terhenti. Jalankan ulang job publikasi untuk commit $GITHUB_SHA."
+    exit 1
+  fi
   if [[ "$draft" == true ]]; then
-    gh release edit "$tag" --draft=false --latest="$latest"
+    gh release edit "$tag" --target "$GITHUB_SHA" --draft=false --latest="$latest" --notes-file "$notes_file"
+  else
+    gh release edit "$tag" --notes-file "$notes_file"
   fi
 else
+  if [[ -f dist/latest.json ]]; then
+    assets+=(dist/latest.json)
+  fi
   gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
     --title "Jarvis $tag" --notes-file "$notes_file" --latest="$latest"
 fi
 
 # Pra-rilis lama "terbaru" diganti rilis bernomor versi.
-gh release delete terbaru --cleanup-tag -y 2>/dev/null || true
+if [[ "$latest" == true ]]; then
+  gh release delete terbaru --cleanup-tag -y 2>/dev/null || true
+fi
