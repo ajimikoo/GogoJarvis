@@ -27,6 +27,7 @@ mod memory;
 mod mic_mute;
 mod misses;
 mod net;
+mod notifications;
 mod overlay;
 mod settings;
 mod setup;
@@ -89,7 +90,7 @@ pub fn run() {
             });
             handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
-            overlay::setup(current.island_fullscreen_line);
+            overlay::setup(current.island_fullscreen_line, current.island_clock);
             commands::apply_autostart(&handle, current.launch_at_startup);
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");
@@ -117,6 +118,7 @@ pub fn run() {
             briefing::start(&handle);
             alarm::start(&handle);
             island::start(&handle);
+            notifications::start(&handle);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -135,6 +137,7 @@ pub fn run() {
             commands::test_voice,
             commands::voice_status,
             commands::open_speech_settings,
+            commands::open_notifications_settings,
             commands::ai_providers,
             commands::set_api_key,
             commands::test_ai,
@@ -161,13 +164,16 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("gagal menyiapkan Jarvis")
-        .run(|_, event| {
-            if let tauri::RunEvent::ExitRequested {
+        .run(|_, event| match event {
+            tauri::RunEvent::ExitRequested {
                 code: None, api, ..
-            } = event
-            {
+            } => {
                 // Menutup jendela terakhir tidak mengakhiri proses tray.
                 api.prevent_exit();
             }
+            tauri::RunEvent::Exit => {
+                notifications::shutdown();
+            }
+            _ => {}
         });
 }

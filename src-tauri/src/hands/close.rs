@@ -142,7 +142,17 @@ fn title_case(s: &str) -> String {
 
 /// Jendela yang sedang aktif: (judul, nama program), kecuali Jarvis sendiri.
 pub fn active_window() -> Option<(String, String)> {
-    imp::active_window()
+    imp::active_win().map(|w| (w.title, w.exe))
+}
+
+/// Informasi lengkap jendela yang sedang aktif (termasuk HWND), kecuali Jarvis sendiri.
+pub fn active_win() -> Option<Win> {
+    imp::active_win()
+}
+
+/// Fokuskan jendela tertentu ke depan bila masih terbuka.
+pub fn focus_window(id: isize) -> Result<(), String> {
+    imp::focus_window(id)
 }
 
 /// Jalankan: cari jendela, lalu tutup. Mengembalikan nama yang ditutup.
@@ -352,24 +362,82 @@ mod imp {
         }
     }
 
-    /// Jendela di depan: (judul, nama program). `None` kalau itu Jarvis sendiri.
-    pub fn active_window() -> Option<(String, String)> {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    /// Fokuskan jendela target dan pastikan benar-benar menjadi jendela foreground.
+    pub fn focus_window(id: isize) -> Result<(), String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, IsWindow, GA_ROOTOWNER,
+        };
+        let hwnd = id as HWND;
+        // SAFETY: memvalidasi handle lalu memfokuskan jendela milik pengguna.
+        unsafe {
+            if IsWindow(hwnd) == 0 {
+                return Err("Jendela chat sudah ditutup.".into());
+            }
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let fg = GetForegroundWindow();
+            let fg_root = if fg.is_null() {
+                fg
+            } else {
+                let r = GetAncestor(fg, GA_ROOTOWNER);
+                if r.is_null() {
+                    fg
+                } else {
+                    r
+                }
+            };
+            if fg != hwnd && fg_root != hwnd {
+                keybd_event(0x12, 0, 0, 0);
+                let _ = SetForegroundWindow(hwnd);
+                keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+                std::thread::sleep(std::time::Duration::from_millis(90));
+            }
+            let now_fg = GetForegroundWindow();
+            let now_root = if now_fg.is_null() {
+                now_fg
+            } else {
+                let r = GetAncestor(now_fg, GA_ROOTOWNER);
+                if r.is_null() {
+                    now_fg
+                } else {
+                    r
+                }
+            };
+            if now_fg == hwnd || now_root == hwnd {
+                Ok(())
+            } else {
+                Err("Jendela chat tidak bisa difokuskan.".into())
+            }
+        }
+    }
+
+    /// Jendela di depan lengkap dengan HWND, judul, dan nama program (`None` kalau Jarvis sendiri).
+    pub fn active_win() -> Option<Win> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, GA_ROOTOWNER,
+        };
         // SAFETY: hanya membaca judul dan pemilik jendela.
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.is_null() {
                 return None;
             }
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            let target = if root.is_null() { hwnd } else { root };
             let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
+            GetWindowThreadProcessId(target, &mut pid);
             if pid == std::process::id() {
                 return None;
             }
             let mut buf = [0u16; 512];
-            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            let n = GetWindowTextW(target, buf.as_mut_ptr(), buf.len() as i32);
             let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
-            Some((title, exe_name(pid)))
+            Some(Win {
+                id: target as isize,
+                title,
+                exe: exe_name(pid),
+            })
         }
     }
 }
@@ -377,8 +445,11 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::Win;
-    pub fn active_window() -> Option<(String, String)> {
+    pub fn active_win() -> Option<Win> {
         None
+    }
+    pub fn focus_window(_id: isize) -> Result<(), String> {
+        Ok(())
     }
     pub fn top_windows() -> Vec<Win> {
         Vec::new()

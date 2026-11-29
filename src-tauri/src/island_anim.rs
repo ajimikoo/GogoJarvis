@@ -48,7 +48,24 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
 }
 
 pub const MINI_WIDTH: f32 = 300.0;
+pub const MINI_CLOCK_EXTRA: f32 = 48.0;
 pub const PLAYER_WIDTH: f32 = 380.0;
+pub const NOTIFY_WIDTH: f32 = 380.0;
+
+/// Lebar pemutar mini (sedikit lebih lebar bila jam ditampilkan).
+pub fn mini_width(show_clock: bool) -> f32 {
+    if show_clock {
+        MINI_WIDTH + MINI_CLOCK_EXTRA
+    } else {
+        MINI_WIDTH
+    }
+}
+
+/// Milidetik hingga pergantian menit berikutnya (untuk memperbarui jam tanpa polling boros).
+pub fn ms_until_next_minute(second: u32, millis: u32) -> u32 {
+    let passed = u64::from(second.min(59)) * 1000 + u64::from(millis.min(999));
+    60_000u64.saturating_sub(passed).clamp(50, 60_000) as u32
+}
 
 /// Campuran konten mengikuti animasi hover, termasuk saat arahnya berbalik.
 pub fn player_reveal(progress: f32) -> f32 {
@@ -87,6 +104,7 @@ pub enum Mode {
     Idle,
     Compact,
     Card,
+    Notify,
     Mini,
     Player,
     /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
@@ -143,6 +161,8 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         } else {
             Mode::Card
         }
+    } else if m.notification.is_some() {
+        Mode::Notify
     } else if m.media.is_some() {
         if hover {
             Mode::Player
@@ -221,6 +241,14 @@ mod tests {
         m.media = Some(NowPlaying::default());
         assert_eq!(mode_of(&m, false), Mode::Mini);
         assert_eq!(mode_of(&m, true), Mode::Player);
+        m.notification = Some(crate::overlay::NotificationBanner {
+            id: 1,
+            app: "Discord".into(),
+            title: "Pesan baru".into(),
+            body: "Halo".into(),
+            accent: 0x5865f2,
+        });
+        assert_eq!(mode_of(&m, false), Mode::Notify);
         m.active = true;
         m.assistant.state = AssistantState::Listening;
         assert_eq!(mode_of(&m, true), Mode::Compact);
@@ -234,9 +262,17 @@ mod tests {
         });
         assert_eq!(mode_of(&m, false), Mode::Card);
         m.active = false;
+        m.notification = None;
         assert_eq!(mode_of(&m, false), Mode::Mini);
         m.media = None;
         assert_eq!(mode_of(&m, false), Mode::Timer);
+    }
+
+    #[test]
+    fn clock_interval_waits_for_next_minute() {
+        assert_eq!(ms_until_next_minute(0, 0), 60_000);
+        assert_eq!(ms_until_next_minute(30, 500), 29_500);
+        assert_eq!(ms_until_next_minute(59, 980), 50);
     }
 
     #[test]
