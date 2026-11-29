@@ -14,7 +14,7 @@
 Jarvis diam di system tray, membuka aplikasi, mengatur musik, mengetik untukmu, dan menjawab pertanyaan,<br>
 lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
-<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="docs/assets/download.svg" height="48"></a>
+<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-19e6ff?style=for-the-badge&logo=windows&logoColor=07080c"></a>
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 

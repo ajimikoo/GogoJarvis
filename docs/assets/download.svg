@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="252" height="48" viewBox="0 0 252 48">
-  <rect width="252" height="48" rx="10" fill="#19e6ff"/>
-  <g transform="translate(22 15)" fill="#07080c">
-    <rect width="8.5" height="8.5"/><rect x="9.5" width="8.5" height="8.5"/>
-    <rect y="9.5" width="8.5" height="8.5"/><rect x="9.5" y="9.5" width="8.5" height="8.5"/>
-  </g>
-  <text x="52" y="30" font-family="'Segoe UI',Inter,'Helvetica Neue',Arial,sans-serif" font-size="16" font-weight="700" fill="#07080c">Unduh untuk Windows</text>
-</svg>
