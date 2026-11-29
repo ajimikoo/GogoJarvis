@@ -415,6 +415,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_REPOSITION
             | WM_FULLSCREEN
             | WM_TIMER
+            | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
             | WM_MOUSEMOVE
             | MOUSE_LEAVE
@@ -584,7 +585,12 @@ impl View {
                 return;
             }
         } else {
-            let frame = self.scene_frame(now, Local::now());
+            let old_battery = if self.scene.model.battery {
+                read_battery_status()
+            } else {
+                None
+            };
+            let frame = self.scene_frame(now, Local::now(), old_battery);
             let old = std::mem::replace(
                 &mut self.scene,
                 Scene {

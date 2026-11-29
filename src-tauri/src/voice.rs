@@ -46,12 +46,27 @@ const SYNTH_PER_CHAR: Duration = Duration::from_millis(40);
 #[derive(Default)]
 pub struct Voice {
     piper: Mutex<Option<Piper>>,
-    /// True selama audio sedang diputar; telinga mengabaikan mikrofon saat ini.
-    playing: AtomicBool,
+    /// Jumlah pemutar audio aktif (TTS / alarm / pratinjau); > 0 = telinga abaikan mikrofon.
+    playing_owners: AtomicUsize,
     /// Bunyi tanda siap sedang diputar sampai waktu ini.
     chime_until: Mutex<Option<Instant>>,
     /// Kalimat yang sedang diputar, dibaca telinga sebagai acuan peredam gema.
     echo: Mutex<Option<EchoSource>>,
+}
+
+struct PlayGuard<'a>(&'a Voice);
+
+impl<'a> PlayGuard<'a> {
+    fn acquire(voice: &'a Voice) -> Self {
+        voice.playing_owners.fetch_add(1, Ordering::SeqCst);
+        Self(voice)
+    }
+}
+
+impl Drop for PlayGuard<'_> {
+    fn drop(&mut self) {
+        self.0.playing_owners.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Audio yang sedang diputar beserta posisi putarnya (dimajukan callback speaker).
@@ -64,7 +79,7 @@ struct EchoSource {
 
 impl Voice {
     pub fn is_playing(&self) -> bool {
-        self.playing.load(Ordering::Relaxed)
+        self.playing_owners.load(Ordering::SeqCst) > 0
     }
 
     /// True selama bunyi tanda siap diputar (mikrofon diabaikan sebentar).
@@ -291,7 +306,7 @@ pub fn play_alarm_ringtone(
     };
     let volume = (s.voice_volume as f32 / 100.0 * 0.55).clamp(0.0, 1.0);
     let voice_state = app.state::<Voice>();
-    voice_state.playing.store(true, Ordering::SeqCst);
+    let _play_guard = PlayGuard::acquire(&voice_state);
 
     let mut played_custom = false;
     if let Some(path) = ringtone_id
@@ -304,11 +319,10 @@ pub fn play_alarm_ringtone(
     }
     if !played_custom {
         let (samples, rate) = alarm_ringtone_samples(ringtone_id);
-        if let Err(e) = play(&samples, rate, volume, &alive) {
+        if let Err(e) = play(&samples, rate, volume, &alive, None) {
             log::debug!("alarm ringtone: {e}");
         }
     }
-    voice_state.playing.store(false, Ordering::SeqCst);
 }
 
 fn play_custom_audio_file(
@@ -327,7 +341,7 @@ fn play_custom_audio_file(
         .flatten()
         .and_then(|bytes| parse_wav(&bytes).ok())
     {
-        return play(&samples, rate, volume, alive).is_ok();
+        return play(&samples, rate, volume, alive, None).is_ok();
     }
     #[cfg(windows)]
     {
@@ -342,8 +356,11 @@ fn play_custom_audio_file(
 
 #[cfg(windows)]
 fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> bool {
-    use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+    use std::sync::atomic::AtomicU64;
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     type MciSendStringWFn = unsafe extern "system" fn(*const u16, *mut u16, u32, usize) -> u32;
+    static MCI_SEQ: AtomicU64 = AtomicU64::new(1);
 
     let Some(path_str) = path.to_str() else {
         return false;
@@ -351,6 +368,7 @@ fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> boo
     if path_str.contains('"') || path_str.contains('\0') {
         return false;
     }
+    let alias = format!("jarvis_alarm_{}", MCI_SEQ.fetch_add(1, Ordering::Relaxed));
     let dll_name: Vec<u16> = "winmm.dll\0".encode_utf16().collect();
     // SAFETY: memuat `winmm.dll` bawaan Windows dan memanggil `mciSendStringW`.
     unsafe {
@@ -371,26 +389,25 @@ fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> boo
             let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
             (rc, String::from_utf16_lossy(&buf[..len]))
         };
-        let _ = send("close jarvis_alarm");
-        let (rc, _) = send(&format!("open \"{path_str}\" alias jarvis_alarm"));
+        let (rc, _) = send(&format!("open \"{path_str}\" alias {alias}"));
         if rc != 0 {
             let _ = FreeLibrary(lib);
             return false;
         }
         let vol = u32::from(volume_pct.min(100)) * 10;
-        let _ = send(&format!("setaudio jarvis_alarm volume to {vol}"));
-        let (play_rc, _) = send("play jarvis_alarm");
+        let _ = send(&format!("setaudio {alias} volume to {vol}"));
+        let (play_rc, _) = send(&format!("play {alias}"));
         if play_rc == 0 {
             while alive() {
-                let (st_rc, mode) = send("status jarvis_alarm mode");
+                let (st_rc, mode) = send(&format!("status {alias} mode"));
                 if st_rc != 0 || !mode.trim().eq_ignore_ascii_case("playing") {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(80));
             }
         }
-        let _ = send("stop jarvis_alarm");
-        let _ = send("close jarvis_alarm");
+        let _ = send(&format!("stop {alias}"));
+        let _ = send(&format!("close {alias}"));
         let _ = FreeLibrary(lib);
         play_rc == 0
     }
@@ -661,6 +678,7 @@ pub fn speak_stream(
         });
 
         let mut played = false;
+        let mut play_guard: Option<PlayGuard<'_>> = None;
         let mut result = Ok(());
         for audio in audio_rx.iter() {
             if !alive() {
@@ -673,7 +691,9 @@ pub fn speak_stream(
                     break;
                 }
             };
-            voice.playing.store(true, Ordering::Relaxed);
+            if play_guard.is_none() {
+                play_guard = Some(PlayGuard::acquire(&voice));
+            }
             played = true;
             let volume = s.voice_volume as f32 / 100.0;
             if let Err(e) = play(&samples, rate, volume, alive, Some(&voice.echo)) {
@@ -689,7 +709,7 @@ pub fn speak_stream(
             if alive() {
                 std::thread::sleep(Duration::from_millis(150));
             }
-            voice.playing.store(false, Ordering::Relaxed);
+            drop(play_guard);
         }
         result.map(|()| played)
     })
@@ -817,6 +837,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
             rate = u32_at(body + 4);
             bits = u16_at(body + 14);
         } else if id == b"data" {
+            if rate == 0 {
+                return Err("WAV dengan sample rate tidak valid".into());
+            }
             if bits != 16 {
                 return Err(format!("WAV {bits}-bit belum didukung"));
             }

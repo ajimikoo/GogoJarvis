@@ -198,12 +198,41 @@ fn find_whatsapp_window() -> Option<close::Win> {
     })
 }
 
-fn wait_for_whatsapp_composer(timeout_ms: u64) -> Option<ChatWindow> {
+fn identity_matches_contact(identity: &str, hints: &[&str]) -> bool {
+    let lower = identity.to_lowercase();
+    let digits: String = identity.chars().filter(|c| c.is_ascii_digit()).collect();
+    for hint in hints {
+        let h = hint.trim().to_lowercase();
+        if h.len() >= 2 && lower.contains(&h) {
+            return true;
+        }
+        let h_digits: String = h.chars().filter(|c| c.is_ascii_digit()).collect();
+        if h_digits.len() >= 8 {
+            let tail = &h_digits[h_digits.len() - 8..];
+            if digits.contains(tail) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn wait_for_whatsapp_contact_chat(
+    timeout_ms: u64,
+    prev_identity: Option<&str>,
+    hints: &[&str],
+) -> Option<ChatWindow> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     while std::time::Instant::now() < deadline {
         let ready = find_whatsapp_window().and_then(|win| {
             let (app, identity) = identify_chat_window(&win)?;
-            (app == "WhatsApp" && imp::composer_name(win.id).is_some()).then_some(ChatWindow {
+            if app != "WhatsApp" || imp::composer_name(win.id).is_none() {
+                return None;
+            }
+            let verified = identity_matches_contact(&identity, hints)
+                || imp::chat_header_matches(win.id, hints)
+                || prev_identity.is_some_and(|prev| prev != identity);
+            verified.then_some(ChatWindow {
                 hwnd: win.id,
                 app,
                 identity,
@@ -228,6 +257,9 @@ pub fn open_whatsapp_contact(
     if clean_name.is_empty() {
         return Err("Nama kontak tujuan kosong.".into());
     }
+    let prev_identity = find_whatsapp_window()
+        .and_then(|w| identify_chat_window(&w))
+        .map(|(_, id)| id);
 
     // Jalur 1: alias kontak tersimpan di Pengaturan (akurasi 100%).
     if let Some(alias) = match_contact_alias(&clean_name, contacts) {
@@ -236,12 +268,15 @@ pub fn open_whatsapp_contact(
             let uri = format!("whatsapp://send?phone={phone}");
             system::shell_open(&uri)
                 .map_err(|e| format!("Gagal membuka WhatsApp untuk {}: {e}", alias.name))?;
-            if let Some(chat) = wait_for_whatsapp_composer(5500) {
+            let hints = [alias.name.as_str(), phone.as_str()];
+            if let Some(chat) =
+                wait_for_whatsapp_contact_chat(5500, prev_identity.as_deref(), &hints)
+            {
                 let _ = close::focus_window(chat.hwnd);
                 return Ok((chat, alias.name.clone()));
             }
             return Err(format!(
-                "WhatsApp terbuka untuk {}, tapi kotak pesan belum siap. Coba ulangi sebentar lagi.",
+                "Ruang chat {} di WhatsApp belum bisa dipastikan terbuka. Pastikan chat-nya tampil lalu coba ulangi.",
                 alias.name
             ));
         }
@@ -271,16 +306,12 @@ pub fn open_whatsapp_contact(
     std::thread::sleep(std::time::Duration::from_millis(180));
     let matched_label = imp::search_and_open_whatsapp_contact(win.id, &clean_name)?;
 
-    // Tunggu ruang chat selesai dimuat agar identitas ruang chat akurat saat konfirmasi.
-    let chat = wait_for_whatsapp_composer(2500)
-        .or_else(|| {
-            identify_chat_window(&win).map(|(app, identity)| ChatWindow {
-                hwnd: win.id,
-                app,
-                identity,
-            })
-        })
-        .ok_or_else(|| format!("Ruang chat untuk “{clean_name}” belum terbuka di WhatsApp."))?;
+    // Tunggu ruang chat selesai dimuat dan verifikasi bahwa kontak tujuan benar-benar terbuka.
+    let hints = [matched_label.as_str(), clean_name.as_str()];
+    let chat = wait_for_whatsapp_contact_chat(3000, prev_identity.as_deref(), &hints)
+        .ok_or_else(|| {
+            format!("Ruang chat untuk “{matched_label}” belum bisa dipastikan terbuka di WhatsApp.")
+        })?;
     Ok((chat, matched_label))
 }
 
@@ -409,7 +440,8 @@ enum ComposerReady {
 #[cfg(windows)]
 mod imp {
     use super::{
-        score_input_candidate, score_search_candidate, system, ComposerReady, COMPOSER_MIN_SCORE,
+        identity_matches_contact, score_input_candidate, score_search_candidate, system,
+        ComposerReady, COMPOSER_MIN_SCORE,
     };
     use strsim::jaro_winkler;
     use windows::core::Interface;
@@ -907,6 +939,55 @@ mod imp {
             Ok(matched_name)
         }
     }
+
+    /// Cek apakah header ruang chat (panel kanan atas WhatsApp) memuat nama/nomor kontak target.
+    pub fn chat_header_matches(hwnd: isize, hints: &[&str]) -> bool {
+        let raw_hwnd = HWND(hwnd as *mut _);
+        // SAFETY: baca-saja elemen header ruang chat melalui UI Automation.
+        unsafe {
+            let mut win_rect = RECT::default();
+            if GetWindowRect(raw_hwnd, &mut win_rect).is_err() {
+                return false;
+            }
+            let win_w = win_rect.right - win_rect.left;
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Ok(uia): windows::core::Result<IUIAutomation> =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(root) = uia.ElementFromHandle(raw_hwnd) else {
+                return false;
+            };
+            let Ok(cond) = uia.CreateTrueCondition() else {
+                return false;
+            };
+            let Ok(all) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let count = all.Length().unwrap_or(0);
+            for i in 0..count {
+                let Ok(el) = all.GetElement(i) else {
+                    continue;
+                };
+                let Ok(r) = el.CurrentBoundingRectangle() else {
+                    continue;
+                };
+                // Header kontak berada di area atas panel ruang chat (kanan daftar chat).
+                if r.top < win_rect.top
+                    || (r.top - win_rect.top) > 160
+                    || (win_w > 400 && (r.left - win_rect.left) < win_w / 4)
+                {
+                    continue;
+                }
+                let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                if !name.trim().is_empty() && identity_matches_contact(&name, hints) {
+                    return true;
+                }
+            }
+            false
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -931,6 +1012,10 @@ mod imp {
 
     pub fn search_and_open_whatsapp_contact(_hwnd: isize, query: &str) -> Result<String, String> {
         Ok(query.to_string())
+    }
+
+    pub fn chat_header_matches(_hwnd: isize, _hints: &[&str]) -> bool {
+        true
     }
 }
 

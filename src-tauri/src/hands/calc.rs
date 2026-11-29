@@ -46,7 +46,7 @@ fn clean_query(raw: &str) -> String {
     // Pisahkan operator simbol yang menempel dengan angka, kecuali titik/koma desimal.
     let mut spaced = String::with_capacity(s.len() + 16);
     for c in s.chars() {
-        if matches!(c, '+' | '*' | '/' | '^' | '(' | ')') {
+        if matches!(c, '+' | '-' | '*' | '/' | '^' | '(' | ')') {
             spaced.push(' ');
             spaced.push(c);
             spaced.push(' ');
@@ -166,12 +166,22 @@ pub fn format_number(val: f64, en: bool) -> String {
     }
 }
 
-/// Parse angka mentah (`"450.000"`, `"12,5"`, `"12.5"`, `"20"`).
+/// Parse angka mentah (`"450.000"`, `"12,5"`, `"12.5"`, `"1,234.5"`, `"-40"`).
 fn parse_raw_number(tok: &str) -> Option<f64> {
-    let t = tok.trim_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != ',');
+    let trimmed = tok.trim_matches(|c: char| {
+        !c.is_ascii_digit() && !matches!(c, '.' | ',' | '+' | '-')
+    });
+    let (neg, t) = if let Some(rest) = trimmed.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = trimmed.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, trimmed)
+    };
     if t.is_empty() || !t.chars().any(|c| c.is_ascii_digit()) {
         return None;
     }
+    let apply_sign = |v: f64| if neg { -v } else { v };
     // Cek pemisah ribuan Indonesia seperti `450.000` atau `1.250.000`.
     let dot_parts: Vec<&str> = t.split('.').collect();
     if dot_parts.len() >= 2
@@ -182,7 +192,7 @@ fn parse_raw_number(tok: &str) -> Option<f64> {
             .iter()
             .all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
     {
-        return dot_parts.concat().parse::<f64>().ok();
+        return dot_parts.concat().parse::<f64>().ok().map(apply_sign);
     }
     // Cek koma ribuan Inggris seperti `450,000`.
     let comma_parts: Vec<&str> = t.split(',').collect();
@@ -194,14 +204,18 @@ fn parse_raw_number(tok: &str) -> Option<f64> {
             .iter()
             .all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
     {
-        return comma_parts.concat().parse::<f64>().ok();
+        return comma_parts.concat().parse::<f64>().ok().map(apply_sign);
     }
-    // Kalau ada titik ribuan + koma desimal (`1.250,5`), hapus titik lalu ubah koma jadi titik.
+    // Pemisah campuran: separator yang muncul paling kanan adalah desimal
+    // (`1,234.5` → EN, `1.234,5` → ID).
     if t.contains('.') && t.contains(',') {
-        let normalized = t.replace('.', "").replace(',', ".");
-        return normalized.parse::<f64>().ok();
+        let normalized = match (t.rfind('.'), t.rfind(',')) {
+            (Some(d), Some(c)) if d > c => t.replace(',', ""),
+            _ => t.replace('.', "").replace(',', "."),
+        };
+        return normalized.parse::<f64>().ok().map(apply_sign);
     }
-    t.replace(',', ".").parse::<f64>().ok()
+    t.replace(',', ".").parse::<f64>().ok().map(apply_sign)
 }
 
 fn word_unit(w: &str) -> Option<f64> {
@@ -259,11 +273,12 @@ fn word_se_scale(w: &str) -> Option<f64> {
     })
 }
 
-/// Baca satu angka (digit atau kata Indonesia/Inggris) mulai dari `tokens[pos]`,
+/// Baca satu angka (digit atau kata Indonesia/Inggris) mulai dari `tokens[start]`,
 /// mengembalikan `(nilai, posisi_berikutnya)`.
 fn consume_number(tokens: &[&str], start: usize) -> Option<(f64, usize)> {
     let mut i = start;
     let mut total = 0.0f64;
+    let mut hundreds = 0.0f64;
     let mut current = 0.0f64;
     let mut any = false;
 
@@ -289,10 +304,11 @@ fn consume_number(tokens: &[&str], start: usize) -> Option<(f64, usize)> {
         }
         if let Some(v) = word_se_scale(w) {
             if v >= 1_000.0 {
-                total += current + v;
+                total += hundreds + current + v;
+                hundreds = 0.0;
                 current = 0.0;
             } else {
-                current += v;
+                hundreds += v;
             }
             any = true;
             i += 1;
@@ -315,6 +331,7 @@ fn consume_number(tokens: &[&str], start: usize) -> Option<(f64, usize)> {
             continue;
         }
         if w == "puluh" && any {
+            // Hanya kalikan digit puluhan aktif, jangan mengalikan ratusan yang sudah selesai.
             current *= 10.0;
             i += 1;
             continue;
@@ -324,10 +341,13 @@ fn consume_number(tokens: &[&str], start: usize) -> Option<(f64, usize)> {
                 break;
             }
             if sc >= 1_000.0 {
-                total += (if current == 0.0 { 1.0 } else { current }) * sc;
+                let group = hundreds + current;
+                total += (if group == 0.0 { 1.0 } else { group }) * sc;
+                hundreds = 0.0;
                 current = 0.0;
             } else {
-                current = (if current == 0.0 { 1.0 } else { current }) * sc;
+                hundreds += (if current == 0.0 { 1.0 } else { current }) * sc;
+                current = 0.0;
             }
             i += 1;
             continue;
@@ -336,19 +356,28 @@ fn consume_number(tokens: &[&str], start: usize) -> Option<(f64, usize)> {
     }
 
     if any {
-        Some((total + current, i))
+        Some((total + hundreds + current, i))
     } else {
         None
     }
 }
 
-fn parse_whole_number(s: &str) -> Option<f64> {
-    let tokens: Vec<&str> = s.split_whitespace().collect();
+fn parse_signed_number(tokens: &[&str]) -> Option<f64> {
     if tokens.is_empty() {
         return None;
     }
-    let (val, end) = consume_number(&tokens, 0)?;
-    (end == tokens.len()).then_some(val)
+    let (neg, start) = match tokens[0] {
+        "-" | "minus" => (true, 1),
+        "+" | "plus" => (false, 1),
+        _ => (false, 0),
+    };
+    let (val, end) = consume_number(tokens, start)?;
+    (end == tokens.len()).then_some(if neg { -val } else { val })
+}
+
+fn parse_whole_number(s: &str) -> Option<f64> {
+    let tokens: Vec<&str> = s.split_whitespace().collect();
+    parse_signed_number(&tokens)
 }
 
 /// Hitung persentase:
@@ -740,19 +769,32 @@ fn try_unit_conversion(s: &str, en: bool) -> Option<CalcResult> {
             continue;
         };
         let left_tokens: Vec<&str> = left.split_whitespace().collect();
-        let Some((val, num_end)) = consume_number(&left_tokens, 0) else {
-            continue;
-        };
-        if num_end >= left_tokens.len() {
+        if left_tokens.len() < 2 {
             continue;
         }
-        let from_str = left_tokens[num_end..].join(" ");
-        let Some(from_unit) = parse_unit(&from_str) else {
+        // Identifikasi satuan sumber dari ujung kanan lebih dulu agar `"300 k to c"`
+        // dibaca sebagai 300 Kelvin (bukan 300 ribu).
+        let mut matched: Option<(f64, Unit)> = None;
+        for ulen in [2usize, 1] {
+            if left_tokens.len() <= ulen {
+                continue;
+            }
+            let split = left_tokens.len() - ulen;
+            let from_str = left_tokens[split..].join(" ");
+            let Some(from_unit) = parse_unit(&from_str) else {
+                continue;
+            };
+            if from_unit.kind != to_unit.kind {
+                continue;
+            }
+            if let Some(val) = parse_signed_number(&left_tokens[..split]) {
+                matched = Some((val, from_unit));
+                break;
+            }
+        }
+        let Some((val, from_unit)) = matched else {
             continue;
         };
-        if from_unit.kind != to_unit.kind {
-            continue;
-        }
         let out = if from_unit.kind == UnitKind::Temp {
             convert_temp(val, from_unit.code, to_unit.code)
         } else {
@@ -931,10 +973,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_term(&mut self) -> Result<f64, &'static str> {
-        let mut lhs = self.parse_power()?;
+        let mut lhs = self.parse_unary()?;
         while let Some(op @ (Tok::Mul | Tok::Div)) = self.peek() {
             self.pos += 1;
-            let rhs = self.parse_power()?;
+            let rhs = self.parse_unary()?;
             if op == Tok::Div {
                 if rhs.abs() < 1e-12 {
                     return Err("div_zero");
@@ -945,19 +987,6 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(lhs)
-    }
-
-    fn parse_power(&mut self) -> Result<f64, &'static str> {
-        let base = self.parse_unary()?;
-        if self.peek() == Some(Tok::Pow) {
-            self.pos += 1;
-            let exp = self.parse_power()?;
-            if exp.abs() > 100.0 {
-                return Err("overflow");
-            }
-            return Ok(base.powf(exp));
-        }
-        Ok(base)
     }
 
     fn parse_unary(&mut self) -> Result<f64, &'static str> {
@@ -978,8 +1007,21 @@ impl<'a> Parser<'a> {
                 }
                 Ok(v.sqrt())
             }
-            _ => self.parse_primary(),
+            _ => self.parse_power(),
         }
+    }
+
+    fn parse_power(&mut self) -> Result<f64, &'static str> {
+        let base = self.parse_primary()?;
+        if self.peek() == Some(Tok::Pow) {
+            self.pos += 1;
+            let exp = self.parse_unary()?;
+            if exp.abs() > 100.0 {
+                return Err("overflow");
+            }
+            return Ok(base.powf(exp));
+        }
+        Ok(base)
     }
 
     fn parse_primary(&mut self) -> Result<f64, &'static str> {
@@ -1074,6 +1116,29 @@ mod tests {
 
         let r = evaluate("What is 125 times 18?", true).unwrap();
         assert_eq!(r.reply, "The result is 2,250.");
+
+        assert_eq!(evaluate("5-2", false).unwrap().reply, "Hasilnya 3.");
+        assert_eq!(evaluate("-2^2", false).unwrap().reply, "Hasilnya -4.");
+        assert_eq!(evaluate("(-2)^2", false).unwrap().reply, "Hasilnya 4.");
+        assert_eq!(evaluate("2^-2", true).unwrap().reply, "The result is 0.25.");
+        assert_eq!(
+            evaluate("1,234.5 + 0.5", true).unwrap().reply,
+            "The result is 1,235."
+        );
+        assert_eq!(
+            evaluate("1.234,5 + 0,5", false).unwrap().reply,
+            "Hasilnya 1.235."
+        );
+        assert_eq!(
+            evaluate("dua ratus tiga puluh lima tambah satu", false)
+                .unwrap()
+                .reply,
+            "Hasilnya 236."
+        );
+        assert_eq!(
+            evaluate("300 k tambah 1", false).unwrap().reply,
+            "Hasilnya 300.001."
+        );
     }
 
     #[test]
@@ -1083,6 +1148,12 @@ mod tests {
 
         let r = evaluate("100 fahrenheit ke celcius", false).unwrap();
         assert!(r.reply.contains("37,7778"));
+
+        let r = evaluate("300 k to c", true).unwrap();
+        assert!(r.reply.contains("26.85"));
+
+        let r = evaluate("-40 c to f", true).unwrap();
+        assert!(r.reply.contains("-40"));
 
         let r = evaluate("2,5 kg berapa gram", false).unwrap();
         assert_eq!(r.reply, "2,5 kilogram sama dengan 2.500 gram.");

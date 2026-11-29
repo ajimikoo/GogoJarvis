@@ -69,6 +69,8 @@ pub struct Ear {
     /// Naik setiap kali Jarvis dibangunkan (wake word, pintasan, atau pertanyaan balik)
     /// agar buffer VAD sebelum bangun langsung dikosongkan.
     arm_seq: AtomicU64,
+    /// Waktu aktivasi terakhir: chunk mikrofon yang direkam sebelum waktu ini dibuang.
+    armed_at: Mutex<Option<Instant>>,
     /// Ucapan berikutnya langsung dianggap perintah sampai waktu ini.
     armed_until: Mutex<Option<Instant>>,
     status: Mutex<EarStatus>,
@@ -86,7 +88,9 @@ impl Ear {
 
     /// Seperti `arm`, dengan masa tunggu sendiri (mis. menunggu jawaban pertanyaan balik).
     pub fn arm_for(&self, secs: u64) {
-        *self.armed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(secs));
+        let now = Instant::now();
+        *self.armed_at.lock().unwrap() = Some(now);
+        *self.armed_until.lock().unwrap() = Some(now + Duration::from_secs(secs));
         self.arm_seq.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -100,6 +104,10 @@ impl Ear {
 
     fn arm_seq(&self) -> u64 {
         self.arm_seq.load(Ordering::SeqCst)
+    }
+
+    fn armed_at(&self) -> Option<Instant> {
+        *self.armed_at.lock().unwrap()
     }
 
     /// True sekali saat masa tunggu habis tanpa perintah.
@@ -268,7 +276,7 @@ fn listen(
 ) {
     let ear = app.state::<Ear>();
     let stt = cloud::engine(&s.stt);
-    let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    let (tx, rx) = mpsc::channel::<(Instant, Vec<f32>)>();
     let mut wanted_present = s.mic_device.as_deref().is_some_and(capture::has_device);
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
@@ -320,6 +328,7 @@ fn listen(
     // tunggu 7 detik tidak dibuang.
     let mut segment_armed = false;
     let mut last_arm_seq = ear.arm_seq();
+    let mut min_chunk_at: Option<Instant> = None;
     let mut last_partial = Instant::now();
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
@@ -382,15 +391,16 @@ fn listen(
             assistant::cancel_if_listening(app);
         }
         // Jika Jarvis baru saja dibangunkan (Ctrl+Space atau konfirmasi/pertanyaan balik),
-        // buang seluruh sisa ucapan sebelum bangun agar tidak ikut masuk ke perintah baru.
+        // kosongkan buffer VAD dan tandai batas waktu agar hanya chunk sebelum aktivasi
+        // yang dibuang (perintah yang diucapkan setelah aktivasi tetap dipertahankan).
         let cur_arm_seq = ear.arm_seq();
         if cur_arm_seq != last_arm_seq {
             last_arm_seq = cur_arm_seq;
+            min_chunk_at = ear.armed_at();
             vad.reset();
             segment_armed = false;
-            while rx.try_recv().is_ok() {}
         }
-        let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
+        let (chunk_at, chunk) = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(c) => {
                 last_chunk = Instant::now();
                 c
@@ -402,6 +412,9 @@ fn listen(
                 return;
             }
         };
+        if min_chunk_at.is_some_and(|cut| chunk_at < cut) {
+            continue;
+        }
         // Jangan dengarkan suara Jarvis sendiri atau saat mikrofon dibisukan;
         // reset VAD agar sisa ucapan sebelumnya tidak terbawa setelahnya.
         let voice = app.state::<crate::voice::Voice>();
@@ -454,11 +467,11 @@ fn listen(
                     crate::voice::chime(app);
                     ear.arm();
                     last_arm_seq = ear.arm_seq();
-                    // Kosongkan buffer VAD & sisa antrean mikrofon agar suara sebelum
-                    // wake word (dan wake word itu sendiri) tidak ikut masuk ke perintah.
+                    min_chunk_at = ear.armed_at();
+                    // Kosongkan buffer VAD agar suara sebelum wake word tidak ikut masuk
+                    // ke perintah, sementara chunk yang direkam setelah aktivasi tetap disimpan.
                     vad.reset();
                     segment_armed = false;
-                    while rx.try_recv().is_ok() {}
                     showing = true;
                     assistant::listening(app, "");
                     continue;

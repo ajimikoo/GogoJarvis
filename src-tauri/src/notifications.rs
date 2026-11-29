@@ -737,6 +737,8 @@ mod imp {
         shutting_down: bool,
         /// Profil QuietHours awal sebelum diubah Jarvis (`None` = belum diubah).
         original_profile: Option<String>,
+        /// Sisa cadangan Registry versi lama yang belum berhasil dipulihkan.
+        pending_legacy_reg: Option<Option<u32>>,
     }
 
     #[derive(Debug, Serialize, Deserialize)]
@@ -753,6 +755,7 @@ mod imp {
     static SUPPRESSION_STATE: Mutex<SuppressionState> = Mutex::new(SuppressionState {
         shutting_down: false,
         original_profile: None,
+        pending_legacy_reg: None,
     });
 
     struct RawToast {
@@ -936,11 +939,28 @@ mod imp {
     }
 
     fn has_pending_restore() -> bool {
-        SUPPRESSION_STATE
+        let st = SUPPRESSION_STATE
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .original_profile
-            .is_some()
+            .unwrap_or_else(|e| e.into_inner());
+        st.original_profile.is_some() || st.pending_legacy_reg.is_some()
+    }
+
+    fn try_restore_legacy_locked(st: &mut SuppressionState) -> bool {
+        let Some(val) = st.pending_legacy_reg else {
+            return true;
+        };
+        let ok = match val {
+            Some(v) => write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v),
+            None => delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE),
+        };
+        if ok {
+            st.pending_legacy_reg = None;
+            let _ = remove_backup_file();
+            broadcast_setting_change();
+            true
+        } else {
+            false
+        }
     }
 
     fn recover_stale_backup() {
@@ -952,18 +972,17 @@ mod imp {
             let _ = remove_backup_file();
             return;
         }
-        if let Some(profile) = b.profile.filter(|_| st.original_profile.is_none()) {
-            st.original_profile = Some(profile);
-            let _ = restore_locked(&mut st);
-        } else if b.profile.is_none() {
-            // Pulihkan cadangan Registry dari versi lama (`NOC_GLOBAL_SETTING_TOASTS_ENABLED`).
-            let ok = match b.value {
-                Some(v) => write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v),
-                None => delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE),
-            };
-            if ok {
-                let _ = remove_backup_file();
-                broadcast_setting_change();
+        match b.profile {
+            Some(profile) => {
+                if st.original_profile.is_none() {
+                    st.original_profile = Some(profile);
+                    let _ = restore_locked(&mut st);
+                }
+            }
+            None => {
+                // Pulihkan cadangan Registry dari versi lama (`NOC_GLOBAL_SETTING_TOASTS_ENABLED`).
+                st.pending_legacy_reg = Some(b.value);
+                let _ = try_restore_legacy_locked(&mut st);
             }
         }
     }
@@ -1281,6 +1300,10 @@ mod imp {
 
     fn set_windows_banner_suppression(enable: bool) {
         let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !try_restore_legacy_locked(&mut st) {
+            // Jangan timpa file cadangan Registry lama sebelum berhasil dipulihkan.
+            return;
+        }
         if enable {
             if st.shutting_down {
                 return;
@@ -1314,6 +1337,7 @@ mod imp {
     }
 
     fn restore_locked(st: &mut SuppressionState) -> bool {
+        let _ = try_restore_legacy_locked(st);
         let Some(prev) = st.original_profile.clone() else {
             return false;
         };

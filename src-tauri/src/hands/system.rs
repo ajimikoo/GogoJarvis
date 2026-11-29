@@ -818,7 +818,8 @@ fn wmi_set_brightness(target: u8) -> Result<(), String> {
     let script = format!(
         "$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; \
          if (-not $m) {{ exit 1 }}; \
-         Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]{target} }} | Out-Null"
+         $r = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]{target} }} -ErrorAction Stop; \
+         if ($null -ne $r -and $null -ne $r.ReturnValue -and $r.ReturnValue -ne 0) {{ exit 1 }}"
     );
     let out = hidden(Command::new("powershell").args(["-NoProfile", "-Command", &script]))
         .output()
@@ -837,9 +838,9 @@ fn with_primary_physical_monitor<T>(
         windows_sys::Win32::Foundation::HMODULE,
     ) -> Result<T, String>,
 ) -> Result<T, String> {
-    use windows_sys::Win32::Foundation::{HANDLE, POINT};
+    use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE, POINT};
     use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, HMONITOR, MONITOR_DEFAULTTOPRIMARY};
-    use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
     #[repr(C)]
     struct PhysicalMonitor {
@@ -931,12 +932,11 @@ fn ddc_set_brightness(target: u8) -> Result<(), String> {
             std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBrightnessFn>(p_get);
         let set_fn: SetBrightnessFn =
             std::mem::transmute::<unsafe extern "system" fn() -> isize, SetBrightnessFn>(p_set);
-        let (mut min_b, mut cur_b, mut max_b) = (0u32, 0u32, 100u32);
-        let mapped = if get_fn(mon, &mut min_b, &mut cur_b, &mut max_b) != 0 && max_b > min_b {
-            min_b + ((max_b - min_b) * u32::from(target.min(100))) / 100
-        } else {
-            u32::from(target.min(100))
-        };
+        let (mut min_b, mut cur_b, mut max_b) = (0u32, 0u32, 0u32);
+        if get_fn(mon, &mut min_b, &mut cur_b, &mut max_b) == 0 || max_b <= min_b {
+            return Err("Layar ini tidak mendukung pembacaan rentang kecerahan DDC/CI.".into());
+        }
+        let mapped = min_b + ((max_b - min_b) * u32::from(target.min(100))) / 100;
         if set_fn(mon, mapped) == 0 {
             return Err("Layar ini tidak mendukung pengaturan kecerahan otomatis.".into());
         }

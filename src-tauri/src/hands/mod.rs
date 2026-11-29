@@ -335,9 +335,6 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
 
 /// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
 fn act(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
-    if let Intent::SendMessage(text) = intent {
-        return prepare_send_message(&text, &Lang(settings.language == "en"));
-    }
     if intent.is_risky() {
         let key = match intent {
             Intent::Restart => "confirm_restart",
