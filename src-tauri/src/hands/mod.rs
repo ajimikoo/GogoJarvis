@@ -340,6 +340,16 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(format!("Tutup · {label}")),
             Err(e) => Outcome::say(e),
         },
+        Intent::Minimize(target) => match close::resize(target.as_deref(), false) {
+            Ok(label) => Outcome::say(format!("{} {label}.", l.t("Mengecilkan", "Minimizing")))
+                .with_action(format!("Kecilkan · {label}")),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::Maximize(target) => match close::resize(target.as_deref(), true) {
+            Ok(label) => Outcome::say(format!("{} {label}.", l.t("Membesarkan", "Maximizing")))
+                .with_action(format!("Besarkan · {label}")),
+            Err(e) => Outcome::say(e),
+        },
         Intent::Search(q) => {
             let url = format!("https://www.google.com/search?q={}", url_encode(&q));
             match system::shell_open(&url) {

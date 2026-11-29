@@ -1,8 +1,8 @@
-//! Ikon dan menu system tray.
+//! Ikon dan panel system tray. Panel tindakan cepat muncul lewat klik kanan; klik kiri
+//! sengaja tidak melakukan apa pun.
 
 use tauri::{
     image::Image,
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
@@ -108,8 +108,6 @@ const PANEL: &str = "tray-panel";
 const PANEL_WIDTH: f64 = 218.0;
 const PANEL_HEIGHT: f64 = 144.0;
 
-struct MuteItem(CheckMenuItem<tauri::Wry>);
-
 #[derive(Default)]
 struct PanelClick {
     dismissed_over_icon: Option<Instant>,
@@ -135,12 +133,6 @@ impl PanelClick {
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let mute = CheckMenuItem::with_id(app, "mute", "Bisukan mikrofon", true, false, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Pengaturan", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&mute, &open, &separator, &quit])?;
-    app.manage(MuteItem(mute.clone()));
     app.manage(Mutex::new(PanelClick::default()));
 
     let light = light_taskbar();
@@ -148,20 +140,13 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(Icon::Idle.bytes(light))?)
         .tooltip("Jarvis · siaga")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| match event.id.as_ref() {
-            "mute" => set_muted(app, mute.is_checked().unwrap_or(false)),
-            "open" => windows::show_settings(app),
-            "quit" => app.exit(0),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
             let app = tray.app_handle();
             let click = app.state::<Mutex<PanelClick>>();
             match event {
+                // Hanya klik kanan yang membuka panel; klik kiri dan klik ganda diabaikan.
                 TrayIconEvent::Click {
-                    button: MouseButton::Left,
+                    button: MouseButton::Right,
                     button_state: MouseButtonState::Down,
                     ..
                 } => {
@@ -171,7 +156,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                     click.lock().unwrap().press(visible);
                 }
                 TrayIconEvent::Click {
-                    button: MouseButton::Left,
+                    button: MouseButton::Right,
                     button_state: MouseButtonState::Up,
                     position,
                     ..
@@ -313,7 +298,6 @@ fn set_muted(app: &AppHandle, muted: bool) {
     if muted {
         assistant::cancel(app);
     }
-    let _ = app.state::<MuteItem>().0.set_checked(muted);
     set_icon(
         app,
         if muted { Icon::Muted } else { Icon::Idle },
