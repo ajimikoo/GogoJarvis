@@ -3,20 +3,13 @@
 <img src="docs/assets/banner.svg" alt="Jarvis, asisten suara Windows di system tray" width="100%">
 
 <p>
-  <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=19e6ff&labelColor=0b0f16&label=rilis"></a>
-  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&color=19e6ff&labelColor=0b0f16&label=unduhan"></a>
-  <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/github/license/ajimikoo/GogoJarvis?style=flat-square&color=ff3d6e&labelColor=0b0f16&label=lisensi"></a>
-  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-eef2f6?style=flat-square&labelColor=0b0f16&logo=windows&logoColor=eef2f6">
-  <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-eef2f6?style=flat-square&labelColor=0b0f16&logo=tauri&logoColor=19e6ff">
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&label=rilis"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&label=unduhan"></a>
+  <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/github/license/ajimikoo/GogoJarvis?style=flat-square&label=lisensi"></a>
+  <img alt="Windows 10 dan 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square">
 </p>
 
-**Bilang "Hey Jarvis", ucapkan perintah, selesai.**<br>
-Jarvis diam di system tray, membuka aplikasi, mengatur musik, mengetik untukmu, dan menjawab pertanyaan,<br>
-lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
-
-<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-19e6ff?style=for-the-badge&logo=windows&logoColor=07080c"></a>
-
-<sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
+<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="docs/assets/download.svg" height="48"></a>
 
 <br><br>
 
@@ -24,54 +17,22 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 </div>
 
-<br>
+Jarvis adalah asisten suara open source untuk Windows. Aplikasinya berjalan di system tray dan aktif saat kamu bilang "Hey Jarvis" atau menekan <kbd>Ctrl</kbd> + <kbd>Space</kbd>. Perintah seperti membuka aplikasi, mengatur volume, atau memutar lagu dijalankan langsung tanpa AI. Untuk pertanyaan bebas, kamu bisa menyambungkan Gemini atau Groq dengan API key sendiri.
 
-## Kenapa Jarvis
+Dibuat dengan Rust dan Tauri 2, lisensi MIT.
 
-<table>
-<tr>
-<td width="33%" valign="top">
+## Fitur
 
-### 🎙️ Ringan saat diam
-Yang menyala terus hanya deteksi wake word kecil di CPU. Pengenalan suara baru jalan setelah kamu memanggil, jadi PC tetap enteng.
+- **Wake word lokal.** Deteksi "Hey Jarvis" berjalan di CPU dengan openWakeWord. Pengenalan suara baru aktif setelah wake word terdengar, jadi pemakaian CPU saat diam kecil.
+- **Pengenalan suara.** Groq atau Gemini (cloud, pakai API key kamu), atau Whisper yang berjalan offline di PC.
+- **Perintah Windows tanpa AI.** Buka dan tutup aplikasi atau tab, atur volume dan media, kunci layar, shutdown, cari di Google, screenshot, dan dikte teks ke aplikasi yang sedang aktif.
+- **Musik.** Putar lagu di Spotify desktop (tanpa Premium), video YouTube, atau file di folder Music.
+- **AI opsional.** Gemini atau Groq bisa menjawab pertanyaan dan menjalankan aksi Windows lewat tool calling. Tanpa AI, pertanyaan dijawab dari Wikipedia.
+- **Suara balasan lokal.** Piper TTS dengan suara Indonesia dan Inggris.
+- **Pulau di tepi atas layar.** Menampilkan apa yang kamu ucapkan dan balasan Jarvis. Saat diam, pulau menampilkan lagu yang sedang diputar.
+- **Data tetap di PC.** Riwayat, memori, dan log disimpan lokal. Rinciannya ada di [PRIVACY.md](PRIVACY.md).
 
-</td>
-<td width="33%" valign="top">
-
-### ⚡ Cepat tanpa AI
-Buka aplikasi, atur volume, kunci layar, putar Spotify, dan puluhan perintah lain dijalankan langsung tanpa menunggu internet.
-
-</td>
-<td width="33%" valign="top">
-
-### 🧠 Pintar kalau perlu
-Sambungkan Gemini atau Groq dengan API key sendiri untuk pertanyaan bebas. AI bisa langsung menjalankan aksi di Windows.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### 🔊 Suara lokal
-Balasan diucapkan Piper TTS di PC kamu, dengan suara Indonesia dan Inggris. Jawaban AI mulai terdengar kalimat per kalimat.
-
-</td>
-<td valign="top">
-
-### 🔒 Privasi dulu
-Wake word, suara balasan, riwayat, dan memori semuanya lokal. Mau offline penuh? Pilih Whisper lokal. [Detail privasi](PRIVACY.md)
-
-</td>
-<td valign="top">
-
-### 🏝️ Pulau di tepi layar
-Pulau hitam menyatu dengan tepi atas layar, digambar native dengan Direct2D. Saat diam, ia jadi pemutar mini untuk lagu yang sedang diputar.
-
-</td>
-</tr>
-</table>
-
-## Coba ucapkan
+## Contoh perintah
 
 Awali dengan "Hey Jarvis" atau tekan <kbd>Ctrl</kbd> + <kbd>Space</kbd>.
 
@@ -88,15 +49,15 @@ Awali dengan "Hey Jarvis" atau tekan <kbd>Ctrl</kbd> + <kbd>Space</kbd>.
 | Perintah bebas | *"ringkas teks yang aku copy"*, *"tuliskan balasan sopan bahwa aku telat"* | Ya |
 | Majemuk | *"buka Spotify dan play music"* | Tidak |
 
-Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfirmasi "ya" dulu. Kamu juga bisa menambah perintah sendiri di Pengaturan.
+Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfirmasi "ya" dulu. Perintah sendiri bisa ditambahkan di Pengaturan > Perintah & aplikasi.
 
-## Mulai dalam 3 langkah
+## Instalasi
 
-1. **Unduh dan pasang.** Ambil `Jarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
-2. **Biarkan Jarvis menyiapkan diri.** Saat pertama jalan, Jarvis langsung ke tray dan mengunduh model wake word, Silero VAD, dan suara Piper (sekitar 85 MB, sekali saja).
-3. **Isi satu API key (opsional).** Klik ikon tray, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
+1. Unduh `Jarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest), lalu jalankan. Installer tidak butuh hak admin.
+2. Saat pertama jalan, Jarvis masuk ke tray dan mengunduh model wake word, Silero VAD, dan suara Piper (sekitar 85 MB, sekali saja).
+3. (Opsional) Klik ikon tray, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
 
-Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
+Tanpa API key, Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
 
 > [!NOTE]
 > Installer belum ditandatangani sertifikat code signing, jadi SmartScreen bisa memberi peringatan. Klik *More info* lalu *Run anyway*. Lihat [Code signing](#code-signing).
@@ -238,9 +199,9 @@ File data lokal:
 
 </details>
 
-## Terima kasih
+## Kredit
 
-Jarvis berdiri di atas proyek-proyek open source ini:
+Jarvis memakai proyek open source berikut:
 
 - [Tauri](https://tauri.app/) untuk aplikasi desktop dan installer
 - [openWakeWord](https://github.com/dscripka/openWakeWord) untuk deteksi "Hey Jarvis", dijalankan dengan [tract](https://github.com/sonos/tract)
