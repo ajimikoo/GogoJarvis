@@ -91,6 +91,10 @@ pub fn run() {
             voice::warm_up(&handle);
             hands::system::warm_start_apps();
             brain::forget_spotify_credentials();
+            {
+                let h = handle.clone();
+                hands::spotify_ui::on_failure(move |msg| assistant::say(&h, msg));
+            }
             updater::start(&handle);
             briefing::start(&handle);
             island::start(&handle);

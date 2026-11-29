@@ -471,11 +471,17 @@ fn play_spotify_track(q: &str, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
     if !alive() {
         return Outcome::default();
     }
-    match spotify_ui::play_search(q) {
+    let fail = if l.0 {
+        format!("I couldn't play “{q}” automatically. Please pick it in Spotify.")
+    } else {
+        format!("“{q}” tidak bisa diputar otomatis. Silakan pilih lagunya di Spotify.")
+    };
+    match spotify_ui::play_search(q, fail) {
+        // Belum pasti berputar: tombolnya ditekan di latar, gagalnya dikabari lewat on_failure.
         Ok(()) => Outcome::say(if l.0 {
-            format!("Playing “{q}” on Spotify.")
+            format!("Searching Spotify for “{q}” and playing the top result.")
         } else {
-            format!("Memutar “{q}” di Spotify.")
+            format!("Mencari “{q}” di Spotify dan memutar hasil teratas.")
         })
         .with_action(format!("Spotify · {q}")),
         Err(e) => Outcome::say(e),

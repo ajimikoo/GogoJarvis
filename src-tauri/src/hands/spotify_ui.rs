@@ -3,17 +3,33 @@
 //! Play hasil teratas lewat UI Automation Windows (aksesibilitas, bukan tangkapan layar).
 //! Berjalan di thread latar; hasilnya dicek lewat Windows Media Session.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use super::{close, media, system};
 
-/// Buka pencarian dan putar hasil teratas, di latar belakang.
-pub fn play_search(query: &str) -> Result<(), String> {
+type Notify = Box<dyn Fn(&str) + Send + Sync>;
+static ON_FAIL: OnceLock<Notify> = OnceLock::new();
+
+/// Cara mengabari pengguna kalau pemutaran di latar gagal (diisi saat Jarvis mulai,
+/// biasanya: ucapkan lewat overlay).
+pub fn on_failure(f: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = ON_FAIL.set(Box::new(f));
+}
+
+/// Buka pencarian lalu putar hasil teratas di latar belakang. `Ok` hanya berarti
+/// pencarian sudah dibuka; kalau tombolnya tidak ketemu, `fail_msg` diucapkan nanti.
+pub fn play_search(query: &str, fail_msg: String) -> Result<(), String> {
     system::shell_open(&format!("spotify:search:{}", super::url_encode(query)))?;
     let query = query.to_string();
     std::thread::spawn(move || {
         let ok = click_until(&query, Duration::from_secs(15));
         log::info!("spotify: putar “{query}” → {ok}");
+        if !ok {
+            if let Some(notify) = ON_FAIL.get() {
+                notify(&fail_msg);
+            }
+        }
     });
     Ok(())
 }
@@ -25,10 +41,13 @@ fn click_until(query: &str, timeout: Duration) -> bool {
     while Instant::now() < until {
         if let Some(hwnd) = spotify_window() {
             match imp::play_buttons(hwnd) {
-                Ok(names) => {
+                Ok(buttons) => {
+                    let names: Vec<String> = buttons.iter().map(|(n, _)| n.clone()).collect();
                     if let Some(i) = pick(&names, query) {
                         log::info!("spotify: tekan “{}”", names[i]);
-                        if imp::invoke(hwnd, i).is_ok()
+                        // Tekan elemen yang sama persis (bukan indeks), supaya tombol lain
+                        // tidak tertekan kalau daftar hasil berubah.
+                        if imp::invoke(&buttons[i].1).is_ok()
                             && media::wait_playing("spotify", Duration::from_secs(4))
                         {
                             return true;
@@ -118,32 +137,29 @@ mod imp {
         }
     }
 
-    /// Nama tombol Play (kosong untuk tombol lain), indeksnya sama dengan `buttons`.
-    pub fn play_buttons(hwnd: isize) -> Result<Vec<String>, String> {
+    /// Tombol di jendela beserta namanya; nama kosong untuk yang bukan tombol Play.
+    pub fn play_buttons(hwnd: isize) -> Result<Vec<(String, IUIAutomationElement)>, String> {
         let all = buttons(hwnd).map_err(|e| e.to_string())?;
         Ok(all
-            .iter()
-            // SAFETY: lihat `buttons`.
+            .into_iter()
             .map(|e| {
-                unsafe { e.CurrentName() }
+                // SAFETY: lihat `buttons`.
+                let name = unsafe { e.CurrentName() }
                     .map(|s| s.to_string())
-                    .unwrap_or_default()
-            })
-            .map(|name| {
+                    .unwrap_or_default();
                 let l = name.to_lowercase();
-                if PLAY_PREFIXES.iter().any(|p| l.starts_with(p)) {
+                let name = if PLAY_PREFIXES.iter().any(|p| l.starts_with(p)) {
                     name
                 } else {
                     String::new()
-                }
+                };
+                (name, e)
             })
             .collect())
     }
 
-    /// Tekan tombol ke-`index` dari daftar `play_buttons`.
-    pub fn invoke(hwnd: isize, index: usize) -> Result<(), String> {
-        let all = buttons(hwnd).map_err(|e| e.to_string())?;
-        let el = all.get(index).ok_or("tombol hilang")?;
+    /// Tekan elemen ini. Kalau sudah hilang dari layar, gagal (tidak menekan yang lain).
+    pub fn invoke(el: &IUIAutomationElement) -> Result<(), String> {
         // SAFETY: lihat `buttons`.
         unsafe {
             let pattern = el
@@ -157,10 +173,11 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn play_buttons(_hwnd: isize) -> Result<Vec<String>, String> {
+    pub struct Element;
+    pub fn play_buttons(_hwnd: isize) -> Result<Vec<(String, Element)>, String> {
         Err("hanya di Windows".into())
     }
-    pub fn invoke(_hwnd: isize, _index: usize) -> Result<(), String> {
+    pub fn invoke(_el: &Element) -> Result<(), String> {
         Err("hanya di Windows".into())
     }
 }
