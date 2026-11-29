@@ -117,12 +117,12 @@ pub fn handle(
     }
     if let Some(waiting) = pending {
         match intent {
-            Intent::Yes => return run(waiting, settings, &l),
+            Intent::Yes => return run(waiting, settings, &l, alive),
             Intent::No => return Outcome::say(l.t("Baik, dibatalkan.", "Okay, cancelled.")),
             _ => {}
         }
     }
-    act(intent, settings)
+    act(intent, settings, alive)
 }
 
 /// Kata penyambung antar langkah.
@@ -228,7 +228,7 @@ fn service(target: &str) -> Option<Service> {
 pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
     let l = Lang(settings.language == "en");
     if steps == [Intent::Unknown] {
-        return run(Intent::Unknown, settings, &l);
+        return run(Intent::Unknown, settings, &l, alive);
     }
     let mut total = Outcome::default();
     let (mut said, mut actions) = (Vec::new(), Vec::new());
@@ -244,7 +244,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
                 media::play_when_ready(&name, std::time::Duration::from_secs(8));
                 Outcome::say(l.t("Lalu memutarnya.", "Then playing it.")).with_action("Putar")
             }
-            _ => act(intent.clone(), settings),
+            _ => act(intent.clone(), settings, alive),
         };
         if let Intent::Open(t) = &intent {
             opened = Some(t.clone());
@@ -264,7 +264,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
 }
 
 /// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
-pub fn act(intent: Intent, settings: &Settings) -> Outcome {
+fn act(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
     let l = Lang(settings.language == "en");
     if intent.is_risky() {
         let question = match intent {
@@ -291,10 +291,10 @@ pub fn act(intent: Intent, settings: &Settings) -> Outcome {
             ..Default::default()
         };
     }
-    run(intent, settings, &l)
+    run(intent, settings, &l, alive)
 }
 
-fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
+fn run(intent: Intent, settings: &Settings, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
     match intent {
         Intent::User(i) => run_user(settings, i, l),
         Intent::Open(target) => open(&target, l),
@@ -337,8 +337,8 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
             system::press(Key::PlayPause, 1);
             Outcome::say(l.t("Baik.", "Done.")).with_action("Putar / jeda")
         }
-        Intent::PlaySpotify(q) => play_spotify(q, l),
-        Intent::PlayYouTube(q) => play_youtube(q, l),
+        Intent::PlaySpotify(q) => play_spotify(q, l, alive),
+        Intent::PlayYouTube(q) => play_youtube(q, l, alive),
         Intent::PlayLocal(q) => play_local(q, settings, l),
         Intent::Remember(fact) => {
             if !settings.memory_enabled {
@@ -426,9 +426,9 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
     }
 }
 
-fn play_spotify(query: Option<String>, l: &Lang) -> Outcome {
+fn play_spotify(query: Option<String>, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
     if let Some(q) = query {
-        return play_spotify_track(&q, l);
+        return play_spotify_track(&q, l, alive);
     }
     if !media::has_session("spotify") {
         match system::find_start_app("spotify") {
@@ -453,12 +453,15 @@ fn play_spotify(query: Option<String>, l: &Lang) -> Outcome {
 
 /// "putar Hindia di Spotify": cari lagunya (Client ID milik pengguna), buka di aplikasi
 /// Spotify yang sudah login, lalu pastikan lagu itu yang berputar.
-fn play_spotify_track(q: &str, l: &Lang) -> Outcome {
+fn play_spotify_track(q: &str, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
     let found = if crate::spotify::configured() {
         Some(crate::spotify::search_blocking(q))
     } else {
         None
     };
+    if !alive() {
+        return Outcome::default();
+    }
     match found {
         Some(Ok(track)) => match system::shell_open(&track.uri) {
             Ok(()) => {
@@ -483,6 +486,9 @@ fn play_spotify_track(q: &str, l: &Lang) -> Outcome {
                 log::warn!("spotify: {e}");
             }
             let uri = format!("spotify:search:{}", url_encode(q));
+            if !alive() {
+                return Outcome::default();
+            }
             match system::shell_open(&uri) {
                 Ok(()) => Outcome::say(match (&other, l.0) {
                     (None, false) => format!("Membuka “{q}” di Spotify. Isi Client ID Spotify di Pengaturan supaya lagunya langsung diputar."),
@@ -520,14 +526,18 @@ fn play_local(query: Option<String>, settings: &Settings, l: &Lang) -> Outcome {
     }
 }
 
-fn play_youtube(query: Option<String>, l: &Lang) -> Outcome {
+fn play_youtube(query: Option<String>, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
     let Some(q) = query else {
         return Outcome::say(l.t(
             "Videonya apa? Bilang misalnya, putar lofi di YouTube.",
             "Which video? Say, for example, play lofi on YouTube.",
         ));
     };
-    if let Some(url) = media::youtube_first_video(&q) {
+    let found = media::youtube_first_video(&q);
+    if !alive() {
+        return Outcome::default();
+    }
+    if let Some(url) = found {
         if system::shell_open(&url).is_ok() {
             return Outcome::say(format!(
                 "{} “{q}” {}.",
@@ -537,7 +547,11 @@ fn play_youtube(query: Option<String>, l: &Lang) -> Outcome {
             .with_action(format!("YouTube · {q}"));
         }
     }
-    match system::shell_open(&media::youtube_search_url(&q)) {
+    let url = media::youtube_search_url(&q);
+    if !alive() {
+        return Outcome::default();
+    }
+    match system::shell_open(&url) {
         Ok(()) => Outcome::say(if l.0 {
             format!("Opening YouTube results for “{q}”.")
         } else {
