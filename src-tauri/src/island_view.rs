@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::{Local, Timelike};
+use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -188,6 +188,7 @@ struct SceneFrame {
     mark_progress: f32,
     player_reveal: f32,
     media_position: u64,
+    clock_now: DateTime<Local>,
 }
 
 struct FadingScene {
@@ -536,7 +537,7 @@ impl View {
                 return;
             }
         } else {
-            let frame = self.scene_frame(now);
+            let frame = self.scene_frame(now, Local::now());
             let old = std::mem::replace(
                 &mut self.scene,
                 Scene {
@@ -734,7 +735,7 @@ impl View {
             }
             Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
-            Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(66.0, 128.0), 24.0),
+            Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0),
             Mode::Mini => self.target_size(mini_width(self.scene.model.clock), MINI_HEIGHT, 18.0),
             Mode::Player => {
                 let has_timeline = self
@@ -772,7 +773,8 @@ impl View {
             return;
         }
 
-        let frame = self.scene_frame(now);
+        let clock_now = Local::now();
+        let frame = self.scene_frame(now, clock_now);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
             Ok(None) => {}
@@ -799,14 +801,14 @@ impl View {
                 Mode::Compact | Mode::Card => 33,
                 Mode::Idle => {
                     let blink = idle_blink(self.idle_since.elapsed()).1;
-                    let clk = self.clock_interval();
+                    let clk = self.clock_interval(clock_now);
                     if clk > 0 {
                         blink.min(clk)
                     } else {
                         blink
                     }
                 }
-                Mode::Mini | Mode::Notify => self.clock_interval(),
+                Mode::Mini | Mode::Notify => self.clock_interval(clock_now),
                 Mode::Player => self.scene.timeline_interval(frame.media_position),
                 _ => 0,
             }
@@ -814,11 +816,10 @@ impl View {
         self.schedule(next);
     }
 
-    fn clock_interval(&self) -> u32 {
+    fn clock_interval(&self, now: DateTime<Local>) -> u32 {
         if !self.scene.model.clock {
             return 0;
         }
-        let now = Local::now();
         ms_until_next_minute(now.second(), now.timestamp_subsec_millis())
     }
 
@@ -863,8 +864,14 @@ impl View {
         }
         if self.scene.mode == Mode::Notify {
             let x0 = (WIN_W - self.w.value) / 2.0;
-            if (x0..=x0 + self.w.value).contains(&x) {
-                overlay::clear_notification();
+            if let Some(notif) = self
+                .scene
+                .model
+                .notification
+                .as_ref()
+                .filter(|_| (x0..=x0 + self.w.value).contains(&x))
+            {
+                overlay::dismiss_notification(notif.id);
             }
             return;
         }
@@ -916,7 +923,7 @@ impl View {
         }
     }
 
-    fn scene_frame(&self, now: Instant) -> SceneFrame {
+    fn scene_frame(&self, now: Instant, clock_now: DateTime<Local>) -> SceneFrame {
         SceneFrame {
             width: self.w.value,
             time: now.duration_since(self.started).as_secs_f32(),
@@ -930,6 +937,7 @@ impl View {
             },
             player_reveal: player_reveal(self.scene.player_open.value),
             media_position: self.scene.position_at(now),
+            clock_now,
         }
     }
 
@@ -1087,12 +1095,12 @@ impl Gfx {
                     let x1 = x0 + IDLE_CLOCK_WIDTH;
                     p.mascot_at(x0 + 28.0, 13.0, frame.gaze, frame.eyes_open, 1.0)?;
                     p.fill_round([x0 + 54.0, 7.0, x0 + 55.0, 19.0], 0.5, WHITE, 0.16)?;
-                    let now_txt = Local::now().format("%H:%M").to_string();
+                    let now_txt = frame.clock_now.format("%H:%M").to_string();
                     let clk = &scene
                         .text
                         .clock
                         .get(
-                            self.dw,
+                            &self.dw,
                             &now_txt,
                             12.5,
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -1113,7 +1121,7 @@ impl Gfx {
             }
             Mode::Notify => {
                 if let Some(notif) = scene.model.notification.clone() {
-                    return p.notify(scene, &notif).map(Some);
+                    return p.notify(scene, &notif, frame.clock_now).map(Some);
                 }
             }
             Mode::Compact => {
@@ -1153,6 +1161,7 @@ impl Gfx {
                         &media,
                         self.mini_label.as_ref().expect("label"),
                         scene.model.clock,
+                        frame.clock_now,
                         &mut scene.text.clock,
                     )?;
                 }
@@ -2074,6 +2083,7 @@ impl Painter<'_> {
         np: &NowPlaying,
         label: &MiniLabel,
         show_clock: bool,
+        clock_now: DateTime<Local>,
         clock_slot: &mut LayoutSlot,
     ) -> Result<()> {
         let w = mini_width(show_clock);
@@ -2089,7 +2099,7 @@ impl Painter<'_> {
         }
         self.draw_text(&label.text, x0 + 34.0, cy - label.text.h / 2.0, WHITE, 1.0)?;
         if show_clock {
-            let now_txt = Local::now().format("%H:%M").to_string();
+            let now_txt = clock_now.format("%H:%M").to_string();
             let clk = &clock_slot
                 .get(
                     self.dw,
@@ -2112,7 +2122,12 @@ impl Painter<'_> {
     }
 
     /// Banner notifikasi Windows di Dynamic Island: badge aplikasi, nama + jam, judul, dan isi.
-    fn notify(&self, scene: &mut Scene, notif: &NotificationBanner) -> Result<f32> {
+    fn notify(
+        &self,
+        scene: &mut Scene,
+        notif: &NotificationBanner,
+        clock_now: DateTime<Local>,
+    ) -> Result<f32> {
         let layouts = &mut scene.text;
         let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
         let x1 = x0 + NOTIFY_WIDTH;
@@ -2155,7 +2170,7 @@ impl Painter<'_> {
         let tw = (x1 - pad - tx).max(1.0);
 
         let clock_w = if scene.model.clock {
-            let now_txt = Local::now().format("%H:%M").to_string();
+            let now_txt = clock_now.format("%H:%M").to_string();
             let clk = &layouts
                 .clock
                 .get(

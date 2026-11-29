@@ -6,7 +6,7 @@
 //! - Menampilkan notifikasi sebagai banner elegan di Dynamic Island Jarvis dengan antrean,
 //!   tutup otomatis, dan klik untuk menutup langsung.
 //! - Menekan banner bawaan Windows selama opsi aktif (dan mengembalikan setelan Windows
-//!   secara otomatis saat opsi dimatikan atau Jarvis ditutup).
+//!   secara otomatis saat opsi dimatikan, saat Jarvis keluar, atau pulih setelah crash).
 //! - Memutar bunyi lembut (`voice::notify_chime`) hanya untuk notifikasi yang tidak memiliki
 //!   suara bawaan (mis. `<audio silent="true"/>` atau saat suara toast Windows dibisukan).
 
@@ -42,7 +42,7 @@ struct QueuedBanner {
 
 enum QueueEvent {
     Push(QueuedBanner),
-    Dismiss,
+    Dismiss(u64),
     ClearAll,
 }
 
@@ -73,16 +73,16 @@ pub fn wake_settings() {
     }
 }
 
-/// Tutup notifikasi yang sedang tampil di Dynamic Island (mis. diklik pengguna).
-pub fn dismiss_current() {
+/// Tutup notifikasi yang sedang tampil di Dynamic Island bila ID-nya masih cocok.
+pub fn dismiss_current(id: u64) {
     if let Some(tx) = QUEUE_TX.get() {
-        let _ = tx.lock().unwrap().send(QueueEvent::Dismiss);
+        let _ = tx.lock().unwrap().send(QueueEvent::Dismiss(id));
     }
 }
 
 /// Dipanggil saat Jarvis keluar agar penekanan banner bawaan Windows selalu dikembalikan.
 pub fn shutdown() {
-    imp::restore_windows_banner();
+    imp::shutdown();
 }
 
 fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
@@ -133,8 +133,10 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
                     pending.push_back(item);
                 }
             }
-            QueueEvent::Dismiss => {
-                advance_queue(&app, &mut pending, &mut showing);
+            QueueEvent::Dismiss(id) => {
+                if showing.is_some_and(|(cur, _)| cur == id) {
+                    advance_queue(&app, &mut pending, &mut showing);
+                }
             }
             QueueEvent::ClearAll => {
                 pending.clear();
@@ -170,8 +172,9 @@ fn advance_queue(
 
 /// Urai XML payload toast Windows menjadi judul, isi, dan status audio senyap.
 pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
+    let stripped = strip_xml_comments(xml);
+    let lower = stripped.to_ascii_lowercase();
     let mut texts: Vec<String> = Vec::new();
-    let lower = xml.to_ascii_lowercase();
     let mut cursor = 0;
 
     while let Some(rel_start) = lower[cursor..].find("<text") {
@@ -186,12 +189,12 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
             cursor = after_tag;
             continue;
         }
-        let Some(rel_open_end) = xml[after_tag..].find('>') else {
+        let Some(rel_open_end) = stripped[after_tag..].find('>') else {
             break;
         };
         let open_end = after_tag + rel_open_end;
         // Tag self-closing `<text/>` tidak punya isi.
-        if xml[..open_end].trim_end().ends_with('/') {
+        if stripped[..open_end].trim_end().ends_with('/') {
             cursor = open_end + 1;
             continue;
         }
@@ -200,7 +203,7 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
             break;
         };
         let content_end = content_start + rel_close;
-        let cleaned = clean_text(&decode_xml_entities(&xml[content_start..content_end]));
+        let cleaned = clean_text(&decode_xml_entities(&stripped[content_start..content_end]));
         if !cleaned.is_empty() {
             texts.push(cleaned);
         }
@@ -228,19 +231,100 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
     })
 }
 
+/// Buang komentar XML (`<!-- ... -->`) agar tag di dalam komentar tidak ikut terbaca.
+fn strip_xml_comments(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        let Some(end) = after.find("-->") else {
+            return out;
+        };
+        rest = &after[end + 3..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Cek apakah ada elemen XML `<audio ...>` dengan atribut tepat `silent="true"`.
 fn has_silent_audio_tag(lower_xml: &str) -> bool {
     let mut cursor = 0;
     while let Some(rel) = lower_xml[cursor..].find("<audio") {
-        let start = cursor + rel + 6;
-        let Some(end_rel) = lower_xml[start..].find('>') else {
+        let after_name = cursor + rel + 6;
+        let boundary = lower_xml
+            .as_bytes()
+            .get(after_name)
+            .copied()
+            .is_some_and(|b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
+        if !boundary {
+            cursor = after_name;
+            continue;
+        }
+        let Some(end_rel) = lower_xml[after_name..].find('>') else {
             break;
         };
-        let attrs = &lower_xml[start..start + end_rel];
-        let compact: String = attrs.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-        if compact.contains("silent=\"true\"") || compact.contains("silent='true'") {
+        let attrs = &lower_xml[after_name..after_name + end_rel];
+        if xml_attr_equals(attrs, "silent", "true") {
             return true;
         }
-        cursor = start + end_rel + 1;
+        cursor = after_name + end_rel + 1;
+    }
+    false
+}
+
+/// Urai daftar atribut di dalam tag pembuka XML dan cek kecocokan `name="expected"`.
+fn xml_attr_equals(attrs: &str, target_name: &str, expected_value: &str) -> bool {
+    let bytes = attrs.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &attrs[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let quote = bytes[i];
+        let val = if quote == b'"' || quote == b'\'' {
+            i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            let v = &attrs[val_start..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            v
+        } else {
+            let val_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/' {
+                i += 1;
+            }
+            &attrs[val_start..i]
+        };
+        if name == target_name && val.trim() == expected_value {
+            return true;
+        }
     }
     false
 }
@@ -394,14 +478,32 @@ pub fn accent_for_app(app_name: &str, primary_id: &str) -> u32 {
 
 /// Aplikasi chat/panggilan yang memutar suara notifikasinya sendiri lewat WASAPI
 /// meskipun mengirim `<audio silent="true"/>` ke sistem toast Windows.
+/// Dicocokkan per token / nama persis agar tidak salah cocok (mis. "online" ≠ "line").
 fn app_plays_own_sound(primary_id: &str, app_name: &str) -> bool {
-    let key = format!("{primary_id} {app_name}").to_ascii_lowercase();
-    [
-        "discord", "whatsapp", "telegram", "slack", "teams", "signal", "line", "steam", "skype",
+    const KNOWN_APPS: &[&str] = &[
+        "discord",
+        "whatsapp",
+        "whatsappdesktop",
+        "telegram",
+        "telegramdesktop",
+        "slack",
+        "teams",
+        "msteams",
+        "microsoft teams",
+        "signal",
+        "line",
+        "steam",
+        "skype",
         "zoom",
-    ]
-    .iter()
-    .any(|k| key.contains(k))
+    ];
+    let norm_name = app_name.trim().to_ascii_lowercase();
+    if KNOWN_APPS.contains(&norm_name.as_str()) {
+        return true;
+    }
+    let lower_id = primary_id.to_ascii_lowercase();
+    lower_id
+        .split(['.', '_', '!', '\\', '/', '-', ' '])
+        .any(|tok| KNOWN_APPS.contains(&tok))
 }
 
 /// Tentukan apakah Jarvis perlu memutar bunyi notifikasi lembut.
@@ -427,8 +529,9 @@ mod imp {
     };
     use crate::overlay::NotificationBanner;
     use crate::settings::SettingsStore;
-    use rusqlite::{Connection, OpenFlags};
-    use std::path::{Path, PathBuf};
+    use rusqlite::{backup::Backup, Connection, OpenFlags};
+    use serde::{Deserialize, Serialize};
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::Mutex;
@@ -438,11 +541,27 @@ mod imp {
     const NOTIFY_REG_SUBKEY: &str =
         "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
     const TOASTS_ENABLED_VALUE: &str = "NOC_GLOBAL_SETTING_TOASTS_ENABLED";
+    const BACKUP_FILE: &str = "notify_banner_backup.json";
 
     static SUPPRESS_ACTIVE: AtomicBool = AtomicBool::new(false);
-    /// Status awal nilai Registry sebelum diubah Jarvis (`None` = belum diubah,
-    /// `Some(None)` = sebelumnya tidak ada, `Some(Some(v))` = nilai DWORD sebelumnya).
-    static SAVED_REG: Mutex<Option<Option<u32>>> = Mutex::new(None);
+
+    #[derive(Debug, Default)]
+    struct SuppressionState {
+        shutting_down: bool,
+        /// Status awal nilai Registry sebelum diubah Jarvis (`None` = belum diubah,
+        /// `Some(None)` = sebelumnya tidak ada, `Some(Some(v))` = nilai DWORD sebelumnya).
+        original: Option<Option<u32>>,
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    struct RegBackup {
+        value: Option<u32>,
+    }
+
+    static SUPPRESSION_STATE: Mutex<SuppressionState> = Mutex::new(SuppressionState {
+        shutting_down: false,
+        original: None,
+    });
 
     struct RawToast {
         id: i64,
@@ -453,6 +572,9 @@ mod imp {
     }
 
     pub fn watch(app: AppHandle, queue_tx: Sender<QueueEvent>, settings_rx: Receiver<()>) {
+        // Pulihkan sisa penekanan banner dari sesi sebelumnya bila Jarvis sempat tertutup paksa.
+        recover_stale_backup();
+
         // Pasang WinEventHook ringan di thread khusus untuk menyembunyikan popup toast
         // Windows secara instan saat penekanan banner aktif.
         let _ = std::thread::Builder::new()
@@ -461,7 +583,6 @@ mod imp {
 
         let mut last_id: i64 = 0;
         let mut was_enabled = false;
-        let mut was_suppressed = false;
         let mut dir_handle = open_dir_watcher();
 
         loop {
@@ -469,10 +590,7 @@ mod imp {
             let enabled = s.island_notifications;
             let suppress = enabled && s.island_hide_windows_banner;
 
-            if suppress != was_suppressed {
-                set_windows_banner_suppression(suppress);
-                was_suppressed = suppress;
-            }
+            set_windows_banner_suppression(suppress);
 
             if !enabled {
                 if was_enabled {
@@ -487,8 +605,17 @@ mod imp {
             }
 
             if !was_enabled {
-                last_id = read_max_toast_id().unwrap_or(0);
-                was_enabled = true;
+                match read_max_toast_id() {
+                    Ok(id) => {
+                        last_id = id;
+                        was_enabled = true;
+                    }
+                    Err(e) => {
+                        log::debug!("notifikasi: menunggu wpndatabase siap ({e})");
+                        let _ = settings_rx.recv_timeout(Duration::from_millis(1200));
+                        continue;
+                    }
+                }
             }
 
             if dir_handle.is_none() {
@@ -535,12 +662,20 @@ mod imp {
             }
         }
 
-        restore_windows_banner();
+        shutdown();
         close_dir_watcher(dir_handle);
     }
 
-    pub fn restore_windows_banner() {
-        set_windows_banner_suppression(false);
+    pub fn shutdown() {
+        let should_broadcast = {
+            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            st.shutting_down = true;
+            SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+            restore_locked(&mut st)
+        };
+        if should_broadcast {
+            broadcast_setting_change();
+        }
     }
 
     fn wpn_dir() -> Option<PathBuf> {
@@ -549,14 +684,61 @@ mod imp {
             .map(|p| p.join("Microsoft").join("Windows").join("Notifications"))
     }
 
-    fn snapshot_db_path() -> Option<PathBuf> {
-        let base = std::env::var_os("LOCALAPPDATA")
+    fn backup_file_path() -> PathBuf {
+        std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
             .join("id.gogojarvis.app")
-            .join("tmp");
-        std::fs::create_dir_all(&base).ok()?;
-        Some(base.join("wpn_snap.db"))
+            .join(BACKUP_FILE)
+    }
+
+    fn write_backup_file(original: Option<u32>) -> bool {
+        let path = backup_file_path();
+        if path
+            .parent()
+            .is_some_and(|p| std::fs::create_dir_all(p).is_err())
+        {
+            return false;
+        }
+        let Ok(json) = serde_json::to_vec(&RegBackup { value: original }) else {
+            return false;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_err() {
+            return false;
+        }
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return false;
+        }
+        true
+    }
+
+    fn read_backup_file() -> Option<Option<u32>> {
+        let data = std::fs::read(backup_file_path()).ok()?;
+        serde_json::from_slice::<RegBackup>(&data)
+            .ok()
+            .map(|b| b.value)
+    }
+
+    fn remove_backup_file() {
+        let _ = std::fs::remove_file(backup_file_path());
+    }
+
+    fn recover_stale_backup() {
+        let should_broadcast = {
+            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            match (st.original, read_backup_file()) {
+                (None, Some(prev)) => {
+                    st.original = Some(prev);
+                    restore_locked(&mut st)
+                }
+                _ => false,
+            }
+        };
+        if should_broadcast {
+            broadcast_setting_change();
+        }
     }
 
     fn with_wpn_conn<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
@@ -566,35 +748,22 @@ mod imp {
             return Err("wpndatabase.db belum tersedia".into());
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        if let Ok(conn) = Connection::open_with_flags(&db, flags) {
-            let _ = conn.busy_timeout(Duration::from_millis(200));
-            if let Ok(res) = f(&conn) {
-                return Ok(res);
+        let conn = Connection::open_with_flags(&db, flags).map_err(|e| e.to_string())?;
+        let _ = conn.busy_timeout(Duration::from_millis(250));
+        match f(&conn) {
+            Ok(res) => Ok(res),
+            Err(first_err) => {
+                // Fallback konsisten di memori via SQLite Backup API (tanpa file temp di disk).
+                let mut mem = Connection::open_in_memory().map_err(|e| e.to_string())?;
+                {
+                    let backup = Backup::new(&conn, &mut mem).map_err(|_| first_err.to_string())?;
+                    backup
+                        .run_to_completion(32, Duration::from_millis(10), None)
+                        .map_err(|e| e.to_string())?;
+                }
+                f(&mem).map_err(|e| e.to_string())
             }
         }
-        // Fallback: salin `.db` beserta `-wal` dan `-shm` ke folder temp milik Jarvis.
-        let snap = snapshot_db_path().ok_or("gagal menyiapkan folder snapshot")?;
-        copy_wpn_files(&dir, &snap).map_err(|e| e.to_string())?;
-        let conn = Connection::open_with_flags(&snap, flags).map_err(|e| e.to_string())?;
-        f(&conn).map_err(|e| e.to_string())
-    }
-
-    fn copy_wpn_files(src_dir: &Path, dst_db: &Path) -> std::io::Result<()> {
-        let dst_dir = dst_db.parent().unwrap_or(src_dir);
-        for (src_name, dst_name) in [
-            ("wpndatabase.db", "wpn_snap.db"),
-            ("wpndatabase.db-wal", "wpn_snap.db-wal"),
-            ("wpndatabase.db-shm", "wpn_snap.db-shm"),
-        ] {
-            let from = src_dir.join(src_name);
-            let to = dst_dir.join(dst_name);
-            if from.exists() {
-                std::fs::copy(&from, &to)?;
-            } else if to.exists() {
-                let _ = std::fs::remove_file(&to);
-            }
-        }
-        Ok(())
     }
 
     fn read_max_toast_id() -> Result<i64, String> {
@@ -609,51 +778,60 @@ mod imp {
 
     fn poll_new_toasts(last_id: &mut i64) -> Result<Vec<RawToast>, String> {
         let prev = *last_id;
-        let (max_id, items) = with_wpn_conn(|conn| {
-            let current_max: i64 = conn.query_row(
-                "SELECT COALESCE(MAX(Id), 0) FROM Notification WHERE Type = 'toast'",
-                [],
-                |row| row.get(0),
-            )?;
-            if current_max < prev {
-                // Database baru dibuat ulang oleh Windows: sinkronkan tanpa memutar ulang lama.
-                return Ok((current_max, Vec::new()));
-            }
-            if current_max == prev {
-                return Ok((current_max, Vec::new()));
-            }
-            let mut stmt = conn.prepare(
-                "SELECT n.Id,
-                        COALESCE(h.PrimaryId, ''),
-                        COALESCE(a.AssetValue, ''),
-                        COALESCE(CAST(n.Payload AS TEXT), ''),
-                        COALESCE(s.Value, 1)
-                 FROM Notification n
-                 LEFT JOIN NotificationHandler h ON n.HandlerId = h.RecordId
-                 LEFT JOIN HandlerAssets a
-                        ON a.HandlerId = h.RecordId AND a.AssetKey = 'DisplayName'
-                 LEFT JOIN HandlerSettings s
-                        ON s.HandlerId = h.RecordId AND s.SettingKey = 's:audio'
-                 WHERE n.Type = 'toast' AND n.Id > ?1
-                 ORDER BY n.Id ASC
-                 LIMIT 16",
-            )?;
-            let rows = stmt
-                .query_map([prev], |row| {
-                    let audio_val: i64 = row.get(4)?;
-                    Ok(RawToast {
-                        id: row.get(0)?,
-                        primary_id: row.get(1)?,
-                        display_name: row.get(2)?,
-                        payload: row.get(3)?,
-                        handler_audio_enabled: audio_val != 0,
-                    })
-                })?
-                .filter_map(Result::ok)
-                .collect::<Vec<_>>();
-            Ok((current_max, rows))
+        let (next_id, items) = with_wpn_conn(|conn| {
+            // Jalankan cek reset dan pembacaan baris dalam satu transaksi baca konsisten.
+            conn.execute_batch("BEGIN DEFERRED")?;
+            let result = (|| -> rusqlite::Result<(i64, Vec<RawToast>)> {
+                let current_max: i64 = conn.query_row(
+                    "SELECT COALESCE(MAX(Id), 0) FROM Notification WHERE Type = 'toast'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if current_max < prev {
+                    // Database baru dibuat ulang oleh Windows: sinkronkan tanpa memutar ulang lama.
+                    return Ok((current_max, Vec::new()));
+                }
+                if current_max == prev {
+                    return Ok((prev, Vec::new()));
+                }
+                let mut stmt = conn.prepare(
+                    "SELECT n.Id,
+                            COALESCE(h.PrimaryId, ''),
+                            COALESCE(a.AssetValue, ''),
+                            COALESCE(CAST(n.Payload AS TEXT), ''),
+                            COALESCE(s.Value, 1)
+                     FROM Notification n
+                     LEFT JOIN NotificationHandler h ON n.HandlerId = h.RecordId
+                     LEFT JOIN HandlerAssets a
+                            ON a.HandlerId = h.RecordId AND a.AssetKey = 'DisplayName'
+                     LEFT JOIN HandlerSettings s
+                            ON s.HandlerId = h.RecordId AND s.SettingKey = 's:audio'
+                     WHERE n.Type = 'toast' AND n.Id > ?1
+                     ORDER BY n.Id ASC
+                     LIMIT 16",
+                )?;
+                let rows = stmt
+                    .query_map([prev], |row| {
+                        let audio_val: i64 = row.get(4)?;
+                        Ok(RawToast {
+                            id: row.get(0)?,
+                            primary_id: row.get(1)?,
+                            display_name: row.get(2)?,
+                            payload: row.get(3)?,
+                            handler_audio_enabled: audio_val != 0,
+                        })
+                    })?
+                    .filter_map(Result::ok)
+                    .collect::<Vec<_>>();
+                // Majukan hanya sampai ID baris terakhir yang benar-benar dikembalikan,
+                // agar baris melebihi LIMIT 16 tetap terbaca pada siklus berikutnya.
+                let next = rows.last().map_or(prev, |r| r.id);
+                Ok((next, rows))
+            })();
+            let _ = conn.execute_batch("COMMIT");
+            result
         })?;
-        *last_id = max_id;
+        *last_id = next_id;
         Ok(items)
     }
 
@@ -766,33 +944,72 @@ mod imp {
     }
 
     fn set_windows_banner_suppression(enable: bool) {
-        SUPPRESS_ACTIVE.store(enable, Ordering::SeqCst);
-        let mut saved = SAVED_REG.lock().unwrap_or_else(|e| e.into_inner());
-        if enable {
-            if saved.is_some() {
-                return;
-            }
-            let prev = read_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE);
-            if write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, 0) {
-                *saved = Some(prev);
-                broadcast_setting_change();
-                log::info!("notifikasi: banner bawaan Windows ditekan (nilai awal: {prev:?})");
-            }
-        } else if let Some(prev) = saved.take() {
-            match prev {
-                Some(v) => {
-                    let _ = write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v);
+        let should_broadcast = {
+            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if enable {
+                if st.shutting_down {
+                    return;
                 }
-                None => {
-                    let _ = delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE);
+                SUPPRESS_ACTIVE.store(true, Ordering::SeqCst);
+                if st.original.is_some() {
+                    false
+                } else {
+                    match read_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE) {
+                        Ok(prev) => {
+                            if write_backup_file(prev)
+                                && write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, 0)
+                            {
+                                st.original = Some(prev);
+                                log::info!(
+                                    "notifikasi: banner bawaan Windows ditekan (nilai awal: {prev:?})"
+                                );
+                                true
+                            } else {
+                                remove_backup_file();
+                                false
+                            }
+                        }
+                        Err(rc) => {
+                            log::warn!(
+                                "notifikasi: gagal membaca setelan banner Windows (kode {rc}); dibiarkan apa adanya"
+                            );
+                            false
+                        }
+                    }
                 }
+            } else {
+                SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+                restore_locked(&mut st)
             }
+        };
+        if should_broadcast {
             broadcast_setting_change();
-            log::info!("notifikasi: setelan banner bawaan Windows dikembalikan ({prev:?})");
         }
     }
 
-    fn read_reg_dword(subkey: &str, name: &str) -> Option<u32> {
+    fn restore_locked(st: &mut SuppressionState) -> bool {
+        let Some(prev) = st.original else {
+            return false;
+        };
+        let ok = match prev {
+            Some(v) => write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v),
+            None => delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE),
+        };
+        if ok {
+            st.original = None;
+            remove_backup_file();
+            log::info!("notifikasi: setelan banner bawaan Windows dikembalikan ({prev:?})");
+            true
+        } else {
+            log::warn!(
+                "notifikasi: gagal mengembalikan setelan banner Windows ({prev:?}); akan dicoba ulang"
+            );
+            false
+        }
+    }
+
+    fn read_reg_dword(subkey: &str, name: &str) -> Result<Option<u32>, u32> {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
         use windows_sys::Win32::System::Registry::{
             RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
         };
@@ -812,7 +1029,11 @@ mod imp {
                 &mut size,
             )
         };
-        (rc == 0).then_some(out)
+        match rc {
+            x if x == ERROR_SUCCESS => Ok(Some(out)),
+            x if x == ERROR_FILE_NOT_FOUND => Ok(None),
+            other => Err(other),
+        }
     }
 
     fn write_reg_dword(subkey: &str, name: &str, value: u32) -> bool {
@@ -860,6 +1081,7 @@ mod imp {
     }
 
     fn delete_reg_value(subkey: &str, name: &str) -> bool {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
         use windows_sys::Win32::System::Registry::{
             RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
         };
@@ -869,26 +1091,41 @@ mod imp {
         // SAFETY: membuka kunci HKCU pengguna aktif.
         let rc =
             unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_SET_VALUE, &mut key) };
-        if rc != 0 {
+        if rc == ERROR_FILE_NOT_FOUND {
+            return true;
+        }
+        if rc != ERROR_SUCCESS {
             return false;
         }
         // SAFETY: menghapus nilai yang sebelumnya dibuat oleh Jarvis.
-        let ok = unsafe { RegDeleteValueW(key, val.as_ptr()) == 0 };
+        let del_rc = unsafe { RegDeleteValueW(key, val.as_ptr()) };
         // SAFETY: menutup handle kunci yang dibuka di atas.
         unsafe {
             let _ = RegCloseKey(key);
         }
-        ok
+        del_rc == ERROR_SUCCESS || del_rc == ERROR_FILE_NOT_FOUND
     }
 
     fn broadcast_setting_change() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SendNotifyMessageW, HWND_BROADCAST, WM_SETTINGCHANGE,
+            SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
         };
         let topic: Vec<u16> = "Windows.Notifications\0".encode_utf16().collect();
-        // SAFETY: broadcast asinkron (`SendNotifyMessageW` tidak pernah memblokir).
-        unsafe {
-            let _ = SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, topic.as_ptr() as _);
+        let mut result: usize = 0;
+        // SAFETY: `topic` berakhiran nol dan batas tunggu 500 ms mencegah pemblokiran.
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                topic.as_ptr() as _,
+                SMTO_ABORTIFHUNG,
+                500,
+                &mut result,
+            )
+        };
+        if ok == 0 {
+            log::debug!("notifikasi: broadcast WM_SETTINGCHANGE melewati batas waktu");
         }
     }
 
@@ -1023,7 +1260,7 @@ mod imp {
         while settings_rx.recv().is_ok() {}
     }
 
-    pub fn restore_windows_banner() {}
+    pub fn shutdown() {}
 }
 
 #[cfg(test)]
@@ -1072,6 +1309,23 @@ mod tests {
     }
 
     #[test]
+    fn ignores_commented_or_non_matching_silent_audio_attributes() {
+        let commented = "<toast><!-- <audio silent=\"true\"/> -->\
+            <visual><binding template=\"ToastGeneric\"><text>Hello</text></binding></visual>\
+            </toast>";
+        assert!(!parse_toast_xml(commented, "App").unwrap().silent_in_xml);
+
+        let wrong_attr = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>Hello</text></binding></visual><audio nonsilent=\"true\"/></toast>";
+        assert!(!parse_toast_xml(wrong_attr, "App").unwrap().silent_in_xml);
+
+        let real_attr = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>Hello</text></binding></visual>\
+            <audio src=\"ms-winsoundevent:Notification.Default\" silent = 'true' /></toast>";
+        assert!(parse_toast_xml(real_attr, "App").unwrap().silent_in_xml);
+    }
+
+    #[test]
     fn sound_policy_plays_only_for_notifications_without_builtin_sound() {
         // Antigravity: silent in XML, tidak punya suara bawaan -> Jarvis bunyi.
         assert!(should_play_jarvis_sound(
@@ -1081,7 +1335,7 @@ mod tests {
             "electron.app.Antigravity",
             "Antigravity"
         ));
-        // Discord: silent in XML karena Discord punya suara in-app sendiri -> jangan ganda.
+        // Discord & WhatsApp: punya suara in-app sendiri -> jangan ganda.
         assert!(!should_play_jarvis_sound(
             true,
             false,
@@ -1089,13 +1343,27 @@ mod tests {
             "com.squirrel.Discord.Discord",
             "Discord"
         ));
-        // WhatsApp: punya suara in-app sendiri -> jangan ganda.
         assert!(!should_play_jarvis_sound(
             true,
             false,
             true,
             "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
             "WhatsApp"
+        ));
+        // Substring seperti "online" atau "steamer" tidak boleh dianggap "line"/"steam".
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            "com.example.OnlineSync",
+            "OnlineSync"
+        ));
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            "com.example.SteamerApp",
+            "Steamer"
         ));
         // Toast Windows biasa saat DND mati: sudah ada suara bawaan Windows -> jangan ganda.
         assert!(!should_play_jarvis_sound(

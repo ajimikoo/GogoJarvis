@@ -81,11 +81,12 @@ pub fn set_notification(banner: Option<NotificationBanner>) {
     update(|m| m.notification = banner);
 }
 
-/// Tutup notifikasi yang sedang tampil (dipanggil saat diklik di pulau).
+/// Tutup notifikasi yang sedang tampil berdasarkan ID banner yang diklik.
+/// Pembaruan overlay dilakukan oleh antrean notifikasi agar klik terlambat tidak
+/// menghapus banner baru yang sudah menggantikannya.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn clear_notification() {
-    set_notification(None);
-    crate::notifications::dismiss_current();
+pub fn dismiss_notification(id: u64) {
+    crate::notifications::dismiss_current(id);
 }
 
 /// Jarvis aktif: tampilkan pulau di layar utama Windows.
