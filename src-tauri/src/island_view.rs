@@ -908,7 +908,11 @@ impl View {
 
     fn status_interval(&self, now: DateTime<Local>) -> u32 {
         let clk = self.clock_interval(now);
-        let batt = if self.scene.model.battery { BATTERY_REFRESH_MS } else { 0 };
+        let batt = if self.scene.model.battery {
+            BATTERY_REFRESH_MS
+        } else {
+            0
+        };
         match (clk, batt) {
             (0, b) => b,
             (c, 0) => c,
