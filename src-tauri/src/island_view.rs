@@ -735,9 +735,7 @@ impl View {
             Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(66.0, 128.0), 24.0),
-            Mode::Mini => {
-                self.target_size(mini_width(self.scene.model.clock), MINI_HEIGHT, 18.0)
-            }
+            Mode::Mini => self.target_size(mini_width(self.scene.model.clock), MINI_HEIGHT, 18.0),
             Mode::Player => {
                 let has_timeline = self
                     .scene
@@ -1088,12 +1086,7 @@ impl Gfx {
                     let x0 = (WIN_W - IDLE_CLOCK_WIDTH) / 2.0;
                     let x1 = x0 + IDLE_CLOCK_WIDTH;
                     p.mascot_at(x0 + 28.0, 13.0, frame.gaze, frame.eyes_open, 1.0)?;
-                    p.fill_round(
-                        [x0 + 54.0, 7.0, x0 + 55.0, 19.0],
-                        0.5,
-                        WHITE,
-                        0.16,
-                    )?;
+                    p.fill_round([x0 + 54.0, 7.0, x0 + 55.0, 19.0], 0.5, WHITE, 0.16)?;
                     let now_txt = Local::now().format("%H:%M").to_string();
                     let clk = &scene
                         .text
@@ -2141,7 +2134,14 @@ impl Painter<'_> {
             .unwrap_or_else(|| "!".into());
         let badge = &layouts
             .notify_badge
-            .get(self.dw, &initial, 16.0, DWRITE_FONT_WEIGHT_BOLD, tile, false)?
+            .get(
+                self.dw,
+                &initial,
+                16.0,
+                DWRITE_FONT_WEIGHT_BOLD,
+                tile,
+                false,
+            )?
             .text;
         self.draw_text(
             badge,

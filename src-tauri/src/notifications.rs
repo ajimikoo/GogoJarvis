@@ -673,9 +673,8 @@ mod imp {
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-        let mask = FILE_NOTIFY_CHANGE_LAST_WRITE
-            | FILE_NOTIFY_CHANGE_SIZE
-            | FILE_NOTIFY_CHANGE_FILE_NAME;
+        let mask =
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME;
         // SAFETY: `wide` berakhiran nol dan hanya membaca perubahan folder lokal.
         let handle = unsafe { FindFirstChangeNotificationW(wide.as_ptr(), 0, mask) };
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -743,10 +742,10 @@ mod imp {
             let Some(proc) = GetProcAddress(ntdll, b"NtQueryWnfStateData\0".as_ptr()) else {
                 return false;
             };
-            let query: NtQueryWnfStateDataFn =
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, NtQueryWnfStateDataFn>(
-                    proc,
-                );
+            let query: NtQueryWnfStateDataFn = std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                NtQueryWnfStateDataFn,
+            >(proc);
             // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
             let state = WnfStateName {
                 data: [0xA3BF_1C75, 0x0D83_063E],
@@ -868,15 +867,8 @@ mod imp {
         let val: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         let mut key: HKEY = std::ptr::null_mut();
         // SAFETY: membuka kunci HKCU pengguna aktif.
-        let rc = unsafe {
-            RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                sub.as_ptr(),
-                0,
-                KEY_SET_VALUE,
-                &mut key,
-            )
-        };
+        let rc =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_SET_VALUE, &mut key) };
         if rc != 0 {
             return false;
         }
