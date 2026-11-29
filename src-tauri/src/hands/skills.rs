@@ -52,6 +52,15 @@ pub const SKILLS: &[Skill] = &[
     skill!("time", NORMAL, Intent::Time),
     skill!("date", NORMAL, Intent::Date),
     skill!("briefing", NORMAL, Intent::Briefing),
+    skill!("weather", NORMAL, Intent::Weather(None)),
+    skill!("schedule", NORMAL, Intent::Schedule),
+    skill!("battery", NORMAL, Intent::Battery),
+    skill!(
+        "read_notifications",
+        NORMAL,
+        Intent::ReadNotifications { summary: false }
+    ),
+    skill!("copy_reply", NORMAL, Intent::CopyLastReply),
     skill!("read_clipboard", NORMAL, Intent::ReadClipboard),
     skill!("active_window", NORMAL, Intent::ActiveWindow),
     skill!("screenshot", NORMAL, Intent::Screenshot),

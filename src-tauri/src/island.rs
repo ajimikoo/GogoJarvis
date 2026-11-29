@@ -114,9 +114,14 @@ pub fn start(app: &AppHandle) {
                 until.is_some()
             });
             let has_media = visible.is_some();
-            if changed(last.as_ref(), visible.as_ref()) {
+            let lyrics_enabled = enabled && s.island_lyrics;
+            let media_changed = changed(last.as_ref(), visible.as_ref());
+            if media_changed {
                 last = visible.clone().map(|np| (np, Instant::now()));
-                overlay::set_media(&app, visible);
+                overlay::set_media(&app, visible.clone());
+            }
+            if media_changed || why == Wake::Settings {
+                crate::lyrics::on_track(visible.as_ref(), lyrics_enabled);
             }
 
             let timeout = match (has_media, until) {

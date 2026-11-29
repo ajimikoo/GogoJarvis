@@ -18,9 +18,6 @@ ibukota australia apa
 berapa tinggi gunung everest
 gimana cara masak rendang
 resep nasi goreng
-cuaca hari ini gimana
-besok hujan nggak
-cuaca di jakarta
 berapa kurs dollar hari ini
 terjemahkan selamat pagi ke bahasa inggris
 artinya serendipity apa
@@ -110,8 +107,10 @@ who is the president of france
 what's the capital of japan
 how tall is mount everest
 how do i cook pasta
-what's the weather like
-will it rain tomorrow
+how far is the sun
+how big is the earth
+how fast is light
+how old is the universe
 translate good morning to indonesian
 write a poem about the sea
 help me write an email

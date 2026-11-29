@@ -52,6 +52,7 @@ pub const MINI_CLOCK_EXTRA: f32 = 48.0;
 pub const MINI_BATTERY_EXTRA: f32 = 28.0;
 pub const PLAYER_WIDTH: f32 = 380.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
+pub const HUD_WIDTH: f32 = 228.0;
 
 /// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
 pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
@@ -118,6 +119,7 @@ pub enum Mode {
     Compact,
     Card,
     Notify,
+    HudPeek,
     Mini,
     Player,
     /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
@@ -171,7 +173,7 @@ pub fn mode_with_display(
         Mode::CollapsedLine
     } else if window == WindowMode::Fullscreen
         && !line
-        && (matches!(mode, Mode::Idle | Mode::Timer) || mode.is_media())
+        && (matches!(mode, Mode::Idle | Mode::Timer | Mode::HudPeek) || mode.is_media())
     {
         Mode::None
     } else {
@@ -190,6 +192,12 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         }
     } else if m.notification.is_some() {
         Mode::Notify
+    } else if m
+        .volume_hud
+        .as_ref()
+        .is_some_and(|h| h.until > std::time::Instant::now())
+    {
+        Mode::HudPeek
     } else if m.media.is_some() {
         if hover {
             Mode::Player

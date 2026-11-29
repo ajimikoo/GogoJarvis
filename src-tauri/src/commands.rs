@@ -36,6 +36,9 @@ pub fn save_settings(
     if saved.island_clock != old.island_clock {
         crate::overlay::set_clock(saved.island_clock);
     }
+    if saved.island_volume_hud != old.island_volume_hud {
+        crate::hud::set_enabled(saved.island_volume_hud);
+    }
     if saved.island_battery != old.island_battery {
         crate::overlay::set_battery(saved.island_battery);
     }

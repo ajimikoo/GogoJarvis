@@ -3,9 +3,27 @@
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+
+static LAST_REPLY: OnceLock<Mutex<String>> = OnceLock::new();
+
+pub(crate) fn remember_reply(text: &str) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let store = LAST_REPLY.get_or_init(|| Mutex::new(String::new()));
+    *store.lock().unwrap_or_else(|e| e.into_inner()) = trimmed.to_string();
+}
+
+/// Jawaban terakhir Jarvis yang bisa disalin ulang lewat perintah "salin jawaban tadi".
+pub fn last_reply() -> Option<String> {
+    let store = LAST_REPLY.get()?;
+    let guard = store.lock().unwrap_or_else(|e| e.into_inner());
+    (!guard.is_empty()).then(|| guard.clone())
+}
 
 use crate::hands::{self, intent::Intent, Outcome};
 use crate::{brain, guesses, history, misses, wiki};
@@ -227,6 +245,9 @@ pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
             p.action = outcome.action.clone();
             p.latency_ms = Some(started.elapsed().as_millis() as u32);
             emit(&app, &p);
+            if !outcome.skip_remember {
+                remember_reply(&p.reply);
+            }
             if app.state::<SettingsStore>().get().history_enabled {
                 history::add(&app, &p.partial, &p.reply, p.action.clone(), p.latency_ms);
             }

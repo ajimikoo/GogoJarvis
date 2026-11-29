@@ -46,6 +46,10 @@
         <div class="group">
           <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat Jarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
             <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
+          <div class="row"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar (1 baris di pemutar mini, 3 baris saat kursor diarahkan) dan menyimpannya di cache lokal.</span></div>
+            <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
+          <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Otomatis senyap saat layar penuh.</span></div>
+            <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Tampilkan jam di Dynamic Island</b><span>Menampilkan jam saat ini (HH:MM) di pulau ketika siaga maupun saat pemutar mini tampil.</span></div>
             <button class="switch" role="switch" id="island_clock" aria-checked="false" aria-label="Tampilkan jam di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Tampilkan ikon baterai di Dynamic Island</b><span>Menampilkan ikon baterai melingkar (dengan ikon petir di tengah saat charger tercolok) di pulau saat siaga dan pemutar mini.</span></div>
@@ -191,7 +195,12 @@
       <section class="panel" data-panel="perintah" hidden>
         <div class="p-head">
           <div><h1>Perintah &amp; aplikasi</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI. Tabel ini dicek lebih dulu.</p></div>
-          <button class="btn primary" id="cmd_add">Tambah perintah</button>
+          <div class="actions">
+            <button class="btn" id="cmd_export" title="Simpan perintah buatan sendiri ke file JSON">Ekspor</button>
+            <button class="btn" id="cmd_import" title="Gabungkan perintah dari file JSON">Impor</button>
+            <button class="btn primary" id="cmd_add">Tambah perintah</button>
+            <input type="file" id="cmd_import_file" accept=".json,application/json" hidden>
+          </div>
         </div>
         <div class="group" id="cmd_list"></div>
         <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
@@ -263,8 +272,10 @@
         </div>
         <div class="group">
           <div class="row"><div class="lbl"><b>Simpan riwayat</b><span>Maksimal 300 percakapan terakhir.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Simpan riwayat"></button></div>
+          <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Cari ucapan, balasan, atau aksi…" aria-label="Cari riwayat"></div>
         </div>
         <div class="group" id="history_list"></div>
+        <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Muat lebih banyak</button></div>
         <p class="muted small" id="history_empty">Belum ada percakapan.</p>
       </section>
       <section class="panel" data-panel="changelog" hidden>

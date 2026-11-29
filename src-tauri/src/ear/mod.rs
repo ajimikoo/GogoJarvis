@@ -486,7 +486,6 @@ fn listen(
         if app.state::<crate::voice::Voice>().is_chiming() {
             continue;
         }
-        let settings = app.state::<SettingsStore>().get();
 
         if let Some(w) = wake.as_mut() {
             match w.push(&audio) {
@@ -538,6 +537,7 @@ fn listen(
                         continue;
                     }
                     let started = Instant::now();
+                    let settings = app.state::<SettingsStore>().get();
                     let normalized = resample::normalize_speech(&segment);
                     let text = match whisper.as_deref_mut() {
                         Some(w) => Ok(run_whisper(w, &normalized, &settings.language)),
@@ -579,6 +579,7 @@ fn listen(
                 && vad.current_segment().len() >= 12_000
         }) {
             last_partial = Instant::now();
+            let settings = app.state::<SettingsStore>().get();
             let text = w
                 .transcribe(vad.current_segment(), &settings.language)
                 .unwrap_or_default();

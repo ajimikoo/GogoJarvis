@@ -9,6 +9,7 @@ let downloading = null;
 let toastTimer;
 let aiProviders = [];
 let voiceStatus = { windows_voice: null, engine: null };
+let activeTab = "umum";
 
 function toast(text, isError = false) {
   const t = $("toast");
@@ -27,7 +28,7 @@ function render(s) {
   for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["island_media", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("island_hide_banner_row").hidden = !s.island_notifications;
   pressed("prefix", s.prefix);
   pressed("whisper_model", s.whisper_model);
@@ -55,12 +56,12 @@ function render(s) {
   renderContacts();
   renderModel();
   renderCommands();
-  renderAi();
+  renderAi(true);
 }
 
-function renderAi() {
+function renderAi(skipModel = false) {
   if (!settings) return;
-  renderModel(); // catatan pengenalan suara ikut berubah saat API key diisi
+  if (!skipModel) renderModel(); // catatan pengenalan suara ikut berubah saat API key diisi
   pressed("ai_provider", settings.ai_provider);
   const p = aiProviders.find((x) => x.id === settings.ai_provider);
   $("ai_details").hidden = !p;
@@ -163,6 +164,7 @@ function renderCommands() {
   list.innerHTML = "";
   const cmds = settings?.commands ?? [];
   $("cmd_empty").hidden = cmds.length > 0;
+  $("cmd_export").disabled = !cmds.some((c) => c.phrase && c.target);
   cmds.forEach((c, i) => {
     const row = document.createElement("div");
     row.className = "cmd";
@@ -213,7 +215,7 @@ function renderCommands() {
 }
 
 async function saveCommands(commands) {
-  await save({ commands });
+  return save({ commands });
 }
 
 const PREBUILT_WAKES = new Set(["wake-hey-jarvis", "wake-hey-luna"]);
@@ -317,15 +319,31 @@ function save(patch) {
   return saveQueue;
 }
 
+function mergeIncompleteCommands(savedCommands, currentCommands) {
+  const drafts = (currentCommands ?? []).filter((c) => !c.phrase || !c.target);
+  if (!drafts.length) return savedCommands;
+  const same = (a, b) => a.phrase === b.phrase && a.kind === b.kind && a.target === b.target;
+  const extra = drafts.filter((d) => !savedCommands.some((s) => same(s, d)));
+  return extra.length ? [...savedCommands, ...extra] : savedCommands;
+}
+
 async function persistSettings(patch) {
   try {
-    settings = await invoke("save_settings", { patch });
+    const saved = await invoke("save_settings", { patch });
+    // Baca baris belum lengkap dari state terbaru setelah simpan selesai agar edit atau
+    // baris dari tombol "+" yang terjadi selama request berlangsung tidak ikut hilang.
+    settings =
+      !("commands" in patch) && settings?.commands
+        ? { ...saved, commands: mergeIncompleteCommands(saved.commands ?? [], settings.commands) }
+        : saved;
     render(settings);
     toast("Tersimpan");
+    return true;
   } catch (err) {
     render(settings);
     if ("hotkey" in patch) $("hotkey").classList.add("invalid");
     toast(String(err), true);
+    return false;
   }
 }
 
@@ -368,14 +386,48 @@ async function loadModels() {
 }
 
 // ---------- Riwayat ----------
+const HIST_PAGE = 50;
+const histDateFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" });
+let historyEntries = [];
+let historyLimit = HIST_PAGE;
+let historyQuery = "";
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Jawaban disalin");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    toast(ok ? "Jawaban disalin" : "Gagal menyalin jawaban", !ok);
+  }
+}
+
 function histRow(e) {
   const row = document.createElement("div");
   row.className = "hist";
   const meta = document.createElement("div");
   meta.className = "meta";
   const t = new Date(e.at);
-  const when = isNaN(t) ? e.at : t.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
-  meta.textContent = [when, e.action, e.latency_ms ? `${(e.latency_ms / 1000).toFixed(1).replace(".", ",")} dtk` : ""].filter(Boolean).join(" · ");
+  const when = isNaN(t) ? e.at : histDateFmt.format(t);
+  const info = document.createElement("span");
+  info.textContent = [when, e.action, e.latency_ms ? `${(e.latency_ms / 1000).toFixed(1).replace(".", ",")} dtk` : ""].filter(Boolean).join(" · ");
+  meta.append(info);
+  if (e.reply) {
+    const copy = document.createElement("button");
+    copy.className = "btn copy-btn";
+    copy.type = "button";
+    copy.textContent = "Salin";
+    copy.title = "Salin jawaban Jarvis";
+    copy.addEventListener("click", () => copyText(e.reply));
+    meta.append(copy);
+  }
   const you = document.createElement("div");
   you.className = "you";
   you.textContent = e.heard;
@@ -386,16 +438,46 @@ function histRow(e) {
   return row;
 }
 
-async function loadHistory() {
+function renderHistory() {
   const list = $("history_list");
-  const entries = await invoke("get_history");
-  list.replaceChildren(...entries.slice(0, 100).map(histRow));
-  $("history_empty").hidden = entries.length > 0;
+  const q = historyQuery.trim().toLowerCase();
+  const filtered = q
+    ? historyEntries.filter((e) =>
+        `${e.heard ?? ""} ${e.reply ?? ""} ${e.action ?? ""}`.toLowerCase().includes(q),
+      )
+    : historyEntries;
+  const shown = filtered.slice(0, historyLimit);
+  list.replaceChildren(...shown.map(histRow));
+  const remaining = filtered.length - shown.length;
+  $("history_more_wrap").hidden = remaining <= 0;
+  if (remaining > 0) {
+    $("history_more").textContent = `Muat lebih banyak (${remaining} lagi)`;
+  }
+  $("history_empty").textContent = q ? "Tidak ada percakapan yang cocok." : "Belum ada percakapan.";
+  $("history_empty").hidden = filtered.length > 0;
 }
+
+async function loadHistory() {
+  historyEntries = await invoke("get_history");
+  historyLimit = HIST_PAGE;
+  renderHistory();
+}
+
+$("history_search").addEventListener("input", (e) => {
+  historyQuery = e.target.value;
+  historyLimit = HIST_PAGE;
+  renderHistory();
+});
+$("history_more").addEventListener("click", () => {
+  historyLimit += HIST_PAGE;
+  renderHistory();
+});
 
 $("history_clear").addEventListener("click", async () => {
   try {
     await invoke("clear_history");
+    historyQuery = "";
+    $("history_search").value = "";
     await loadHistory();
     toast("Riwayat dihapus");
   } catch (err) {
@@ -403,8 +485,8 @@ $("history_clear").addEventListener("click", async () => {
   }
 });
 listen("history://added", (e) => {
-  $("history_list").prepend(histRow(e.payload));
-  $("history_empty").hidden = true;
+  historyEntries = [e.payload, ...historyEntries].slice(0, 300);
+  if (activeTab === "riwayat") renderHistory();
 });
 
 // ---------- Persiapan pertama ----------
@@ -463,6 +545,7 @@ function setSetupBar(frac) {
 // Navigasi tab
 document.querySelectorAll(".nav").forEach((n) =>
   n.addEventListener("click", () => {
+    activeTab = n.dataset.tab;
     document.querySelectorAll(".nav").forEach((x) => x.setAttribute("aria-selected", String(x === n)));
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.dataset.panel !== n.dataset.tab));
     if (n.dataset.tab === "prefix") loadMics();
@@ -475,7 +558,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "island_media", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
@@ -544,8 +627,8 @@ listen("update://status", (e) => renderUpdate(e.payload));
 $("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
 $("voice").addEventListener("change", (e) => save({ voice: e.target.value }).then(loadVoiceStatus));
 $("tts").addEventListener("click", () => saveQueue.then(loadVoiceStatus));
-// Kembali dari Settings Windows setelah memasang suara: perbarui statusnya.
-window.addEventListener("focus", () => settings && loadVoiceStatus());
+// Kembali dari Settings Windows setelah memasang suara: perbarui statusnya bila tab Suara aktif.
+window.addEventListener("focus", () => settings && activeTab === "suara" && loadVoiceStatus());
 $("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
 $("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));
@@ -663,7 +746,7 @@ listen("models://progress", (e) => {
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
-window.addEventListener("focus", () => loadMics());
+window.addEventListener("focus", () => activeTab === "prefix" && loadMics());
 listen("ear://heard", (e) => {
   const { text, for_jarvis } = e.payload;
   $("heard").textContent = text.startsWith("(")
@@ -671,6 +754,7 @@ listen("ear://heard", (e) => {
     : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
 });
 listen("ear://level", (e) => {
+  if (activeTab !== "prefix") return;
   const on = Math.round(e.payload * 10);
   [...$("meter").children].forEach((bar, i) => bar.classList.toggle("on", i < on));
 });
@@ -829,11 +913,41 @@ $("memory_clear").addEventListener("click", async () => {
 });
 
 const VIA_LABEL = { ai: "dijawab AI", wikipedia: "dijawab Wikipedia", lokal: "ditebak lokal", none: "tidak terjawab" };
+function promoteMissToCommand(phraseText) {
+  const phrase = phraseText.trim();
+  if (!phrase || !settings) return;
+  const cmds = settings.commands ?? [];
+  const existingIdx = cmds.findIndex((c) => c.phrase.trim().toLowerCase() === phrase.toLowerCase());
+  if (existingIdx >= 0) {
+    const row = $("cmd_list").children[existingIdx];
+    row?.scrollIntoView({ behavior: "smooth", block: "center" });
+    row?.querySelectorAll(".input")[1]?.focus();
+    toast("Sudah ada di daftar perintah");
+    return;
+  }
+  settings = { ...settings, commands: [...cmds, { phrase, kind: "app", target: "" }] };
+  renderCommands();
+  const row = $("cmd_list").lastElementChild;
+  row?.scrollIntoView({ behavior: "smooth", block: "center" });
+  row?.querySelectorAll(".input")[1]?.focus();
+}
+
 async function loadMisses() {
   try {
     const list = await invoke("top_misses");
     $("miss_list").replaceChildren(
-      ...list.map((m) => factRow(m.text, null, [`${m.count}×`, VIA_LABEL[m.via] ?? m.via, m.action].filter(Boolean).join(" · "))),
+      ...list.map((m) => {
+        const row = factRow(m.text, null, [`${m.count}×`, VIA_LABEL[m.via] ?? m.via, m.action].filter(Boolean).join(" · "));
+        const add = document.createElement("button");
+        add.className = "icon-btn add";
+        add.type = "button";
+        add.textContent = "+";
+        add.title = "Jadikan perintah buatan sendiri";
+        add.setAttribute("aria-label", `Jadikan “${m.text}” sebagai perintah`);
+        add.addEventListener("click", () => promoteMissToCommand(m.text));
+        row.append(add);
+        return row;
+      }),
     );
     $("miss_clear").disabled = list.length === 0;
   } catch (err) {
@@ -843,6 +957,63 @@ async function loadMisses() {
 $("miss_clear").addEventListener("click", async () => {
   await invoke("clear_misses").catch((err) => toast(String(err), true));
   await loadMisses();
+});
+
+// Ekspor & impor perintah buatan sendiri (JSON, mode gabung aman).
+$("cmd_export").addEventListener("click", () => {
+  const cmds = (settings?.commands ?? []).filter((c) => c.phrase && c.target);
+  if (!cmds.length) return toast("Belum ada perintah untuk diekspor", true);
+  const blob = new Blob([JSON.stringify(cmds, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "jarvis-perintah.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`${cmds.length} perintah diekspor`);
+});
+$("cmd_import").addEventListener("click", () => $("cmd_import_file").click());
+$("cmd_import_file").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file || !settings) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed)) throw new Error("Format file harus berupa daftar JSON.");
+    const drafts = (settings.commands ?? []).filter((c) => !c.phrase || !c.target);
+    const existing = (settings.commands ?? []).filter((c) => c.phrase && c.target);
+    const seen = new Set(existing.map((c) => c.phrase.trim().toLowerCase()));
+    const added = [];
+    let skipped = 0;
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const phrase = String(item.phrase ?? "").trim();
+      const target = String(item.target ?? "").trim();
+      const kind = ["app", "url", "shell"].includes(item.kind) ? item.kind : "app";
+      if (!phrase || !target) continue;
+      const key = phrase.toLowerCase();
+      if (seen.has(key)) {
+        skipped++;
+        continue;
+      }
+      seen.add(key);
+      added.push({ phrase, kind, target });
+    }
+    if (!added.length) {
+      toast(skipped ? `Semua perintah sudah ada (${skipped} dilewati)` : "Tidak ada perintah valid di file JSON", true);
+      return;
+    }
+    const ok = await saveCommands([...existing, ...added]);
+    if (ok) {
+      if (drafts.length) {
+        settings = { ...settings, commands: mergeIncompleteCommands(settings.commands ?? [], drafts) };
+        renderCommands();
+      }
+      toast(skipped ? `${added.length} perintah diimpor (${skipped} sudah ada)` : `${added.length} perintah diimpor`);
+    }
+  } catch (err) {
+    toast(`Gagal impor JSON: ${err.message || err}`, true);
+  }
 });
 
 // ---------- Nada dering alarm kustom ----------
@@ -961,7 +1132,6 @@ $("contact_add").addEventListener("click", () => {
   const inputs = $("contact_list").querySelectorAll(".contact-row:last-child .input");
   inputs[0]?.focus();
 });
-
 // Timer & alarm (disimpan modul alarm, sama dengan perintah suara)
 let timerTick;
 function timerLeft(t) {
