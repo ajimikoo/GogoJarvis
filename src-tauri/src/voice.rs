@@ -593,27 +593,79 @@ fn ensure<'a>(
 }
 
 /// Ubah teks jadi file WAV. Satu kali coba ulang kalau proses Piper mati atau macet.
-fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, String> {
+/// Mengembalikan `Ok(None)` bila dibatalkan lebih awal oleh `alive()`.
+fn synthesize(
+    app: &AppHandle,
+    s: &Settings,
+    text: &str,
+    alive: &impl Fn() -> bool,
+) -> Result<Option<PathBuf>, String> {
+    if !alive() {
+        return Ok(None);
+    }
     let voice = app.state::<Voice>();
     let mut guard = voice.piper.lock().unwrap();
     let line = text.replace(['\r', '\n'], " ");
     let mut last_err = String::new();
     for _ in 0..2 {
+        if !alive() {
+            return Ok(None);
+        }
         let piper = ensure(app, s, &mut guard)?;
-        let result = (|| -> Result<PathBuf, String> {
-            writeln!(piper.stdin, "{line}").map_err(|e| e.to_string())?;
-            piper.stdin.flush().map_err(|e| e.to_string())?;
-            // Piper yang macet tidak boleh menahan Jarvis selamanya.
+        enum SynthStep {
+            Ready(PathBuf),
+            CancelledClean,
+            CancelledPending,
+            Failed(String),
+        }
+        let step = (|| -> SynthStep {
+            if let Err(e) = writeln!(piper.stdin, "{line}") {
+                return SynthStep::Failed(e.to_string());
+            }
+            if let Err(e) = piper.stdin.flush() {
+                return SynthStep::Failed(e.to_string());
+            }
+            // Piper yang macet tidak boleh menahan Jarvis selamanya, dan pembatalan
+            // (`alive() == false`) segera melepas mutex untuk ucapan perintah pengguna.
             let timeout = SYNTH_BASE + SYNTH_PER_CHAR * line.chars().count() as u32;
-            match piper.lines.recv_timeout(timeout) {
-                Ok(out) => Ok(PathBuf::from(out.trim())),
-                Err(RecvTimeoutError::Timeout) => Err("Piper tidak menjawab".into()),
-                Err(RecvTimeoutError::Disconnected) => Err("Piper berhenti".into()),
+            let deadline = Instant::now() + timeout;
+            loop {
+                let slice = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(50));
+                match piper.lines.recv_timeout(slice) {
+                    Ok(out) => {
+                        let path = PathBuf::from(out.trim());
+                        if !alive() {
+                            let _ = std::fs::remove_file(&path);
+                            return SynthStep::CancelledClean;
+                        }
+                        return SynthStep::Ready(path);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if !alive() {
+                            return SynthStep::CancelledPending;
+                        }
+                        if Instant::now() >= deadline {
+                            return SynthStep::Failed("Piper tidak menjawab".into());
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return SynthStep::Failed("Piper berhenti".into());
+                    }
+                }
             }
         })();
-        match result {
-            Ok(p) => return Ok(p),
-            Err(e) => {
+        match step {
+            SynthStep::Ready(p) => return Ok(Some(p)),
+            SynthStep::CancelledClean => return Ok(None),
+            SynthStep::CancelledPending => {
+                // Hentikan proses Piper agar baris stdout yang tertunda tidak mengacaukan
+                // permintaan berikutnya yang memakai mutex yang sama.
+                *guard = None;
+                return Ok(None);
+            }
+            SynthStep::Failed(e) => {
                 last_err = e;
                 *guard = None;
             }
@@ -684,7 +736,11 @@ pub fn speak_stream(
                 if text.trim().is_empty() {
                     continue;
                 }
-                let audio = synth_audio(app, s, engine, &text);
+                let audio = match synth_audio(app, s, engine, &text, alive) {
+                    Ok(Some(a)) => Ok(a),
+                    Ok(None) => break,
+                    Err(e) => Err(e),
+                };
                 let failed = audio.is_err();
                 if audio_tx.send(audio).is_err() || failed {
                     break;
@@ -736,13 +792,20 @@ fn synth_audio(
     s: &Settings,
     engine: Engine,
     text: &str,
-) -> Result<(Vec<f32>, u32), String> {
+    alive: &impl Fn() -> bool,
+) -> Result<Option<(Vec<f32>, u32)>, String> {
+    if !alive() {
+        return Ok(None);
+    }
     if engine == Engine::Windows {
         let line = text.replace(['\r', '\n'], " ");
         let result = crate::winvoice::synthesize(&line, locale(&s.voice), s.voice_speed)
             .and_then(|wav| parse_wav(&wav));
+        if !alive() {
+            return Ok(None);
+        }
         match result {
-            Ok(audio) => return Ok(audio),
+            Ok(audio) => return Ok(Some(audio)),
             Err(e) if piper_ready(app, s) => log::warn!("{e}; pakai Piper"),
             Err(e) => {
                 // Instalasi baru dengan suara Windows tidak mengunduh Piper. Kalau suara
@@ -753,11 +816,12 @@ fn synth_audio(
             }
         }
     }
-    synthesize(app, s, text).and_then(|wav| {
-        let audio = read_wav(&wav);
-        let _ = std::fs::remove_file(&wav);
-        audio
-    })
+    let Some(wav) = synthesize(app, s, text, alive)? else {
+        return Ok(None);
+    };
+    let audio = read_wav(&wav);
+    let _ = std::fs::remove_file(&wav);
+    audio.map(Some)
 }
 
 /// Unduh mesin Piper + suara yang dipilih di latar, sekali per sesi aplikasi.
@@ -890,6 +954,21 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
+/// Batas atas sampel setelah resample (~10 menit pada 48 kHz ≈ 115 MB) agar header WAV
+/// cacat (mis. sample rate 1 Hz) tidak pernah memicu alokasi memori berlebih.
+const MAX_RESAMPLED_SAMPLES: usize = 48_000 * 600;
+
+fn projected_resampled_len(input_len: usize, from: u32, to: u32) -> Option<usize> {
+    if from == 0 {
+        return None;
+    }
+    if from == to || input_len == 0 {
+        return Some(input_len);
+    }
+    let scaled = (input_len as u128).checked_mul(u128::from(to))?;
+    usize::try_from(scaled / u128::from(from)).ok()
+}
+
 fn play(
     samples: &[f32],
     rate: u32,
@@ -906,6 +985,12 @@ fn play(
         .map_err(|e| format!("Speaker tidak bisa dibuka: {e}"))?;
     let format = supported.sample_format();
     let config: StreamConfig = supported.config();
+    let Some(projected) = projected_resampled_len(samples.len(), rate, config.sample_rate) else {
+        return Err("Sample rate audio tidak valid".into());
+    };
+    if projected > MAX_RESAMPLED_SAMPLES {
+        return Err("Durasi atau ukuran audio melebihi batas aman".into());
+    }
     let audio: Arc<Vec<f32>> = Arc::new(
         resample(samples, rate, config.sample_rate)
             .into_iter()
@@ -1124,5 +1209,10 @@ mod tests {
         let (clipped, rate) = bound_custom_wav(vec![0.25; 48_000 * 10], 48_000, 3).unwrap();
         assert_eq!(rate, 48_000);
         assert_eq!(clipped.len(), 48_000 * 3);
+        assert_eq!(projected_resampled_len(100, 0, 48_000), None);
+        assert!(projected_resampled_len(65_536, 1, 48_000).unwrap() > MAX_RESAMPLED_SAMPLES);
+        assert!(
+            projected_resampled_len(48_000 * 10, 48_000, 48_000).unwrap() <= MAX_RESAMPLED_SAMPLES
+        );
     }
 }

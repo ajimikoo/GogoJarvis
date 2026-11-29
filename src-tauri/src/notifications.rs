@@ -687,17 +687,34 @@ pub fn format_chat_announcement(
     })
 }
 
+/// Aplikasi yang mematikan suara in-app sendiri saat Focus Assist (`AlarmsOnly`) aktif.
+fn app_mutes_in_focus_assist(primary_id: &str, app_name: &str) -> bool {
+    const APPS: &[&str] = &["telegram", "telegramdesktop"];
+    let norm_name = app_name.trim().to_ascii_lowercase();
+    if APPS.contains(&norm_name.as_str()) {
+        return true;
+    }
+    let lower_id = primary_id.to_ascii_lowercase();
+    lower_id
+        .split(['.', '_', '!', '\\', '/', '-', ' '])
+        .any(|tok| APPS.contains(&tok))
+}
+
 /// Tentukan apakah Jarvis perlu memutar bunyi notifikasi lembut.
-/// Hanya bernilai `true` untuk notifikasi yang tidak memiliki suara bawaan.
+/// Hanya bernilai `true` untuk notifikasi yang tidak memiliki suara bawaan, atau ketika
+/// suara bawaan aplikasi dibisukan semata-mata karena Jarvis mengaktifkan `AlarmsOnly`.
 pub fn should_play_jarvis_sound(
     silent_in_xml: bool,
     handler_audio_disabled: bool,
     windows_sound_suppressed: bool,
+    jarvis_induced_alarms_only: bool,
     primary_id: &str,
     app_name: &str,
 ) -> bool {
     if app_plays_own_sound(primary_id, app_name) {
-        return false;
+        return jarvis_induced_alarms_only
+            && !handler_audio_disabled
+            && app_mutes_in_focus_assist(primary_id, app_name);
     }
     silent_in_xml || handler_audio_disabled || windows_sound_suppressed
 }
@@ -729,6 +746,19 @@ mod imp {
     /// Profil Jangan Ganggu (AlarmsOnly) di Windows 11: memblokir seluruh banner popup toast
     /// sambil tetap mencatat semua notifikasi ke `wpndatabase.db` untuk Dynamic Island Jarvis.
     const PROFILE_ALARMS_ONLY: &str = "Microsoft.QuietHoursProfile.AlarmsOnly";
+    const PROFILE_PRIORITY_ONLY: &str = "Microsoft.QuietHoursProfile.PriorityOnly";
+
+    fn profile_is_dnd(profile: &str) -> bool {
+        profile.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY)
+            || profile.eq_ignore_ascii_case(PROFILE_PRIORITY_ONLY)
+    }
+
+    /// True bila `AlarmsOnly` saat ini aktif semata-mata karena Jarvis menekan banner
+    /// (pengguna sebelumnya tidak sedang mengaktifkan Jangan Ganggu).
+    fn is_jarvis_induced_alarms_only() -> bool {
+        let st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(st.original_profile.as_deref(), Some(prev) if !profile_is_dnd(prev))
+    }
 
     static SUPPRESS_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -838,6 +868,7 @@ mod imp {
 
             if let Ok(toasts) = poll_new_toasts(&mut last_id) {
                 let win_dnd = is_windows_dnd_active();
+                let jarvis_alarms_only = win_dnd && is_jarvis_induced_alarms_only();
                 let en = s.language == "en";
                 for raw in toasts {
                     let app_name = friendly_app_name(&raw.primary_id, &raw.display_name);
@@ -859,6 +890,7 @@ mod imp {
                         parsed.silent_in_xml,
                         !raw.handler_audio_enabled,
                         win_dnd,
+                        jarvis_alarms_only,
                         &raw.primary_id,
                         &app_name,
                     );
@@ -1658,6 +1690,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             "electron.app.Antigravity",
             "Antigravity"
         ));
@@ -1666,6 +1699,7 @@ mod tests {
             true,
             false,
             true,
+            true,
             "com.squirrel.Discord.Discord",
             "Discord"
         ));
@@ -1673,12 +1707,50 @@ mod tests {
             true,
             false,
             true,
+            true,
             "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
             "WhatsApp"
+        ));
+        // Telegram mematikan suara sendiri saat Focus Assist aktif:
+        // - bila Jarvis yang mengaktifkan AlarmsOnly -> Jarvis bunyi pengganti;
+        // - bila pengguna mengaktifkan DND sendiri -> tetap hening;
+        // - bila DND mati -> Telegram memutar suara sendiri.
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            true,
+            true,
+            "Telegram.TelegramDesktop",
+            "Telegram"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            false,
+            true,
+            false,
+            "Telegram.TelegramDesktop",
+            "Telegram"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            false,
+            "Telegram.TelegramDesktop",
+            "Telegram"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            true,
+            true,
+            true,
+            "Telegram.TelegramDesktop",
+            "Telegram"
         ));
         // Substring seperti "online" atau "steamer" tidak boleh dianggap "line"/"steam".
         assert!(should_play_jarvis_sound(
             true,
+            false,
             false,
             false,
             "com.example.OnlineSync",
@@ -1686,6 +1758,7 @@ mod tests {
         ));
         assert!(should_play_jarvis_sound(
             true,
+            false,
             false,
             false,
             "com.example.SteamerApp",
@@ -1696,6 +1769,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
             "Snipping Tool"
         ));
@@ -1703,6 +1777,7 @@ mod tests {
         assert!(should_play_jarvis_sound(
             false,
             false,
+            true,
             true,
             "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
             "Snipping Tool"

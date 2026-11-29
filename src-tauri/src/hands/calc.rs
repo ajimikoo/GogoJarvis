@@ -43,10 +43,19 @@ fn clean_query(raw: &str) -> String {
         .replace('−', " - ")
         .replace('%', " persen ");
 
-    // Pisahkan operator simbol yang menempel dengan angka, kecuali titik/koma desimal.
+    // Pisahkan operator simbol yang menempel dengan angka, kecuali titik/koma desimal
+    // dan tanda eksponen notasi ilmiah (mis. `1e-3` atau `2.5e+4`).
     let mut spaced = String::with_capacity(s.len() + 16);
-    for c in s.chars() {
-        if matches!(c, '+' | '-' | '*' | '/' | '^' | '(' | ')') {
+    let chars: Vec<char> = s.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let exponent_sign = matches!(c, '+' | '-')
+            && i >= 2
+            && chars[i - 1] == 'e'
+            && chars[i - 2].is_ascii_digit()
+            && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit());
+        if exponent_sign {
+            spaced.push(c);
+        } else if matches!(c, '+' | '-' | '*' | '/' | '^' | '(' | ')') {
             spaced.push(' ');
             spaced.push(c);
             spaced.push(' ');
@@ -1137,6 +1146,14 @@ mod tests {
         assert_eq!(
             evaluate("300 k tambah 1", false).unwrap().reply,
             "Hasilnya 300.001."
+        );
+        assert_eq!(
+            evaluate("1e-3 + 1", true).unwrap().reply,
+            "The result is 1.001."
+        );
+        assert_eq!(
+            evaluate("2e+3 - 500", true).unwrap().reply,
+            "The result is 1,500."
         );
     }
 

@@ -1,12 +1,12 @@
 //! Tangkap audio mikrofon dengan cpal (WASAPI di Windows).
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
+use cpal::{FromSample, InputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::resample::to_mono;
 
@@ -278,6 +278,16 @@ pub(crate) fn handle_stream_error(label: &str, err: &cpal::Error, failed: &Atomi
     failed.store(true, Ordering::Relaxed);
 }
 
+/// Konversi waktu rekam CPAL (`capture`) ke domain `std::time::Instant` yang dipakai aktivasi.
+fn capture_instant(now: Instant, info: &InputCallbackInfo) -> Instant {
+    let ts = info.timestamp();
+    let lag = ts
+        .callback
+        .duration_since(ts.capture)
+        .min(Duration::from_secs(2));
+    now.checked_sub(lag).unwrap_or(now)
+}
+
 fn build<T>(
     device: &cpal::Device,
     config: &StreamConfig,
@@ -291,9 +301,10 @@ where
 {
     device.build_input_stream::<T, _, _>(
         *config,
-        move |data: &[T], _| {
+        move |data: &[T], info: &InputCallbackInfo| {
+            let captured_at = capture_instant(Instant::now(), info);
             let samples: Vec<f32> = data.iter().map(|&s| f32::from_sample_(s)).collect();
-            let _ = tx.send((Instant::now(), to_mono(&samples, channels)));
+            let _ = tx.send((captured_at, to_mono(&samples, channels)));
         },
         move |e| handle_stream_error("mikrofon", &e, &failed),
         None,

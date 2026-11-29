@@ -2225,15 +2225,16 @@ impl Painter<'_> {
         info: BatteryInfo,
         pct_slot: &mut LayoutSlot,
     ) -> Result<()> {
-        let pct = info.percent.unwrap_or(100).min(100);
+        let pct = info.percent.map(|p| p.min(100));
         let color = if info.plugged_in {
             0x34d399
-        } else if pct <= 10 {
-            0xf87171
-        } else if pct <= 20 {
-            0xfbbf24
         } else {
-            0x4ade80
+            match pct {
+                Some(p) if p <= 10 => 0xf87171,
+                Some(p) if p <= 20 => 0xfbbf24,
+                Some(_) => 0x4ade80,
+                None => 0x94a3b8,
+            }
         };
         let bg = self.brush(WHITE, 0.16)?;
         let fg = self.brush(color, 0.96)?;
@@ -2251,7 +2252,7 @@ impl Painter<'_> {
                 &stroke,
             );
         }
-        if pct >= 100 {
+        if pct == Some(100) {
             // SAFETY: menggambar cincin penuh saat baterai 100%.
             unsafe {
                 self.dc.DrawEllipse(
@@ -2265,8 +2266,8 @@ impl Painter<'_> {
                     &stroke,
                 );
             }
-        } else if pct > 0 {
-            let frac = pct as f32 / 100.0;
+        } else if let Some(val) = pct.filter(|&p| p > 0) {
+            let frac = val as f32 / 100.0;
             let ang = frac.min(0.999) * std::f32::consts::TAU;
             let end = Vector2 {
                 X: cx + r * ang.sin(),
@@ -2284,7 +2285,7 @@ impl Painter<'_> {
                         },
                         rotationAngle: 0.0,
                         sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                        arcSize: if pct > 50 {
+                        arcSize: if val > 50 {
                             D2D1_ARC_SIZE_LARGE
                         } else {
                             D2D1_ARC_SIZE_SMALL
@@ -2321,9 +2322,11 @@ impl Painter<'_> {
             let bolt_brush = self.brush(WHITE, 0.96)?;
             // SAFETY: mengisi ikon petir di tengah cincin baterai.
             unsafe { self.dc.FillGeometry(&bolt, &bolt_brush, None) };
-        } else if let Some(val) = info.percent {
-            let txt = format!("{val}");
-            let font_size = if val >= 100 { 6.2 } else { 7.4 };
+        } else {
+            let (txt, font_size, alpha) = match pct {
+                Some(val) => (format!("{val}"), if val >= 100 { 6.2 } else { 7.4 }, 0.92),
+                None => ("?".to_string(), 7.4, 0.72),
+            };
             let layout = &pct_slot
                 .get(
                     self.dw,
@@ -2339,7 +2342,7 @@ impl Painter<'_> {
                 cx - layout.w / 2.0,
                 cy - layout.h / 2.0 - 0.2,
                 WHITE,
-                0.92,
+                alpha,
             )?;
         }
         Ok(())
