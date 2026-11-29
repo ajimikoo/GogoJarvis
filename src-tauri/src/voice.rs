@@ -535,10 +535,7 @@ where
             }
             pos.store(i.min(audio.len()), Ordering::Relaxed);
         },
-        move |e| {
-            log::warn!("speaker: {e}");
-            failed.store(true, Ordering::Relaxed);
-        },
+        move |e| crate::ear::capture::handle_stream_error("speaker", &e, &failed),
         None,
     )
 }

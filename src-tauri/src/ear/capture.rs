@@ -113,6 +113,18 @@ pub fn open(id: Option<&str>, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
     })
 }
 
+/// Tangani error stream cpal (`label` untuk log, mis. `"mikrofon"` / `"speaker"`).
+/// Buffer underrun/overrun (`Xrun`) bersifat sementara (sering muncul saat stream
+/// WASAPI baru dibuka); stream tetap berjalan, jadi jangan dianggap putus.
+pub(crate) fn handle_stream_error(label: &str, err: &cpal::Error, failed: &AtomicBool) {
+    if err.kind() == cpal::ErrorKind::Xrun {
+        log::debug!("{label} xrun (diabaikan): {err}");
+        return;
+    }
+    log::warn!("{label}: {err}");
+    failed.store(true, Ordering::Relaxed);
+}
+
 fn build<T>(
     device: &cpal::Device,
     config: &StreamConfig,
@@ -130,10 +142,30 @@ where
             let samples: Vec<f32> = data.iter().map(|&s| f32::from_sample_(s)).collect();
             let _ = tx.send(to_mono(&samples, channels));
         },
-        move |e| {
-            log::warn!("mikrofon: {e}");
-            failed.store(true, Ordering::Relaxed);
-        },
+        move |e| handle_stream_error("mikrofon", &e, &failed),
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xrun_does_not_mark_mic_failed() {
+        let failed = AtomicBool::new(false);
+        handle_stream_error("mikrofon", &cpal::Error::from(cpal::ErrorKind::Xrun), &failed);
+        assert!(!failed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn fatal_error_marks_mic_failed() {
+        let failed = AtomicBool::new(false);
+        handle_stream_error(
+            "mikrofon",
+            &cpal::Error::from(cpal::ErrorKind::DeviceNotAvailable),
+            &failed,
+        );
+        assert!(failed.load(Ordering::Relaxed));
+    }
 }
