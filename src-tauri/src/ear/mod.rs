@@ -218,6 +218,18 @@ fn run(app: AppHandle) {
         // 4. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
         //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
         while ear.generation.load(Ordering::SeqCst) == gen {
+            // Saat dibisukan, stream mikrofon ditutup supaya Windows tidak lagi menampilkan
+            // "Microphone used by Jarvis". Model tetap di memori; mikrofon dibuka lagi
+            // begitu bisu dimatikan.
+            if app.state::<Assistant>().is_muted() {
+                set_status_full(&app, true, "Mikrofon dibisukan", None, gpu, wake.is_some());
+                while app.state::<Assistant>().is_muted()
+                    && ear.generation.load(Ordering::SeqCst) == gen
+                {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                continue;
+            }
             listen(
                 &app,
                 gen,
@@ -306,6 +318,11 @@ fn listen(
     let mut segments = 0u32;
 
     while ear.generation.load(Ordering::SeqCst) == gen {
+        // Dibisukan: kembali ke `run`, yang menutup mikrofon (drop stream) selama bisu.
+        if app.state::<Assistant>().is_muted() {
+            assistant::cancel_if_listening(app);
+            return;
+        }
         // Mikrofon dicabut / headset Bluetooth putus: stream mati tanpa menutup channel.
         if mic.failed() || last_chunk.elapsed() >= MIC_SILENT_LIMIT {
             set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
