@@ -244,7 +244,6 @@ fn listen(
     let ear = app.state::<Ear>();
     let stt = cloud::engine(&s.stt);
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
-    let mut last_preferred = capture::preferred_id();
     let mut wanted_present = s.mic_device.as_deref().is_some_and(capture::has_device);
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
@@ -255,6 +254,7 @@ fn listen(
             return;
         }
     };
+    let mut last_preferred = mic.preferred_id.clone();
     let message = if wake.is_some() {
         let mode = match stt {
             _ if whisper.is_some() => "Whisper lokal",
@@ -313,26 +313,26 @@ fn listen(
             std::thread::sleep(Duration::from_secs(1));
             return;
         }
-        // Deteksi headset baru disambungkan/dicabut atau mikrofon pilihan tersambung kembali.
-        if last_device_check.elapsed() >= Duration::from_secs(3) {
+        // Deteksi headset baru disambungkan/dicabut atau mikrofon pilihan tersambung kembali
+        // (hanya saat tidak sedang di tengah ucapan agar perintah tidak terpotong).
+        if !vad.in_speech() && last_device_check.elapsed() >= Duration::from_secs(3) {
             last_device_check = Instant::now();
+            let retry_due = Instant::now() >= retry_at;
             if let Some(wanted) = s.mic_device.as_deref() {
                 let now_present = capture::has_device(wanted);
                 let reappeared = now_present && !wanted_present;
                 wanted_present = now_present;
-                let retry_due = now_present && !vad.in_speech() && Instant::now() >= retry_at;
-                if mic.id.as_deref() != Some(wanted) && (reappeared || retry_due) {
+                if mic.id.as_deref() != Some(wanted) && now_present && (reappeared || retry_due) {
                     log::info!("mikrofon pilihan tersambung kembali, membuka ulang");
                     return;
                 }
             } else {
                 let now = capture::preferred_id();
-                if now != last_preferred {
-                    last_preferred = now.clone();
-                    if now != mic.id {
-                        log::info!("perangkat mikrofon berubah, membuka ulang");
-                        return;
-                    }
+                let changed = now != last_preferred;
+                last_preferred = now.clone();
+                if now != mic.id && (changed || retry_due) {
+                    log::info!("perangkat mikrofon berubah, membuka ulang");
+                    return;
                 }
             }
         }

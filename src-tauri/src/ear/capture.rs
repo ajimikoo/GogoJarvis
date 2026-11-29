@@ -150,6 +150,8 @@ pub struct Mic {
     pub name: String,
     /// ID perangkat yang dibuka, untuk mendeteksi perubahan mikrofon default/headset Windows.
     pub id: Option<String>,
+    /// ID perangkat prioritas saat `open` dipanggil (dipakai sebagai baseline pemantau).
+    pub preferred_id: Option<String>,
     /// Diset saat WASAPI melapor error (mis. mikrofon dicabut, headset Bluetooth putus).
     failed: Arc<AtomicBool>,
 }
@@ -183,11 +185,13 @@ pub fn has_device(id: &str) -> bool {
 pub fn open(id: Option<&str>, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
     let host = cpal::default_host();
     let mut candidates: Vec<cpal::Device> = Vec::new();
+    let mut resolved_preferred = None;
     if let Some(wanted) = id {
         if let Some(dev) = wanted.parse().ok().and_then(|id| host.device_by_id(&id)) {
             candidates.push(dev);
         }
     } else if let Some(dev) = preferred_device(&host) {
+        resolved_preferred = dev.id().ok().map(|id| id.to_string());
         candidates.push(dev);
     }
     if let Some(default) = host.default_input_device() {
@@ -204,7 +208,7 @@ pub fn open(id: Option<&str>, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
     }
     let mut last_err = String::new();
     for (i, device) in candidates.iter().enumerate() {
-        match open_device(device, tx.clone()) {
+        match open_device(device, tx.clone(), resolved_preferred.clone()) {
             Ok(mic) => return Ok(mic),
             Err(e) => {
                 if i + 1 < candidates.len() {
@@ -220,7 +224,11 @@ pub fn open(id: Option<&str>, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
     Err(last_err)
 }
 
-fn open_device(device: &cpal::Device, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
+fn open_device(
+    device: &cpal::Device,
+    tx: Sender<Vec<f32>>,
+    preferred_id: Option<String>,
+) -> Result<Mic, String> {
     let name = device_name(device);
     let device_id = device.id().ok().map(|id| id.to_string());
     let failed = Arc::new(AtomicBool::new(false));
@@ -252,6 +260,7 @@ fn open_device(device: &cpal::Device, tx: Sender<Vec<f32>>) -> Result<Mic, Strin
         rate,
         name,
         id: device_id,
+        preferred_id,
         failed,
     })
 }
