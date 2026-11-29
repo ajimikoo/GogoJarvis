@@ -61,6 +61,9 @@ pub struct EarStatus {
 #[derive(Default)]
 pub struct Ear {
     generation: AtomicU64,
+    /// Naik setiap kali Jarvis dibangunkan (wake word, pintasan, atau pertanyaan balik)
+    /// agar buffer VAD sebelum bangun langsung dikosongkan.
+    arm_seq: AtomicU64,
     /// Ucapan berikutnya langsung dianggap perintah sampai waktu ini.
     armed_until: Mutex<Option<Instant>>,
     status: Mutex<EarStatus>,
@@ -79,14 +82,19 @@ impl Ear {
     /// Seperti `arm`, dengan masa tunggu sendiri (mis. menunggu jawaban pertanyaan balik).
     pub fn arm_for(&self, secs: u64) {
         *self.armed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(secs));
+        self.arm_seq.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn disarm(&self) {
         *self.armed_until.lock().unwrap() = None;
     }
 
-    fn is_armed(&self) -> bool {
+    pub fn is_armed(&self) -> bool {
         matches!(*self.armed_until.lock().unwrap(), Some(t) if t > Instant::now())
+    }
+
+    fn arm_seq(&self) -> u64 {
+        self.arm_seq.load(Ordering::SeqCst)
     }
 
     /// True sekali saat masa tunggu habis tanpa perintah.
@@ -306,6 +314,7 @@ fn listen(
     // dipanggil. Dipakai saat ucapan selesai, jadi kalimat panjang yang melewati batas
     // tunggu 7 detik tidak dibuang.
     let mut segment_armed = false;
+    let mut last_arm_seq = ear.arm_seq();
     let mut last_partial = Instant::now();
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
@@ -360,6 +369,15 @@ fn listen(
             segment_armed = false;
             assistant::cancel_if_listening(app);
         }
+        // Jika Jarvis baru saja dibangunkan (Ctrl+Space atau konfirmasi/pertanyaan balik),
+        // buang seluruh sisa ucapan sebelum bangun agar tidak ikut masuk ke perintah baru.
+        let cur_arm_seq = ear.arm_seq();
+        if cur_arm_seq != last_arm_seq {
+            last_arm_seq = cur_arm_seq;
+            vad.reset();
+            segment_armed = false;
+            while rx.try_recv().is_ok() {}
+        }
         let chunk = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(c) => {
                 last_chunk = Instant::now();
@@ -396,8 +414,15 @@ fn listen(
                     log::info!("wake word terdengar (skor {:.2})", w.last_score());
                     crate::voice::chime(app);
                     ear.arm();
+                    last_arm_seq = ear.arm_seq();
+                    // Kosongkan buffer VAD & sisa antrean mikrofon agar suara sebelum
+                    // wake word (dan wake word itu sendiri) tidak ikut masuk ke perintah.
+                    vad.reset();
+                    segment_armed = false;
+                    while rx.try_recv().is_ok() {}
                     showing = true;
                     assistant::listening(app, "");
+                    continue;
                 }
                 Ok(false) => {}
                 Err(e) => {

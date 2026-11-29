@@ -156,6 +156,223 @@ fn notify_chime_samples() -> (Vec<f32>, u32) {
     (samples, RATE)
 }
 
+static ALARM_PREVIEW_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Hentikan pratinjau nada dering alarm yang sedang diputar.
+pub fn stop_alarm_preview() {
+    ALARM_PREVIEW_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Sintesis melodi nada dering alarm bawaan (mono 24 kHz, -1..1).
+pub fn alarm_ringtone_samples(id: &str) -> (Vec<f32>, u32) {
+    const RATE: u32 = 24_000;
+    // Daftar (frekuensi_hz, durasi_ms, harmonik) — 0.0 Hz = jeda hening.
+    let pattern: &[(f32, u32, f32)] = match id {
+        "radar" => &[
+            (987.8, 120, 0.25),
+            (784.0, 120, 0.25),
+            (659.3, 120, 0.25),
+            (987.8, 180, 0.25),
+            (0.0, 220, 0.0),
+            (987.8, 120, 0.25),
+            (784.0, 120, 0.25),
+            (659.3, 120, 0.25),
+            (987.8, 220, 0.25),
+        ],
+        "gentle" => &[
+            (523.3, 240, 0.12),
+            (659.3, 240, 0.12),
+            (784.0, 240, 0.12),
+            (1046.5, 420, 0.15),
+            (0.0, 180, 0.0),
+            (659.3, 240, 0.12),
+            (784.0, 240, 0.12),
+            (1046.5, 520, 0.15),
+        ],
+        "digital" => &[
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 280, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+        ],
+        "morning" => &[
+            (698.5, 170, 0.18),
+            (880.0, 170, 0.18),
+            (1046.5, 170, 0.18),
+            (1396.9, 320, 0.15),
+            (0.0, 140, 0.0),
+            (1046.5, 170, 0.18),
+            (1396.9, 440, 0.15),
+        ],
+        _ => &[
+            // "classic": lonceng klasik hangat
+            (523.3, 210, 0.20),
+            (659.3, 210, 0.20),
+            (784.0, 210, 0.20),
+            (1046.5, 360, 0.22),
+            (0.0, 200, 0.0),
+            (523.3, 210, 0.20),
+            (659.3, 210, 0.20),
+            (784.0, 210, 0.20),
+            (1046.5, 420, 0.22),
+        ],
+    };
+    let mut out = Vec::new();
+    for &(freq, ms, harm) in pattern {
+        let len = (RATE as u64 * u64::from(ms) / 1000) as usize;
+        if freq <= 0.0 {
+            out.resize(out.len() + len, 0.0);
+            continue;
+        }
+        for j in 0..len {
+            let t = j as f32 / RATE as f32;
+            let x = j as f32 / len.max(1) as f32;
+            let attack = (x / 0.08).min(1.0);
+            let decay = (-2.8 * x).exp();
+            let env = attack * decay;
+            let base = (std::f32::consts::TAU * freq * t).sin();
+            let over = (std::f32::consts::TAU * freq * 2.0 * t).sin() * harm;
+            out.push(((base + over) / (1.0 + harm)) * env);
+        }
+    }
+    (out, RATE)
+}
+
+/// Putar nada dering alarm terpilih (bawaan atau file audio kustom pengguna) hingga `max_secs`.
+pub fn play_alarm_ringtone(
+    app: &AppHandle,
+    ringtone_id: &str,
+    custom_tones: &[crate::settings::CustomRingtone],
+    max_secs: u64,
+    preview: bool,
+) {
+    let s = app.state::<SettingsStore>().get();
+    if s.voice_volume == 0 {
+        return;
+    }
+    let gen = if preview {
+        ALARM_PREVIEW_GEN.fetch_add(1, Ordering::SeqCst) + 1
+    } else {
+        ALARM_PREVIEW_GEN.load(Ordering::SeqCst)
+    };
+    let deadline = Instant::now() + Duration::from_secs(max_secs.clamp(1, 15));
+    let alive = || {
+        Instant::now() < deadline && (!preview || ALARM_PREVIEW_GEN.load(Ordering::SeqCst) == gen)
+    };
+    let volume = (s.voice_volume as f32 / 100.0 * 0.55).clamp(0.0, 1.0);
+    let voice_state = app.state::<Voice>();
+    voice_state.playing.store(true, Ordering::SeqCst);
+
+    let mut played_custom = false;
+    if let Some(path) = ringtone_id
+        .strip_prefix("custom:")
+        .and_then(|id| custom_tones.iter().find(|t| t.id == id))
+        .map(|t| Path::new(&t.path))
+        .filter(|p| p.is_file())
+    {
+        played_custom = play_custom_audio_file(path, volume, s.voice_volume, &alive);
+    }
+    if !played_custom {
+        let (samples, rate) = alarm_ringtone_samples(ringtone_id);
+        if let Err(e) = play(&samples, rate, volume, &alive) {
+            log::debug!("alarm ringtone: {e}");
+        }
+    }
+    voice_state.playing.store(false, Ordering::SeqCst);
+}
+
+fn play_custom_audio_file(
+    path: &Path,
+    volume: f32,
+    volume_pct: u8,
+    alive: &impl Fn() -> bool,
+) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if let Some((samples, rate)) = (ext == "wav")
+        .then(|| std::fs::read(path).ok())
+        .flatten()
+        .and_then(|bytes| parse_wav(&bytes).ok())
+    {
+        return play(&samples, rate, volume, alive).is_ok();
+    }
+    #[cfg(windows)]
+    {
+        play_mci_audio(path, volume_pct, alive)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (volume_pct, alive);
+        false
+    }
+}
+
+#[cfg(windows)]
+fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+    type MciSendStringWFn = unsafe extern "system" fn(*const u16, *mut u16, u32, usize) -> u32;
+
+    let Some(path_str) = path.to_str() else {
+        return false;
+    };
+    if path_str.contains('"') || path_str.contains('\0') {
+        return false;
+    }
+    let dll_name: Vec<u16> = "winmm.dll\0".encode_utf16().collect();
+    // SAFETY: memuat `winmm.dll` bawaan Windows dan memanggil `mciSendStringW`.
+    unsafe {
+        let lib = LoadLibraryW(dll_name.as_ptr());
+        if lib.is_null() {
+            return false;
+        }
+        let Some(proc) = GetProcAddress(lib, b"mciSendStringW\0".as_ptr()) else {
+            let _ = FreeLibrary(lib);
+            return false;
+        };
+        let mci: MciSendStringWFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, MciSendStringWFn>(proc);
+        let send = |cmd: &str| -> (u32, String) {
+            let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut buf = [0u16; 128];
+            let rc = mci(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, 0);
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            (rc, String::from_utf16_lossy(&buf[..len]))
+        };
+        let _ = send("close jarvis_alarm");
+        let (rc, _) = send(&format!("open \"{path_str}\" alias jarvis_alarm"));
+        if rc != 0 {
+            let _ = FreeLibrary(lib);
+            return false;
+        }
+        let vol = u32::from(volume_pct.min(100)) * 10;
+        let _ = send(&format!("setaudio jarvis_alarm volume to {vol}"));
+        let (play_rc, _) = send("play jarvis_alarm");
+        if play_rc == 0 {
+            while alive() {
+                let (st_rc, mode) = send("status jarvis_alarm mode");
+                if st_rc != 0 || !mode.trim().eq_ignore_ascii_case("playing") {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
+        let _ = send("stop jarvis_alarm");
+        let _ = send("close jarvis_alarm");
+        let _ = FreeLibrary(lib);
+        play_rc == 0
+    }
+}
+
 /// Mesin yang menyusun ucapan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
@@ -794,5 +1011,15 @@ mod tests {
         let input = vec![0.0; 22050];
         assert_eq!(resample(&input, 22050, 48000).len(), 48000);
         assert_eq!(resample(&input, 22050, 22050).len(), 22050);
+    }
+
+    #[test]
+    fn synthesizes_all_builtin_alarm_ringtones_safely() {
+        for id in ["classic", "radar", "gentle", "digital", "morning"] {
+            let (samples, rate) = alarm_ringtone_samples(id);
+            assert_eq!(rate, 24_000);
+            assert!(samples.len() > 24_000, "ringtone {id} terlalu pendek");
+            assert!(samples.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+        }
     }
 }

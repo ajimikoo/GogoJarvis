@@ -197,6 +197,9 @@ const SYSTEM_ACTIONS: &[&str] = &[
     "volume_up",
     "volume_down",
     "mute",
+    "brightness_up",
+    "brightness_down",
+    "brightness_set",
     "play_pause",
     "next_track",
     "previous_track",
@@ -257,17 +260,18 @@ fn tools(s: &Settings) -> Value {
         }}),
         json!({"type": "function", "function": {
             "name": "send_message",
-            "description": "Ketik dan kirim pesan ke ruang chat WhatsApp atau Discord yang sedang terbuka di layar. Jarvis otomatis membacakan isi pesan dan meminta konfirmasi pengguna sebelum mengirim.",
+            "description": "Ketik dan kirim pesan ke ruang chat WhatsApp/Discord yang sedang terbuka di layar, atau ke kontak WhatsApp tertentu bila recipient diisi. Jarvis selalu membacakan pesan dan meminta konfirmasi pengguna sebelum mengirim.",
             "parameters": {"type": "object", "properties": {
-                "text": {"type": "string", "description": "Isi pesan yang akan dikirim"}
+                "text": {"type": "string", "description": "Isi pesan yang akan dikirim"},
+                "recipient": {"type": "string", "description": "Nama kontak WhatsApp tujuan (opsional; kosongkan untuk ruang chat yang sedang terbuka)"}
             }, "required": ["text"]}
         }}),
         json!({"type": "function", "function": {
             "name": "system_action",
-            "description": "Aksi sistem Windows. shutdown dan restart akan meminta konfirmasi pengguna. Untuk volume_up/volume_down, isi amount (1-100) bila pengguna menyebut angka persen.",
+            "description": "Aksi sistem Windows. shutdown dan restart akan meminta konfirmasi pengguna. Untuk volume_up/volume_down/brightness_up/brightness_down/brightness_set, isi amount (0-100) bila pengguna menyebut angka persen.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": SYSTEM_ACTIONS},
-                "amount": {"type": "integer", "description": "Persentase perubahan volume (1-100, bawaan 10)"}
+                "amount": {"type": "integer", "description": "Persentase volume atau kecerahan layar (0-100)"}
             }, "required": ["action"]}
         }}),
         json!({"type": "function", "function": {
@@ -345,7 +349,13 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             .get("text")
             .and_then(Value::as_str)
             .filter(|t| !t.trim().is_empty())
-            .map(|t| Intent::SendMessage(t.to_string())),
+            .map(|t| {
+                let recipient = (!arg("recipient").is_empty()).then(|| arg("recipient").to_string());
+                Intent::SendMessage {
+                    text: t.to_string(),
+                    recipient,
+                }
+            }),
         "run_custom_command" => s
             .commands
             .iter()
@@ -385,18 +395,23 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             }
         }
         "system_action" => {
-            let amount = args
-                .get("amount")
-                .and_then(|v| {
-                    v.as_u64()
-                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-                })
+            let raw_amount = args.get("amount").and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+            });
+            let vol_amount = raw_amount
                 .map(|n| n.clamp(1, 100) as u8)
                 .unwrap_or(crate::hands::intent::DEFAULT_VOLUME_STEP);
+            let bright_step = raw_amount
+                .map(|n| n.clamp(1, 100) as u8)
+                .unwrap_or(crate::hands::intent::DEFAULT_BRIGHTNESS_STEP);
             Some(match arg("action") {
-                "volume_up" => Intent::VolumeUp(amount),
-                "volume_down" => Intent::VolumeDown(amount),
+                "volume_up" => Intent::VolumeUp(vol_amount),
+                "volume_down" => Intent::VolumeDown(vol_amount),
                 "mute" => Intent::Mute,
+                "brightness_up" => Intent::BrightnessUp(bright_step),
+                "brightness_down" => Intent::BrightnessDown(bright_step),
+                "brightness_set" => Intent::BrightnessSet(raw_amount?.min(100) as u8),
                 "play_pause" => Intent::PlayPause,
                 "next_track" => Intent::NextTrack,
                 "previous_track" => Intent::PrevTrack,
@@ -1353,7 +1368,29 @@ mod tests {
         );
         assert_eq!(
             tool_intent("send_message", &json!({"text": "Bentar lagi sampai"}), &s),
-            Some(Intent::SendMessage("Bentar lagi sampai".into()))
+            Some(Intent::SendMessage {
+                text: "Bentar lagi sampai".into(),
+                recipient: None,
+            })
+        );
+        assert_eq!(
+            tool_intent(
+                "send_message",
+                &json!({"text": "Halo", "recipient": "Budi"}),
+                &s
+            ),
+            Some(Intent::SendMessage {
+                text: "Halo".into(),
+                recipient: Some("Budi".into()),
+            })
+        );
+        assert_eq!(
+            tool_intent(
+                "system_action",
+                &json!({"action": "brightness_set", "amount": 65}),
+                &s
+            ),
+            Some(Intent::BrightnessSet(65))
         );
     }
 
