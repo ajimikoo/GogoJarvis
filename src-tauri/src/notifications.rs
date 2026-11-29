@@ -1394,8 +1394,8 @@ mod imp {
         let Some(prev) = st.original_profile.clone() else {
             return false;
         };
-        if let Some(cur) = quiet_hours::get_profile() {
-            if !cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) {
+        match quiet_hours::get_profile() {
+            Some(cur) if !cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) => {
                 st.original_profile = None;
                 if !remove_backup_file() {
                     let _ = write_backup_file(&prev, true);
@@ -1404,6 +1404,13 @@ mod imp {
                     "notifikasi: profil QuietHours sudah diubah pengguna ({cur}); tidak ditimpa"
                 );
                 return true;
+            }
+            Some(_) => {}
+            None => {
+                // Profil saat ini tidak terbaca: jangan menimpa pilihan pengguna, simpan
+                // cadangan dan coba lagi nanti.
+                log::warn!("notifikasi: profil QuietHours tidak terbaca; pemulihan dicoba ulang");
+                return false;
             }
         }
         if quiet_hours::set_profile(&prev) {
