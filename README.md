@@ -215,14 +215,12 @@ src-tauri/
   src/briefing.rs    # briefing pagi: cuaca, jadwal iCal, berita
   src/context.rs     # clipboard dan jendela aktif (hanya kalau diminta)
   src/misses.rs      # catatan perintah yang tidak dikenali
-  src/spotify.rs     # pencarian lagu Spotify
   src/history.rs     # riwayat percakapan lokal (history.jsonl)
   src/setup.rs       # unduh model otomatis saat pertama jalan
   src/updater.rs     # cek dan pasang pembaruan dari GitHub Releases
   src/crashlog.rs    # jarvis.log, panic hook, dan handler crash native Windows
   src/net.rs         # klien HTTP bersama
 training/            # notebook Colab untuk melatih model wake word custom
-worker/              # Cloudflare Worker opsional untuk pencarian Spotify
 ui/
   settings/          # jendela pengaturan
   shared/tokens.css  # token desain Astryx

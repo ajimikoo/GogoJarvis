@@ -27,7 +27,6 @@ mod net;
 mod overlay;
 mod settings;
 mod setup;
-mod spotify;
 mod tray;
 mod updater;
 mod voice;
@@ -91,6 +90,7 @@ pub fn run() {
             ear::start(handle.clone());
             voice::warm_up(&handle);
             hands::system::warm_start_apps();
+            brain::forget_spotify_credentials();
             updater::start(&handle);
             briefing::start(&handle);
             island::start(&handle);
@@ -112,9 +112,6 @@ pub fn run() {
             commands::test_voice,
             commands::ai_providers,
             commands::set_api_key,
-            commands::spotify_status,
-            commands::set_spotify,
-            commands::test_spotify,
             commands::test_ai,
             commands::ai_models,
             commands::open_link,

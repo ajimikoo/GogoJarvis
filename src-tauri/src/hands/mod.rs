@@ -7,6 +7,7 @@ pub mod close;
 pub mod intent;
 pub mod media;
 pub mod music;
+pub mod spotify_ui;
 pub mod system;
 
 use chrono::{Datelike, Local, Timelike};
@@ -464,55 +465,20 @@ fn play_spotify(query: Option<String>, l: &Lang, alive: &dyn Fn() -> bool) -> Ou
         .with_action("Spotify · Putar")
 }
 
-/// "putar Hindia di Spotify": cari lagunya (Client ID milik pengguna), buka di aplikasi
-/// Spotify yang sudah login, lalu pastikan lagu itu yang berputar.
+/// "putar Hindia di Spotify": tanpa Web API (butuh Premium) dan tanpa Client ID.
+/// Buka pencarian di aplikasi Spotify yang sudah login, lalu tekan Play hasil teratas.
 fn play_spotify_track(q: &str, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
-    let found = if crate::spotify::configured() {
-        Some(crate::spotify::search_blocking(q))
-    } else {
-        None
-    };
     if !alive() {
         return Outcome::default();
     }
-    match found {
-        Some(Ok(track)) => match system::shell_open(&track.uri) {
-            Ok(()) => {
-                media::play_title_when_ready(
-                    "spotify",
-                    &track.name,
-                    std::time::Duration::from_secs(20),
-                );
-                let label = if track.artist.is_empty() {
-                    track.name.clone()
-                } else {
-                    format!("{} – {}", track.name, track.artist)
-                };
-                Outcome::say(format!("{} {label}.", l.t("Memutar", "Playing")))
-                    .with_action(format!("Spotify · {label}"))
-            }
-            Err(e) => Outcome::say(e),
-        },
-        // Tanpa Client ID (atau pencarian gagal): buka hasil pencarian di aplikasi.
-        other => {
-            if let Some(Err(e)) = &other {
-                log::warn!("spotify: {e}");
-            }
-            let uri = format!("spotify:search:{}", url_encode(q));
-            if !alive() {
-                return Outcome::default();
-            }
-            match system::shell_open(&uri) {
-                Ok(()) => Outcome::say(match (&other, l.0) {
-                    (None, false) => format!("Membuka “{q}” di Spotify. Isi Client ID Spotify di Pengaturan supaya lagunya langsung diputar."),
-                    (None, true) => format!("Opening “{q}” in Spotify. Add a Spotify Client ID in Settings to play it directly."),
-                    (_, false) => format!("Membuka hasil “{q}” di Spotify, silakan pilih lagunya."),
-                    (_, true) => format!("Opening results for “{q}” in Spotify, please pick one."),
-                })
-                .with_action(format!("Spotify · {q}")),
-                Err(e) => Outcome::say(e),
-            }
-        }
+    match spotify_ui::play_search(q) {
+        Ok(()) => Outcome::say(if l.0 {
+            format!("Playing “{q}” on Spotify.")
+        } else {
+            format!("Memutar “{q}” di Spotify.")
+        })
+        .with_action(format!("Spotify · {q}")),
+        Err(e) => Outcome::say(e),
     }
 }
 
