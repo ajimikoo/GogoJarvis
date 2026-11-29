@@ -112,6 +112,8 @@ pub struct Settings {
     pub overlay_position: OverlayPosition,
     /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
     pub island_media: bool,
+    /// Sisakan garis yang bisa disorot saat aplikasi lain memenuhi layar.
+    pub island_fullscreen_line: bool,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
@@ -188,6 +190,7 @@ impl Default for Settings {
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
             island_media: true,
+            island_fullscreen_line: true,
             glass_opacity: 40,
             hide_after_secs: 4,
             prefix: "Hey Jarvis".into(),
@@ -382,5 +385,13 @@ mod tests {
             .unwrap();
         assert!(!settings.voice_enabled);
         assert!(!settings.history_enabled);
+    }
+
+    #[test]
+    fn fullscreen_line_defaults_on_and_preserves_explicit_choice() {
+        let old: Settings = toml::from_str("island_media = false").unwrap();
+        assert!(old.island_fullscreen_line);
+        let disabled: Settings = toml::from_str("island_fullscreen_line = false").unwrap();
+        assert!(!disabled.island_fullscreen_line);
     }
 }

@@ -89,7 +89,7 @@ pub fn run() {
             });
             handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
-            overlay::setup(&handle);
+            overlay::setup(current.island_fullscreen_line);
             commands::apply_autostart(&handle, current.launch_at_startup);
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");
