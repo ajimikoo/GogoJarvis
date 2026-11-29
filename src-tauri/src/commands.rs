@@ -393,11 +393,12 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
             let store = app.state::<SettingsStore>();
             let mut next = store.get();
-            next.alarm_custom_tones.push(crate::settings::CustomRingtone {
-                id: id.clone(),
-                name: stem,
-                path: dest.to_string_lossy().into_owned(),
-            });
+            next.alarm_custom_tones
+                .push(crate::settings::CustomRingtone {
+                    id: id.clone(),
+                    name: stem,
+                    path: dest.to_string_lossy().into_owned(),
+                });
             next.alarm_ringtone = format!("custom:{id}");
             let saved = store.set(next)?;
             let _ = app.emit(SETTINGS_EVENT, &saved);

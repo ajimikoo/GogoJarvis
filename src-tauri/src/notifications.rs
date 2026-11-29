@@ -1718,7 +1718,10 @@ mod tests {
             "com.squirrel.Discord.Discord",
             "Discord"
         ));
-        assert!(!is_chat_notification("electron.app.Antigravity", "Antigravity"));
+        assert!(!is_chat_notification(
+            "electron.app.Antigravity",
+            "Antigravity"
+        ));
 
         assert_eq!(
             format_chat_announcement("WhatsApp", "Budi", "Bentar lagi sampai", false),

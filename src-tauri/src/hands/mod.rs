@@ -593,7 +593,8 @@ fn prepare_send_message(
             "What message should I send?",
         ));
     }
-    let (chat, target_name) = if let Some(person) = recipient.map(str::trim).filter(|s| !s.is_empty())
+    let (chat, target_name) = if let Some(person) =
+        recipient.map(str::trim).filter(|s| !s.is_empty())
     {
         match chat_ui::open_whatsapp_contact(person, &settings.contacts) {
             Ok((c, resolved)) => (c, Some(resolved)),
@@ -610,13 +611,25 @@ fn prepare_send_message(
     };
     let prompt = match target_name.as_deref() {
         Some(name) if l.0 => {
-            format!("Send “{clean}” to {name} on {}? Say yes to send, or cancel.", chat.app)
+            format!(
+                "Send “{clean}” to {name} on {}? Say yes to send, or cancel.",
+                chat.app
+            )
         }
         Some(name) => {
-            format!("Kirim ke {name} di {}: “{clean}”. Jawab ya untuk kirim, atau batal.", chat.app)
+            format!(
+                "Kirim ke {name} di {}: “{clean}”. Jawab ya untuk kirim, atau batal.",
+                chat.app
+            )
         }
-        None if l.0 => format!("Send “{clean}” to {}? Say yes to send, or cancel.", chat.app),
-        None => format!("Kirim pesan “{clean}” ke {}? Jawab ya untuk kirim, atau batal.", chat.app),
+        None if l.0 => format!(
+            "Send “{clean}” to {}? Say yes to send, or cancel.",
+            chat.app
+        ),
+        None => format!(
+            "Kirim pesan “{clean}” ke {}? Jawab ya untuk kirim, atau batal.",
+            chat.app
+        ),
     };
     let action_label = match target_name.as_deref() {
         Some(name) => format!("{} · {name}", l.t("Konfirmasi", "Confirm")),

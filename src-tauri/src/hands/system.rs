@@ -832,7 +832,10 @@ fn wmi_set_brightness(target: u8) -> Result<(), String> {
 
 #[cfg(windows)]
 fn with_primary_physical_monitor<T>(
-    f: impl FnOnce(windows_sys::Win32::Foundation::HANDLE, windows_sys::Win32::Foundation::HMODULE) -> Result<T, String>,
+    f: impl FnOnce(
+        windows_sys::Win32::Foundation::HANDLE,
+        windows_sys::Win32::Foundation::HMODULE,
+    ) -> Result<T, String>,
 ) -> Result<T, String> {
     use windows_sys::Win32::Foundation::{HANDLE, POINT};
     use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, HMONITOR, MONITOR_DEFAULTTOPRIMARY};
@@ -855,8 +858,9 @@ fn with_primary_physical_monitor<T>(
             return Err("dxva2.dll tidak tersedia".into());
         }
         let result = (|| -> Result<T, String> {
-            let p_count = GetProcAddress(lib, b"GetNumberOfPhysicalMonitorsFromHMONITOR\0".as_ptr())
-                .ok_or("API monitor tidak ditemukan")?;
+            let p_count =
+                GetProcAddress(lib, b"GetNumberOfPhysicalMonitorsFromHMONITOR\0".as_ptr())
+                    .ok_or("API monitor tidak ditemukan")?;
             let p_list = GetProcAddress(lib, b"GetPhysicalMonitorsFromHMONITOR\0".as_ptr())
                 .ok_or("API monitor tidak ditemukan")?;
             let p_destroy = GetProcAddress(lib, b"DestroyPhysicalMonitors\0".as_ptr())

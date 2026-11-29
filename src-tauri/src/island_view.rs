@@ -2418,7 +2418,13 @@ impl Painter<'_> {
                 )?
                 .text;
             let right_offset = if has_batt { 66.0 } else { 44.0 };
-            self.draw_text(clk, x1 - right_offset - clk.w, cy - clk.h / 2.0, WHITE, 0.78)?;
+            self.draw_text(
+                clk,
+                x1 - right_offset - clk.w,
+                cy - clk.h / 2.0,
+                WHITE,
+                0.78,
+            )?;
         }
         if let Some(info) = battery {
             self.battery_ring(x1 - 46.0, cy, 9.0, info, battery_slot)?;

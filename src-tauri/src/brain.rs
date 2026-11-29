@@ -350,7 +350,8 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             .and_then(Value::as_str)
             .filter(|t| !t.trim().is_empty())
             .map(|t| {
-                let recipient = (!arg("recipient").is_empty()).then(|| arg("recipient").to_string());
+                let recipient =
+                    (!arg("recipient").is_empty()).then(|| arg("recipient").to_string());
                 Intent::SendMessage {
                     text: t.to_string(),
                     recipient,

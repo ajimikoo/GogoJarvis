@@ -178,8 +178,7 @@ fn find_whatsapp_window() -> Option<close::Win> {
     if let Some(active) = close::active_win() {
         let is_wa = detect_desktop_chat_app(&active.exe) == Some("WhatsApp")
             || (BROWSERS.contains(&active.exe.trim().to_ascii_lowercase().as_str())
-                && imp::browser_address_url(active.id)
-                    .and_then(|u| verify_browser_chat_url(&u))
+                && imp::browser_address_url(active.id).and_then(|u| verify_browser_chat_url(&u))
                     == Some("WhatsApp"));
         if is_wa {
             return Some(active);
@@ -232,11 +231,7 @@ pub fn open_whatsapp_contact(
 
     // Jalur 1: alias kontak tersimpan di Pengaturan (akurasi 100%).
     if let Some(alias) = match_contact_alias(&clean_name, contacts) {
-        let phone: String = alias
-            .phone
-            .chars()
-            .filter(|c| c.is_ascii_digit())
-            .collect();
+        let phone: String = alias.phone.chars().filter(|c| c.is_ascii_digit()).collect();
         if (8..=15).contains(&phone.len()) {
             let uri = format!("whatsapp://send?phone={phone}");
             system::shell_open(&uri)
@@ -285,9 +280,7 @@ pub fn open_whatsapp_contact(
                 identity,
             })
         })
-        .ok_or_else(|| {
-            format!("Ruang chat untuk “{clean_name}” belum terbuka di WhatsApp.")
-        })?;
+        .ok_or_else(|| format!("Ruang chat untuk “{clean_name}” belum terbuka di WhatsApp."))?;
     Ok((chat, matched_label))
 }
 
@@ -906,7 +899,9 @@ mod imp {
                 ));
             };
             if !activate_uia_item(&contact_el) {
-                return Err(format!("Gagal membuka ruang chat “{matched_name}” di WhatsApp."));
+                return Err(format!(
+                    "Gagal membuka ruang chat “{matched_name}” di WhatsApp."
+                ));
             }
             std::thread::sleep(std::time::Duration::from_millis(300));
             Ok(matched_name)

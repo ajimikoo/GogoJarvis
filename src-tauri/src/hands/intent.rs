@@ -367,10 +367,7 @@ fn clean_recipient_name(raw: &str) -> Option<String> {
         }
     }
     let words: Vec<&str> = s.split_whitespace().collect();
-    if words.is_empty()
-        || words.len() > 4
-        || is_chat_app_keyword(&words[0].to_lowercase())
-    {
+    if words.is_empty() || words.len() > 4 || is_chat_app_keyword(&words[0].to_lowercase()) {
         return None;
     }
     Some(words.join(" "))
@@ -440,10 +437,9 @@ fn split_prefix_whatsapp_recipient(body: &str, explicit_wa: bool) -> Option<(Str
                 continue;
             }
             if let Some(name) = clean_recipient_name(&a1[..idx]) {
-                let rest = a1[after_idx..]
-                    .trim_start_matches(|c: char| {
-                        c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-')
-                    });
+                let rest = a1[after_idx..].trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-')
+                });
                 return Some((strip_msg_connector(rest).to_string(), name));
             }
         }
@@ -664,12 +660,30 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
             "gelapin",
         ],
     );
-    let screen_word = has_any(w, &["layar", "screen", "monitor", "display", "kecerahan", "brightness"]);
-    let light_adj = has_any(w, &["terang", "redup", "gelap", "silau", "brighter", "dimmer", "dim"]);
+    let screen_word = has_any(
+        w,
+        &[
+            "layar",
+            "screen",
+            "monitor",
+            "display",
+            "kecerahan",
+            "brightness",
+        ],
+    );
+    let light_adj = has_any(
+        w,
+        &[
+            "terang", "redup", "gelap", "silau", "brighter", "dimmer", "dim",
+        ],
+    );
     if !mentions_brightness && !(screen_word && light_adj) {
         return None;
     }
-    if has_any(w, &["maksimal", "maksimum", "penuh", "full", "max", "tertinggi"]) {
+    if has_any(
+        w,
+        &["maksimal", "maksimum", "penuh", "full", "max", "tertinggi"],
+    ) {
         return Some(Intent::BrightnessSet(100));
     }
     if has_any(w, &["minimal", "minimum", "terendah", "min"]) {
@@ -697,23 +711,8 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
     let down = has_any(
         w,
         &[
-            "turun",
-            "turunkan",
-            "turunin",
-            "kecilkan",
-            "kurangi",
-            "kurang",
-            "redupkan",
-            "redupin",
-            "redup",
-            "gelapkan",
-            "gelapin",
-            "gelap",
-            "silau",
-            "dim",
-            "dimmer",
-            "down",
-            "decrease",
+            "turun", "turunkan", "turunin", "kecilkan", "kurangi", "kurang", "redupkan", "redupin",
+            "redup", "gelapkan", "gelapin", "gelap", "silau", "dim", "dimmer", "down", "decrease",
             "lower",
         ],
     );
@@ -723,10 +722,14 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
         return Some(Intent::BrightnessSet(pct.min(100)));
     }
     if up && !down {
-        return Some(Intent::BrightnessUp(amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP)));
+        return Some(Intent::BrightnessUp(
+            amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP),
+        ));
     }
     if down && !up {
-        return Some(Intent::BrightnessDown(amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP)));
+        return Some(Intent::BrightnessDown(
+            amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP),
+        ));
     }
     amount.map(|p| Intent::BrightnessSet(p.min(100)))
 }
@@ -1904,10 +1907,7 @@ mod tests {
             p("send message Hey, be right there!"),
             msg("Hey, be right there!", None)
         );
-        assert_eq!(
-            p("reply on Discord: sounds good"),
-            msg("sounds good", None)
-        );
+        assert_eq!(p("reply on Discord: sounds good"), msg("sounds good", None));
         assert_eq!(p("Kirim pesan: Ini penting!"), msg("Ini penting!", None));
         assert_eq!(
             p("Kirim pesan: Dengan hormat, saya izin"),
@@ -1937,16 +1937,19 @@ mod tests {
 
     #[test]
     fn parses_offline_calculator_and_brightness_intents() {
-        assert!(matches!(
-            p("Berapa 125 kali 18?"),
-            Intent::Calculate(_)
-        ));
+        assert!(matches!(p("Berapa 125 kali 18?"), Intent::Calculate(_)));
         assert!(matches!(
             p("20 persen dari 450 ribu berapa?"),
             Intent::Calculate(_)
         ));
-        assert_eq!(p("naikkan kecerahan"), Intent::BrightnessUp(DEFAULT_BRIGHTNESS_STEP));
-        assert_eq!(p("redupkan layar"), Intent::BrightnessDown(DEFAULT_BRIGHTNESS_STEP));
+        assert_eq!(
+            p("naikkan kecerahan"),
+            Intent::BrightnessUp(DEFAULT_BRIGHTNESS_STEP)
+        );
+        assert_eq!(
+            p("redupkan layar"),
+            Intent::BrightnessDown(DEFAULT_BRIGHTNESS_STEP)
+        );
         assert_eq!(p("atur kecerahan 60 persen"), Intent::BrightnessSet(60));
         assert_eq!(p("kecerahan maksimal"), Intent::BrightnessSet(100));
         assert_eq!(p("set brightness to 40%"), Intent::BrightnessSet(40));

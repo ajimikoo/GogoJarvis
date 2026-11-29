@@ -472,7 +472,10 @@ mod tests {
     #[test]
     fn normalizes_whatsapp_phone_and_defaults_new_options() {
         assert_eq!(normalize_whatsapp_phone("0812-3456-7890"), "6281234567890");
-        assert_eq!(normalize_whatsapp_phone("+62 857 1234 5678"), "6285712345678");
+        assert_eq!(
+            normalize_whatsapp_phone("+62 857 1234 5678"),
+            "6285712345678"
+        );
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
         assert!(def.island_battery);

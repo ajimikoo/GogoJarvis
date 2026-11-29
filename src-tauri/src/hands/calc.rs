@@ -150,9 +150,7 @@ pub fn format_number(val: f64, en: bool) -> String {
 
     let out = if frac > 1e-9 {
         let f_str = format!("{frac:.4}");
-        let trimmed = f_str
-            .trim_start_matches("0.")
-            .trim_end_matches('0');
+        let trimmed = f_str.trim_start_matches("0.").trim_end_matches('0');
         if trimmed.is_empty() {
             int_fmt
         } else {
@@ -180,7 +178,9 @@ fn parse_raw_number(tok: &str) -> Option<f64> {
         && !t.contains(',')
         && dot_parts[0].len() <= 3
         && !dot_parts[0].is_empty()
-        && dot_parts[1..].iter().all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
+        && dot_parts[1..]
+            .iter()
+            .all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
     {
         return dot_parts.concat().parse::<f64>().ok();
     }
@@ -190,7 +190,9 @@ fn parse_raw_number(tok: &str) -> Option<f64> {
         && !t.contains('.')
         && comma_parts[0].len() <= 3
         && !comma_parts[0].is_empty()
-        && comma_parts[1..].iter().all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
+        && comma_parts[1..]
+            .iter()
+            .all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
     {
         return comma_parts.concat().parse::<f64>().ok();
     }
@@ -758,7 +760,11 @@ fn try_unit_conversion(s: &str, en: bool) -> Option<CalcResult> {
         };
         let f_in = format_number(val, en);
         let f_out = format_number(out, en);
-        let from_name = if en { from_unit.name_en } else { from_unit.name_id };
+        let from_name = if en {
+            from_unit.name_en
+        } else {
+            from_unit.name_id
+        };
         let to_name = if en { to_unit.name_en } else { to_unit.name_id };
         let reply = if en {
             format!("{f_in} {from_name} is {f_out} {to_name}.")
