@@ -1,6 +1,7 @@
 //! Aksi ke Windows: membuka aplikasi/tautan, tombol media, layar, kunci, daya.
 //! Di luar Windows (hanya untuk pengembangan) sebagian besar aksi tidak melakukan apa-apa.
 
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -140,6 +141,91 @@ pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp
 /// Buka aplikasi menu Start lewat AppID-nya.
 pub fn open_start_app(app: &StartApp) -> Result<(), String> {
     shell_open(&format!("shell:AppsFolder\\{}", app.app_id))
+}
+
+/// Lokasi umum `Spotify.exe` di Windows saat pintasan menu Start tidak tersedia.
+fn spotify_exe_candidates(appdata: Option<&str>, localappdata: Option<&str>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(dir) = appdata.filter(|s| !s.is_empty()) {
+        paths.push(PathBuf::from(dir).join("Spotify").join("Spotify.exe"));
+    }
+    if let Some(dir) = localappdata.filter(|s| !s.is_empty()) {
+        let base = PathBuf::from(dir);
+        let store = base.join("Microsoft").join("WindowsApps");
+        paths.push(store.join("Spotify.exe"));
+        paths.push(base.join("Spotify").join("Spotify.exe"));
+    }
+    paths
+}
+
+/// True kalau protokol URI (mis. `"spotify"`) punya handler terdaftar di Windows Registry.
+#[cfg(windows)]
+pub fn has_uri_scheme(scheme: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
+    let subkey: Vec<u16> = format!("{scheme}\\shell\\open\\command\0")
+        .encode_utf16()
+        .collect();
+    let mut size: u32 = 0;
+    // SAFETY: `subkey` diakhiri nol; `pvData` null hanya mengecek keberadaan dan ukuran nilai.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            subkey.as_ptr(),
+            std::ptr::null(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    rc == 0 && size > 2
+}
+
+#[cfg(not(windows))]
+pub fn has_uri_scheme(_scheme: &str) -> bool {
+    false
+}
+
+/// Hasil percobaan membuka aplikasi desktop Spotify.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpotifyLaunch {
+    Opened,
+    NotInstalled,
+    Failed(String),
+}
+
+/// Buka aplikasi desktop Spotify: menu Start, lokasi `Spotify.exe` standar, lalu URI `spotify:`.
+pub fn open_spotify() -> SpotifyLaunch {
+    let mut last_err: Option<String> = None;
+    if let Some(app) = find_start_app("spotify") {
+        match open_start_app(&app) {
+            Ok(()) => return SpotifyLaunch::Opened,
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let appdata = std::env::var("APPDATA").ok();
+    let localappdata = std::env::var("LOCALAPPDATA").ok();
+    for path in spotify_exe_candidates(appdata.as_deref(), localappdata.as_deref()) {
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(s) = path.to_str() {
+            match shell_open(s) {
+                Ok(()) => return SpotifyLaunch::Opened,
+                Err(e) => last_err = Some(e),
+            }
+        }
+    }
+    if has_uri_scheme("spotify") {
+        match shell_open("spotify:") {
+            Ok(()) => return SpotifyLaunch::Opened,
+            Err(e) => last_err = Some(e),
+        }
+    }
+    match last_err {
+        Some(e) => SpotifyLaunch::Failed(e),
+        None => SpotifyLaunch::NotInstalled,
+    }
 }
 
 #[cfg(windows)]
@@ -396,5 +482,18 @@ mod tests {
         assert_eq!(name("kalkulator"), Some("Kalkulator"));
         assert_eq!(name("edge"), Some("Microsoft Edge"));
         assert_eq!(name("photoshop"), None);
+    }
+
+    #[test]
+    fn spotify_candidates_include_roaming_and_store_paths() {
+        let list = spotify_exe_candidates(
+            Some(r"C:\Users\Test\AppData\Roaming"),
+            Some(r"C:\Users\Test\AppData\Local"),
+        );
+        assert_eq!(list.len(), 3);
+        assert!(list[0].ends_with(PathBuf::from("Spotify").join("Spotify.exe")));
+        assert!(list[1].ends_with(PathBuf::from("WindowsApps").join("Spotify.exe")));
+        assert!(list[2].ends_with(PathBuf::from("Spotify").join("Spotify.exe")));
+        assert!(spotify_exe_candidates(None, Some("")).is_empty());
     }
 }
