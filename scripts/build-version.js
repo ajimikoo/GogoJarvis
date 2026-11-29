@@ -13,12 +13,13 @@ function git(...args) {
 
 function buildVersion(ref, manifestVersion) {
   const isTag = ref.startsWith(tagPrefix);
-  if (ref !== mainRef && !isTag) return manifestVersion;
+  if (ref !== mainRef && !isTag) return { version: manifestVersion, commits: [] };
 
   const commit = git("rev-parse", "HEAD");
   const onMain = ref === mainRef ||
     git("rev-list", "--first-parent", "refs/remotes/origin/main").split(/\r?\n/).includes(commit);
   let version = manifestVersion;
+  let commits = [];
   if (onMain) {
     // Versi pertama jatuh pada merge yang memasukkan skrip ini ke main.
     const firstCommit = git(
@@ -27,12 +28,13 @@ function buildVersion(ref, manifestVersion) {
     ).split(/\r?\n/, 1)[0];
     if (!firstCommit) throw new Error("Commit awal versi otomatis tidak ditemukan.");
     // Samakan pengecualian ini dengan push.paths-ignore di .github/workflows/ci.yml.
-    const count = Number(git(
-      "rev-list", "--first-parent", "--count", firstCommit + ".." + commit, "--", ".",
+    const laterCommits = git(
+      "rev-list", "--first-parent", "--reverse", firstCommit + ".." + commit, "--", ".",
       ":(exclude)README.md", ":(exclude)PRIVACY.md", ":(exclude)LICENSE", ":(exclude,glob)docs/**",
-    ));
+    );
+    commits = [firstCommit, ...laterCommits.split(/\r?\n/).filter(Boolean)];
     const [major, minor, basePatch] = firstRelease.split(".").map(Number);
-    const patch = basePatch + count;
+    const patch = basePatch + commits.length - 1;
     if (patch > 65535) throw new Error("Nomor patch melebihi batas versi MSI Windows.");
     version = [major, minor, patch].join(".");
   }
@@ -40,11 +42,44 @@ function buildVersion(ref, manifestVersion) {
   if (isTag && ref !== tagPrefix + version) {
     throw new Error("Tag " + ref.slice("refs/tags/".length) + " harus cocok dengan versi installer v" + version + ".");
   }
-  return version;
+  return { version, commits };
+}
+
+// Use the same commits that determine the installer version. Handwritten notes win.
+function fillChangelog(commits) {
+  if (!commits.length) return;
+  const path = resolve(root, "CHANGELOG.md");
+  const text = readFileSync(path, "utf8");
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
+  const existing = new Set([...text.matchAll(heading)].map((match) => match[1]));
+  const [major, minor, basePatch] = firstRelease.split(".").map(Number);
+  const missing = commits.map((commit, index) => ({
+    commit, version: [major, minor, basePatch + index].join("."),
+  })).filter(({ version }) => !existing.has(version));
+  if (!missing.length) return;
+
+  for (const release of missing) {
+    const [subject, firstBodyLine] = git("show", "-s", "--format=%s%n%b", release.commit).split(/\r?\n/, 2);
+    const title = /^Merge pull request #\d+ from /.test(subject) && firstBodyLine?.trim()
+      ? firstBodyLine.trim()
+      : subject;
+    release.notes = ["## " + release.version, "- " + title, "", ""].join(newline);
+  }
+  const updated = text.replace(heading, (line, version) => {
+    let notes = "";
+    while (missing.at(-1)?.version.localeCompare(version, "en", { numeric: true }) > 0) {
+      notes += missing.pop().notes;
+    }
+    return notes + line;
+  });
+  writeFileSync(path, missing.length
+    ? updated.trimEnd() + newline.repeat(2) + missing.reverse().map(({ notes }) => notes).join("").trimEnd() + newline
+    : updated);
 }
 
 const sourceVersion = require("../src-tauri/tauri.conf.json").version;
-const version = buildVersion(process.env.GITHUB_REF, sourceVersion);
+const { version, commits } = buildVersion(process.env.GITHUB_REF, sourceVersion);
 const versionFields = [
   ["package.json", /("version"\s*:\s*")([^"]+)(")/],
   ["src-tauri/tauri.conf.json", /("version"\s*:\s*")([^"]+)(")/],
@@ -59,6 +94,7 @@ const manifestUpdates = versionFields.map(([file, pattern]) => {
   }
   return [path, contents.replace(pattern, (_match, prefix, _previous, suffix) => prefix + version + suffix)];
 });
+fillChangelog(commits);
 if (version !== sourceVersion) {
   for (const [path, contents] of manifestUpdates) {
     writeFileSync(path, contents);
