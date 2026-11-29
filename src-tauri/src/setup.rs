@@ -133,7 +133,7 @@ pub fn first_run(app: &AppHandle) {
     // Prefix lain hanya bisa dipakai dengan model wake word yang dilatih sendiri.
     // Tanpa model itu Jarvis tidak bisa dipanggil dengan suara, jadi pindah ke "Hey Jarvis".
     let wake = models::wake_key(&s.prefix);
-    if wake != models::HEY_JARVIS && !models::path(app, &wake).exists() {
+    if !models::is_prebuilt_wake(&wake) && !models::path(app, &wake).exists() {
         log::info!(
             "model wake word “{}” tidak ada, prefix diganti ke “Hey Jarvis”",
             s.prefix
@@ -144,11 +144,10 @@ pub fn first_run(app: &AppHandle) {
             Err(e) => log::warn!("{e}"),
         }
     }
-    // Model wajib yang belum ada, atau model "hey jarvis" yang selalu tersedia untuk diunduh.
-    if missing(app, &s)
-        .iter()
-        .any(|i| !i.optional || i.key == models::HEY_JARVIS || i.key == models::SILERO.key)
-    {
+    // Model wajib yang belum ada, atau model wake word siap unduh ("Hey Jarvis"/"Hey Luna").
+    if missing(app, &s).iter().any(|i| {
+        !i.optional || models::is_prebuilt_wake(&i.key) || i.key == models::SILERO.key
+    }) {
         start(app);
     }
 }

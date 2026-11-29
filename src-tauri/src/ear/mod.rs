@@ -272,7 +272,7 @@ fn listen(
         format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
     } else {
         format!(
-            "Model wake word “{}” belum ada. Pilih “Hey Jarvis”, atau tekan Ctrl+Space untuk memberi perintah.",
+            "Model wake word “{}” belum ada. Pilih “Hey Jarvis” atau “Hey Luna”, atau tekan Ctrl+Space untuk memberi perintah.",
             s.prefix
         )
     };

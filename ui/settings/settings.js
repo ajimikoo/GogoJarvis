@@ -177,6 +177,23 @@ async function saveCommands(commands) {
   await save({ commands });
 }
 
+const PREBUILT_WAKES = new Set(["wake-hey-jarvis", "wake-hey-luna"]);
+
+async function downloadWake(key) {
+  if (downloading) return;
+  downloading = key;
+  renderWake();
+  try {
+    await invoke("download_model", { key });
+    toast("Model wake word terpasang");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    downloading = null;
+    await loadModels();
+  }
+}
+
 function renderWake() {
   if (!settings) return;
   const key = wakeKey(settings.prefix);
@@ -186,10 +203,10 @@ function renderWake() {
   $("wake_note").textContent = m?.installed
     ? "Terpasang. Pengenalan suara hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
     : "Belum terpasang. Tanpa model ini Jarvis hanya bisa dipanggil dengan pintasan keyboard.";
-  // Prefix selain "Hey Jarvis" butuh model yang dilatih sendiri; tanpa itu tidak bisa dipilih.
+  // Prefix siap unduh ("Hey Jarvis", "Hey Luna") selalu bisa dipilih; lainnya butuh model sendiri.
   for (const b of $("prefix").children) {
     const k = wakeKey(b.dataset.value);
-    const ok = k === "wake-hey-jarvis" || models.some((x) => x.key === k && x.installed);
+    const ok = PREBUILT_WAKES.has(k) || models.some((x) => x.key === k && x.installed);
     b.disabled = !ok;
     b.title = ok ? "" : "Perlu model wake word yang dilatih sendiri (lihat folder training/)";
   }
@@ -407,9 +424,16 @@ for (const id of ["launch_at_startup", "auto_update", "island_media", "voice_ena
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
 for (const id of ["prefix", "stt", "whisper_model", "acceleration"]) {
-  $(id).addEventListener("click", (e) => {
+  $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
-    if (b) save({ [id]: b.dataset.value });
+    if (!b || b.disabled) return;
+    await save({ [id]: b.dataset.value });
+    if (id === "prefix") {
+      const key = wakeKey(b.dataset.value);
+      if (PREBUILT_WAKES.has(key) && !models.some((x) => x.key === key && x.installed)) {
+        downloadWake(key);
+      }
+    }
   });
 }
 $("hide_after_secs").addEventListener("change", (e) => save({ hide_after_secs: Number(e.target.value) }));
@@ -568,20 +592,7 @@ $("download").addEventListener("click", async () => {
   }
 });
 
-$("wake_download").addEventListener("click", async () => {
-  const key = wakeKey(settings.prefix);
-  downloading = key;
-  renderWake();
-  try {
-    await invoke("download_model", { key });
-    toast("Model wake word terpasang");
-  } catch (err) {
-    toast(String(err), true);
-  } finally {
-    downloading = null;
-    await loadModels();
-  }
-});
+$("wake_download").addEventListener("click", () => downloadWake(wakeKey(settings.prefix)));
 
 // Kemajuan per model hanya boleh maju (unduhan dilanjutkan tidak membuat bar mundur).
 const lastBytes = {};
