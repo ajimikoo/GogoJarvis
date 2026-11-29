@@ -159,12 +159,14 @@ fn changed(last: Option<&(NowPlaying, Instant)>, now: Option<&NowPlaying>) -> bo
             if !a.same_view(b) {
                 return true;
             }
-            let expected = if a.playing {
-                a.position_ms + at.elapsed().as_millis() as u64
-            } else {
-                a.position_ms
-            };
-            b.duration_ms > 0 && expected.abs_diff(b.position_ms) > 2000
+            if b.duration_ms == 0 {
+                return false;
+            }
+            if !b.playing {
+                return a.position_ms != b.position_ms;
+            }
+            let expected = a.position_ms + at.elapsed().as_millis() as u64;
+            expected.abs_diff(b.position_ms) > 2000
         }
         _ => true,
     }
@@ -574,6 +576,22 @@ mod tests {
             ..a.clone()
         };
         assert!(changed(Some(&(a, Instant::now())), Some(&b)));
+    }
+
+    #[test]
+    fn paused_player_publishes_small_seeks() {
+        let paused = NowPlaying {
+            position_ms: 10_000,
+            duration_ms: 30_000,
+            ..Default::default()
+        };
+        let last = (paused.clone(), Instant::now());
+        assert!(!changed(Some(&last), Some(&paused)));
+        let seeked = NowPlaying {
+            position_ms: 11_000,
+            ..paused
+        };
+        assert!(changed(Some(&last), Some(&seeked)));
     }
 
     #[test]
