@@ -3,6 +3,10 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.6.15
+- Perbaikan mikrofon putus-sambung terus-menerus (“Mikrofon terputus. Mencoba lagi…”) pada beberapa perangkat audio Windows (mis. Realtek Microphone Array): gangguan buffer sementara (`xrun`) dari WASAPI kini diabaikan sehingga stream tetap berjalan normal, termasuk saat Jarvis berbicara lewat speaker.
+- Perbaikan pembatalan sesi, pengaturan, pencatatan log, dan pemeriksaan pembaruan (termasuk pemeriksaan ulang sesi sebelum membuka hasil pencarian media).
+
 ## 0.6.14
 - Tampilan lebih bersih tanpa efek glow: logo J-Wave kini datar tanpa pendar, dan pulau di tepi atas layar tidak lagi memakai bayangan lembut. Ikon aplikasi, installer, dan tray kini transparan tanpa kotak latar. Ikon tray otomatis berganti warna gelap saat taskbar Windows memakai tema terang, dan logo di Pengaturan mengikuti tema terang/gelap.
 

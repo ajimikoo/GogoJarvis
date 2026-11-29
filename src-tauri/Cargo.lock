@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "gogojarvis"
-version = "0.6.14"
+version = "0.6.15"
 dependencies = [
  "chrono",
  "cpal",
