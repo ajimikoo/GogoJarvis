@@ -836,7 +836,7 @@ mod imp {
             set_windows_banner_suppression(suppress);
             // Cek kepemilikan profil QuietHours di setiap iterasi, tidak bergantung pada
             // keberhasilan membaca database notifikasi.
-            let jarvis_induced_alarms_only = is_jarvis_induced_alarms_only();
+            let _ = is_jarvis_induced_alarms_only();
             if !s.island_notifications {
                 let _ = queue_tx.send(QueueEvent::ClearAll);
             }
@@ -888,6 +888,8 @@ mod imp {
 
             if let Ok(toasts) = poll_new_toasts(&mut last_id) {
                 let win_dnd = is_windows_dnd_active();
+                // Cek ulang setelah menunggu database agar pilihan DND pengguna terbaru dihormati.
+                let jarvis_induced_alarms_only = is_jarvis_induced_alarms_only();
                 let jarvis_alarms_only = win_dnd && jarvis_induced_alarms_only;
                 let en = s.language == "en";
                 for raw in toasts {
