@@ -758,7 +758,7 @@ impl View {
                 .model
                 .volume_hud
                 .as_ref()
-                .is_none_or(|h| h.until <= now)
+                .map_or(true, |h| h.until <= now)
         {
             overlay::clear_expired_volume_hud(now);
             self.on_model();

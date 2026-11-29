@@ -7,8 +7,9 @@ hari ini hujan gak
 apakah hari ini bakal hujan
 ramalan cuaca hari ini
 suhu hari ini berapa
-what is the weather today
-how is the weather
+weather today
 check the weather
 weather forecast today
+weather forecast
+is it raining today
 is it going to rain today

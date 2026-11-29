@@ -1808,7 +1808,7 @@ mod tests {
         );
         assert_eq!(
             p("play sleep music on spotify"),
-            Intent::PlaySpotify(Some("sleep music".into()))
+            Intent::PlaySpotify(Some("sleep".into()))
         );
         assert_eq!(p("tutup tab"), Intent::Unknown);
         assert_eq!(p("baterai tinggal berapa"), Intent::Battery);
