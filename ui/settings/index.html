@@ -90,15 +90,6 @@
         <div class="group">
           <div class="row"><div class="lbl"><b>Potong Jarvis dengan suara</b><span>Ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon, dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU).</span></div>
             <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong Jarvis dengan suara"></button></div>
-          <div class="row"><div class="lbl"><b>Voice Match</b><span>Jarvis hanya menurut ke suara yang mirip suaramu, jadi suara TV, YouTube, atau orang lain biasanya ditolak. Ini bukan kunci keamanan: rekaman suaramu sendiri tetap bisa lolos. Pintasan keyboard tetap bisa dipakai siapa saja.</span>
-              <span id="vm_cost">Tambahan: unduhan sekali 26 MB. RAM sekitar 70 MB, tapi hanya sebentar setelah wake word terdengar (dilepas lagi setelah 2 menit tidak dipakai), jadi saat siaga 0 MB. Pengecekan suara sekitar 0,1 sampai 0,3 detik dan berjalan bersamaan dengan pengenalan perintah, jadi hampir tidak terasa.</span>
-              <div class="progress" id="vm_progress" hidden><i id="vm_progress_bar"></i></div></div>
-            <button class="switch" role="switch" id="voice_match" aria-checked="false" aria-label="Voice Match"></button></div>
-          <div class="row" id="vm_enroll_row" hidden><div class="lbl"><b id="vm_enroll_title">Daftarkan suaramu</b><span id="vm_enroll_note"></span></div>
-            <button class="btn" id="vm_reset" hidden>Hapus suara</button>
-            <button class="btn primary" id="vm_enroll">Daftarkan</button></div>
-          <div class="row stack" id="vm_strict_row" hidden><div class="lbl"><b>Ketatnya Voice Match</b><span>Tinggi lebih aman dari suara yang mirip, tapi sesekali bisa menolak suaramu sendiri (misalnya saat serak atau jauh dari mikrofon).</span></div>
-            <div class="range"><input type="range" id="voice_match_strictness" min="1" max="10"><output id="voice_match_strictness_out"></output></div></div>
         </div>
 
         <div class="group">
