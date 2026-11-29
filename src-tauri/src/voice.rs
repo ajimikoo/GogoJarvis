@@ -418,7 +418,13 @@ fn synth_audio(
         match result {
             Ok(audio) => return Ok(audio),
             Err(e) if piper_ready(app, s) => log::warn!("{e}; pakai Piper"),
-            Err(e) => return Err(e),
+            Err(e) => {
+                // Instalasi baru dengan suara Windows tidak mengunduh Piper. Kalau suara
+                // Windows ternyata gagal, unduh Piper di latar supaya kalimat berikutnya
+                // tetap bersuara (yang sekarang gagal, karena unduhannya puluhan MB).
+                fetch_piper_later(app, s);
+                return Err(e);
+            }
         }
     }
     synthesize(app, s, text).and_then(|wav| {
@@ -426,6 +432,22 @@ fn synth_audio(
         let _ = std::fs::remove_file(&wav);
         audio
     })
+}
+
+/// Unduh mesin Piper + suara yang dipilih di latar, sekali per sesi aplikasi.
+fn fetch_piper_later(app: &AppHandle, s: &Settings) {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    log::warn!("suara Windows gagal, Piper diunduh sebagai cadangan");
+    let (app, key) = (app.clone(), s.voice.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = models::download(app, key).await {
+            log::warn!("unduh Piper cadangan: {e}");
+            STARTED.store(false, Ordering::SeqCst);
+        }
+    });
 }
 
 /// Potong teks jadi kalimat untuk diucapkan satu per satu.

@@ -336,14 +336,18 @@ mod imp {
 
     /// Jendela utama di depan, kecuali milik Jarvis sendiri.
     pub fn foreground() -> Option<isize> {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, GA_ROOTOWNER,
+        };
         // SAFETY: hanya membaca jendela di depan dan pemiliknya.
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.is_null() {
                 return None;
             }
-            let id = hwnd as isize;
+            // Dialog (jendela milik aplikasi lain) diarahkan ke jendela utamanya.
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            let id = if root.is_null() { hwnd } else { root } as isize;
             top_windows().iter().any(|w| w.id == id).then_some(id)
         }
     }

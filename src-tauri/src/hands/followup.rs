@@ -11,7 +11,7 @@ pub const WINDOW: Duration = Duration::from_secs(5 * 60);
 static LAST: Mutex<Option<(Intent, Instant)>> = Mutex::new(None);
 
 /// Perintah yang masuk akal diulang atau dilanjutkan.
-fn followable(i: &Intent) -> bool {
+pub(super) fn followable(i: &Intent) -> bool {
     matches!(
         i,
         Intent::VolumeUp(_)

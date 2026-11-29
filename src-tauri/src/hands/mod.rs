@@ -135,7 +135,9 @@ pub fn handle(
             Intent::No => return Outcome::say(reply(settings, "cancelled", &[])),
             _ => {}
         }
-        return act(intent, settings, alive);
+        let outcome = act(intent.clone(), settings, alive);
+        remember_done(&intent, &outcome, alive);
+        return outcome;
     }
 
     // Aturan tidak cocok: lanjutan perintah terakhir, lalu tebakan model lokal.
@@ -153,11 +155,17 @@ pub fn handle(
         }
     }
     let mut outcome = act(intent.clone(), settings, alive);
-    if !outcome.unknown && outcome.confirm.is_none() {
-        followup::remember(&intent);
-    }
+    remember_done(&intent, &outcome, alive);
     outcome.guess = prediction;
     outcome
+}
+
+/// Ingat perintah yang benar-benar selesai untuk "lagi dong". Sesi yang sudah dipotong
+/// (barge-in) tidak boleh menimpa perintah sesi yang lebih baru.
+fn remember_done(intent: &Intent, outcome: &Outcome, alive: &dyn Fn() -> bool) {
+    if followup::followable(intent) && !outcome.unknown && outcome.confirm.is_none() && alive() {
+        followup::remember(intent);
+    }
 }
 
 /// Balasan acak dari `data/replies.json` sesuai bahasa dan persona yang dipakai.
@@ -291,9 +299,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
             }
             _ => act(intent.clone(), settings, alive),
         };
-        if !o.unknown && o.confirm.is_none() {
-            followup::remember(&intent);
-        }
+        remember_done(&intent, &o, alive);
         if let Intent::Open(t) = &intent {
             opened = Some(t.clone());
         }

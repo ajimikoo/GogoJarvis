@@ -163,7 +163,12 @@ fn parse_window(norm: &str, w: &[&str]) -> Option<Intent> {
         })
         .collect();
     let target = (!target.is_empty()).then(|| target.join(" "));
-    if !max && matches!(target.as_deref(), Some("semua" | "semuanya" | "all")) {
+    if !max
+        && matches!(
+            target.as_deref(),
+            Some("semua" | "semuanya" | "all" | "all windows" | "everything")
+        )
+    {
         return Some(Intent::ShowDesktop);
     }
     Some(if max {
@@ -838,6 +843,12 @@ mod tests {
             Intent::Minimize(Some("spotify".into()))
         );
         assert_eq!(p("minimize semua jendela"), Intent::ShowDesktop);
+        assert_eq!(p("minimize all windows"), Intent::ShowDesktop);
+        assert_eq!(p("minimize everything"), Intent::ShowDesktop);
+        assert_eq!(
+            p("minimize chrome"),
+            Intent::Minimize(Some("chrome".into()))
+        );
         assert_eq!(p("maximize Word"), Intent::Maximize(Some("word".into())));
         assert_eq!(p("maksimalkan jendela ini"), Intent::Maximize(None));
         assert_eq!(p("besarkan jendela"), Intent::Maximize(None));

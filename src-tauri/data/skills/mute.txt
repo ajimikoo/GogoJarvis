@@ -1,4 +1,6 @@
 # Bisukan / nyalakan lagi suara.
+# Hanya kalimat "bisukan": Intent::Mute menekan tombol mute (toggle) tanpa tahu
+# keadaan suara, jadi kalimat "nyalakan suara lagi" sengaja tidak ada di sini.
 # Satu contoh per baris. Lihat data/skills/README.md.
 
 diem dulu suaranya
@@ -15,12 +17,6 @@ nolkan volume
 diamkan suaranya
 senyapkan
 mode senyap
-nyalain suaranya lagi
-nyalakan suara lagi
-balikin suaranya
-suara on lagi
-unmute dong
-bunyiin lagi
 mute dong
 silent
 silence
@@ -32,6 +28,3 @@ turn the sound off
 kill the sound
 no sound please
 sound off
-unmute it
-turn the sound back on
-bring the sound back
