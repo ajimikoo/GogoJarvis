@@ -1,18 +1,27 @@
 //! "Tangan" Jarvis: memahami perintah lalu menjalankannya di Windows.
 //!
-//! Urutan: tabel perintah pengguna → perintah bawaan (buka, cari, volume, layar, …).
-//! Perintah yang tidak dikenali akan dijawab AI di tahap 4.
+//! Urutan: tabel perintah pengguna → perintah bawaan (buka, cari, volume, layar, …)
+//! → lanjutan perintah terakhir ("lagi dong") → tebakan model lokal (`guess.rs`).
+//! Yang masih tidak dikenali dijawab AI.
 
 pub mod close;
+mod followup;
+mod guess;
 pub mod intent;
+// Bagian latihannya dipakai build.rs; aplikasi hanya memuat dan menebak.
+#[allow(dead_code)]
+mod intent_net;
 pub mod media;
 pub mod music;
+mod replies;
+mod skills;
 pub mod spotify_ui;
 pub mod system;
 
 use chrono::{Datelike, Local, Timelike};
 
 use crate::settings::{CommandKind, Settings};
+pub use guess::Prediction;
 use intent::Intent;
 use system::Key;
 
@@ -60,6 +69,8 @@ pub struct Outcome {
     pub streamed: String,
     /// AI mengakhiri jawabannya dengan pertanyaan balik: dengarkan jawabannya.
     pub asks: bool,
+    /// Tebakan model lokal untuk kalimat ini (diterima atau tidak), untuk dicatat.
+    pub guess: Option<guess::Prediction>,
 }
 
 impl Outcome {
@@ -101,15 +112,17 @@ pub fn handle(
     pending: Option<Intent>,
     alive: &dyn Fn() -> bool,
 ) -> Outcome {
-    let l = Lang(settings.language == "en");
-    let intent = intent::parse(text, &settings.commands);
+    let mut intent = intent::parse(text, &settings.commands);
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
-    // yang tidak dikenal, seluruh kalimat diserahkan ke AI (bukan digabung jadi nama app).
+    // yang tidak dikenal, seluruh kalimat dianggap tidak dikenal (bukan digabung jadi
+    // nama app), lalu masih bisa ditebak model sebagai satu kalimat utuh.
     // Teks dikte boleh berisi "dan"/koma: jangan dipecah jadi beberapa langkah.
     if pending.is_none() && !matches!(intent, Intent::User(_) | Intent::Type(_)) {
-        if let Some(steps) = compound(text, settings) {
-            return run_steps(steps, settings, alive);
+        match compound(text, settings) {
+            Some(steps) if steps == [Intent::Unknown] => intent = Intent::Unknown,
+            Some(steps) => return run_steps(steps, settings, alive),
+            None => {}
         }
     }
 
@@ -118,12 +131,51 @@ pub fn handle(
     }
     if let Some(waiting) = pending {
         match intent {
-            Intent::Yes => return run(waiting, settings, &l, alive),
-            Intent::No => return Outcome::say(l.t("Baik, dibatalkan.", "Okay, cancelled.")),
+            Intent::Yes => return run(waiting, settings, alive),
+            Intent::No => return Outcome::say(reply(settings, "cancelled", &[])),
             _ => {}
         }
+        let outcome = act(intent.clone(), settings, alive);
+        remember_done(&intent, &outcome, alive);
+        return outcome;
     }
-    act(intent, settings, alive)
+
+    // Aturan tidak cocok: lanjutan perintah terakhir, lalu tebakan model lokal.
+    let mut prediction = None;
+    if intent == Intent::Unknown {
+        if let Some(next) = followup::continue_last(text) {
+            intent = next;
+        } else {
+            let (guessed, p) = guess::guess(text);
+            prediction = p;
+            if let Some(g) = guessed {
+                log::info!("perintah ditebak model lokal: {g:?}");
+                intent = g;
+            }
+        }
+    }
+    let mut outcome = act(intent.clone(), settings, alive);
+    remember_done(&intent, &outcome, alive);
+    outcome.guess = prediction;
+    outcome
+}
+
+/// Ingat perintah yang benar-benar selesai untuk "lagi dong". Sesi yang sudah dipotong
+/// (barge-in) tidak boleh menimpa perintah sesi yang lebih baru.
+fn remember_done(intent: &Intent, outcome: &Outcome, alive: &dyn Fn() -> bool) {
+    if followup::followable(intent) && !outcome.unknown && outcome.confirm.is_none() && alive() {
+        followup::remember(intent);
+    }
+}
+
+/// Balasan acak dari `data/replies.json` sesuai bahasa dan persona yang dipakai.
+fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
+    replies::pick(
+        settings.language == "en",
+        settings.persona().map(|p| p.word.as_str()),
+        key,
+        slots,
+    )
 }
 
 /// Kata penyambung antar langkah.
@@ -229,7 +281,7 @@ fn service(target: &str) -> Option<Service> {
 pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
     let l = Lang(settings.language == "en");
     if steps == [Intent::Unknown] {
-        return run(Intent::Unknown, settings, &l, alive);
+        return run(Intent::Unknown, settings, alive);
     }
     let mut total = Outcome::default();
     let (mut said, mut actions) = (Vec::new(), Vec::new());
@@ -247,6 +299,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
             }
             _ => act(intent.clone(), settings, alive),
         };
+        remember_done(&intent, &o, alive);
         if let Intent::Open(t) = &intent {
             opened = Some(t.clone());
         }
@@ -266,42 +319,41 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
 
 /// Jalankan satu niat (juga dipakai tool calling AI). Aksi berisiko dijawab dengan pertanyaan.
 fn act(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
-    let l = Lang(settings.language == "en");
     if intent.is_risky() {
-        let question = match intent {
-            Intent::Restart => l.t(
-                "Yakin ingin me-restart komputer? Ucapkan “ya” untuk lanjut.",
-                "Restart the computer? Say “yes” to continue.",
-            ),
-            Intent::Sleep => l.t(
-                "Yakin ingin menidurkan komputer? Ucapkan “ya” untuk lanjut.",
-                "Put the computer to sleep? Say “yes” to continue.",
-            ),
-            Intent::ScreenOff => l.t(
-                "Matikan layar? Ucapkan “ya” untuk lanjut.",
-                "Turn the screen off? Say “yes” to continue.",
-            ),
-            _ => l.t(
-                "Yakin ingin mematikan komputer? Ucapkan “ya” untuk lanjut.",
-                "Shut down the computer? Say “yes” to continue.",
-            ),
+        let key = match intent {
+            Intent::Restart => "confirm_restart",
+            Intent::Sleep => "confirm_sleep",
+            Intent::ScreenOff => "confirm_screen_off",
+            _ => "confirm_shutdown",
         };
         return Outcome {
-            reply: question.into(),
+            reply: reply(settings, key, &[]),
             confirm: Some(intent),
             ..Default::default()
         };
     }
-    run(intent, settings, &l, alive)
+    run(intent, settings, alive)
 }
 
-fn run(intent: Intent, settings: &Settings, l: &Lang, alive: &dyn Fn() -> bool) -> Outcome {
+fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome {
+    let l = &Lang(settings.language == "en");
+    let say = |key: &str, slots: &[&str]| Outcome::say(reply(settings, key, slots));
     match intent {
         Intent::User(i) => run_user(settings, i, l),
         Intent::Open(target) => open(&target, l),
         Intent::Close(target) => match close::close(&target) {
             Ok(label) => Outcome::say(format!("{} {label}.", l.t("Menutup", "Closing")))
                 .with_action(format!("Tutup · {label}")),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::Minimize(target) => match close::resize(target.as_deref(), false) {
+            Ok(label) => Outcome::say(format!("{} {label}.", l.t("Mengecilkan", "Minimizing")))
+                .with_action(format!("Kecilkan · {label}")),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::Maximize(target) => match close::resize(target.as_deref(), true) {
+            Ok(label) => Outcome::say(format!("{} {label}.", l.t("Membesarkan", "Maximizing")))
+                .with_action(format!("Besarkan · {label}")),
             Err(e) => Outcome::say(e),
         },
         Intent::Search(q) => {
@@ -314,45 +366,42 @@ fn run(intent: Intent, settings: &Settings, l: &Lang, alive: &dyn Fn() -> bool) 
         }
         Intent::Time => {
             let now = Local::now();
-            if l.0 {
+            let time = if l.0 {
                 let (pm, h) = now.hour12();
-                Outcome::say(format!("It's {h}:{:02} {}.", now.minute(), if pm { "PM" } else { "AM" }))
+                format!("{h}:{:02} {}", now.minute(), if pm { "PM" } else { "AM" })
             } else {
-                Outcome::say(format!("Sekarang jam {:02}.{:02}.", now.hour(), now.minute()))
-            }
+                format!("{:02}.{:02}", now.hour(), now.minute())
+            };
+            say("time", &[&time])
         }
-        Intent::Date => Outcome::say(date_text(l.0)),
+        Intent::Date => say("date", &[&date_text(l.0)]),
         Intent::VolumeUp(amount) => {
             let amount = amount.clamp(1, 100);
             system::press(Key::VolumeUp, volume_taps(amount));
             let reply = if amount == intent::DEFAULT_VOLUME_STEP {
-                l.t("Volume dinaikkan.", "Volume up.").to_string()
-            } else if l.0 {
-                format!("Volume up by {amount} percent.")
+                say("volume_up", &[])
             } else {
-                format!("Volume dinaikkan {amount} persen.")
+                say("volume_up_by", &[&amount.to_string()])
             };
-            Outcome::say(reply).with_action(format!("Volume +{amount}"))
+            reply.with_action(format!("Volume +{amount}"))
         }
         Intent::VolumeDown(amount) => {
             let amount = amount.clamp(1, 100);
             system::press(Key::VolumeDown, volume_taps(amount));
             let reply = if amount == intent::DEFAULT_VOLUME_STEP {
-                l.t("Volume diturunkan.", "Volume down.").to_string()
-            } else if l.0 {
-                format!("Volume down by {amount} percent.")
+                say("volume_down", &[])
             } else {
-                format!("Volume diturunkan {amount} persen.")
+                say("volume_down_by", &[&amount.to_string()])
             };
-            Outcome::say(reply).with_action(format!("Volume −{amount}"))
+            reply.with_action(format!("Volume −{amount}"))
         }
         Intent::Mute => {
             system::press(Key::Mute, 1);
-            Outcome::say(l.t("Suara dibisukan atau dinyalakan lagi.", "Mute toggled."))
+            say("mute", &[])
         }
         Intent::PlayPause => {
             system::press(Key::PlayPause, 1);
-            Outcome::say(l.t("Baik.", "Done.")).with_action("Putar / jeda")
+            say("play_pause", &[]).with_action("Putar / jeda")
         }
         Intent::PlaySpotify(q) => play_spotify(q, l, alive),
         Intent::PlayYouTube(q) => play_youtube(q, l, alive),
@@ -370,13 +419,13 @@ fn run(intent: Intent, settings: &Settings, l: &Lang, alive: &dyn Fn() -> bool) 
                 None => Outcome::say(l.t("Apa yang perlu saya ingat?", "What should I remember?")),
             }
         }
-        Intent::Recall => Outcome::say(crate::memory::recall_text(l.0)).with_action(l.t("Memori", "Memory")),
+        Intent::Recall => say("recall", &[&crate::memory::recall_text(l.0)]).with_action(l.t("Memori", "Memory")),
         Intent::Forget => {
             crate::memory::clear();
             Outcome::say(l.t("Semua ingatan tentangmu sudah saya hapus.", "I've forgotten everything about you."))
                 .with_action(l.t("Memori", "Memory"))
         }
-        Intent::Briefing => Outcome::say(crate::briefing::build(settings)).with_action("Briefing"),
+        Intent::Briefing => say("briefing", &[&crate::briefing::build(settings)]).with_action("Briefing"),
         Intent::Type(text) if text.trim().is_empty() => {
             Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
         }
@@ -392,42 +441,35 @@ fn run(intent: Intent, settings: &Settings, l: &Lang, alive: &dyn Fn() -> bool) 
                 if short.chars().count() < text.chars().count() {
                     short.push_str(l.t(" … dan seterusnya.", " … and so on."));
                 }
-                Outcome::say(short).with_action("Clipboard")
+                say("read_clipboard", &[&short]).with_action("Clipboard")
             }
             None => Outcome::say(l.t("Clipboard kosong atau bukan teks.", "The clipboard is empty or not text.")),
         },
         Intent::ActiveWindow => match crate::context::active_window() {
-            Some((title, exe)) if !title.trim().is_empty() => Outcome::say(format!(
-                "{} {title} ({exe}).",
-                l.t("Jendela yang aktif:", "The active window is")
-            )),
+            Some((title, exe)) if !title.trim().is_empty() => say("active_window", &[&format!("{title} ({exe})")]),
             _ => Outcome::say(l.t("Tidak ada jendela aplikasi yang aktif.", "No app window is active.")),
         },
         Intent::NextTrack => {
             system::press(Key::Next, 1);
-            Outcome::say(l.t("Lagu berikutnya.", "Next track."))
+            say("next_track", &[])
         }
         Intent::PrevTrack => {
             system::press(Key::Prev, 1);
-            Outcome::say(l.t("Lagu sebelumnya.", "Previous track."))
+            say("prev_track", &[])
         }
         Intent::ShowDesktop => {
             system::show_desktop();
-            Outcome::say(l.t("Ini desktopnya.", "Here's the desktop."))
+            say("show_desktop", &[])
         }
         Intent::Screenshot => match system::screenshot() {
-            Ok(()) => Outcome::say(l.t("Silakan pilih area layar.", "Select an area of the screen.")),
+            Ok(()) => say("screenshot", &[]),
             Err(e) => Outcome::say(e),
         },
-        Intent::ScreenOff => {
-            Outcome::say(l.t("Mematikan layar.", "Turning the screen off.")).then(Deferred::ScreenOff)
-        }
-        Intent::Lock => Outcome::say(l.t("Mengunci komputer.", "Locking the computer.")).then(Deferred::Lock),
-        Intent::Sleep => Outcome::say(l.t("Menidurkan komputer.", "Putting the computer to sleep.")).then(Deferred::Sleep),
-        Intent::Shutdown => {
-            Outcome::say(l.t("Mematikan komputer. Sampai jumpa.", "Shutting down. Goodbye.")).then(Deferred::Shutdown)
-        }
-        Intent::Restart => Outcome::say(l.t("Me-restart komputer.", "Restarting.")).then(Deferred::Restart),
+        Intent::ScreenOff => say("screen_off", &[]).then(Deferred::ScreenOff),
+        Intent::Lock => say("lock", &[]).then(Deferred::Lock),
+        Intent::Sleep => say("sleep", &[]).then(Deferred::Sleep),
+        Intent::Shutdown => say("shutdown", &[]).then(Deferred::Shutdown),
+        Intent::Restart => say("restart", &[]).then(Deferred::Restart),
         // Tanpa aksi yang menunggu, "ya"/"tidak" kemungkinan menjawab pertanyaan AI: serahkan ke AI.
         Intent::Yes | Intent::No => Outcome {
             unknown: true,
@@ -883,6 +925,25 @@ mod tests {
             handle("ya", &s, Some(Intent::ScreenOff), &|| true).after,
             Some(Deferred::ScreenOff)
         );
+    }
+
+    #[test]
+    fn unmatched_sentences_are_guessed_locally() {
+        let s = Settings::default();
+        let o = handle("aduh berisik amat", &s, None, &|| true);
+        assert!(!o.unknown);
+        assert_eq!(o.action.as_deref(), Some("Volume −10"));
+        assert!(o.guess.as_ref().is_some_and(|g| g.accepted));
+        // "lagi dong" mengulang perintah terakhir tanpa AI.
+        let again = handle("lagi dong", &s, None, &|| true);
+        assert_eq!(again.action.as_deref(), Some("Volume −10"));
+        // Pertanyaan bebas tetap ke AI; tebakannya dicatat tapi ditolak.
+        let q = handle("apa ibukota mesir", &s, None, &|| true);
+        assert!(q.unknown);
+        assert!(q.guess.map_or(true, |g| !g.accepted));
+        // Daya dari tebakan tetap minta "ya".
+        let off = handle("udahan matiin laptopnya aja", &s, None, &|| true);
+        assert!(off.after.is_none());
     }
 
     #[test]

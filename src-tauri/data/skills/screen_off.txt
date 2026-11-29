@@ -1,0 +1,17 @@
+# Matikan layar (selalu minta konfirmasi).
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+matiin layar
+matiin monitor
+layar off dong
+gelapin layar
+padamkan layar
+layarnya matiin
+monitornya off
+istirahatin layar
+turn off the screen
+turn off the monitor
+screen off
+switch off the display
+blank the screen
+turn the display off

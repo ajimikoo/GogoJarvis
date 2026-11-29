@@ -1,0 +1,36 @@
+# Lagu/video berikutnya.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+skip
+skip dong
+skip lagunya
+skip aja
+lewatin lagunya
+lewatin aja
+lagu lain dong
+ganti lagu lain
+ganti musiknya
+ganti yang lain
+lagu selanjutnya dong
+lanjut lagu berikutnya
+next lagu
+next dong
+nggak suka lagu ini
+gak suka lagunya ganti
+bosen lagunya ganti
+lagu ini jelek skip
+pindah lagu
+pindah ke lagu berikutnya
+next
+next song
+next track
+skip this song
+skip this one
+skip it
+play the next song
+play the next one
+go to the next song
+another song
+change the song
+i don't like this song
+something else please

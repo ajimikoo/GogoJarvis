@@ -226,6 +226,14 @@ fn tools(s: &Settings) -> Value {
             }, "required": ["target"]}
         }}),
         json!({"type": "function", "function": {
+            "name": "window_action",
+            "description": "Minimize (kecilkan ke taskbar) atau maximize (besarkan memenuhi layar) jendela aplikasi. Kosongkan target untuk jendela yang sedang aktif.",
+            "parameters": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["minimize", "maximize"]},
+                "target": {"type": "string", "description": "Nama aplikasi atau judul jendela seperti diucapkan; kosongkan untuk jendela aktif"}
+            }, "required": ["action"]}
+        }}),
+        json!({"type": "function", "function": {
             "name": "play_media",
             "description": "Putar musik di Spotify, video di YouTube, atau lagu dari folder Music di PC (local). Spotify dibuka otomatis kalau belum jalan. Untuk YouTube, query = judul/kata kunci video (video pertama hasil pencarian diputar). Untuk local, query = judul/artis atau kosong untuk acak.",
             "parameters": {"type": "object", "properties": {
@@ -283,6 +291,21 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
         }
         "close_target" if !arg("target").is_empty() => {
             Some(Intent::Close(arg("target").to_lowercase()))
+        }
+        "window_action" => {
+            let target = (!arg("target").is_empty()).then(|| arg("target").to_lowercase());
+            match arg("action") {
+                "minimize"
+                    if target
+                        .as_deref()
+                        .is_some_and(crate::hands::intent::is_all_windows) =>
+                {
+                    Some(Intent::ShowDesktop)
+                }
+                "minimize" => Some(Intent::Minimize(target)),
+                "maximize" => Some(Intent::Maximize(target)),
+                _ => None,
+            }
         }
         "play_media" => {
             let q = (!arg("query").is_empty()).then(|| arg("query").to_string());
@@ -1214,7 +1237,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 7);
+        assert_eq!(t.as_array().unwrap().len(), 8);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
@@ -1235,7 +1258,15 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 6);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 7);
+        assert_eq!(
+            tool_intent(
+                "window_action",
+                &json!({"action": "minimize", "target": "all windows"}),
+                &s
+            ),
+            Some(Intent::ShowDesktop)
+        );
         assert_eq!(
             tool_intent("type_text", &json!({"text": "Halo, Bos!"}), &s),
             Some(Intent::Type("Halo, Bos!".into()))

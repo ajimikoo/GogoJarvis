@@ -1,0 +1,21 @@
+# Lagu/video sebelumnya.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+lagu sebelumnya dong
+balik ke lagu sebelumnya
+balik lagu tadi
+puter lagu yang tadi
+lagu yang tadi lagi
+ulang lagu tadi
+mundur satu lagu
+kembali ke lagu sebelumnya
+yang tadi aja lagunya
+previous
+previous song
+previous track
+go back a song
+go back one song
+back to the last song
+play the previous song
+play the last song again
+last track

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::hands::{self, intent::Intent, Outcome};
-use crate::{brain, history, misses, wiki};
+use crate::{brain, guesses, history, misses, wiki};
 use crate::{ear::Ear, overlay, settings::SettingsStore, tray, voice};
 
 pub const STATE_EVENT: &str = "assistant://state";
@@ -324,6 +324,7 @@ fn decide(
         hands::handle(command, settings, pending, alive)
     };
     let local_miss = outcome.unknown;
+    let prediction = outcome.guess.take();
     if alive() && outcome.unknown && ai && !asked_ai {
         log::info!("perintah tidak dikenal lokal, tanya AI");
         asked_ai = true;
@@ -347,7 +348,17 @@ fn decide(
             via = "wikipedia";
         }
     }
-    if local_miss && alive() && app.state::<SettingsStore>().get().history_enabled {
+    let logging = alive() && app.state::<SettingsStore>().get().history_enabled;
+    if let Some(p) = prediction.as_ref().filter(|_| logging) {
+        let via = if p.accepted { "lokal" } else { via };
+        guesses::record(command, p, via);
+        // Tebakan yang dijalankan tetap muncul di daftar "tidak dikenali aturan",
+        // supaya bisa dijadikan aturan atau perintah buatan sendiri.
+        if p.accepted {
+            misses::record(command, "lokal", outcome.action.clone());
+        }
+    }
+    if local_miss && logging {
         misses::record(command, via, outcome.action.clone());
     }
     log::info!(

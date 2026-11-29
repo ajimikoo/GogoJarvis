@@ -1,0 +1,17 @@
+# Tidurkan komputer (selalu minta konfirmasi).
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+tidurin laptopnya
+tidurin komputer
+mode sleep
+sleep mode
+komputernya tidur aja
+masuk mode tidur
+istirahatkan komputer
+suspend komputer
+suspend
+put the computer to sleep
+put it to sleep
+go to sleep computer
+sleep the pc
+hibernate

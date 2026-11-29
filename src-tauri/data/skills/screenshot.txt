@@ -1,0 +1,20 @@
+# Ambil tangkapan layar.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+ss layar
+ss dong
+screenshot dong
+ambil ss
+tangkap layar
+foto layar
+jepret layar
+potret layarnya
+capture layar
+simpan gambar layar
+take a screenshot
+grab a screenshot
+capture the screen
+screen capture
+snap the screen
+screenshot please
+print screen

@@ -1,4 +1,5 @@
-//! Suara Jarvis: Piper (piper.exe) menyusun ucapan, cpal memutarnya.
+//! Suara Jarvis: suara Windows (Microsoft Andika) untuk Bahasa Indonesia, Piper
+//! (piper.exe) untuk English. Keduanya offline; cpal yang memutar hasilnya.
 //!
 //! piper.exe dibiarkan hidup di latar belakang dengan `--output_dir`: setiap baris
 //! teks di stdin menghasilkan satu file WAV dan path-nya dicetak di stdout. Model
@@ -108,9 +109,59 @@ fn chime_samples() -> (Vec<f32>, u32) {
     (samples, RATE)
 }
 
-/// Suara siap dipakai: mesin Piper dan model suara (.onnx + .onnx.json) sudah diunduh.
-pub fn ready(app: &AppHandle, s: &Settings) -> bool {
+/// Mesin yang menyusun ucapan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    /// Suara bawaan Windows (OneCore), tanpa unduhan.
+    Windows,
+    Piper,
+}
+
+/// Bahasa untuk suara Windows, dari pilihan suara di Pengaturan.
+pub fn locale(voice: &str) -> &'static str {
+    match voice {
+        "voice-en-gb" => "en-GB",
+        "voice-en-us" => "en-US",
+        _ => "id-ID",
+    }
+}
+
+/// Pilihan "Mesin suara" mengarah ke suara Windows? Otomatis: Windows untuk Bahasa
+/// Indonesia (Piper kurang enak didengar), Piper untuk English.
+pub fn prefers_windows(tts: &str, locale: &str) -> bool {
+    match tts {
+        "windows" => true,
+        "piper" => false,
+        _ => locale == "id-ID",
+    }
+}
+
+/// Mesin yang dipakai, atau `None` kalau belum ada suara sama sekali.
+pub fn engine_with(tts: &str, locale: &str, windows: bool, piper: bool) -> Option<Engine> {
+    let prefer = prefers_windows(tts, locale);
+    match (windows, piper) {
+        (true, _) if prefer => Some(Engine::Windows),
+        (_, true) => Some(Engine::Piper),
+        // Piper belum diunduh: suara Windows lebih baik daripada diam.
+        (true, false) => Some(Engine::Windows),
+        (false, false) => None,
+    }
+}
+
+pub fn engine(app: &AppHandle, s: &Settings) -> Option<Engine> {
+    let loc = locale(&s.voice);
+    let windows = crate::winvoice::voice_name(loc).is_some();
+    engine_with(&s.tts, loc, windows, piper_ready(app, s))
+}
+
+/// Mesin Piper dan model suara (.onnx + .onnx.json) sudah diunduh.
+pub fn piper_ready(app: &AppHandle, s: &Settings) -> bool {
     models::is_installed(app, models::PIPER.key) && models::is_installed(app, &s.voice)
+}
+
+/// Ada suara yang bisa dipakai (Windows atau Piper).
+pub fn ready(app: &AppHandle, s: &Settings) -> bool {
+    engine(app, s).is_some()
 }
 
 /// Bersihkan sisa file WAV dari sesi sebelumnya (mis. jika aplikasi pernah crash).
@@ -132,7 +183,7 @@ pub fn warm_up(app: &AppHandle) {
     std::thread::spawn(move || {
         cleanup_temp_wavs();
         let s = effective(&app, app.state::<SettingsStore>().get());
-        if s.voice_enabled && ready(&app, &s) {
+        if s.voice_enabled && engine(&app, &s) == Some(Engine::Piper) {
             let voice = app.state::<Voice>();
             let mut guard = voice.piper.lock().unwrap();
             if let Err(e) = ensure(&app, &s, &mut guard) {
@@ -294,15 +345,15 @@ pub fn speak_stream(
     if !s.voice_enabled {
         return Ok(false);
     }
-    if !ready(app, s) {
+    let Some(engine) = engine(app, s) else {
         // Kosongkan antrean supaya pengirim tidak menunggu siapa-siapa.
         let any = rx.iter().any(|t| !t.trim().is_empty());
         return if any {
-            Err("Suara Piper belum diunduh".into())
+            Err("Suara belum siap: unduh suara Piper atau pasang suara Windows".into())
         } else {
             Ok(false)
         };
-    }
+    };
     let voice = app.state::<Voice>();
     let (audio_tx, audio_rx) = mpsc::sync_channel::<Result<(Vec<f32>, u32), String>>(2);
     std::thread::scope(|scope| {
@@ -314,11 +365,7 @@ pub fn speak_stream(
                 if text.trim().is_empty() {
                     continue;
                 }
-                let audio = synthesize(app, s, &text).and_then(|wav| {
-                    let audio = read_wav(&wav);
-                    let _ = std::fs::remove_file(&wav);
-                    audio
-                });
+                let audio = synth_audio(app, s, engine, &text);
                 let failed = audio.is_err();
                 if audio_tx.send(audio).is_err() || failed {
                     break;
@@ -355,6 +402,61 @@ pub fn speak_stream(
         }
         result.map(|()| played)
     })
+}
+
+/// Susun satu kalimat jadi audio. Kalau suara Windows gagal, coba Piper (kalau ada).
+fn synth_audio(
+    app: &AppHandle,
+    s: &Settings,
+    engine: Engine,
+    text: &str,
+) -> Result<(Vec<f32>, u32), String> {
+    if engine == Engine::Windows {
+        let line = text.replace(['\r', '\n'], " ");
+        let result = crate::winvoice::synthesize(&line, locale(&s.voice), s.voice_speed)
+            .and_then(|wav| parse_wav(&wav));
+        match result {
+            Ok(audio) => return Ok(audio),
+            Err(e) if piper_ready(app, s) => log::warn!("{e}; pakai Piper"),
+            Err(e) => {
+                // Instalasi baru dengan suara Windows tidak mengunduh Piper. Kalau suara
+                // Windows ternyata gagal, unduh Piper di latar supaya kalimat berikutnya
+                // tetap bersuara (yang sekarang gagal, karena unduhannya puluhan MB).
+                fetch_piper_later(app, s);
+                return Err(e);
+            }
+        }
+    }
+    synthesize(app, s, text).and_then(|wav| {
+        let audio = read_wav(&wav);
+        let _ = std::fs::remove_file(&wav);
+        audio
+    })
+}
+
+/// Unduh mesin Piper + suara yang dipilih di latar, sekali per sesi aplikasi.
+fn fetch_piper_later(app: &AppHandle, s: &Settings) {
+    // Satu unduhan per suara; selesai (berhasil atau gagal) boleh dicoba lagi.
+    static IN_FLIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let key = s.voice.clone();
+    {
+        let mut busy = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.contains(&key) {
+            return;
+        }
+        busy.push(key.clone());
+    }
+    log::warn!("suara Windows gagal, Piper diunduh sebagai cadangan ({key})");
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = models::download(app, key.clone()).await {
+            log::warn!("unduh Piper cadangan: {e}");
+        }
+        IN_FLIGHT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k| k != &key);
+    });
 }
 
 /// Potong teks jadi kalimat untuk diucapkan satu per satu.
@@ -400,7 +502,7 @@ pub fn take_sentences(buf: &mut String) -> Vec<String> {
     out
 }
 
-/// Baca WAV PCM 16-bit (keluaran Piper) menjadi mono f32.
+/// Baca WAV PCM 16-bit (keluaran Piper dan suara Windows) menjadi mono f32.
 pub fn read_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("WAV tidak bisa dibaca: {e}"))?;
     parse_wav(&bytes)
@@ -569,6 +671,40 @@ mod tests {
         assert_eq!(rate, 22050);
         assert_eq!(s, vec![0.0, 0.5, -1.0]);
         assert!(parse_wav(b"nope").is_err());
+    }
+
+    #[test]
+    fn picks_engine() {
+        // Otomatis: Bahasa Indonesia pakai suara Windows, English pakai Piper.
+        assert_eq!(
+            engine_with("auto", "id-ID", true, true),
+            Some(Engine::Windows)
+        );
+        assert_eq!(
+            engine_with("auto", "en-US", true, true),
+            Some(Engine::Piper)
+        );
+        // Andika belum terpasang: Piper.
+        assert_eq!(
+            engine_with("auto", "id-ID", false, true),
+            Some(Engine::Piper)
+        );
+        assert_eq!(
+            engine_with("windows", "en-GB", true, true),
+            Some(Engine::Windows)
+        );
+        assert_eq!(
+            engine_with("piper", "id-ID", true, true),
+            Some(Engine::Piper)
+        );
+        // Piper belum diunduh: tetap bersuara lewat Windows.
+        assert_eq!(
+            engine_with("piper", "id-ID", true, false),
+            Some(Engine::Windows)
+        );
+        assert_eq!(engine_with("auto", "id-ID", false, false), None);
+        assert_eq!(locale("voice-id"), "id-ID");
+        assert_eq!(locale("voice-en-gb"), "en-GB");
     }
 
     #[test]

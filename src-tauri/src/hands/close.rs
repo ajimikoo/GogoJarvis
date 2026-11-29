@@ -1,6 +1,8 @@
 //! "Tutup YouTube", "tutup Spotify": tutup jendela yang judulnya cocok, atau semua
 //! jendela aplikasi yang nama prosesnya cocok. Untuk browser yang tab aktifnya
 //! cocok, hanya tab itu yang ditutup (Ctrl+W), bukan seluruh jendela.
+//!
+//! Pencarian jendela yang sama dipakai untuk "minimize Chrome" dan "maximize Word".
 
 #[derive(Debug, Clone)]
 pub struct Win {
@@ -163,6 +165,46 @@ pub fn close(target: &str) -> Result<String, String> {
     Ok(label)
 }
 
+/// Kecilkan (`maximize = false`) atau besarkan jendela. `None` = jendela yang sedang
+/// aktif. Mengembalikan nama jendela yang diubah.
+pub fn resize(target: Option<&str>, maximize: bool) -> Result<String, String> {
+    let (ids, label) = match target {
+        None => {
+            let id = imp::foreground().ok_or("Tidak ada jendela aplikasi yang aktif.")?;
+            let title = imp::top_windows()
+                .into_iter()
+                .find(|w| w.id == id)
+                .map(|w| w.title)
+                .unwrap_or_default();
+            let label = title.split(" - ").next().unwrap_or("").trim();
+            let label = if label.is_empty() {
+                "jendela ini"
+            } else {
+                label
+            };
+            (vec![id], label.to_string())
+        }
+        Some(target) => {
+            let wins = imp::top_windows();
+            let Some((plan, label)) = plan(target, &wins) else {
+                return Err(format!("Tidak ada jendela “{target}” yang terbuka."));
+            };
+            let ids = match plan {
+                Plan::Tab(id) => vec![id],
+                Plan::Windows(ids) => ids,
+            };
+            (ids, label)
+        }
+    };
+    if maximize {
+        // Satu jendela saja yang dibawa ke depan dan dibesarkan.
+        imp::maximize(ids[0])?;
+    } else {
+        ids.into_iter().for_each(imp::minimize);
+    }
+    Ok(label)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::Win;
@@ -175,7 +217,7 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetWindow, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow,
-        ShowWindow, GW_OWNER, SW_RESTORE, WM_CLOSE,
+        ShowWindow, ShowWindowAsync, GW_OWNER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
     };
 
     unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -273,6 +315,43 @@ mod imp {
         Ok(())
     }
 
+    pub fn minimize(id: isize) {
+        // SAFETY: versi async tidak ikut menggantung kalau aplikasinya sedang hang.
+        unsafe {
+            ShowWindowAsync(id as HWND, SW_MINIMIZE);
+        }
+    }
+
+    pub fn maximize(id: isize) -> Result<(), String> {
+        let hwnd = id as HWND;
+        // SAFETY: sama seperti close_tab, Alt membuat Windows mengizinkan pindah fokus.
+        unsafe {
+            ShowWindowAsync(hwnd, SW_MAXIMIZE);
+            keybd_event(0x12, 0, 0, 0);
+            SetForegroundWindow(hwnd);
+            keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+        }
+        Ok(())
+    }
+
+    /// Jendela utama di depan, kecuali milik Jarvis sendiri.
+    pub fn foreground() -> Option<isize> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, GA_ROOTOWNER,
+        };
+        // SAFETY: hanya membaca jendela di depan dan pemiliknya.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return None;
+            }
+            // Dialog (jendela milik aplikasi lain) diarahkan ke jendela utamanya.
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            let id = if root.is_null() { hwnd } else { root } as isize;
+            top_windows().iter().any(|w| w.id == id).then_some(id)
+        }
+    }
+
     /// Jendela di depan: (judul, nama program). `None` kalau itu Jarvis sendiri.
     pub fn active_window() -> Option<(String, String)> {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -305,6 +384,13 @@ mod imp {
         Vec::new()
     }
     pub fn close_window(_id: isize) {}
+    pub fn minimize(_id: isize) {}
+    pub fn maximize(_id: isize) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn foreground() -> Option<isize> {
+        None
+    }
     pub fn close_tab(_id: isize) -> Result<(), String> {
         Ok(())
     }

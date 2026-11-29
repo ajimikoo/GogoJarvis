@@ -1,0 +1,115 @@
+{
+  "_info": "Balasan perintah lokal. Bahasa → persona → kunci → daftar kalimat (dipilih acak). Persona = kata panggilan di Pengaturan > Persona, huruf kecil; kalau persona tidak punya kunci itu, dipakai 'default'. %s diisi berurutan (angka, jam, tanggal, judul jendela, dst.).",
+  "id": {
+    "default": {
+      "volume_up": ["Volume dinaikkan.", "Suara saya keraskan.", "Oke, lebih keras."],
+      "volume_up_by": ["Volume dinaikkan %s persen.", "Volume naik %s persen."],
+      "volume_down": ["Volume diturunkan.", "Suara saya pelankan.", "Oke, lebih pelan."],
+      "volume_down_by": ["Volume diturunkan %s persen.", "Volume turun %s persen."],
+      "mute": ["Suara dibisukan atau dinyalakan lagi."],
+      "play_pause": ["Baik.", "Oke."],
+      "next_track": ["Lagu berikutnya.", "Saya lewati."],
+      "prev_track": ["Lagu sebelumnya.", "Kembali ke lagu tadi."],
+      "time": ["Sekarang jam %s.", "Jam %s."],
+      "date": ["%s"],
+      "briefing": ["%s"],
+      "read_clipboard": ["%s"],
+      "active_window": ["Jendela yang aktif: %s."],
+      "recall": ["%s"],
+      "screenshot": ["Silakan pilih area layar."],
+      "show_desktop": ["Ini desktopnya."],
+      "lock": ["Mengunci komputer."],
+      "screen_off": ["Mematikan layar."],
+      "sleep": ["Menidurkan komputer."],
+      "shutdown": ["Mematikan komputer. Sampai jumpa."],
+      "restart": ["Me-restart komputer."],
+      "confirm_restart": ["Yakin ingin me-restart komputer? Ucapkan “ya” untuk lanjut."],
+      "confirm_sleep": ["Yakin ingin menidurkan komputer? Ucapkan “ya” untuk lanjut."],
+      "confirm_screen_off": ["Matikan layar? Ucapkan “ya” untuk lanjut."],
+      "confirm_shutdown": ["Yakin ingin mematikan komputer? Ucapkan “ya” untuk lanjut."],
+      "cancelled": ["Baik, dibatalkan.", "Oke, tidak jadi."]
+    },
+    "jarvis": {
+      "volume_up": ["Volume dinaikkan, Bos.", "Baik, Bos. Lebih keras."],
+      "volume_down": ["Volume diturunkan, Bos.", "Baik, Bos. Lebih pelan."],
+      "play_pause": ["Baik, Bos.", "Siap, Bos."],
+      "next_track": ["Lagu berikutnya, Bos.", "Saya lewati, Bos."],
+      "time": ["Sekarang jam %s, Bos."],
+      "lock": ["Mengunci komputer, Bos."],
+      "shutdown": ["Mematikan komputer. Sampai jumpa, Bos."],
+      "cancelled": ["Baik, Bos. Dibatalkan."]
+    },
+    "friday": {
+      "volume_up": ["Siap, aku gedein!", "Oke, lebih kenceng nih."],
+      "volume_down": ["Siap, aku kecilin.", "Oke, pelan-pelan aja."],
+      "play_pause": ["Siap!", "Beres!"],
+      "next_track": ["Ganti lagu!", "Skip! Lagu berikutnya."],
+      "prev_track": ["Balik ke lagu tadi!"],
+      "time": ["Udah jam %s nih."],
+      "cancelled": ["Oke, nggak jadi."]
+    },
+    "luna": {
+      "volume_up": ["Sudah aku keraskan, ya.", "Volume aku naikkan."],
+      "volume_down": ["Sudah aku pelankan, ya.", "Volume aku turunkan."],
+      "play_pause": ["Baik.", "Sudah, ya."],
+      "time": ["Sekarang jam %s, ya."]
+    },
+    "nova": {
+      "volume_up": ["Naik.", "Lebih keras."],
+      "volume_down": ["Turun.", "Lebih pelan."],
+      "play_pause": ["Oke."],
+      "next_track": ["Berikutnya."],
+      "time": ["Jam %s."]
+    }
+  },
+  "en": {
+    "default": {
+      "volume_up": ["Volume up.", "Turning it up."],
+      "volume_up_by": ["Volume up by %s percent."],
+      "volume_down": ["Volume down.", "Turning it down."],
+      "volume_down_by": ["Volume down by %s percent."],
+      "mute": ["Mute toggled."],
+      "play_pause": ["Done.", "Okay."],
+      "next_track": ["Next track.", "Skipping."],
+      "prev_track": ["Previous track.", "Going back."],
+      "time": ["It's %s.", "The time is %s."],
+      "date": ["%s"],
+      "briefing": ["%s"],
+      "read_clipboard": ["%s"],
+      "active_window": ["The active window is %s."],
+      "recall": ["%s"],
+      "screenshot": ["Select an area of the screen."],
+      "show_desktop": ["Here's the desktop."],
+      "lock": ["Locking the computer."],
+      "screen_off": ["Turning the screen off."],
+      "sleep": ["Putting the computer to sleep."],
+      "shutdown": ["Shutting down. Goodbye."],
+      "restart": ["Restarting."],
+      "confirm_restart": ["Restart the computer? Say “yes” to continue."],
+      "confirm_sleep": ["Put the computer to sleep? Say “yes” to continue."],
+      "confirm_screen_off": ["Turn the screen off? Say “yes” to continue."],
+      "confirm_shutdown": ["Shut down the computer? Say “yes” to continue."],
+      "cancelled": ["Okay, cancelled.", "Alright, never mind."]
+    },
+    "jarvis": {
+      "volume_up": ["Volume up, sir.", "Turning it up, sir."],
+      "volume_down": ["Volume down, sir.", "Turning it down, sir."],
+      "play_pause": ["Very well, sir.", "Done, sir."],
+      "time": ["It's %s, sir."],
+      "cancelled": ["Very well, sir. Cancelled."]
+    },
+    "friday": {
+      "volume_up": ["Cranking it up!", "Louder it is!"],
+      "volume_down": ["Bringing it down.", "Quieter it is."],
+      "play_pause": ["Got it!", "You got it!"],
+      "next_track": ["Skipping this one!"],
+      "time": ["It's %s right now."]
+    },
+    "nova": {
+      "volume_up": ["Up."],
+      "volume_down": ["Down."],
+      "play_pause": ["Okay."],
+      "next_track": ["Next."]
+    }
+  }
+}
