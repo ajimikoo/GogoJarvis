@@ -106,6 +106,22 @@ impl Ear {
         self.arm_for(ARM_SECS);
     }
 
+    /// Hanya prefix yang terdengar: perpanjang sesi tanpa mengubah asalnya. `from_hotkey`
+    /// dicatat per ucapan, jadi sesi dari pintasan tetap bebas Voice Match meski transkripnya
+    /// selesai setelah masa tunggu habis, dan tanda pintasan lama tidak terbawa ke sesi suara.
+    pub fn extend_arm(&self, from_hotkey: bool) {
+        if from_hotkey {
+            self.arm();
+        } else {
+            self.arm_by_voice();
+        }
+    }
+
+    /// Ucapan ini bagian dari sesi pintasan yang masih aktif.
+    fn hotkey_session(&self) -> bool {
+        self.hotkey_armed.load(Ordering::SeqCst) && self.is_armed()
+    }
+
     /// Mulai pendaftaran Voice Match: beberapa ucapan berikutnya direkam sebagai sidik suara.
     pub fn start_enroll(&self) {
         let mut guard = self.enroll.lock().unwrap();
@@ -370,6 +386,8 @@ fn listen(
     let mut segment_armed = false;
     // Segmen ini dimulai saat pendaftaran Voice Match berjalan.
     let mut segment_enrolling = false;
+    // Segmen ini dimulai di dalam sesi pintasan keyboard (bebas Voice Match).
+    let mut segment_hotkey = false;
     let mut last_partial = Instant::now();
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
@@ -551,10 +569,12 @@ fn listen(
                     last_partial = Instant::now();
                     segment_armed = whisper_on;
                     segment_enrolling = enrolling;
+                    segment_hotkey = ear.hotkey_session();
                 }
                 VadEvent::SpeechEnd(segment) => {
                     segments += 1;
                     let began_enrolling = std::mem::take(&mut segment_enrolling);
+                    let from_hotkey = std::mem::take(&mut segment_hotkey) || ear.hotkey_session();
                     if enrolling {
                         enroll_segment(app, &speaker_path, &segment);
                         continue;
@@ -585,11 +605,11 @@ fn listen(
                     let check = voice_check(
                         app,
                         &settings,
-                        &ear,
                         &mut matcher,
                         &speaker_path,
                         wake_audio.as_ref(),
                         &segment,
+                        from_hotkey,
                     );
                     let (text, verdict) = std::thread::scope(|scope| {
                         let verdict = check.map(|c| {
@@ -655,7 +675,15 @@ fn listen(
                         segment.len() as f32 / 16_000.0,
                         started.elapsed().as_millis()
                     );
-                    on_final(app, &text, &settings.prefix, showing, true, session);
+                    on_final(
+                        app,
+                        &text,
+                        &settings.prefix,
+                        showing,
+                        true,
+                        session,
+                        from_hotkey,
+                    );
                     showing = false;
                 }
             }
@@ -750,13 +778,13 @@ type VoiceCheck = (std::sync::Arc<speaker::Speaker>, Vec<f32>, Vec<f32>);
 fn voice_check(
     app: &AppHandle,
     settings: &crate::settings::Settings,
-    ear: &Ear,
     matcher: &mut voicematch::Matcher,
     model_path: &std::path::Path,
     wake_audio: Option<&(Vec<f32>, Instant)>,
     segment: &[f32],
+    from_hotkey: bool,
 ) -> Option<Result<VoiceCheck, String>> {
-    if !settings.voice_match || ear.hotkey_armed.load(Ordering::SeqCst) {
+    if !settings.voice_match || from_hotkey {
         return None;
     }
     if !voicematch::has_print(app) {
@@ -902,6 +930,7 @@ fn on_final(
     showing: bool,
     armed: bool,
     session: u64,
+    from_hotkey: bool,
 ) {
     let ear = app.state::<Ear>();
     // Saat Jarvis menunggu "ya"/"batal", jawaban seperti "oke" adalah jawaban, bukan sisa wake word.
@@ -940,16 +969,43 @@ fn on_final(
         }
         // Hanya prefix ("Jarvis"): tunggu perintahnya.
         Some(cmd) if cmd.trim().is_empty() => {
-            // Sesi yang dibuka dengan pintasan tetap dianggap dari pintasan.
-            if ear.hotkey_armed.load(Ordering::SeqCst) && ear.is_armed() {
-                ear.arm_for(ARM_SECS);
-            } else {
-                ear.arm_by_voice();
-            }
+            ear.extend_arm(from_hotkey);
             assistant::listening(app, text);
         }
         Some(cmd) => {
             assistant::command(app, text, &cmd, session);
         }
+    }
+}
+
+#[cfg(test)]
+mod ear_arm_tests {
+    use super::*;
+
+    #[test]
+    fn prefix_only_keeps_hotkey_origin_after_deadline() {
+        let ear = Ear::default();
+        ear.arm();
+        // Ucapan dimulai di sesi pintasan...
+        let from_hotkey = ear.hotkey_session();
+        assert!(from_hotkey);
+        // ...lalu transkripnya selesai setelah masa tunggu habis.
+        *ear.armed_until.lock().unwrap() = Some(Instant::now() - Duration::from_secs(1));
+        assert!(!ear.hotkey_session());
+        ear.extend_arm(from_hotkey);
+        assert!(ear.hotkey_session());
+    }
+
+    #[test]
+    fn stale_hotkey_flag_does_not_exempt_a_new_voice_session() {
+        let ear = Ear::default();
+        ear.arm();
+        // Sesi pintasan sudah lama habis; ucapan baru bukan bagian darinya.
+        *ear.armed_until.lock().unwrap() = Some(Instant::now() - Duration::from_secs(30));
+        let from_hotkey = ear.hotkey_session();
+        assert!(!from_hotkey);
+        ear.extend_arm(from_hotkey);
+        assert!(!ear.hotkey_session());
+        assert!(ear.is_armed());
     }
 }
