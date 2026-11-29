@@ -3,8 +3,8 @@
 <img src="docs/assets/banner.svg" alt="Jarvis, asisten suara Windows di system tray" width="100%">
 
 <p>
-  <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=19e6ff&labelColor=0b0f16&label=rilis"></a>
-  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&color=19e6ff&labelColor=0b0f16&label=unduhan"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=0e7490&labelColor=0b0f16&label=rilis"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&color=0e7490&labelColor=0b0f16&label=unduhan"></a>
   <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/github/license/ajimikoo/GogoJarvis?style=flat-square&color=ff3d6e&labelColor=0b0f16&label=lisensi"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-eef2f6?style=flat-square&labelColor=0b0f16&logo=windows&logoColor=eef2f6">
   <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-eef2f6?style=flat-square&labelColor=0b0f16&logo=tauri&logoColor=19e6ff">
@@ -14,7 +14,7 @@
 Jarvis diam di system tray, membuka aplikasi, mengatur musik, mengetik untukmu, dan menjawab pertanyaan,<br>
 lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
-<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-19e6ff?style=for-the-badge&logo=windows&logoColor=07080c"></a>
+<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-0e7490?style=for-the-badge&logo=windows&logoColor=white"></a>
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 
