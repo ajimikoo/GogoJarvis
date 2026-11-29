@@ -9,7 +9,12 @@ on:
       - "README.md"
       - "PRIVACY.md"
       - "LICENSE"
+      - "SECURITY.md"
+      - "CONTRIBUTING.md"
+      - "CODE_OF_CONDUCT.md"
       - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
   # Bisa dijalankan manual dari tab Actions.
   workflow_dispatch:
 
