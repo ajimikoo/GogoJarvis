@@ -4,7 +4,7 @@
 //!   `wake()` mengirim pesan ke thread ini.
 //! - Frame hanya digambar saat ukuran berubah, logo Jarvis bergerak, maskot berkedip,
 //!   atau posisi lagu pada panel pemutar berubah.
-//! - Saat siaga, padamkan frame di antara kedipan. Layar penuh menyembunyikan maskot.
+//! - Saat siaga, padamkan frame di antara kedipan. Layar penuh bisa menyisakan garis statis.
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
 
@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use windows::core::{w, IUnknown, Interface, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
     D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
@@ -36,10 +36,11 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
-    MONITOR_DEFAULTTOPRIMARY,
+    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow,
+    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -48,8 +49,8 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    bar_scales, idle_blink, mode_of, player_reveal, wave, Mode, Smooth, ANIMATION_MS, MINI_WIDTH,
-    PLAYER_WIDTH,
+    bar_scales, idle_blink, mode_with_display, player_reveal, wave, Mode, Smooth, ANIMATION_MS,
+    MINI_WIDTH, PLAYER_WIDTH,
 };
 use crate::overlay::{self, Model};
 
@@ -59,10 +60,15 @@ const WIN_H: f32 = 300.0;
 /// Jari-jari "telinga" cekung yang menyambung pulau ke tepi layar.
 const EAR: f32 = 14.0;
 const WM_MODEL: u32 = WM_APP + 1;
+const WM_REPOSITION: u32 = WM_APP + 2;
+const WM_FULLSCREEN: u32 = WM_APP + 3;
 const FRAME_TIMER: usize = 1;
+const FULLSCREEN_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
 const CARD_WIDTH: f32 = 520.0;
+const FULLSCREEN_LINE_WIDTH: f32 = 108.0;
+const FULLSCREEN_LINE_HEIGHT: f32 = 4.0;
 /// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
 const MOUSE_LEAVE: u32 = 0x02A3;
 
@@ -143,6 +149,8 @@ struct View {
     y: Smooth,
     shown: bool,
     hover: bool,
+    fullscreen: bool,
+    fullscreen_hover: bool,
     tracking: bool,
     started: Instant,
     last_frame: Instant,
@@ -246,6 +254,8 @@ fn run() -> Result<()> {
             y: Smooth::new(-60.0),
             shown: false,
             hover: false,
+            fullscreen: fullscreen_on_primary(),
+            fullscreen_hover: false,
             tracking: false,
             started: now,
             last_frame: now,
@@ -264,16 +274,118 @@ fn run() -> Result<()> {
         // Model mungkin sudah berubah sebelum jendela siap.
         let _ = PostMessageW(Some(hwnd), WM_MODEL, WPARAM(0), LPARAM(0));
 
+        let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_LOCATIONCHANGE].map(|event| {
+            SetWinEventHook(
+                event,
+                event,
+                None,
+                Some(on_window_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        });
+        if hooks.iter().any(|hook| hook.is_invalid()) {
+            log::warn!("pulau: sebagian notifikasi layar penuh tidak dapat dipasang");
+            SetTimer(Some(hwnd), FULLSCREEN_FALLBACK_TIMER, 2000, None);
+        }
+        let _ = PostMessageW(Some(hwnd), WM_FULLSCREEN, WPARAM(0), LPARAM(0));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        HWND_RAW.store(0, Ordering::SeqCst);
+        for hook in hooks.into_iter().filter(|hook| !hook.is_invalid()) {
+            let _ = UnhookWinEvent(hook);
+        }
     }
     Ok(())
 }
 
+unsafe extern "system" fn on_window_event(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if event == EVENT_OBJECT_LOCATIONCHANGE
+        && (object != OBJID_WINDOW.0 || child != 0 || hwnd != unsafe { GetForegroundWindow() })
+    {
+        return;
+    }
+    let raw = HWND_RAW.load(Ordering::SeqCst);
+    if raw != 0 {
+        // SAFETY: callback berada di thread pesan pulau; hanya meminta pengecekan ulang.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(raw as _)), WM_FULLSCREEN, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn fullscreen_on_primary() -> bool {
+    // SAFETY: hanya membaca jendela foreground dan geometri monitor Windows.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        if foreground.is_invalid()
+            || foreground == GetDesktopWindow()
+            || foreground == GetShellWindow()
+            || IsIconic(foreground).as_bool()
+            || MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) != monitor
+        {
+            return false;
+        }
+        if island::fullscreen_busy() {
+            return true;
+        }
+        let style = GetWindowLongPtrW(foreground, GWL_STYLE);
+        if IsZoomed(foreground).as_bool() && style & WS_CAPTION.0 as isize == WS_CAPTION.0 as isize
+        {
+            return false;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut bounds = RECT::default();
+        if !GetMonitorInfoW(monitor, &mut info).as_bool()
+            || GetWindowRect(foreground, &mut bounds).is_err()
+        {
+            return false;
+        }
+        let screen = info.rcMonitor;
+        bounds.left <= screen.left
+            && bounds.top <= screen.top
+            && bounds.right >= screen.right
+            && bounds.bottom >= screen.bottom
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SetWindowPos dapat mengirim WM_DPICHANGED saat posisi sedang diperbarui.
+    if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_REPOSITION, WPARAM(0), LPARAM(0));
+        }
+        return LRESULT(0);
+    }
+    if !matches!(
+        msg,
+        WM_MODEL
+            | WM_REPOSITION
+            | WM_FULLSCREEN
+            | WM_TIMER
+            | WM_MOUSEACTIVATE
+            | WM_MOUSEMOVE
+            | MOUSE_LEAVE
+            | WM_LBUTTONUP
+    ) {
+        return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+    }
     // SAFETY: GWLP_USERDATA berisi Box<View> milik jendela ini (atau 0 saat dibuat).
     let view = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut View).as_mut() };
     let Some(view) = view else {
@@ -284,8 +396,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             view.on_model();
             LRESULT(0)
         }
+        WM_REPOSITION => {
+            if view.shown {
+                view.position_on_primary();
+                view.schedule(ANIMATION_MS);
+            }
+            view.refresh_fullscreen();
+            LRESULT(0)
+        }
+        WM_FULLSCREEN => {
+            view.refresh_fullscreen();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == FRAME_TIMER => {
             view.frame();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == FULLSCREEN_FALLBACK_TIMER => {
+            view.refresh_fullscreen();
             LRESULT(0)
         }
         // Klik di pemutar mini tidak boleh merebut fokus dari aplikasi yang sedang dipakai.
@@ -299,12 +427,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     dwHoverTime: 0,
                 };
                 // SAFETY: struktur lengkap untuk jendela ini.
-                unsafe {
-                    let _ = TrackMouseEvent(&mut tme);
-                }
-                view.tracking = true;
+                view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
             }
-            if view.scene.mode == Mode::Idle {
+            if view.scene.mode == Mode::FullscreenLine {
+                view.fullscreen_hover = true;
+                view.on_model();
+            } else if view.scene.mode == Mode::Idle {
                 let scale = view.scale();
                 let x = (lp.0 & 0xffff) as i16 as f32 / scale;
                 let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
@@ -323,8 +451,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::Idle {
                 view.update_gaze([0.0; 2]);
             }
-            if view.hover {
+            if view.hover || view.fullscreen_hover {
                 view.hover = false;
+                view.fullscreen_hover = false;
                 view.on_model();
             }
             LRESULT(0)
@@ -362,16 +491,27 @@ impl View {
         }
     }
 
+    fn refresh_fullscreen(&mut self) {
+        let fullscreen = fullscreen_on_primary();
+        if self.fullscreen != fullscreen {
+            self.fullscreen = fullscreen;
+            self.fullscreen_hover = false;
+            self.hover = false;
+            self.on_model();
+        }
+    }
+
     fn on_model(&mut self) {
         let now = Instant::now();
         let model = overlay::snapshot();
         let was = self.scene.mode;
-        let mut mode = mode_of(&model, self.hover);
+        let can_reveal = self.fullscreen && model.fullscreen_line;
+        if !can_reveal {
+            self.fullscreen_hover = false;
+        }
+        let mode = mode_with_display(&model, self.hover, self.fullscreen, self.fullscreen_hover);
         if !mode.is_media() {
             self.hover = false;
-        }
-        if mode == Mode::Idle && island::fullscreen_busy() {
-            mode = Mode::None;
         }
         let media_at = if model.media == self.scene.model.media {
             self.scene.media_at
@@ -384,6 +524,9 @@ impl View {
             self.scene.mode = mode;
             self.scene.player_open.target = mode.player_target();
             self.scene.media_at = media_at;
+            if mode == Mode::FullscreenLine {
+                return;
+            }
         } else {
             let frame = self.scene_frame(now);
             let old = std::mem::replace(
@@ -436,41 +579,82 @@ impl View {
         } else {
             if !self.shown {
                 self.appear();
+            } else if mode == Mode::FullscreenLine && was != Mode::FullscreenLine {
+                // SAFETY: pertahankan garis di atas jendela fullscreen tanpa mengambil fokus.
+                unsafe {
+                    let _ = SetWindowPos(
+                        self.hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+                    );
+                }
             }
             self.y.target = 0.0;
         }
-        self.set_click_through(matches!(mode, Mode::Compact | Mode::Card | Mode::None));
+        let assistant_click_through =
+            matches!(mode, Mode::Compact | Mode::Card) && !(can_reveal && self.fullscreen_hover);
+        self.set_click_through(mode == Mode::None || assistant_click_through);
         self.schedule(ANIMATION_MS);
     }
 
-    /// Tampilkan jendela di monitor tempat kursor berada, mulai dari luar layar (turun).
+    /// Tampilkan jendela di layar utama, mulai dari luar layar (turun).
     fn appear(&mut self) {
+        self.position_on_primary();
+        self.y = Smooth::new(-(self.h.value + 30.0));
+        self.region();
         // SAFETY: jendela milik thread ini.
         unsafe {
-            let mut cursor = POINT::default();
-            let _ = GetCursorPos(&mut cursor);
-            let mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.shown = true;
+    }
+
+    fn position_on_primary(&mut self) {
+        match self.place_on_primary() {
+            Ok(dpi) => {
+                if self.gfx.as_ref().is_some_and(|g| g.dpi != dpi) {
+                    self.drop_graphics();
+                    self.hit = PlayerHit::default();
+                }
+            }
+            Err(e) => log::warn!("pulau: gagal memosisikan jendela di layar utama: {e}"),
+        }
+    }
+
+    fn place_on_primary(&self) -> Result<u32> {
+        // SAFETY: jendela milik thread ini.
+        unsafe {
+            // Titik (0, 0) pada desktop virtual selalu berada di layar utama.
+            let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            let _ = GetMonitorInfoW(mon, &mut info);
+            if !GetMonitorInfoW(mon, &mut info).as_bool() {
+                return Err(Error::from_thread());
+            }
             let rc = info.rcMonitor;
-            // Pindah dulu supaya DPI monitor tujuan terbaca.
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                rc.left,
-                rc.top,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+            if MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) != mon {
+                // Pindah dulu supaya DPI monitor tujuan terbaca.
+                SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    rc.left,
+                    rc.top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE,
+                )?;
+            }
             let dpi = self.window_dpi();
             let scale = dpi as f32 / 96.0;
             let (pw, ph) = ((WIN_W * scale) as i32, (WIN_H * scale) as i32);
             let x = rc.left + ((rc.right - rc.left) - pw) / 2;
-            let _ = SetWindowPos(
+            SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
                 x,
@@ -478,21 +662,9 @@ impl View {
                 pw,
                 ph,
                 SWP_NOACTIVATE,
-            );
-            if self.gfx.as_ref().map(|g| g.dpi) != Some(dpi) {
-                self.drop_graphics();
-            }
-            if self.gfx.is_none() {
-                match Gfx::new(self.hwnd, dpi) {
-                    Ok(g) => self.gfx = Some(g),
-                    Err(e) => log::warn!("pulau: grafis gagal dibuat: {e}"),
-                }
-            }
-            self.y = Smooth::new(-(self.h.value + 30.0));
-            self.region();
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            )?;
+            Ok(dpi)
         }
-        self.shown = true;
     }
 
     fn set_click_through(&mut self, on: bool) {
@@ -534,15 +706,7 @@ impl View {
     fn frame(&mut self) {
         let mode = self.scene.mode;
         if mode == Mode::None && !self.shown {
-            if island::fullscreen_busy() {
-                self.schedule(2000);
-            } else {
-                self.on_model();
-            }
-            return;
-        }
-        if mode == Mode::Idle && island::fullscreen_busy() {
-            self.on_model();
+            self.schedule(0);
             return;
         }
         let now = Instant::now();
@@ -550,6 +714,9 @@ impl View {
         self.last_frame = now;
 
         match mode {
+            Mode::FullscreenLine => {
+                self.target_size(FULLSCREEN_LINE_WIDTH, FULLSCREEN_LINE_HEIGHT, 2.0)
+            }
             Mode::Idle => self.target_size(88.0, 23.0, 10.0),
             Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
@@ -586,7 +753,7 @@ impl View {
             }
             self.shown = false;
             self.outgoing.clear();
-            self.schedule(2000);
+            self.schedule(0);
             return;
         }
 
@@ -864,6 +1031,17 @@ impl Gfx {
             origin + (dest - origin) * frame.mark_progress
         };
         match scene.mode {
+            Mode::FullscreenLine => p.fill_round(
+                [
+                    (WIN_W - FULLSCREEN_LINE_WIDTH) / 2.0 + 8.0,
+                    1.0,
+                    (WIN_W + FULLSCREEN_LINE_WIDTH) / 2.0 - 8.0,
+                    3.0,
+                ],
+                1.0,
+                WHITE,
+                0.55,
+            )?,
             Mode::Idle => p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?,
             Mode::Compact => {
                 let width = scene.compact_width();
@@ -1401,6 +1579,7 @@ impl Painter<'_> {
     /// Bentuk pulau: atas rata menempel tepi layar, sudut bawah bulat, telinga cekung.
     fn island_shape(&self, x0: f32, x1: f32, h: f32, r: f32) -> Result<ID2D1PathGeometry> {
         let r = r.min(h / 2.0).max(0.0);
+        let ear = EAR.min(h - r);
         self.path(|s| {
             use D2D1_SWEEP_DIRECTION_CLOCKWISE as CW;
             use D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE as CCW;
@@ -1408,20 +1587,20 @@ impl Painter<'_> {
             unsafe {
                 s.BeginFigure(
                     Vector2 {
-                        X: x0 - EAR,
+                        X: x0 - ear,
                         Y: 0.0,
                     },
                     D2D1_FIGURE_BEGIN_FILLED,
                 )
             };
-            Self::line(s, x1 + EAR, 0.0);
-            Self::arc(s, x1, EAR.min(h), EAR, CCW);
+            Self::line(s, x1 + ear, 0.0);
+            Self::arc(s, x1, ear, ear, CCW);
             Self::line(s, x1, h - r);
             Self::arc(s, x1 - r, h, r, CW);
             Self::line(s, x0 + r, h);
             Self::arc(s, x0, h - r, r, CW);
-            Self::line(s, x0, EAR.min(h));
-            Self::arc(s, x0 - EAR, 0.0, EAR, CCW);
+            Self::line(s, x0, ear);
+            Self::arc(s, x0 - ear, 0.0, ear, CCW);
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
         })

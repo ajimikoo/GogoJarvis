@@ -30,6 +30,9 @@ pub fn save_settings(
         hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
     }
     let saved = store.set(settings)?;
+    if saved.island_fullscreen_line != old.island_fullscreen_line {
+        crate::overlay::set_fullscreen_line(saved.island_fullscreen_line);
+    }
     crate::island::wake(crate::island::Wake::Settings);
     apply_autostart(&app, saved.launch_at_startup);
 
