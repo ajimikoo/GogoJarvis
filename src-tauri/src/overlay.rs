@@ -3,8 +3,7 @@
 //! lagu diputar.
 //!
 //! Digambar langsung oleh kartu grafis (Direct2D + DirectComposition di `island_view`),
-//! tanpa webview. Hanya menggambar saat ada yang bergerak; saat diam tidak ada frame sama
-//! sekali, dan saat tidak ada yang ditampilkan jendelanya disembunyikan.
+//! tanpa webview. Saat siaga, maskot menunggu di antara kedipan dan merespons posisi kursor.
 //!
 //! Modul ini hanya menyimpan "apa yang harus tampil" (model) lalu membangunkan thread
 //! penggambar. Di luar Windows semuanya tidak melakukan apa-apa.
@@ -23,8 +22,26 @@ pub struct Model {
     pub assistant: StatePayload,
     /// Lagu untuk pemutar mini (sudah disaring: dijeda lama atau layar penuh = None).
     pub media: Option<NowPlaying>,
-    /// Timer terdekat untuk hitung mundur di pulau (saat Jarvis diam dan tidak ada lagu).
-    pub timer: Option<crate::timers::IslandTimer>,
+    /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
+    pub timer: Option<IslandTimer>,
+}
+
+/// Hitung mundur di pulau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IslandTimer {
+    pub label: String,
+    /// Kapan berbunyi (jam monoton, tidak terpengaruh perubahan jam sistem).
+    pub due: std::time::Instant,
+    /// Lama keseluruhan, untuk lingkar sisa waktu.
+    pub total: std::time::Duration,
+}
+
+/// Dipanggil modul alarm setiap alarm terdekat berubah (atau habis).
+pub fn set_timer(timer: Option<IslandTimer>) {
+    let same = model().lock().unwrap().timer == timer;
+    if !same {
+        update(|m| m.timer = timer);
+    }
 }
 
 static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();
@@ -56,7 +73,7 @@ pub fn show(_app: &AppHandle) {
     update(|m| m.active = true);
 }
 
-/// Jarvis selesai: sembunyikan pulau, atau kembali ke pemutar mini kalau ada lagu.
+/// Jarvis selesai: kembali ke maskot siaga atau pemutar mini kalau ada lagu.
 pub fn rest(_app: &AppHandle) {
     update(|m| m.active = false);
 }
@@ -70,14 +87,6 @@ pub fn state(p: &StatePayload) {
 /// Dipanggil pembaca media setiap lagu yang tampil berubah (atau hilang).
 pub fn set_media(_app: &AppHandle, media: Option<NowPlaying>) {
     update(|m| m.media = media);
-}
-
-/// Dipanggil penjadwal timer setiap timer terdekat berubah (atau habis).
-pub fn set_timer(timer: Option<crate::timers::IslandTimer>) {
-    let same = model().lock().unwrap().timer == timer;
-    if !same {
-        update(|m| m.timer = timer);
-    }
 }
 
 /// Tombol pemutar mini ditekan: ganti ikon langsung, lagu sebenarnya menyusul dari event.

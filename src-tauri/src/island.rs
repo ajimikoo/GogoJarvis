@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
@@ -21,10 +21,13 @@ const FULLSCREEN_CHECK: Duration = Duration::from_secs(2);
 const PAUSE_KEEP: Duration = Duration::from_secs(10);
 
 /// Alasan thread pemutar dibangunkan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Wake {
     /// Lagu, status putar, atau posisi berubah.
     Media,
+    /// Metadata berubah, termasuk kemungkinan sampul baru.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Artwork,
     /// Aplikasi yang memegang sesi media berganti: pasang ulang pendengar event.
     #[cfg_attr(not(windows), allow(dead_code))]
     Session,
@@ -41,11 +44,18 @@ pub fn wake(why: Wake) {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Artwork {
+    pub side: u32,
+    /// BGRA premultiplied, siap diunggah ke Direct2D.
+    pub pixels: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
 pub struct NowPlaying {
     /// Nama sumber yang mudah dikenali, mis. "Spotify", "Chrome".
     pub source: String,
-    /// Sumbernya Spotify (warna titik di pulau).
+    /// Sumbernya Spotify (warna indikator di pulau).
     pub spotify: bool,
     pub title: String,
     pub artist: String,
@@ -53,6 +63,9 @@ pub struct NowPlaying {
     /// Posisi dan durasi lagu (ms) saat dibaca; 0 = tidak diketahui.
     pub position_ms: u64,
     pub duration_ms: u64,
+    pub can_seek: bool,
+    #[serde(skip)]
+    pub artwork: Option<Arc<Artwork>>,
 }
 
 impl NowPlaying {
@@ -63,6 +76,8 @@ impl NowPlaying {
             && self.artist == other.artist
             && self.playing == other.playing
             && self.duration_ms == other.duration_ms
+            && self.can_seek == other.can_seek
+            && self.artwork == other.artwork
     }
 }
 
@@ -80,10 +95,14 @@ pub fn start(app: &AppHandle) {
             let enabled = s.island_media;
             if !enabled {
                 reader.stop();
-            } else if why != Wake::Media {
+            } else if matches!(why, Wake::Session | Wake::Settings) {
                 reader.listen();
             }
-            let now = if enabled { reader.read() } else { None };
+            let now = if enabled {
+                reader.read(why >= Wake::Artwork)
+            } else {
+                None
+            };
 
             // Dijeda: tetap tampil sebentar, lalu hilang. `until` = kapan perlu bangun lagi.
             let mut until: Option<Duration> = None;
@@ -124,9 +143,7 @@ pub fn start(app: &AppHandle) {
             // Event sering datang beruntun (judul, artis, sampul): kumpulkan dulu sebentar.
             std::thread::sleep(Duration::from_millis(120));
             while let Ok(more) = rx.try_recv() {
-                if more != Wake::Media {
-                    w = more;
-                }
+                w = w.max(more);
             }
             why = w;
         }
@@ -142,12 +159,14 @@ fn changed(last: Option<&(NowPlaying, Instant)>, now: Option<&NowPlaying>) -> bo
             if !a.same_view(b) {
                 return true;
             }
-            let expected = if a.playing {
-                a.position_ms + at.elapsed().as_millis() as u64
-            } else {
-                a.position_ms
-            };
-            b.duration_ms > 0 && expected.abs_diff(b.position_ms) > 2000
+            if b.duration_ms == 0 {
+                return false;
+            }
+            if !b.playing {
+                return a.position_ms != b.position_ms;
+            }
+            let expected = a.position_ms + at.elapsed().as_millis() as u64;
+            expected.abs_diff(b.position_ms) > 2000
         }
         _ => true,
     }
@@ -159,13 +178,25 @@ pub fn media_control(action: String) -> Result<(), String> {
     imp::control(&action)
 }
 
+#[cfg(windows)]
+pub fn fullscreen_busy() -> bool {
+    imp::fullscreen_busy()
+}
+
+#[cfg(windows)]
+pub fn seek(position_ms: u64) -> Result<(), String> {
+    imp::seek(position_ms)
+}
+
 /// Nama sumber dari AppUserModelId sesi media, mis. "Spotify.exe" → "Spotify",
 /// "Chrome" → "Chrome", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic" → "Media Player".
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn source_label(app_id: &str) -> (String, bool) {
+pub fn source_label(app_id: &str, subtitle: &str) -> (String, bool) {
     let id = app_id.to_lowercase();
     let known: &[(&str, &str)] = &[
         ("spotify", "Spotify"),
+        ("youtubemusic", "YouTube Music"),
+        ("youtube", "YouTube"),
         ("msedge", "Edge"),
         ("chrome", "Chrome"),
         ("firefox", "Firefox"),
@@ -176,6 +207,16 @@ pub fn source_label(app_id: &str) -> (String, bool) {
         ("vlc", "VLC"),
     ];
     if let Some((_, name)) = known.iter().find(|(k, _)| id.contains(k)) {
+        if matches!(*name, "Edge" | "Chrome" | "Firefox" | "Brave" | "Opera") {
+            let site = match subtitle.trim().to_ascii_lowercase().as_str() {
+                "youtube music" | "music.youtube.com" => Some("YouTube Music"),
+                "youtube" | "youtube.com" | "www.youtube.com" => Some("YouTube"),
+                _ => None,
+            };
+            if let Some(site) = site {
+                return (site.into(), false);
+            }
+        }
         return (name.to_string(), *name == "Spotify");
     }
     let last = app_id
@@ -194,10 +235,16 @@ pub fn source_label(app_id: &str) -> (String, bool) {
 
 #[cfg(windows)]
 mod imp {
-    use super::{source_label, NowPlaying};
+    use super::{source_label, Artwork, NowPlaying};
+    use std::sync::Arc;
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
+        ExifOrientationMode,
+    };
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionMediaProperties as MediaProperties,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
 
@@ -206,23 +253,27 @@ mod imp {
     use windows::Foundation::TypedEventHandler;
 
     /// Pendengar event yang hanya membangunkan thread pemutar.
-    fn ping<S, A>() -> TypedEventHandler<S, A>
+    fn ping<S, A>(event: Wake) -> TypedEventHandler<S, A>
     where
         S: windows::core::RuntimeType + 'static,
         A: windows::core::RuntimeType + 'static,
     {
-        TypedEventHandler::new(|_, _| {
-            wake(Wake::Media);
+        TypedEventHandler::new(move |_, _| {
+            wake(event);
             Ok(())
         })
     }
 
     /// Pembaca sesi media yang mendengarkan event Windows, bukan mengecek berkala.
+    type TrackKey = (String, String, String);
+
     pub struct Reader {
         tx: Sender<Wake>,
         manager: Option<(Manager, i64)>,
         /// Sesi yang sedang didengarkan + token event-nya (untuk dilepas saat berganti).
         session: Option<(Session, [i64; 3])>,
+        track: Option<TrackKey>,
+        artwork: Option<Arc<Artwork>>,
     }
 
     impl Reader {
@@ -231,6 +282,8 @@ mod imp {
                 tx,
                 manager: None,
                 session: None,
+                track: None,
+                artwork: None,
             }
         }
 
@@ -255,9 +308,9 @@ mod imp {
             let Ok(s) = m.GetCurrentSession() else { return };
             let on = |s: &Session| -> windows::core::Result<[i64; 3]> {
                 Ok([
-                    s.MediaPropertiesChanged(&ping())?,
-                    s.PlaybackInfoChanged(&ping())?,
-                    s.TimelinePropertiesChanged(&ping())?,
+                    s.MediaPropertiesChanged(&ping(Wake::Artwork))?,
+                    s.PlaybackInfoChanged(&ping(Wake::Media))?,
+                    s.TimelinePropertiesChanged(&ping(Wake::Media))?,
                 ])
             };
             match on(&s) {
@@ -267,6 +320,8 @@ mod imp {
         }
 
         fn drop_session(&mut self) {
+            self.track = None;
+            self.artwork = None;
             if let Some((s, [a, b, c])) = self.session.take() {
                 let _ = s.RemoveMediaPropertiesChanged(a);
                 let _ = s.RemovePlaybackInfoChanged(b);
@@ -282,41 +337,123 @@ mod imp {
             }
         }
 
-        pub fn read(&mut self) -> Option<NowPlaying> {
-            snapshot(&self.session.as_ref()?.0)
+        pub fn read(&mut self, refresh_artwork: bool) -> Option<NowPlaying> {
+            let s = &self.session.as_ref()?.0;
+            let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+            let title = props.Title().ok()?.to_string_lossy().trim().to_string();
+            if title.is_empty() {
+                return None;
+            }
+            let artist = props
+                .Artist()
+                .map(|a| a.to_string_lossy().trim().to_string())
+                .unwrap_or_default();
+            let id = s
+                .SourceAppUserModelId()
+                .map(|i| i.to_string_lossy())
+                .unwrap_or_default();
+            let subtitle = props
+                .Subtitle()
+                .map(|s| s.to_string_lossy())
+                .unwrap_or_default();
+            let (source, spotify) = source_label(&id, &subtitle);
+            let info = s.GetPlaybackInfo().ok();
+            let playing =
+                info.as_ref().and_then(|i| i.PlaybackStatus().ok()) == Some(Status::Playing);
+            let can_seek = info
+                .and_then(|i| i.Controls().ok())
+                .and_then(|c| c.IsPlaybackPositionEnabled().ok())
+                .unwrap_or(false);
+            let track = (id, title.clone(), artist.clone());
+            if refresh_artwork || self.track.as_ref() != Some(&track) {
+                let artwork = thumbnail(&props).map(Arc::new);
+                if self.artwork != artwork {
+                    self.artwork = artwork;
+                }
+                self.track = Some(track);
+            }
+            let (position_ms, duration_ms) = timeline(s, playing);
+            Some(NowPlaying {
+                source,
+                spotify,
+                title,
+                artist,
+                playing,
+                position_ms,
+                duration_ms,
+                can_seek,
+                artwork: self.artwork.clone(),
+            })
         }
     }
 
-    fn snapshot(s: &Session) -> Option<NowPlaying> {
-        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-        let title = props.Title().ok()?.to_string_lossy().trim().to_string();
-        if title.is_empty() {
+    fn thumbnail(props: &MediaProperties) -> Option<Artwork> {
+        let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+        if !(1..=4 * 1024 * 1024).contains(&stream.Size().ok()?) {
             return None;
         }
-        let artist = props
-            .Artist()
-            .map(|a| a.to_string_lossy().trim().to_string())
-            .unwrap_or_default();
-        let id = s
-            .SourceAppUserModelId()
-            .map(|i| i.to_string_lossy())
-            .unwrap_or_default();
-        let (source, spotify) = source_label(&id);
-        let playing = s
-            .GetPlaybackInfo()
-            .and_then(|i| i.PlaybackStatus())
-            .map(|st| st == Status::Playing)
-            .unwrap_or(false);
-        let (position_ms, duration_ms) = timeline(s, playing);
-        Some(NowPlaying {
-            source,
-            spotify,
-            title,
-            artist,
-            playing,
-            position_ms,
-            duration_ms,
-        })
+        let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
+        decode_artwork(&decoder)
+    }
+
+    fn decode_artwork(decoder: &BitmapDecoder) -> Option<Artwork> {
+        let (width, height) = (decoder.PixelWidth().ok()?, decoder.PixelHeight().ok()?);
+        if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+            return None;
+        }
+        let longest = width.max(height);
+        let max_size = longest.min(128);
+        let w = (width * max_size / longest).max(1);
+        let h = (height * max_size / longest).max(1);
+        let transform = BitmapTransform::new().ok()?;
+        transform.SetScaledWidth(w).ok()?;
+        transform.SetScaledHeight(h).ok()?;
+        let pixels = decoder
+            .GetPixelDataTransformedAsync(
+                BitmapPixelFormat::Bgra8,
+                BitmapAlphaMode::Premultiplied,
+                &transform,
+                ExifOrientationMode::IgnoreExifOrientation,
+                ColorManagementMode::DoNotColorManage,
+            )
+            .ok()?
+            .join()
+            .ok()?
+            .DetachPixelData()
+            .ok()?;
+        if pixels.len() != (w * h * 4) as usize {
+            return None;
+        }
+        let side = w.min(h);
+        let x = ((w - side) / 2 * 4) as usize;
+        let y = ((h - side) / 2) as usize;
+        let pixels = pixels
+            .chunks_exact((w * 4) as usize)
+            .skip(y)
+            .take(side as usize)
+            .flat_map(|row| &row[x..x + (side * 4) as usize])
+            .copied()
+            .collect();
+        Some(Artwork { side, pixels })
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn decodes_png_from_windows_media_stream() {
+        use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+        let stream = InMemoryRandomAccessStream::new().unwrap();
+        let output = stream.GetOutputStreamAt(0).unwrap();
+        let writer = DataWriter::CreateDataWriter(&output).unwrap();
+        writer
+            .WriteBytes(include_bytes!("../icons/32x32.png"))
+            .unwrap();
+        writer.StoreAsync().unwrap().join().unwrap();
+        writer.DetachStream().unwrap();
+        let decoder = BitmapDecoder::CreateAsync(&stream).unwrap().join().unwrap();
+        let artwork = decode_artwork(&decoder).unwrap();
+        assert_eq!(artwork.side, 32);
+        assert_eq!(artwork.pixels.len(), 32 * 32 * 4);
     }
 
     /// Posisi saat ini (ditambah waktu sejak aplikasi terakhir melapor, kalau sedang
@@ -359,7 +496,26 @@ mod imp {
             "next" => s.TrySkipNextAsync(),
             _ => s.TryTogglePlayPauseAsync(),
         };
-        op.and_then(|o| o.join()).map_err(|e| e.to_string())?;
+        if op.and_then(|o| o.join()).map_err(|e| e.to_string())? {
+            Ok(())
+        } else {
+            Err("Pemutar tidak menerima perintah media.".into())
+        }
+    }
+
+    pub fn seek(position_ms: u64) -> Result<(), String> {
+        let manager = Manager::RequestAsync()
+            .and_then(|op| op.join())
+            .map_err(|e| e.to_string())?;
+        let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
+        let ticks = position_ms.saturating_mul(10_000).min(i64::MAX as u64) as i64;
+        if !session
+            .TryChangePlaybackPositionAsync(ticks)
+            .and_then(|op| op.join())
+            .map_err(|e| e.to_string())?
+        {
+            return Err("Pemutar tidak menerima perubahan posisi.".into());
+        }
         Ok(())
     }
 
@@ -392,7 +548,7 @@ mod imp {
         }
         pub fn listen(&mut self) {}
         pub fn stop(&mut self) {}
-        pub fn read(&mut self) -> Option<NowPlaying> {
+        pub fn read(&mut self, _refresh_artwork: bool) -> Option<NowPlaying> {
             None
         }
     }
@@ -412,14 +568,56 @@ mod tests {
 
     #[test]
     fn labels_sources() {
-        assert_eq!(source_label("Spotify.exe"), ("Spotify".into(), true));
-        assert_eq!(source_label("Chrome"), ("Chrome".into(), false));
-        assert_eq!(source_label("MSEdge"), ("Edge".into(), false));
+        assert_eq!(source_label("Spotify.exe", ""), ("Spotify".into(), true));
+        assert_eq!(source_label("Chrome", ""), ("Chrome".into(), false));
+        assert_eq!(source_label("MSEdge", ""), ("Edge".into(), false));
+        assert_eq!(source_label("YouTube.exe", ""), ("YouTube".into(), false));
         assert_eq!(
-            source_label("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic").0,
+            source_label("Chrome", " www.youtube.com "),
+            ("YouTube".into(), false)
+        );
+        assert_eq!(
+            source_label("MSEdge", "music.youtube.com"),
+            ("YouTube Music".into(), false)
+        );
+        assert_eq!(source_label("Chrome", "Vimeo"), ("Chrome".into(), false));
+        assert_eq!(
+            source_label("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "").0,
             "Media Player"
         );
-        assert_eq!(source_label("C:\\Apps\\foobar2000.exe").0, "Foobar2000");
+        assert_eq!(source_label("C:\\Apps\\foobar2000.exe", "").0, "Foobar2000");
+    }
+
+    #[test]
+    fn resends_when_artwork_arrives_for_same_track() {
+        let a = NowPlaying {
+            title: "Lagu".into(),
+            ..Default::default()
+        };
+        let b = NowPlaying {
+            artwork: Some(Arc::new(Artwork {
+                side: 1,
+                pixels: vec![0, 0, 0, 255],
+            })),
+            ..a.clone()
+        };
+        assert!(changed(Some(&(a, Instant::now())), Some(&b)));
+    }
+
+    #[test]
+    fn paused_player_publishes_small_seeks() {
+        let paused = NowPlaying {
+            position_ms: 10_000,
+            duration_ms: 30_000,
+            ..Default::default()
+        };
+        let last = (paused.clone(), Instant::now());
+        assert!(!changed(Some(&last), Some(&paused)));
+        let seeked = NowPlaying {
+            position_ms: 11_000,
+            ..paused
+        };
+        assert!(changed(Some(&last), Some(&seeked)));
     }
 
     #[test]

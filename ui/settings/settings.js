@@ -700,19 +700,20 @@ async function loadChangelog() {
   const text = await invoke("changelog");
   const box = $("changelog");
   box.textContent = "";
+  let group = null;
   let list = null;
   for (const line of text.split("\n")) {
     const version = line.match(/^##\s+(.+)/);
     const item = line.match(/^[-*]\s+(.+)/);
     if (version) {
-      const group = document.createElement("div");
+      group = document.createElement("div");
       group.className = "group changelog";
       const h = document.createElement("h2");
       h.textContent = `Versi ${version[1].trim()}`;
       list = document.createElement("ul");
       group.append(h, list);
-      box.append(group);
-    } else if (item && list) {
+    } else if (item && group && item[1].trim()) {
+      if (!list.childElementCount) box.append(group);
       const li = document.createElement("li");
       li.textContent = item[1];
       list.append(li);
@@ -961,10 +962,10 @@ listen("models://progress", (e) => {
 });
 loadVoiceMatch();
 
-// Timer & alarm
+// Timer & alarm (disimpan modul alarm, sama dengan perintah suara)
 let timerTick;
 function timerLeft(t) {
-  const secs = Math.max(0, Math.ceil((t.due_ms - Date.now()) / 1000));
+  const secs = Math.max(0, Math.ceil((t.fire_ms - Date.now()) / 1000));
   const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
@@ -972,8 +973,8 @@ function renderTimers(list) {
   clearInterval(timerTick);
   const rows = list.map((t) =>
     factRow(
-      t.kind === "alarm" ? `Alarm jam ${t.label}` : `Timer ${t.label}`,
-      () => invoke("timer_cancel", { id: t.id }).catch((err) => toast(String(err), true)),
+      t.label ? `Jam ${t.clock} · ${t.label}` : `Alarm jam ${t.clock}`,
+      () => invoke("alarm_cancel", { id: t.id }).catch((err) => toast(String(err), true)),
       `sisa ${timerLeft(t)}`,
     ),
   );
@@ -988,17 +989,17 @@ function renderTimers(list) {
 }
 async function loadTimers() {
   try {
-    renderTimers(await invoke("timers_list"));
+    renderTimers(await invoke("alarms_list"));
   } catch (err) {
     toast(String(err), true);
   }
 }
-listen("timers://changed", (e) => renderTimers(e.payload));
+listen("alarms://changed", () => loadTimers());
 $("timer_add").addEventListener("click", async () => {
-  const minutes = Number($("timer_minutes").value);
+  const minutes = Math.round(Number($("timer_minutes").value));
   if (!(minutes > 0)) return toast("Isi lama timer dalam menit", true);
   try {
-    await invoke("timer_add", { secs: Math.round(minutes * 60) });
+    await invoke("alarm_add", { minutes });
     toast("Timer dimulai");
   } catch (err) {
     toast(String(err), true);

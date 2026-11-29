@@ -10,7 +10,6 @@
 //! Tes di bawah memastikan ketiganya selalu lengkap.
 
 use super::intent::{self, Intent};
-use super::timeparse;
 
 pub struct Skill {
     pub label: &'static str,
@@ -58,41 +57,6 @@ pub const SKILLS: &[Skill] = &[
     skill!("screenshot", NORMAL, Intent::Screenshot),
     skill!("show_desktop", NORMAL, Intent::ShowDesktop),
     skill!("recall", NORMAL, Intent::Recall),
-    Skill {
-        label: "timer_set",
-        min_confidence: NORMAL,
-        build: |w| Intent::TimerSet(timeparse::duration_secs(w)),
-    },
-    Skill {
-        label: "alarm_set",
-        min_confidence: NORMAL,
-        build: |w| {
-            let (h, m) = intent::now_hm();
-            match timeparse::clock_time(w, h, m) {
-                Some((h, m)) => Intent::AlarmSet(Some((h as u8, m as u8))),
-                // "alarm 10 menit lagi": sebenarnya timer.
-                None => match timeparse::duration_secs(w) {
-                    Some(s) => Intent::TimerSet(Some(s)),
-                    None => Intent::AlarmSet(None),
-                },
-            }
-        },
-    },
-    Skill {
-        label: "timer_cancel",
-        min_confidence: NORMAL,
-        build: |w| {
-            let has = |set: &[&str]| w.iter().any(|x| set.contains(x));
-            Intent::TimerCancel(
-                match (has(&["alarm", "weker"]), has(&["timer", "mundur"])) {
-                    (true, false) => Some(crate::timers::TimerKind::Alarm),
-                    (false, true) => Some(crate::timers::TimerKind::Timer),
-                    _ => None,
-                },
-            )
-        },
-    },
-    skill!("timer_list", NORMAL, Intent::TimerList),
     skill!("lock", STRICT, Intent::Lock),
     skill!("screen_off", STRICT, Intent::ScreenOff),
     skill!("sleep", STRICT, Intent::Sleep),

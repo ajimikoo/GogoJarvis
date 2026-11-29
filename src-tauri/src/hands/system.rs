@@ -1,6 +1,7 @@
 //! Aksi ke Windows: membuka aplikasi/tautan, tombol media, layar, kunci, daya.
 //! Di luar Windows (hanya untuk pengembangan) sebagian besar aksi tidak melakukan apa-apa.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
@@ -19,13 +20,16 @@ pub enum Key {
     Prev,
 }
 
-/// Aplikasi di menu Start (termasuk aplikasi Store), dari `Get-StartApps`.
+/// Aplikasi yang bisa dibuka (menu Start, Store, atau pintasan `.lnk`/`.url` di Desktop).
 #[derive(Debug, Clone, Deserialize)]
 pub struct StartApp {
     #[serde(rename = "Name")]
     pub name: String,
     #[serde(rename = "AppID")]
     pub app_id: String,
+    /// Path langsung ke pintasan `.lnk`/`.url` atau `.exe` bila ditemukan di Desktop/Start Menu.
+    #[serde(skip)]
+    pub path: Option<String>,
 }
 
 /// Daftar aplikasi menu Start dan kapan terakhir dibaca. Jarvis bisa berjalan berhari-hari
@@ -68,28 +72,210 @@ fn start_apps_age() -> Option<Duration> {
         .map(|(_, at)| at.elapsed())
 }
 
+/// Pecah teks menjadi kata alfanumerik huruf kecil (`"Watch_Dogs 2"` → `["watch", "dogs", "2"]`).
+fn clean_words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Kunci identitas aplikasi untuk penggabungan: mempertahankan simbol penting (mis. `Notepad++`).
+fn merge_key(s: &str) -> String {
+    s.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Gabungkan daftar aplikasi dari `Get-StartApps` dengan pintasan Desktop/Start Menu.
+/// Kalau nama yang sama ada di keduanya, path langsung dilampirkan sebagai jalur utama.
+fn merge_apps(mut base: Vec<StartApp>, extras: Vec<StartApp>) -> Vec<StartApp> {
+    let mut by_key: HashMap<String, usize> = HashMap::new();
+    for (i, app) in base.iter().enumerate() {
+        let key = merge_key(&app.name);
+        if !key.is_empty() {
+            by_key.entry(key).or_insert(i);
+        }
+    }
+    for extra in extras {
+        let key = merge_key(&extra.name);
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(&idx) = by_key.get(&key) {
+            if base[idx].path.is_none() && extra.path.is_some() {
+                base[idx].path = extra.path;
+            }
+        } else {
+            by_key.insert(key, base.len());
+            base.push(extra);
+        }
+    }
+    base
+}
+
+#[cfg(windows)]
+fn scan_shortcuts(dir: &std::path::Path, depth: usize, out: &mut Vec<StartApp>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            if depth > 0 {
+                scan_shortcuts(&path, depth - 1, out);
+            }
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_lowercase);
+        if !matches!(ext.as_deref(), Some("lnk" | "url")) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(full) = path.to_str() else {
+            continue;
+        };
+        out.push(StartApp {
+            name: stem.to_string(),
+            app_id: String::new(),
+            path: Some(full.to_string()),
+        });
+    }
+}
+
+#[cfg(windows)]
+fn reg_shell_folder(
+    hkey: windows_sys::Win32::System::Registry::HKEY,
+    name: &str,
+) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    let subkey: Vec<u16> =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\0"
+            .encode_utf16()
+            .collect();
+    let val: Vec<u16> = format!("{name}\0").encode_utf16().collect();
+    let mut size: u32 = 0;
+    // SAFETY: string diakhiri nol; `pvData` null hanya menanyakan ukuran buffer.
+    let rc = unsafe {
+        RegGetValueW(
+            hkey,
+            subkey.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if rc != 0 || size <= 2 {
+        return None;
+    }
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+    let mut out_size = (buf.len() * 2) as u32;
+    // SAFETY: `buf` cukup besar untuk `out_size` byte dan string berakhiran nol.
+    let rc = unsafe {
+        RegGetValueW(
+            hkey,
+            subkey.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut out_size,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let path = String::from_utf16_lossy(&buf[..len]);
+    (!path.trim().is_empty()).then(|| PathBuf::from(path.trim()))
+}
+
+#[cfg(windows)]
+fn load_shortcut_apps() -> Vec<StartApp> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let mut out = Vec::new();
+    let mut desktop_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(d) = reg_shell_folder(HKEY_CURRENT_USER, "Desktop") {
+        desktop_dirs.push(d);
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let fallback = PathBuf::from(profile).join("Desktop");
+        if !desktop_dirs.contains(&fallback) {
+            desktop_dirs.push(fallback);
+        }
+    }
+    if let Some(d) = reg_shell_folder(HKEY_LOCAL_MACHINE, "Common Desktop") {
+        if !desktop_dirs.contains(&d) {
+            desktop_dirs.push(d);
+        }
+    }
+    if let Ok(public) = std::env::var("PUBLIC") {
+        let fallback = PathBuf::from(public).join("Desktop");
+        if !desktop_dirs.contains(&fallback) {
+            desktop_dirs.push(fallback);
+        }
+    }
+    for dir in desktop_dirs {
+        scan_shortcuts(&dir, 0, &mut out);
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let sm = PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        scan_shortcuts(&sm, 4, &mut out);
+    }
+    if let Ok(progdata) = std::env::var("ProgramData") {
+        let sm = PathBuf::from(progdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        scan_shortcuts(&sm, 4, &mut out);
+    }
+    out
+}
+
 #[cfg(windows)]
 fn load_start_apps() -> Vec<StartApp> {
     let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress";
-    let out = hidden(Command::new("powershell").args([
+    let start_apps = hidden(Command::new("powershell").args([
         "-NoProfile",
         "-NonInteractive",
         "-Command",
         script,
     ]))
-    .output();
-    let Ok(out) = out else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let text = text.trim();
-    if text.starts_with('[') {
-        serde_json::from_str(text).unwrap_or_default()
-    } else {
-        serde_json::from_str::<StartApp>(text)
-            .map(|a| vec![a])
-            .unwrap_or_default()
-    }
+    .output()
+    .ok()
+    .map(|out| {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let text = text.trim();
+        if text.starts_with('[') {
+            serde_json::from_str(text).unwrap_or_default()
+        } else {
+            serde_json::from_str::<StartApp>(text)
+                .map(|a| vec![a])
+                .unwrap_or_default()
+        }
+    })
+    .unwrap_or_default();
+    merge_apps(start_apps, load_shortcut_apps())
 }
 
 #[cfg(not(windows))]
@@ -97,7 +283,7 @@ fn load_start_apps() -> Vec<StartApp> {
     Vec::new()
 }
 
-/// Cari aplikasi menu Start yang namanya paling cocok dengan ucapan.
+/// Cari aplikasi (menu Start, Store, atau Desktop) yang namanya paling cocok dengan ucapan.
 pub fn find_start_app(spoken: &str) -> Option<StartApp> {
     if let Some(app) = best_match(spoken, &start_apps(START_APPS_TTL)) {
         return Some(app.clone());
@@ -109,28 +295,95 @@ pub fn find_start_app(spoken: &str) -> Option<StartApp> {
     None
 }
 
+/// True bila `spoken` cocok dengan akronim nama aplikasi (`"idm"` → Internet Download Manager,
+/// `"vscode"` → Visual Studio Code).
+fn matches_acronym(spoken_compact: &str, app_words: &[String]) -> bool {
+    if app_words.len() < 2 || spoken_compact.len() < 3 {
+        return false;
+    }
+    let initials: String = app_words.iter().filter_map(|w| w.chars().next()).collect();
+    if initials == spoken_compact {
+        return true;
+    }
+    // Pola "vs" + "code" → "vscode" untuk "Visual Studio Code".
+    if let Some((last, prefix)) = app_words.split_last() {
+        let mut combined: String = prefix.iter().filter_map(|w| w.chars().next()).collect();
+        combined.push_str(last);
+        if combined == spoken_compact {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp> {
-    let spoken = spoken.to_lowercase();
+    let spoken_key = merge_key(spoken);
+    let spoken_words = clean_words(spoken);
+    if spoken_words.is_empty() {
+        return None;
+    }
+    let spoken_norm = spoken_words.join(" ");
+    let spoken_compact: String = spoken_words.concat();
+
     let mut best: Option<(&StartApp, f64)> = None;
     for app in apps {
         let name = app.name.to_lowercase();
         if name.contains("uninstall") || name.contains("hapus instal") {
             continue;
         }
-        let words: Vec<&str> = name
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .collect();
-        let score = if name == spoken {
+        let app_words = clean_words(&name);
+        if app_words.is_empty() {
+            continue;
+        }
+        let app_key = merge_key(&name);
+        let app_norm = app_words.join(" ");
+        let app_compact: String = app_words.concat();
+
+        let mut score = if app_key == spoken_key {
             1.0
-        } else if words.contains(&spoken.as_str()) || name.starts_with(&format!("{spoken} ")) {
-            // "chrome" → "Google Chrome"; nama pendek lebih diutamakan.
-            0.97 - (name.len() as f64 / 1000.0)
-        } else if spoken.contains(' ') && name.contains(&spoken) {
-            0.95
+        } else if app_norm == spoken_norm || app_compact == spoken_compact {
+            0.99
+        } else if matches_acronym(&spoken_compact, &app_words) {
+            0.96
+        } else if let Some(pos) = app_words
+            .windows(spoken_words.len())
+            .position(|w| w == spoken_words.as_slice())
+        {
+            let base = if pos == 0 { 0.97 } else { 0.95 };
+            base - (app_norm.len() as f64 / 1000.0)
         } else {
-            jaro_winkler(&spoken, &name)
+            let mut s = jaro_winkler(&spoken_norm, &app_norm);
+            if spoken_words.len() == 1 && spoken_norm.len() >= 4 {
+                for w in &app_words {
+                    let diff = (w.len() as isize - spoken_norm.len() as isize).abs();
+                    if diff <= 2 {
+                        s = s.max(jaro_winkler(&spoken_norm, w) - 0.01);
+                    }
+                }
+            }
+            s
         };
+
+        // Penalti kecil untuk utilitas/editor pendamping bila kata itu tidak disebut pengguna
+        // (mis. "buka roblox" memilih "Roblox Player" alih-alih "Roblox Studio").
+        const AUX: &[&str] = &[
+            "updater",
+            "support",
+            "helper",
+            "manual",
+            "readme",
+            "documentation",
+        ];
+        if AUX
+            .iter()
+            .any(|k| app_words.iter().any(|w| w == k) && !spoken_words.iter().any(|w| w == k))
+        {
+            score -= 0.08;
+        }
+        if app_words.iter().any(|w| w == "studio") && !spoken_words.iter().any(|w| w == "studio") {
+            score -= 0.02;
+        }
+
         if score >= 0.9 && best.map_or(true, |(_, s)| score > s) {
             best = Some((app, score));
         }
@@ -138,8 +391,15 @@ pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp
     best.map(|(a, _)| a)
 }
 
-/// Buka aplikasi menu Start lewat AppID-nya.
+/// Buka aplikasi lewat pintasan `.lnk`/`.url`/`.exe` langsung atau AppID menu Start.
 pub fn open_start_app(app: &StartApp) -> Result<(), String> {
+    if let Some(path) = app.path.as_deref() {
+        match shell_open(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if app.app_id.is_empty() => return Err(e),
+            Err(_) => {}
+        }
+    }
     shell_open(&format!("shell:AppsFolder\\{}", app.app_id))
 }
 
@@ -462,6 +722,7 @@ mod tests {
         StartApp {
             name: name.into(),
             app_id: name.into(),
+            path: None,
         }
     }
 
@@ -474,14 +735,78 @@ mod tests {
             app("Spotify"),
             app("Kalkulator"),
             app("Microsoft Edge"),
+            app("Roblox Studio"),
+            app("Roblox Player"),
+            app("Watch_Dogs 2"),
+            app("EA SPORTS FC™ 26"),
+            app("Middle-earth™ Shadow of War™"),
+            app("Internet Download Manager"),
+            app("OBS Studio (64bit)"),
+            app("Steam Support Center"),
+            app("Steam"),
+            app("EA Updater"),
+            app("EA"),
         ];
         let name = |s| best_match(s, &apps).map(|a| a.name.as_str());
         assert_eq!(name("chrome"), Some("Google Chrome"));
         assert_eq!(name("spotify"), Some("Spotify"));
         assert_eq!(name("visual studio code"), Some("Visual Studio Code"));
+        assert_eq!(name("vscode"), Some("Visual Studio Code"));
+        assert_eq!(name("vs code"), Some("Visual Studio Code"));
+        assert_eq!(name("idm"), Some("Internet Download Manager"));
+        assert_eq!(name("roblox"), Some("Roblox Player"));
+        assert_eq!(name("roblok"), Some("Roblox Player"));
+        assert_eq!(name("roblox studio"), Some("Roblox Studio"));
+        assert_eq!(name("watch dogs"), Some("Watch_Dogs 2"));
+        assert_eq!(name("ea sports fc 26"), Some("EA SPORTS FC™ 26"));
+        assert_eq!(name("shadow of war"), Some("Middle-earth™ Shadow of War™"));
+        assert_eq!(name("obs"), Some("OBS Studio (64bit)"));
+        assert_eq!(name("steam"), Some("Steam"));
+        assert_eq!(name("ea"), Some("EA"));
         assert_eq!(name("kalkulator"), Some("Kalkulator"));
         assert_eq!(name("edge"), Some("Microsoft Edge"));
         assert_eq!(name("photoshop"), None);
+    }
+
+    #[test]
+    fn merge_attaches_shortcut_path_and_adds_desktop_only_apps() {
+        let base = vec![app("Discord")];
+        let extras = vec![
+            StartApp {
+                name: "Discord".into(),
+                app_id: String::new(),
+                path: Some(r"C:\Users\Test\Desktop\Discord.lnk".into()),
+            },
+            StartApp {
+                name: "Roblox Player".into(),
+                app_id: String::new(),
+                path: Some(r"C:\Users\Test\Desktop\Roblox Player.lnk".into()),
+            },
+        ];
+        let merged = merge_apps(base, extras);
+        assert_eq!(merged.len(), 2);
+        assert!(merged[0].path.as_deref().is_some());
+        assert_eq!(merged[1].name, "Roblox Player");
+
+        // Simbol pembeda seperti Notepad vs Notepad++ tidak boleh tertukar.
+        let sym = merge_apps(
+            vec![app("Notepad")],
+            vec![StartApp {
+                name: "Notepad++".into(),
+                app_id: String::new(),
+                path: Some(r"C:\Users\Test\Desktop\Notepad++.lnk".into()),
+            }],
+        );
+        assert_eq!(sym.len(), 2);
+        assert!(sym[0].path.is_none());
+        assert_eq!(
+            best_match("notepad", &sym).map(|a| a.name.as_str()),
+            Some("Notepad")
+        );
+        assert_eq!(
+            best_match("notepad++", &sym).map(|a| a.name.as_str()),
+            Some("Notepad++")
+        );
     }
 
     #[test]

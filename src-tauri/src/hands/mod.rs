@@ -17,7 +17,6 @@ mod replies;
 mod skills;
 pub mod spotify_ui;
 pub mod system;
-pub mod timeparse;
 
 use chrono::{Datelike, Local, Timelike};
 
@@ -170,16 +169,7 @@ fn remember_done(intent: &Intent, outcome: &Outcome, alive: &dyn Fn() -> bool) {
 }
 
 /// Balasan acak dari `data/replies.json` sesuai bahasa dan persona yang dipakai.
-/// Jalankan sesuatu pada daftar timer (disimpan di state aplikasi).
-fn timer_store<T>(
-    f: impl FnOnce(&crate::timers::Timers, &tauri::AppHandle) -> Result<T, String>,
-) -> Result<T, String> {
-    use tauri::Manager;
-    let app = crate::timers::app()?;
-    f(&app.state::<crate::timers::Timers>(), app)
-}
-
-pub(crate) fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
+fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
     replies::pick(
         settings.language == "en",
         settings.persona().map(|p| p.word.as_str()),
@@ -436,46 +426,23 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(l.t("Memori", "Memory"))
         }
         Intent::Briefing => say("briefing", &[&crate::briefing::build(settings)]).with_action("Briefing"),
-        Intent::TimerSet(None) => say("timer_ask", &[]),
-        Intent::AlarmSet(None) => say("alarm_ask", &[]),
-        Intent::TimerSet(Some(secs)) => match timer_store(|t, app| t.add_timer(app, secs)) {
-            Ok(t) => say("timer_set", &[&t.label]).with_action(format!("Timer · {}", t.label)),
-            Err(e) => Outcome::say(e),
-        },
-        Intent::AlarmSet(Some((h, m))) => {
-            match timer_store(|t, app| t.add_alarm(app, h as u32, m as u32)) {
-                Ok(t) => say("alarm_set", &[&t.label]).with_action(format!("Alarm · {}", t.label)),
-                Err(e) => Outcome::say(e),
-            }
+        Intent::SetAlarmAt {
+            hour,
+            minute,
+            label,
+        } => set_alarm(
+            crate::alarm::AlarmSpec::At {
+                hour,
+                minute,
+                label,
+            },
+            l,
+        ),
+        Intent::SetAlarmIn { seconds, label } => {
+            set_alarm(crate::alarm::AlarmSpec::In { seconds, label }, l)
         }
-        Intent::TimerCancel(kind) => match timer_store(|t, app| Ok(t.cancel_kind(app, kind))) {
-            Ok(0) => say("timer_none", &[]),
-            Ok(n) => say("timer_cancel", &[&n.to_string()]).with_action(l.t("Timer dibatalkan", "Timers cancelled")),
-            Err(e) => Outcome::say(e),
-        },
-        Intent::TimerList => match timer_store(|t, _| Ok(t.list())) {
-            Ok(list) if list.is_empty() => say("timer_none", &[]),
-            Ok(list) => {
-                let items: Vec<String> = list
-                    .iter()
-                    .map(|t| {
-                        let left = crate::timers::remaining_label(t, l.0);
-                        match (t.kind, l.0) {
-                            (crate::timers::TimerKind::Timer, false) => {
-                                format!("timer {} (sisa {left})", t.label)
-                            }
-                            (crate::timers::TimerKind::Timer, true) => {
-                                format!("{} timer ({left} left)", t.label)
-                            }
-                            (crate::timers::TimerKind::Alarm, false) => format!("alarm jam {}", t.label),
-                            (crate::timers::TimerKind::Alarm, true) => format!("alarm at {}", t.label),
-                        }
-                    })
-                    .collect();
-                say("timer_list", &[&items.join(", ")])
-            }
-            Err(e) => Outcome::say(e),
-        },
+        Intent::ListAlarms => list_alarms(l),
+        Intent::CancelAlarm(filter) => cancel_alarms(filter.as_deref(), l),
         Intent::Type(text) if text.trim().is_empty() => {
             Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
         }
@@ -813,6 +780,86 @@ fn open(name: &str, l: &Lang) -> Outcome {
 /// Satu tekanan tombol volume Windows mengubah ~2%; bulatkan ke atas minimal 1.
 fn volume_taps(amount: u8) -> u32 {
     (amount.clamp(1, 100) as u32).div_ceil(2)
+}
+
+fn set_alarm(spec: crate::alarm::AlarmSpec, l: &Lang) -> Outcome {
+    let now = Local::now();
+    let Some(fire_at) = crate::alarm::resolve_fire_at(&spec, now) else {
+        return Outcome::say(l.t(
+            "Waktu alarm tidak valid. Contoh: pasang alarm jam 7 pagi atau 10 menit lagi.",
+            "Invalid alarm time. Try: set an alarm for 7 AM or in 10 minutes.",
+        ));
+    };
+    let label = match &spec {
+        crate::alarm::AlarmSpec::At { label, .. } | crate::alarm::AlarmSpec::In { label, .. } => {
+            label.clone()
+        }
+    };
+    let saved = match crate::alarm::add(fire_at, label) {
+        Ok(a) => a,
+        Err(e) => return Outcome::say(e),
+    };
+    let clock = crate::alarm::format_clock(saved.fire_at, l.0);
+    let suffix = if saved.label.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", saved.label)
+    };
+    let reply = if l.0 {
+        format!("Alarm set for {clock}{suffix}.")
+    } else {
+        format!("Alarm dipasang untuk jam {clock}{suffix}.")
+    };
+    Outcome::say(reply).with_action(format!("Alarm · {clock}"))
+}
+
+fn list_alarms(l: &Lang) -> Outcome {
+    let alarms = crate::alarm::list();
+    if alarms.is_empty() {
+        return Outcome::say(l.t("Belum ada alarm yang aktif.", "No alarms are active."))
+            .with_action("Alarm");
+    }
+    let items: Vec<String> = alarms
+        .iter()
+        .map(|a| {
+            let clock = crate::alarm::format_clock(a.fire_at, l.0);
+            if a.label.is_empty() {
+                clock
+            } else {
+                format!("{clock} ({})", a.label)
+            }
+        })
+        .collect();
+    let reply = if l.0 {
+        format!("Active alarms: {}.", items.join(", "))
+    } else {
+        format!("Alarm aktif: {}.", items.join(", "))
+    };
+    Outcome::say(reply).with_action("Alarm")
+}
+
+fn cancel_alarms(filter: Option<&str>, l: &Lang) -> Outcome {
+    let n = match crate::alarm::cancel(filter) {
+        Ok(n) => n,
+        Err(e) => return Outcome::say(e),
+    };
+    if n == 0 {
+        return Outcome::say(l.t(
+            "Tidak ada alarm yang cocok untuk dibatalkan.",
+            "No matching alarm to cancel.",
+        ))
+        .with_action("Alarm");
+    }
+    let reply = if l.0 {
+        if n == 1 {
+            "Cancelled 1 alarm.".into()
+        } else {
+            format!("Cancelled {n} alarms.")
+        }
+    } else {
+        format!("{n} alarm dibatalkan.")
+    };
+    Outcome::say(reply).with_action("Alarm")
 }
 
 pub(crate) fn date_text(en: bool) -> String {

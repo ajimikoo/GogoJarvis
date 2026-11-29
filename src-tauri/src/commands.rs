@@ -333,26 +333,64 @@ pub fn voice_match_reset(app: AppHandle) {
     voicematch::delete_print(&app);
 }
 
-#[tauri::command]
-pub fn timers_list(app: AppHandle) -> Vec<crate::timers::Timer> {
-    app.state::<crate::timers::Timers>().list()
+#[derive(Serialize)]
+pub struct AlarmItem {
+    id: u64,
+    label: String,
+    /// Jam bunyi, mis. "06.00".
+    clock: String,
+    /// Waktu bunyi (milidetik Unix) untuk hitung mundur di UI.
+    fire_ms: i64,
 }
 
 #[tauri::command]
-pub fn timer_add(app: AppHandle, secs: u64) -> Result<crate::timers::Timer, String> {
-    if secs == 0 {
-        return Err("Isi lama timer".into());
-    }
-    app.state::<crate::timers::Timers>().add_timer(&app, secs)
+pub fn alarms_list() -> Vec<AlarmItem> {
+    crate::alarm::list()
+        .into_iter()
+        .map(|a| AlarmItem {
+            id: a.id,
+            clock: crate::alarm::format_clock(a.fire_at, false),
+            label: a.label,
+            fire_ms: a.fire_at * 1000,
+        })
+        .collect()
+}
+
+/// Pasang dari Pengaturan: `minutes` (timer) atau `hour`+`minute` (jam tertentu).
+#[tauri::command]
+pub fn alarm_add(
+    minutes: Option<u64>,
+    hour: Option<u32>,
+    minute: Option<u32>,
+    label: Option<String>,
+) -> Result<(), String> {
+    let label = label.unwrap_or_default();
+    let spec = match (minutes, hour, minute) {
+        (Some(m), _, _) => crate::alarm::AlarmSpec::In {
+            seconds: m.saturating_mul(60),
+            label,
+        },
+        (None, Some(hour), Some(minute)) => crate::alarm::AlarmSpec::At {
+            hour,
+            minute,
+            label,
+        },
+        _ => return Err("Isi lama timer atau jam alarm".into()),
+    };
+    let fire_at =
+        crate::alarm::resolve_fire_at(&spec, chrono::Local::now()).ok_or("Waktu tidak valid")?;
+    let label = match spec {
+        crate::alarm::AlarmSpec::In { seconds, label } if label.trim().is_empty() => {
+            format!("timer {} menit", seconds / 60)
+        }
+        crate::alarm::AlarmSpec::In { label, .. } | crate::alarm::AlarmSpec::At { label, .. } => {
+            label
+        }
+    };
+    crate::alarm::add(fire_at, label).map(|_| ())
 }
 
 #[tauri::command]
-pub fn alarm_add(app: AppHandle, hour: u32, minute: u32) -> Result<crate::timers::Timer, String> {
-    app.state::<crate::timers::Timers>()
-        .add_alarm(&app, hour, minute)
-}
-
-#[tauri::command]
-pub fn timer_cancel(app: AppHandle, id: u64) {
-    app.state::<crate::timers::Timers>().cancel(&app, id);
+pub fn alarm_cancel(id: u64) -> Result<(), String> {
+    crate::alarm::cancel_id(id).map(|_| ())
 }

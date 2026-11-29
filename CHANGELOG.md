@@ -7,10 +7,34 @@ sebagai catatan rilis di GitHub.
 - Potong Jarvis dengan suara: ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU). Bisa dimatikan di Pengaturan > Prefix suara.
 - Voice Match (bawaan mati): Jarvis hanya menurut ke suara yang didaftarkan, jadi suara TV, YouTube, atau orang lain tidak bisa memberi perintah. Nyalakan di Pengaturan > Prefix suara, lalu ucapkan 3 kalimat pendek. Unduhan sekali 26 MB; modelnya hanya dimuat sebentar setelah wake word terdengar (sekitar 70 MB RAM, dilepas setelah 2 menit), jadi saat siaga tidak menambah RAM.
 - Wake word dua tahap: bagian termahal dari pendeteksi wake word kini hanya berjalan saat ada suara yang menonjol. Di ruangan tenang, CPU untuk mendengarkan wake word turun sekitar 97% dengan akurasi yang sama.
-- Timer dan alarm tanpa internet: “Hey Jarvis, pasang timer 10 menit”, “alarm jam 6 pagi”, “sisa timer berapa”, “batalkan alarm”. Hitung mundurnya tampil di pulau, berbunyi saat selesai, dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga diatur di Pengaturan > Timer & alarm.
+- Timer dan alarm kini tampil di Pengaturan (tab Timer & alarm) untuk dipasang atau dibatalkan manual, dan hitung mundurnya terlihat di pulau saat Jarvis diam.
+
+## 0.6.23
+- Jarvis mengingat status bisu mikrofon saat aplikasi dibuka kembali.
+
+## 0.6.22
+- Dynamic Island menampilkan mata maskot yang berkedip saat siaga dan mengikuti kursor. Saat musik diputar, gelombang tetap bergerak dan panel pemutar menampilkan sampul jika tersedia.
+- Panel pemutar untuk Spotify dan YouTube menampilkan kontrol lagu serta posisi pemutaran. Saat lagu dijeda, pergeseran posisi kurang dari dua detik juga langsung terlihat.
+
+## 0.6.21
+- Pengenal perintah lokal memahami lebih banyak variasi bahasa Indonesia dan Inggris, termasuk lanjutan seperti “lagi dong” atau “yang berikutnya”.
+- Pengaturan suara menyediakan pilihan Otomatis, Windows, dan Piper. Mode otomatis memprioritaskan suara Windows untuk bahasa Indonesia.
+- Tampilan memakai palet baru dengan aksen oranye.
 - Panel tray kini dibuka dengan klik kanan. Klik kiri pada ikon tray tidak melakukan apa pun, dan menu bawaan Windows yang lama diganti panel yang sama.
 - Perintah jendela: “Hey Jarvis, minimize Chrome”, “kecilkan jendela ini”, “maximize Word”, atau “maksimalkan jendela” untuk jendela yang sedang aktif. “Minimize semua jendela” menampilkan desktop.
 - Saat mikrofon dibisukan, Jarvis benar-benar melepas mikrofon, jadi Windows tidak lagi menampilkan “Microphone used by Jarvis”. Mikrofon dibuka lagi begitu bisu dimatikan, tanpa memuat ulang model.
+
+## 0.6.20
+- Spotify diputar langsung lewat aplikasi desktop. Pengaturan Client ID dan Client Secret Spotify serta Worker dihapus.
+
+## 0.6.19
+- Palet grafit dan amber diterapkan pada logo, Dynamic Island, ikon, dan Pengaturan.
+
+## 0.6.18
+- Menambahkan pilihan wake word siap pakai “Hey Luna”.
+
+## 0.6.17
+- Versi installer Windows naik otomatis saat perubahan masuk ke branch utama. Build ulang dari commit yang sama memakai versi yang sama.
 
 ## 0.6.16
 - Perintah untuk menaikkan atau menurunkan volume mengikuti angka yang disebut, misalnya “naikkan volume 20 persen”.

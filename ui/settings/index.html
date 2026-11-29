@@ -44,7 +44,7 @@
           <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
         </div>
         <div class="group">
-          <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat Jarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Hilang sendiri saat musik dijeda atau ada aplikasi layar penuh.</span></div>
+          <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat Jarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda. Saat siaga, pulau disembunyikan jika layar penuh.</span></div>
             <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
           <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b></div>
             <select class="select" id="hide_after_secs"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
@@ -210,7 +210,7 @@
               <li><b>ingat bahwa …</b>, <b>apa yang kamu ingat tentang aku</b>, <b>lupakan semua ingatan</b></li>
               <li><b>apa itu …</b>, <b>siapa …</b> dijawab AI, atau Wikipedia kalau AI tidak tersedia</li>
               <li><b>jam berapa</b>, <b>hari apa ini</b></li>
-              <li><b>pasang timer 10 menit</b>, <b>alarm jam 6 pagi</b>, <b>sisa timer berapa</b>, <b>batalkan alarm</b></li>
+              <li><b>setel timer 10 menit</b>, <b>pasang alarm jam 7 pagi</b>, <b>cek alarm</b>, <b>batalkan semua alarm</b></li>
               <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
               <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
             </ul></div>
@@ -218,10 +218,10 @@
       </section>
       <section class="panel" data-panel="timer" hidden>
         <div class="p-head">
-          <div><h1>Timer &amp; alarm</h1><p class="muted">Berjalan tanpa internet dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga lewat suara: “Hey Jarvis, pasang timer 10 menit”, “alarm jam 6 pagi”, “sisa timer berapa”, “batalkan alarm”.</p></div>
+          <div><h1>Timer &amp; alarm</h1><p class="muted">Berjalan tanpa internet dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga lewat suara: “Hey Jarvis, setel timer 10 menit”, “pasang alarm jam 7 pagi buat rapat”, “cek alarm”, “hapus alarm rapat”.</p></div>
         </div>
         <div class="group">
-          <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Hitung mundurnya tampil di pulau saat Jarvis diam.</span></div>
+          <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat Jarvis diam.</span></div>
             <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Menit">
             <button class="btn primary" id="timer_add">Mulai</button></div>
           <div class="row"><div class="lbl"><b>Alarm baru</b><span>Kalau jamnya sudah lewat hari ini, alarm berbunyi besok.</span></div>

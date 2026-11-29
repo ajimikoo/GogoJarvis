@@ -3,9 +3,7 @@
 
 use strsim::jaro_winkler;
 
-use super::timeparse;
 use crate::settings::UserCommand;
-use crate::timers::TimerKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
@@ -41,14 +39,21 @@ pub enum Intent {
     Forget,
     /// Briefing: cuaca, jadwal, dan berita.
     Briefing,
-    /// "pasang timer 10 menit": lama dalam detik, `None` = lamanya belum disebut.
-    TimerSet(Option<u64>),
-    /// "alarm jam 6 pagi": (jam, menit) 24 jam, `None` = jamnya belum disebut.
-    AlarmSet(Option<(u8, u8)>),
-    /// "batalkan timer/alarm": `None` = semuanya.
-    TimerCancel(Option<TimerKind>),
-    /// "sisa timer berapa", "alarm apa saja".
-    TimerList,
+    /// Pasang alarm pada jam tertentu (`hour` 0..24, `minute` 0..60).
+    SetAlarmAt {
+        hour: u32,
+        minute: u32,
+        label: String,
+    },
+    /// Pasang alarm/timer relatif (`seconds` detik dari sekarang).
+    SetAlarmIn {
+        seconds: u64,
+        label: String,
+    },
+    /// Tampilkan daftar alarm aktif.
+    ListAlarms,
+    /// Batalkan alarm yang cocok (atau semua bila `None`).
+    CancelAlarm(Option<String>),
     /// "ketik …": ketik teks (huruf besar dan tanda baca apa adanya) ke jendela aktif.
     Type(String),
     /// "bacakan clipboard".
@@ -310,90 +315,6 @@ fn parse_dictation(text: &str) -> Option<String> {
     }
 }
 
-const TIMER_WORDS: &[&str] = &["timer", "taimer", "countdown", "pewaktu"];
-const ALARM_WORDS: &[&str] = &[
-    "alarm",
-    "alaram",
-    "weker",
-    "bangunkan",
-    "bangunin",
-    "bangunkan",
-];
-const TIMER_CANCEL: &[&str] = &[
-    "batal", "batalkan", "batalin", "hapus", "hapuskan", "matikan", "matiin", "hentikan", "stop",
-    "cancel", "delete", "remove", "clear", "off",
-];
-const TIMER_LIST: &[&str] = &[
-    "sisa",
-    "tinggal",
-    "lagi",
-    "daftar",
-    "apa",
-    "mana",
-    "berapa",
-    "cek",
-    "lihat",
-    "list",
-    "what",
-    "how",
-    "remaining",
-    "left",
-    "show",
-];
-
-/// Jam sekarang (untuk mengartikan "alarm jam 3" tanpa pagi/sore).
-pub(crate) fn now_hm() -> (u32, u32) {
-    use chrono::Timelike;
-    let now = chrono::Local::now();
-    (now.hour(), now.minute())
-}
-
-/// Timer dan alarm: pasang, batalkan, atau tanyakan sisanya.
-pub(crate) fn parse_timer(w: &[&str]) -> Option<Intent> {
-    let timer = has_any(w, TIMER_WORDS) || has_all(w, &["hitung", "mundur"]);
-    let alarm = has_any(w, ALARM_WORDS) || has_all(w, &["wake", "me"]);
-    // "ingatkan 10 menit lagi" / "remind me in 5 minutes" = timer; "ingatkan jam 3" = alarm.
-    let remind = has_any(w, &["ingatkan", "ingetin", "ingatin", "remind"]);
-    if !timer && !alarm && !remind {
-        return None;
-    }
-    let kind = match (timer, alarm) {
-        (true, false) => Some(TimerKind::Timer),
-        (false, true) => Some(TimerKind::Alarm),
-        _ => None,
-    };
-    if (timer || alarm) && has_any(w, TIMER_CANCEL) {
-        // "hapus semua alarm" = semua alarm; tanpa jenis ("batalkan timer dan alarm") = semuanya.
-        return Some(Intent::TimerCancel(kind));
-    }
-    let secs = timeparse::duration_secs(w);
-    let (h, m) = now_hm();
-    let clock = timeparse::clock_time(w, h, m);
-    let asks = has_any(w, TIMER_LIST)
-        && secs.is_none()
-        && clock.is_none()
-        && !has_any(
-            w,
-            &["pasang", "set", "setel", "bikin", "buat", "atur", "tambah"],
-        );
-    if (timer || alarm) && asks {
-        return Some(Intent::TimerList);
-    }
-    let to_alarm = |(h, m): (u32, u32)| Intent::AlarmSet(Some((h as u8, m as u8)));
-    if timer {
-        // Tanpa angka ("pasang timer") Jarvis menanyakan lamanya.
-        return Some(Intent::TimerSet(secs));
-    }
-    if let Some(c) = clock {
-        return Some(to_alarm(c));
-    }
-    // "alarm 10 menit lagi", "ingatkan 5 menit lagi" = timer.
-    if let Some(s) = secs {
-        return Some(Intent::TimerSet(Some(s)));
-    }
-    alarm.then_some(Intent::AlarmSet(None))
-}
-
 /// Perubahan volume bawaan (persen) bila pengguna tidak menyebut angka.
 pub const DEFAULT_VOLUME_STEP: u8 = 10;
 
@@ -461,6 +382,313 @@ pub(crate) fn parse_volume_amount(words: &[&str]) -> u8 {
         }
     }
     DEFAULT_VOLUME_STEP
+}
+
+fn parse_number_token(w: &str) -> Option<u32> {
+    if let Ok(n) = w.parse::<u32>() {
+        return Some(n);
+    }
+    match w {
+        "nol" | "zero" => Some(0),
+        "sepuluh" | "ten" => Some(10),
+        "sebelas" | "eleven" => Some(11),
+        "twelve" => Some(12),
+        "fifteen" => Some(15),
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        "forty" => Some(40),
+        "fifty" => Some(50),
+        _ => unit_word(w).map(u32::from),
+    }
+}
+
+fn english_tens(w: &str) -> Option<u32> {
+    match w {
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        "forty" => Some(40),
+        "fifty" => Some(50),
+        "sixty" => Some(60),
+        "seventy" => Some(70),
+        "eighty" => Some(80),
+        "ninety" => Some(90),
+        _ => None,
+    }
+}
+
+fn looks_like_time_start(w: &str) -> bool {
+    parse_number_token(w).is_some()
+        || english_tens(w).is_some()
+        || matches!(w, "jam" | "pukul" | "setengah" | "half" | "in")
+        || w.split_once('.')
+            .is_some_and(|(h, m)| h.parse::<u32>().is_ok() && m.parse::<u32>().is_ok())
+}
+
+fn split_alarm_label<'a>(raw: &'a [&'a str]) -> (&'a [&'a str], String) {
+    for (pos, &w) in raw.iter().enumerate() {
+        if pos == 0 || !matches!(w, "untuk" | "buat" | "for" | "tentang" | "label") {
+            continue;
+        }
+        // Jangan potong "buat alarm jam 7" atau "set alarm for 7 am" / "for 10 minutes".
+        let next = raw.get(pos + 1).copied().unwrap_or("");
+        if w == "buat" && matches!(next, "alarm" | "timer" | "weker") {
+            continue;
+        }
+        if matches!(w, "for" | "untuk" | "buat")
+            && looks_like_time_start(next)
+            && !raw[..pos].iter().any(|&t| looks_like_time_start(t))
+        {
+            continue;
+        }
+        return (&raw[..pos], raw[pos + 1..].join(" ").trim().to_string());
+    }
+    (raw, String::new())
+}
+
+fn apply_period(hour: u32, raw: &[&str]) -> u32 {
+    if has_any(raw, &["malam"]) {
+        if hour == 12 {
+            0
+        } else if (1..=11).contains(&hour) {
+            hour + 12
+        } else {
+            hour
+        }
+    } else if has_any(raw, &["sore"]) {
+        if (1..=7).contains(&hour) {
+            hour + 12
+        } else {
+            hour
+        }
+    } else if has_any(raw, &["siang"]) {
+        if (1..=5).contains(&hour) {
+            hour + 12
+        } else {
+            hour
+        }
+    } else if has_any(raw, &["pm"]) {
+        if (1..=11).contains(&hour) {
+            hour + 12
+        } else {
+            hour
+        }
+    } else if has_any(raw, &["pagi", "am"]) {
+        if hour == 12 {
+            0
+        } else {
+            hour
+        }
+    } else {
+        hour
+    }
+}
+
+fn duration_qty(words: &[&str], idx: usize) -> Option<u32> {
+    let prev = *words.get(idx.checked_sub(1)?)?;
+    if prev == "puluh" {
+        let tens = idx.checked_sub(2).and_then(|k| unit_word(words[k]))?;
+        return Some(u32::from(tens) * 10);
+    }
+    if prev == "belas" {
+        let ones = idx.checked_sub(2).and_then(|k| unit_word(words[k]))?;
+        return Some(10 + u32::from(ones));
+    }
+    let n = parse_number_token(prev)?;
+    if n < 10 {
+        if let Some(tens) = (idx >= 3 && words[idx - 2] == "puluh")
+            .then(|| unit_word(words[idx - 3]))
+            .flatten()
+        {
+            return Some(u32::from(tens) * 10 + n);
+        }
+        if let Some(tens) = (idx >= 2).then(|| english_tens(words[idx - 2])).flatten() {
+            return Some(tens + n);
+        }
+    }
+    Some(n)
+}
+
+/// Parse perintah alarm & timer ("pasang alarm jam 7 pagi", "atur alarm 10 menit lagi",
+/// "cek alarm", "batalkan semua alarm").
+fn parse_alarm(raw: &[&str]) -> Option<Intent> {
+    let (time_words, label) = split_alarm_label(raw);
+
+    // Jangan mengambil alih perintah putar media, pencarian, atau buka aplikasi eksplisit.
+    // Dicek pada bagian perintah (sebelum label) agar kata di label seperti "putar musik"
+    // dan kata "setel" pada "setel timer" tetap diproses sebagai alarm.
+    let explicit_media_verb = time_words.iter().any(|w| {
+        matches!(
+            *w,
+            "putar" | "putarkan" | "putarin" | "puter" | "puterin" | "muter" | "mainkan" | "play"
+        )
+    });
+    if explicit_media_verb
+        || has_any(time_words, SEARCH_VERBS)
+        || has_any(
+            time_words,
+            &[
+                "buka", "bukakan", "bukain", "open", "youtube", "yutub", "spotify", "spotifai",
+                "google", "video", "lagu", "musik", "music", "song",
+            ],
+        )
+    {
+        return None;
+    }
+
+    let mentions_alarm = has_any(time_words, &["alarm", "timer", "weker"]);
+    let wake_verb = has_any(
+        time_words,
+        &["bangunkan", "bangunin", "ingatkan", "ingetin"],
+    );
+    if !mentions_alarm && !wake_verb {
+        return None;
+    }
+
+    let has_set_verb = has_any(
+        time_words,
+        &[
+            "pasang",
+            "pasangkan",
+            "pasangin",
+            "atur",
+            "aturkan",
+            "set",
+            "setel",
+            "buat",
+            "buatkan",
+            "bikin",
+            "tambah",
+            "nyalakan",
+        ],
+    );
+
+    if mentions_alarm
+        && !has_set_verb
+        && has_any(
+            time_words,
+            &[
+                "batalkan", "batal", "hapus", "matikan", "matiin", "cancel", "delete", "stop",
+                "clear", "remove",
+            ],
+        )
+    {
+        let skip = [
+            "tolong", "coba", "please", "oke", "ok", "batalkan", "batal", "hapus", "matikan",
+            "matiin", "cancel", "delete", "stop", "clear", "remove", "semua", "all", "alarm",
+            "alarmnya", "timer", "timernya", "weker", "yang", "untuk", "buat", "for", "jam",
+            "pukul",
+        ];
+        let rest: Vec<&str> = raw.iter().copied().filter(|w| !skip.contains(w)).collect();
+        let filter = match rest.as_slice() {
+            [] => None,
+            [h, m]
+                if h.parse::<u32>().is_ok_and(|x| x < 24)
+                    && m.parse::<u32>().is_ok_and(|x| x < 60) =>
+            {
+                let h = h.parse::<u32>().unwrap();
+                let m = m.parse::<u32>().unwrap();
+                Some(format!("{h:02}.{m:02}"))
+            }
+            [h] if h.parse::<u32>().is_ok_and(|x| x < 24) => {
+                let h = h.parse::<u32>().unwrap();
+                Some(format!("{h:02}."))
+            }
+            _ => Some(rest.join(" ")),
+        };
+        return Some(Intent::CancelAlarm(filter));
+    }
+
+    if mentions_alarm
+        && !has_set_verb
+        && has_any(
+            time_words,
+            &[
+                "cek", "lihat", "daftar", "list", "show", "ada", "apa", "berapa",
+            ],
+        )
+    {
+        return Some(Intent::ListAlarms);
+    }
+
+    // 1. Durasi relatif: "10 menit lagi", "1 jam 30 menit", "setengah jam", "30 detik".
+    let mut seconds: u64 = 0;
+    let mut saw_duration = false;
+    for (i, &w) in time_words.iter().enumerate() {
+        let mult: u64 = match w {
+            "detik" | "second" | "seconds" | "sec" => 1,
+            "menit" | "minute" | "minutes" | "min" => 60,
+            "jam" | "hour" | "hours" => 3600,
+            _ => continue,
+        };
+        if i == 0 {
+            continue;
+        }
+        if matches!(time_words[i - 1], "setengah" | "half") && mult == 3600 {
+            saw_duration = true;
+            seconds = seconds.saturating_add(1800);
+            continue;
+        }
+        if let Some(q) = duration_qty(time_words, i) {
+            saw_duration = true;
+            seconds = seconds.saturating_add(u64::from(q) * mult);
+        }
+    }
+    if saw_duration {
+        return (seconds > 0).then_some(Intent::SetAlarmIn { seconds, label });
+    }
+
+    // 2. Jam tertentu: "setengah 7 pagi", "jam 06.30", "jam 7 malam", "7:30 pm".
+    for (i, &w) in time_words.iter().enumerate() {
+        if let Some(n) = (w == "setengah")
+            .then(|| time_words.get(i + 1).copied())
+            .flatten()
+            .and_then(parse_number_token)
+            .filter(|n| (1..=12).contains(n))
+        {
+            let base = if n == 1 { 12 } else { n - 1 };
+            let hour = apply_period(base, time_words);
+            if hour < 24 {
+                return Some(Intent::SetAlarmAt {
+                    hour,
+                    minute: 30,
+                    label,
+                });
+            }
+        }
+        if let Some((h, m)) = w
+            .split_once('.')
+            .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        {
+            let hour = apply_period(h, time_words);
+            return (hour < 24 && m < 60).then_some(Intent::SetAlarmAt {
+                hour,
+                minute: m,
+                label,
+            });
+        }
+    }
+    for (i, &w) in time_words.iter().enumerate() {
+        let Some(h) = parse_number_token(w) else {
+            continue;
+        };
+        if h >= 24 {
+            continue;
+        }
+        let minute = match time_words.get(i + 1).copied().and_then(parse_number_token) {
+            Some(m) if m < 60 => m,
+            Some(_) => return None,
+            None => 0,
+        };
+        let hour = apply_period(h, time_words);
+        if hour < 24 {
+            return Some(Intent::SetAlarmAt {
+                hour,
+                minute,
+                label,
+            });
+        }
+    }
+    None
 }
 
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
@@ -598,13 +826,26 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         return Intent::Type(t);
     }
     if let Some(memory) = parse_memory(&raw_words) {
-        return memory;
+        let start = raw_words
+            .iter()
+            .position(|w| !matches!(*w, "tolong" | "coba" | "please" | "oke" | "ok" | "hei"));
+        let is_ingetin_reminder = start.is_some_and(|i| {
+            raw_words[i] == "ingetin"
+                && !matches!(
+                    raw_words.get(i + 1).copied(),
+                    Some("bahwa" | "kalau" | "kalo" | "that")
+                )
+        });
+        return if is_ingetin_reminder {
+            parse_alarm(&raw_words).unwrap_or(memory)
+        } else {
+            memory
+        };
+    }
+    if let Some(alarm) = parse_alarm(&raw_words) {
+        return alarm;
     }
     let w: Vec<&str> = norm.split(' ').collect();
-
-    if let Some(timer) = parse_timer(&w) {
-        return timer;
-    }
 
     if has_any(&w, &["briefing", "brifing"])
         || (has_any(&w, &["rangkuman", "ringkasan"]) && has_any(&w, &["pagi", "hari"]))
@@ -841,43 +1082,6 @@ mod tests {
     }
 
     #[test]
-    fn timers_and_alarms() {
-        assert_eq!(p("pasang timer 10 menit"), Intent::TimerSet(Some(600)));
-        assert_eq!(p("Timer lima belas menit ya"), Intent::TimerSet(Some(900)));
-        assert_eq!(
-            p("hitung mundur setengah jam"),
-            Intent::TimerSet(Some(1800))
-        );
-        assert_eq!(p("set a timer for 5 minutes"), Intent::TimerSet(Some(300)));
-        assert_eq!(p("pasang timer"), Intent::TimerSet(None));
-        assert_eq!(p("ingatkan aku 10 menit lagi"), Intent::TimerSet(Some(600)));
-        assert_eq!(p("alarm jam 6 pagi"), Intent::AlarmSet(Some((6, 0))));
-        assert_eq!(
-            p("bangunkan aku jam 5.30 pagi"),
-            Intent::AlarmSet(Some((5, 30)))
-        );
-        assert_eq!(p("pasang alarm"), Intent::AlarmSet(None));
-        assert_eq!(p("alarm 20 menit lagi"), Intent::TimerSet(Some(1200)));
-        assert_eq!(
-            p("batalkan timer"),
-            Intent::TimerCancel(Some(TimerKind::Timer))
-        );
-        assert_eq!(
-            p("matikan alarm"),
-            Intent::TimerCancel(Some(TimerKind::Alarm))
-        );
-        assert_eq!(
-            p("hapus semua alarm"),
-            Intent::TimerCancel(Some(TimerKind::Alarm))
-        );
-        assert_eq!(p("batalkan timer dan alarm"), Intent::TimerCancel(None));
-        assert_eq!(p("sisa timer berapa"), Intent::TimerList);
-        assert_eq!(p("alarm apa saja yang aktif"), Intent::TimerList);
-        // Bukan timer.
-        assert_eq!(p("jam berapa sekarang"), Intent::Time);
-    }
-
-    #[test]
     fn close_variants() {
         assert_eq!(p("tutup YouTube"), Intent::Close("youtube".into()));
         assert_eq!(
@@ -1030,6 +1234,156 @@ mod tests {
         assert_eq!(p("putar lagu di komputer"), Intent::PlayLocal(None));
         assert_eq!(p("briefing pagi dong"), Intent::Briefing);
         assert_eq!(p("rangkuman pagi"), Intent::Briefing);
+    }
+
+    #[test]
+    fn alarm_commands() {
+        assert_eq!(
+            p("pasang alarm jam 7 pagi"),
+            Intent::SetAlarmAt {
+                hour: 7,
+                minute: 0,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("atur alarm jam 06.30 untuk bangun"),
+            Intent::SetAlarmAt {
+                hour: 6,
+                minute: 30,
+                label: "bangun".into(),
+            }
+        );
+        assert_eq!(
+            p("pasang alarm jam 7 malam buat rapat"),
+            Intent::SetAlarmAt {
+                hour: 19,
+                minute: 0,
+                label: "rapat".into(),
+            }
+        );
+        assert_eq!(
+            p("set alarm 7:30 pm"),
+            Intent::SetAlarmAt {
+                hour: 19,
+                minute: 30,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("pasang alarm setengah 7 pagi"),
+            Intent::SetAlarmAt {
+                hour: 6,
+                minute: 30,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("pasang alarm 10 menit lagi"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("setel timer 1 jam 30 menit untuk masak"),
+            Intent::SetAlarmIn {
+                seconds: 5400,
+                label: "masak".into(),
+            }
+        );
+        assert_eq!(
+            p("pasang alarm setengah jam lagi"),
+            Intent::SetAlarmIn {
+                seconds: 1800,
+                label: String::new(),
+            }
+        );
+        assert_eq!(p("cek alarm"), Intent::ListAlarms);
+        assert_eq!(p("batalkan semua alarm"), Intent::CancelAlarm(None));
+        assert_eq!(
+            p("hapus alarm rapat"),
+            Intent::CancelAlarm(Some("rapat".into()))
+        );
+        assert_eq!(
+            p("hapus alarm jam 06:30"),
+            Intent::CancelAlarm(Some("06.30".into()))
+        );
+        assert_eq!(
+            p("buat alarm jam 7"),
+            Intent::SetAlarmAt {
+                hour: 7,
+                minute: 0,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("set alarm for 7 am"),
+            Intent::SetAlarmAt {
+                hour: 7,
+                minute: 0,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("set timer twenty five minutes"),
+            Intent::SetAlarmIn {
+                seconds: 1500,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("set timer for 10 minutes for 7-minute workout"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: "7 minute workout".into(),
+            }
+        );
+        assert_eq!(
+            p("pasang alarm 10 menit untuk matikan kompor"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: "matikan kompor".into(),
+            }
+        );
+        assert_eq!(
+            p("pasang alarm 10 menit untuk putar musik"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: "putar musik".into(),
+            }
+        );
+        assert_eq!(
+            p("ingetin 10 menit lagi"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("ingat bahwa alarm saya jam 7"),
+            Intent::Remember("alarm saya jam 7".into())
+        );
+        assert_eq!(
+            p("ingetin bahwa alarm saya jam 7"),
+            Intent::Remember("alarm saya jam 7".into())
+        );
+        assert_eq!(
+            p("ingetin saya suka kopi"),
+            Intent::Remember("saya suka kopi".into())
+        );
+        assert_eq!(
+            p("putar video alarm 10 menit di youtube"),
+            Intent::PlayYouTube(Some("alarm 10 menit".into()))
+        );
+        assert_eq!(
+            p("setel video alarm 10 menit di youtube"),
+            Intent::PlayYouTube(Some("alarm 10 menit".into()))
+        );
+        assert_eq!(p("set timer 0 minutes"), Intent::Unknown);
+        assert_eq!(p("set alarm 7:60 am"), Intent::Unknown);
+        assert_eq!(p("pasang alarm jam 07.60"), Intent::Unknown);
+        assert_eq!(p("jam berapa sekarang"), Intent::Time);
     }
 
     #[test]

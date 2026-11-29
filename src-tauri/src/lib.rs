@@ -7,6 +7,7 @@
 //! Tahap 5: riwayat, unduh model otomatis saat pertama jalan, installer dari CI.
 //! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 
+mod alarm;
 mod assistant;
 mod brain;
 mod briefing;
@@ -23,12 +24,12 @@ mod island_anim;
 #[cfg(windows)]
 mod island_view;
 mod memory;
+mod mic_mute;
 mod misses;
 mod net;
 mod overlay;
 mod settings;
 mod setup;
-mod timers;
 mod tray;
 mod updater;
 mod voice;
@@ -57,6 +58,7 @@ fn log_dir() -> std::path::PathBuf {
 pub fn run() {
     crashlog::init(log_dir());
     memory::init(data_dir());
+    alarm::init(data_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
@@ -80,8 +82,12 @@ pub fn run() {
             let store = settings::SettingsStore::load(&handle);
             let current = store.get();
             app.manage(store);
-            app.manage(timers::Timers::load(&handle));
 
+            let muted = mic_mute::load(&data_dir().join(mic_mute::FILE_NAME)).unwrap_or_else(|e| {
+                log::warn!("Status bisu mikrofon tidak bisa dibaca: {e}");
+                true
+            });
+            handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
             overlay::setup(&handle);
             commands::apply_autostart(&handle, current.launch_at_startup);
@@ -109,8 +115,8 @@ pub fn run() {
             }
             updater::start(&handle);
             briefing::start(&handle);
+            alarm::start(&handle);
             island::start(&handle);
-            timers::start(&handle);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -151,10 +157,9 @@ pub fn run() {
             commands::voice_enroll_start,
             commands::voice_enroll_cancel,
             commands::voice_match_reset,
-            commands::timers_list,
-            commands::timer_add,
+            commands::alarms_list,
             commands::alarm_add,
-            commands::timer_cancel,
+            commands::alarm_cancel,
             island::media_control,
             tray::tray_action,
         ])

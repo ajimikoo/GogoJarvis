@@ -33,17 +33,20 @@ test("versi installer mengikuti merge dan stabil ketika build dijalankan ulang",
   git("commit", "-m", "Initial");
 
   git("switch", "-c", "prepare");
-  write("CHANGELOG.md", "## 0.6.16\n");
+  const manualNotes = "# Changelog\r\n\r\n## 0.6.17\r\n- Catatan manual.\r\n\r\n## 0.6.16\r\n- Versi lama.\r\n";
+  write("CHANGELOG.md", manualNotes);
   git("add", "CHANGELOG.md");
   git("commit", "-m", "Prepare changelog");
   copyFileSync(join(__dirname, "build-version.js"), join(repo, "scripts", "build-version.js"));
   git("add", "scripts/build-version.js");
   git("commit", "-m", "Enable release numbering");
   assert.equal(build("refs/heads/prepare"), "version=0.6.16");
+  assert.equal(read("CHANGELOG.md"), manualNotes);
   git("switch", "main");
   git("merge", "--no-ff", "prepare", "-m", "Merge release numbering");
   const firstRelease = git("rev-parse", "HEAD");
   assert.equal(build(main), "version=0.6.17");
+  assert.equal(read("CHANGELOG.md"), manualNotes);
   git("restore", "--", "package.json", "src-tauri");
 
   git("switch", "-c", "documentation");
@@ -61,19 +64,25 @@ test("versi installer mengikuti merge dan stabil ketika build dijalankan ulang",
   git("add", "feature.txt");
   git("commit", "-m", "Update app");
   git("switch", "main");
-  git("merge", "--no-ff", "feature", "-m", "Merge feature");
+  git("merge", "--no-ff", "feature", "-m", "Merge pull request #42 from jarvis/feature", "-m", "Perbaiki pemutar musik");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   assert.equal(build(main), "version=0.6.18");
   assert.equal(JSON.parse(read("package.json")).version, "0.6.18");
   assert.equal(JSON.parse(read("src-tauri/tauri.conf.json")).version, "0.6.18");
   assert.match(read("src-tauri/Cargo.toml"), /^version = "0\.6\.18"$/m);
   assert.match(read("src-tauri/Cargo.lock"), /^version = "0\.6\.18"$/m);
+  const embeddedNotes = manualNotes.replace("## 0.6.17", "## 0.6.18\r\n- Perbaiki pemutar musik\r\n\r\n## 0.6.17");
+  assert.equal(read("CHANGELOG.md"), embeddedNotes);
   git("restore", "--", "package.json", "src-tauri");
   assert.equal(build(main), "version=0.6.18");
+  assert.equal(read("CHANGELOG.md"), embeddedNotes);
+  git("restore", "--", "CHANGELOG.md");
   assert.equal(build("refs/tags/v0.6.18"), "version=0.6.18");
+  assert.equal(read("CHANGELOG.md"), embeddedNotes);
   assert.throws(() => build("refs/tags/v0.6.99"), /harus cocok dengan versi installer v0\.6\.18/);
 
-  git("restore", "--", "package.json", "src-tauri");
+  git("restore", "--", "CHANGELOG.md", "package.json", "src-tauri");
   git("switch", "--detach", firstRelease);
   assert.equal(build("refs/tags/v0.6.17"), "version=0.6.17");
+  assert.equal(read("CHANGELOG.md"), manualNotes);
 });

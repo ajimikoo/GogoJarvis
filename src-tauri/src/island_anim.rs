@@ -5,6 +5,8 @@
 use crate::assistant::AssistantState;
 use crate::overlay::Model;
 
+pub const ANIMATION_MS: u32 = 16;
+
 /// Nilai yang bergerak halus menuju target (pegas teredam sederhana).
 #[derive(Debug, Clone, Copy)]
 pub struct Smooth {
@@ -22,9 +24,13 @@ impl Smooth {
 
     /// Maju `dt` detik; true kalau masih bergerak.
     pub fn step(&mut self, dt: f32) -> bool {
+        self.step_to(dt, 0.4)
+    }
+
+    pub fn step_to(&mut self, dt: f32, tolerance: f32) -> bool {
         let k = 1.0 - (-dt / 0.075).exp();
         self.value += (self.target - self.value) * k;
-        if (self.target - self.value).abs() < 0.4 {
+        if (self.target - self.value).abs() < tolerance {
             self.value = self.target;
             return false;
         }
@@ -41,6 +47,29 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::TAU * (t / p - delay)).cos()
 }
 
+pub const MINI_WIDTH: f32 = 300.0;
+pub const PLAYER_WIDTH: f32 = 380.0;
+
+/// Campuran konten mengikuti animasi hover, termasuk saat arahnya berbalik.
+pub fn player_reveal(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    p * p * (3.0 - 2.0 * p)
+}
+
+/// Bukaan mata dan waktu tunggu frame berikutnya. Diam menunggu di antara kedipan.
+pub fn idle_blink(elapsed: std::time::Duration) -> (f32, u32) {
+    let ms = elapsed.as_millis() as u64;
+    if ms < 900 {
+        return (1.0, (900 - ms) as u32);
+    }
+    let phase = (ms - 900) % 4900;
+    if phase >= 240 {
+        return (1.0, (4900 - phase) as u32);
+    }
+    let scale = 1.0 - 0.8 * (std::f32::consts::PI * phase as f32 / 240.0).sin();
+    (scale, ANIMATION_MS.min((240 - phase) as u32))
+}
+
 /// Skala tinggi tiap bar logo untuk status `state` pada waktu `t`.
 pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
     match state {
@@ -54,12 +83,35 @@ pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     None,
+    Idle,
     Compact,
     Card,
     Mini,
     Player,
-    /// Hitung mundur timer/alarm (saat diam dan tidak ada lagu).
+    /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
     Timer,
+}
+
+impl Mode {
+    pub fn is_media(self) -> bool {
+        matches!(self, Self::Mini | Self::Player)
+    }
+
+    pub fn player_target(self) -> f32 {
+        if self == Self::Player {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn scene_key(self, state: AssistantState) -> (Self, Option<AssistantState>) {
+        match self {
+            Self::Card => (self, Some(state)),
+            Self::Player => (Self::Mini, None),
+            _ => (self, None),
+        }
+    }
 }
 
 pub fn mode_of(m: &Model, hover: bool) -> Mode {
@@ -80,7 +132,7 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
     } else if m.timer.is_some() {
         Mode::Timer
     } else {
-        Mode::None
+        Mode::Idle
     }
 }
 
@@ -117,9 +169,35 @@ mod tests {
     }
 
     #[test]
+    fn player_reveal_starts_from_mode_and_follows_hover_reversal() {
+        let mut hover = Smooth::new(Mode::Mini.player_target());
+        assert_eq!(player_reveal(hover.value), 0.0);
+        hover.target = Mode::Player.player_target();
+        hover.step_to(0.048, 0.01);
+        let opening = player_reveal(hover.value);
+        assert!(opening > 0.0 && opening < 1.0);
+        hover.target = Mode::Mini.player_target();
+        assert_eq!(player_reveal(hover.value), opening);
+        hover.step_to(0.016, 0.01);
+        assert!(player_reveal(hover.value) < opening);
+        assert_eq!(player_reveal(Mode::Player.player_target()), 1.0);
+    }
+
+    #[test]
+    fn idle_blink_sleeps_between_blinks() {
+        let at = |ms| idle_blink(std::time::Duration::from_millis(ms));
+        assert_eq!(at(0), (1.0, 900));
+        let (eyes, next) = at(1020);
+        assert!(eyes < 0.25);
+        assert_eq!(next, ANIMATION_MS);
+        assert_eq!(at(1139).1, 1);
+        assert_eq!(at(1140), (1.0, 4660));
+    }
+
+    #[test]
     fn mode_follows_state() {
         let mut m = Model::default();
-        assert_eq!(mode_of(&m, false), Mode::None);
+        assert_eq!(mode_of(&m, false), Mode::Idle);
         m.media = Some(NowPlaying::default());
         assert_eq!(mode_of(&m, false), Mode::Mini);
         assert_eq!(mode_of(&m, true), Mode::Player);
@@ -128,10 +206,9 @@ mod tests {
         assert_eq!(mode_of(&m, true), Mode::Compact);
         m.assistant.reply = "Mau putar apa?".into();
         assert_eq!(mode_of(&m, false), Mode::Card);
-        // Timer tampil hanya saat diam dan tanpa lagu.
-        m.timer = Some(crate::timers::IslandTimer {
-            label: "10 menit".into(),
-            alarm: false,
+        // Hitung mundur tampil hanya saat diam dan tanpa lagu.
+        m.timer = Some(crate::overlay::IslandTimer {
+            label: "rapat".into(),
             due: std::time::Instant::now(),
             total: std::time::Duration::from_secs(600),
         });
