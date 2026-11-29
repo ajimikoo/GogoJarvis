@@ -154,7 +154,11 @@ mod tests {
     #[test]
     fn xrun_does_not_mark_mic_failed() {
         let failed = AtomicBool::new(false);
-        handle_stream_error("mikrofon", &cpal::Error::from(cpal::ErrorKind::Xrun), &failed);
+        handle_stream_error(
+            "mikrofon",
+            &cpal::Error::from(cpal::ErrorKind::Xrun),
+            &failed,
+        );
         assert!(!failed.load(Ordering::Relaxed));
     }
 
