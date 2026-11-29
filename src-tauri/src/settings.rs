@@ -73,6 +73,11 @@ pub fn default_personas() -> Vec<Persona> {
             "Tenang, sopan, sedikit formal seperti kepala pelayan, sesekali memanggil pengguna 'Bos'.",
         ),
         p(
+            "Luna",
+            105,
+            "Ramah, lembut, dan membantu dengan bahasa santai tapi tetap ringkas.",
+        ),
+        p(
             "Friday",
             110,
             "Ceria, santai, dan akrab seperti teman dekat. Hangat tapi tetap singkat.",

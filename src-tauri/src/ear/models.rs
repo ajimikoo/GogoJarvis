@@ -59,15 +59,28 @@ pub const SILERO: ModelSpec = ModelSpec {
 /// Model satu kata untuk tiap prefix. Dilatih dengan `training/` lalu diunggah
 /// ke rilis `wakeword-models` di repo ini.
 const RELEASE: &str = "https://github.com/ajimikoo/GogoJarvis/releases/download/wakeword-models";
-/// Prefix bawaan: model "hey jarvis" siap pakai dari openWakeWord, tanpa perlu dilatih.
+/// Prefix bawaan siap pakai tanpa perlu dilatih sendiri.
 pub const HEY_JARVIS: &str = "wake-hey-jarvis";
-pub const WAKE_WORDS: [ModelSpec; 6] = [
+pub const HEY_LUNA: &str = "wake-hey-luna";
+
+/// True kalau model wake word tersedia siap unduh (tidak perlu dilatih sendiri).
+pub fn is_prebuilt_wake(key: &str) -> bool {
+    matches!(key, HEY_JARVIS | HEY_LUNA)
+}
+
+pub const WAKE_WORDS: [ModelSpec; 7] = [
     ModelSpec {
         key: HEY_JARVIS,
         file: "wake-hey-jarvis.onnx",
         url:
             "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_jarvis_v0.1.onnx",
         approx_mb: 2,
+    },
+    ModelSpec {
+        key: HEY_LUNA,
+        file: "wake-hey-luna.onnx",
+        url: "https://raw.githubusercontent.com/fwartner/home-assistant-wakewords-collection/7406ea971affaefb15fc62e1082df98fc4214e69/en/Hey%20Luna/hey_luna.onnx",
+        approx_mb: 1,
     },
     ModelSpec {
         key: "wake-jarvis",
@@ -233,6 +246,7 @@ fn expected_bytes(key: &str) -> Option<u64> {
         "oww-mel" => Some(1_087_958),
         "oww-embed" => Some(1_326_578),
         "wake-hey-jarvis" => Some(1_271_370),
+        "wake-hey-luna" => Some(206_975),
         "silero-vad" => Some(1_250_932),
         _ => None,
     }
@@ -489,4 +503,19 @@ async fn fetch_once(
         }
     }
     Ok(downloaded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prebuilt_wake_words() {
+        assert_eq!(wake_key("Hey Luna"), HEY_LUNA);
+        assert!(is_prebuilt_wake(HEY_JARVIS));
+        assert!(is_prebuilt_wake(HEY_LUNA));
+        assert!(!is_prebuilt_wake("wake-friday"));
+        assert_eq!(spec(HEY_LUNA).file, "wake-hey-luna.onnx");
+        assert_eq!(expected_bytes(HEY_LUNA), Some(206_975));
+    }
 }
