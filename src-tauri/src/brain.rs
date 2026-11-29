@@ -1230,7 +1230,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 7);
+        assert_eq!(t.as_array().unwrap().len(), 8);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
