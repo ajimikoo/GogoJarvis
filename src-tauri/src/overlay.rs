@@ -20,8 +20,9 @@ pub struct Model {
     /// Jarvis sedang mendengar, berpikir, atau bicara (overlay tembus klik).
     pub active: bool,
     pub assistant: StatePayload,
-    /// Lagu untuk pemutar mini (sudah disaring: dijeda lama atau layar penuh = None).
+    /// Lagu untuk pemutar mini, kecuali sudah dijeda terlalu lama.
     pub media: Option<NowPlaying>,
+    pub fullscreen_line: bool,
 }
 
 static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();
@@ -43,9 +44,14 @@ pub fn update(change: impl FnOnce(&mut Model)) {
     crate::island_view::wake();
 }
 
-pub fn setup(_app: &AppHandle) {
+pub fn setup(fullscreen_line: bool) {
+    set_fullscreen_line(fullscreen_line);
     #[cfg(windows)]
     crate::island_view::start();
+}
+
+pub fn set_fullscreen_line(enabled: bool) {
+    update(|m| m.fullscreen_line = enabled);
 }
 
 /// Jarvis aktif: tampilkan pulau di layar utama Windows.

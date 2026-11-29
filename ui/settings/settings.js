@@ -27,7 +27,7 @@ function render(s) {
   for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  $("island_media").setAttribute("aria-checked", String(s.island_media));
+  for (const id of ["island_media", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
   pressed("prefix", s.prefix);
   pressed("whisper_model", s.whisper_model);
   pressed("stt", s.stt);
@@ -470,7 +470,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "island_media", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "island_media", "island_fullscreen_line", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));

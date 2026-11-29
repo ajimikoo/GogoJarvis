@@ -83,6 +83,7 @@ pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     None,
+    FullscreenLine,
     Idle,
     Compact,
     Card,
@@ -109,6 +110,25 @@ impl Mode {
             Self::Player => (Self::Mini, None),
             _ => (self, None),
         }
+    }
+}
+
+pub fn mode_with_display(
+    m: &Model,
+    media_hover: bool,
+    fullscreen: bool,
+    fullscreen_hover: bool,
+) -> Mode {
+    let reveal = fullscreen && m.fullscreen_line && fullscreen_hover;
+    let mode = mode_of(m, media_hover || reveal);
+    if !fullscreen || reveal {
+        mode
+    } else if m.fullscreen_line {
+        Mode::FullscreenLine
+    } else if mode == Mode::Idle || mode.is_media() {
+        Mode::None
+    } else {
+        mode
     }
 }
 
@@ -202,5 +222,30 @@ mod tests {
         assert_eq!(mode_of(&m, true), Mode::Compact);
         m.assistant.reply = "Mau putar apa?".into();
         assert_eq!(mode_of(&m, false), Mode::Card);
+    }
+
+    #[test]
+    fn fullscreen_line_reveals_current_activity_only_while_hovered() {
+        let mut m = Model {
+            fullscreen_line: true,
+            ..Model::default()
+        };
+        let select = |m: &Model, full, hovered| mode_with_display(m, false, full, hovered);
+        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
+        assert_eq!(select(&m, true, true), Mode::Idle);
+        m.media = Some(NowPlaying::default());
+        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
+        assert_eq!(select(&m, true, true), Mode::Player);
+        assert_eq!(select(&m, false, false), Mode::Mini);
+        m.active = true;
+        m.assistant.state = AssistantState::Listening;
+        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
+        assert_eq!(select(&m, true, true), Mode::Compact);
+
+        m.fullscreen_line = false;
+        assert_eq!(select(&m, true, false), Mode::Compact);
+        m.active = false;
+        assert_eq!(select(&m, true, true), Mode::None);
+        assert_eq!(select(&m, false, false), Mode::Mini);
     }
 }

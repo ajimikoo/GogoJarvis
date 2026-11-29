@@ -1,10 +1,9 @@
 //! Pemutar mini di pulau: lagu yang sedang diputar dari Windows Media Session (panel media
 //! di taskbar), jadi Spotify, YouTube di browser, dan pemutar lain terbaca tanpa API.
 //!
-//! Ringan: tidak ada pengecekan berkala. Windows memberi tahu (event sesi media) saat lagu
-//! berganti, diputar/dijeda, digeser, atau aplikasinya berganti; baru saat itu sesi dibaca.
-//! Satu-satunya pengecekan berjangka adalah layar penuh, dan itu hanya berjalan selama ada
-//! lagu yang tampil. Tidak ada lagu atau mode pemutar mati → thread tidur sampai dibangunkan.
+//! Windows memberi tahu saat lagu berganti, diputar/dijeda, digeser, atau aplikasinya
+//! berganti. Selama ada media, baca ulang sesi berkala untuk menjaga status jika event
+//! terlambat. Tanpa media, thread tidur sampai dibangunkan.
 
 use serde::Serialize;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -15,8 +14,7 @@ use tauri::{AppHandle, Manager};
 use crate::overlay;
 use crate::settings::SettingsStore;
 
-/// Selama pemutar mini tampil: cek aplikasi layar penuh sesering ini.
-const FULLSCREEN_CHECK: Duration = Duration::from_secs(2);
+const MEDIA_CHECK: Duration = Duration::from_secs(2);
 /// Musik dijeda lebih lama dari ini → pemutar mini disembunyikan.
 const PAUSE_KEEP: Duration = Duration::from_secs(10);
 
@@ -115,20 +113,15 @@ pub fn start(app: &AppHandle) {
                 until = PAUSE_KEEP.checked_sub(since);
                 until.is_some()
             });
-            // Game, video, atau presentasi layar penuh: jangan tutupi.
-            let fullscreen = visible.is_some() && imp::fullscreen_busy();
-            let shown = visible.clone().filter(|_| !fullscreen);
-
-            if changed(last.as_ref(), shown.as_ref()) {
-                last = shown.clone().map(|np| (np, Instant::now()));
-                overlay::set_media(&app, shown);
+            let has_media = visible.is_some();
+            if changed(last.as_ref(), visible.as_ref()) {
+                last = visible.clone().map(|np| (np, Instant::now()));
+                overlay::set_media(&app, visible);
             }
 
-            // Ada lagu (tampil atau tertutup layar penuh): cek layar penuh berkala.
-            // Tidak ada: tidur sampai Windows atau pengaturan membangunkan.
-            let timeout = match (visible.is_some(), until) {
-                (true, Some(u)) => Some(u.min(FULLSCREEN_CHECK)),
-                (true, None) => Some(FULLSCREEN_CHECK),
+            let timeout = match (has_media, until) {
+                (true, Some(u)) => Some(u.min(MEDIA_CHECK)),
+                (true, None) => Some(MEDIA_CHECK),
                 (false, _) => None,
             };
             let next = match timeout {
