@@ -31,11 +31,31 @@ pub fn save(path: &Path, muted: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(self.0.join(FILE_NAME));
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
 
     #[test]
     fn remembers_mute_until_microphone_is_enabled_again() {
-        let path =
-            std::env::temp_dir().join(format!("jarvis-mic-mute-test-{}", std::process::id()));
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis-mic-mute-test-{}-{}",
+            std::process::id(),
+            stamp.as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let dir = TestDir(dir);
+        let path = dir.0.join(FILE_NAME);
         assert!(!load(&path).unwrap());
         save(&path, true).unwrap();
         assert!(load(&path).unwrap());
