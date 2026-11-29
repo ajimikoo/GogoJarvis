@@ -8,6 +8,7 @@ sebagai catatan rilis di GitHub.
 - Voice Match (bawaan mati): Jarvis hanya menurut ke suara yang didaftarkan, jadi suara TV, YouTube, atau orang lain tidak bisa memberi perintah. Nyalakan di Pengaturan > Prefix suara, lalu ucapkan 3 kalimat pendek. Unduhan sekali 26 MB; modelnya hanya dimuat sebentar setelah wake word terdengar (sekitar 70 MB RAM, dilepas setelah 2 menit), jadi saat siaga tidak menambah RAM.
 - Wake word dua tahap: bagian termahal dari pendeteksi wake word kini hanya berjalan saat ada suara yang menonjol. Di ruangan tenang, CPU untuk mendengarkan wake word turun sekitar 97% dengan akurasi yang sama.
 - Timer dan alarm kini tampil di Pengaturan (tab Timer & alarm) untuk dipasang atau dibatalkan manual, dan hitung mundurnya terlihat di pulau saat Jarvis diam.
+- Warna kembali ke aksen Grafit + Amber (logo, ikon, pulau, Pengaturan), dengan latar netral: putih polos di mode terang, gelap polos di mode gelap.
 
 ## 0.6.23
 - Jarvis mengingat status bisu mikrofon saat aplikasi dibuka kembali.
