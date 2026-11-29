@@ -18,8 +18,6 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 
-<br><br>
-
 <img src="docs/assets/preview.svg" alt="Pulau Jarvis di tepi atas layar saat mendengarkan perintah" width="100%">
 
 </div>
