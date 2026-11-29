@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use windows::core::{w, IUnknown, Interface, Result, PCWSTR};
+use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
@@ -36,8 +36,8 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
-    MONITOR_DEFAULTTOPRIMARY,
+    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow,
+    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -59,6 +59,7 @@ const WIN_H: f32 = 300.0;
 /// Jari-jari "telinga" cekung yang menyambung pulau ke tepi layar.
 const EAR: f32 = 14.0;
 const WM_MODEL: u32 = WM_APP + 1;
+const WM_REPOSITION: u32 = WM_APP + 2;
 const FRAME_TIMER: usize = 1;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
@@ -274,6 +275,25 @@ fn run() -> Result<()> {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SetWindowPos dapat mengirim WM_DPICHANGED saat posisi sedang diperbarui.
+    if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_REPOSITION, WPARAM(0), LPARAM(0));
+        }
+        return LRESULT(0);
+    }
+    if !matches!(
+        msg,
+        WM_MODEL
+            | WM_REPOSITION
+            | WM_TIMER
+            | WM_MOUSEACTIVATE
+            | WM_MOUSEMOVE
+            | MOUSE_LEAVE
+            | WM_LBUTTONUP
+    ) {
+        return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+    }
     // SAFETY: GWLP_USERDATA berisi Box<View> milik jendela ini (atau 0 saat dibuat).
     let view = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut View).as_mut() };
     let Some(view) = view else {
@@ -282,6 +302,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_MODEL => {
             view.on_model();
+            LRESULT(0)
+        }
+        WM_REPOSITION => {
+            if view.shown {
+                view.position_on_primary();
+                view.schedule(ANIMATION_MS);
+            }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == FRAME_TIMER => {
@@ -443,34 +470,60 @@ impl View {
         self.schedule(ANIMATION_MS);
     }
 
-    /// Tampilkan jendela di monitor tempat kursor berada, mulai dari luar layar (turun).
+    /// Tampilkan jendela di layar utama, mulai dari luar layar (turun).
     fn appear(&mut self) {
+        self.position_on_primary();
+        self.y = Smooth::new(-(self.h.value + 30.0));
+        self.region();
         // SAFETY: jendela milik thread ini.
         unsafe {
-            let mut cursor = POINT::default();
-            let _ = GetCursorPos(&mut cursor);
-            let mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.shown = true;
+    }
+
+    fn position_on_primary(&mut self) {
+        match self.place_on_primary() {
+            Ok(dpi) => {
+                if self.gfx.as_ref().is_some_and(|g| g.dpi != dpi) {
+                    self.drop_graphics();
+                    self.hit = PlayerHit::default();
+                }
+            }
+            Err(e) => log::warn!("pulau: gagal memosisikan jendela di layar utama: {e}"),
+        }
+    }
+
+    fn place_on_primary(&self) -> Result<u32> {
+        // SAFETY: jendela milik thread ini.
+        unsafe {
+            // Titik (0, 0) pada desktop virtual selalu berada di layar utama.
+            let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            let _ = GetMonitorInfoW(mon, &mut info);
+            if !GetMonitorInfoW(mon, &mut info).as_bool() {
+                return Err(Error::from_thread());
+            }
             let rc = info.rcMonitor;
-            // Pindah dulu supaya DPI monitor tujuan terbaca.
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                rc.left,
-                rc.top,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+            if MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) != mon {
+                // Pindah dulu supaya DPI monitor tujuan terbaca.
+                SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    rc.left,
+                    rc.top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE,
+                )?;
+            }
             let dpi = self.window_dpi();
             let scale = dpi as f32 / 96.0;
             let (pw, ph) = ((WIN_W * scale) as i32, (WIN_H * scale) as i32);
             let x = rc.left + ((rc.right - rc.left) - pw) / 2;
-            let _ = SetWindowPos(
+            SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
                 x,
@@ -478,21 +531,9 @@ impl View {
                 pw,
                 ph,
                 SWP_NOACTIVATE,
-            );
-            if self.gfx.as_ref().map(|g| g.dpi) != Some(dpi) {
-                self.drop_graphics();
-            }
-            if self.gfx.is_none() {
-                match Gfx::new(self.hwnd, dpi) {
-                    Ok(g) => self.gfx = Some(g),
-                    Err(e) => log::warn!("pulau: grafis gagal dibuat: {e}"),
-                }
-            }
-            self.y = Smooth::new(-(self.h.value + 30.0));
-            self.region();
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            )?;
+            Ok(dpi)
         }
-        self.shown = true;
     }
 
     fn set_click_through(&mut self, on: bool) {

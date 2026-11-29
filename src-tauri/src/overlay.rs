@@ -48,7 +48,7 @@ pub fn setup(_app: &AppHandle) {
     crate::island_view::start();
 }
 
-/// Jarvis aktif: tampilkan pulau di monitor tempat kursor berada.
+/// Jarvis aktif: tampilkan pulau di layar utama Windows.
 pub fn show(_app: &AppHandle) {
     update(|m| m.active = true);
 }
