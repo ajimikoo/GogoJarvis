@@ -244,6 +244,8 @@ fn listen(
     let ear = app.state::<Ear>();
     let stt = cloud::engine(&s.stt);
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    let mut last_preferred = capture::preferred_id();
+    let mut wanted_present = s.mic_device.as_deref().is_some_and(capture::has_device);
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
         Err(e) => {
@@ -296,7 +298,6 @@ fn listen(
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
     let mut last_device_check = Instant::now();
-    let mut last_preferred = capture::preferred_id();
     // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
     // tidak ada ucapan, atau Whisper yang salah dengar.
     let mut window_start = Instant::now();
@@ -315,7 +316,10 @@ fn listen(
         if last_device_check.elapsed() >= Duration::from_secs(3) {
             last_device_check = Instant::now();
             if let Some(wanted) = s.mic_device.as_deref() {
-                if mic.id.as_deref() != Some(wanted) && capture::has_device(wanted) {
+                let now_present = capture::has_device(wanted);
+                let reappeared = now_present && !wanted_present;
+                wanted_present = now_present;
+                if reappeared && mic.id.as_deref() != Some(wanted) {
                     log::info!("mikrofon pilihan tersambung kembali, membuka ulang");
                     return;
                 }

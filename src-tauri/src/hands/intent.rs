@@ -275,7 +275,7 @@ fn parse_volume_amount(words: &[&str]) -> u8 {
                     let ones = words.get(i + 2).and_then(|&n| unit_word(n)).unwrap_or(0);
                     (u * 10 + ones).min(100)
                 }
-                Some("ratus") => 100,
+                Some("ratus" | "hundred") => 100,
                 _ => u,
             }),
         };
@@ -710,6 +710,7 @@ mod tests {
         assert_eq!(p("kecilkan volume dua puluh lima"), Intent::VolumeDown(25));
         assert_eq!(p("besarkan suara setengah"), Intent::VolumeUp(50));
         assert_eq!(p("volume down 15%"), Intent::VolumeDown(15));
+        assert_eq!(p("volume down one hundred percent"), Intent::VolumeDown(100));
         assert_eq!(p("naikkan suara sedikit"), Intent::VolumeUp(4));
         assert_eq!(p("kecilkan suaranya"), Intent::VolumeDown(10));
         assert_eq!(p("matikan layarnya"), Intent::ScreenOff);
