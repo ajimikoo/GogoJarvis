@@ -81,18 +81,26 @@ fn clean_words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Kunci identitas aplikasi untuk penggabungan: mempertahankan simbol penting (mis. `Notepad++`).
+fn merge_key(s: &str) -> String {
+    s.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Gabungkan daftar aplikasi dari `Get-StartApps` dengan pintasan Desktop/Start Menu.
 /// Kalau nama yang sama ada di keduanya, path langsung dilampirkan sebagai jalur utama.
 fn merge_apps(mut base: Vec<StartApp>, extras: Vec<StartApp>) -> Vec<StartApp> {
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for (i, app) in base.iter().enumerate() {
-        let key = clean_words(&app.name).join(" ");
+        let key = merge_key(&app.name);
         if !key.is_empty() {
             by_key.entry(key).or_insert(i);
         }
     }
     for extra in extras {
-        let key = clean_words(&extra.name).join(" ");
+        let key = merge_key(&extra.name);
         if key.is_empty() {
             continue;
         }
@@ -149,13 +157,81 @@ fn scan_shortcuts(dir: &std::path::Path, depth: usize, out: &mut Vec<StartApp>) 
 }
 
 #[cfg(windows)]
+fn reg_shell_folder(
+    hkey: windows_sys::Win32::System::Registry::HKEY,
+    name: &str,
+) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    let subkey: Vec<u16> =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\0"
+            .encode_utf16()
+            .collect();
+    let val: Vec<u16> = format!("{name}\0").encode_utf16().collect();
+    let mut size: u32 = 0;
+    // SAFETY: string diakhiri nol; `pvData` null hanya menanyakan ukuran buffer.
+    let rc = unsafe {
+        RegGetValueW(
+            hkey,
+            subkey.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if rc != 0 || size <= 2 {
+        return None;
+    }
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+    let mut out_size = (buf.len() * 2) as u32;
+    // SAFETY: `buf` cukup besar untuk `out_size` byte dan string berakhiran nol.
+    let rc = unsafe {
+        RegGetValueW(
+            hkey,
+            subkey.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut out_size,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let path = String::from_utf16_lossy(&buf[..len]);
+    (!path.trim().is_empty()).then(|| PathBuf::from(path.trim()))
+}
+
+#[cfg(windows)]
 fn load_shortcut_apps() -> Vec<StartApp> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     let mut out = Vec::new();
+    let mut desktop_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(d) = reg_shell_folder(HKEY_CURRENT_USER, "Desktop") {
+        desktop_dirs.push(d);
+    }
     if let Ok(profile) = std::env::var("USERPROFILE") {
-        scan_shortcuts(&PathBuf::from(profile).join("Desktop"), 0, &mut out);
+        let fallback = PathBuf::from(profile).join("Desktop");
+        if !desktop_dirs.contains(&fallback) {
+            desktop_dirs.push(fallback);
+        }
+    }
+    if let Some(d) = reg_shell_folder(HKEY_LOCAL_MACHINE, "Common Desktop") {
+        if !desktop_dirs.contains(&d) {
+            desktop_dirs.push(d);
+        }
     }
     if let Ok(public) = std::env::var("PUBLIC") {
-        scan_shortcuts(&PathBuf::from(public).join("Desktop"), 0, &mut out);
+        let fallback = PathBuf::from(public).join("Desktop");
+        if !desktop_dirs.contains(&fallback) {
+            desktop_dirs.push(fallback);
+        }
+    }
+    for dir in desktop_dirs {
+        scan_shortcuts(&dir, 0, &mut out);
     }
     if let Ok(appdata) = std::env::var("APPDATA") {
         let sm = PathBuf::from(appdata)
@@ -241,6 +317,7 @@ fn matches_acronym(spoken_compact: &str, app_words: &[String]) -> bool {
 }
 
 pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp> {
+    let spoken_key = merge_key(spoken);
     let spoken_words = clean_words(spoken);
     if spoken_words.is_empty() {
         return None;
@@ -258,11 +335,14 @@ pub fn best_match<'a>(spoken: &str, apps: &'a [StartApp]) -> Option<&'a StartApp
         if app_words.is_empty() {
             continue;
         }
+        let app_key = merge_key(&name);
         let app_norm = app_words.join(" ");
         let app_compact: String = app_words.concat();
 
-        let mut score = if app_norm == spoken_norm || app_compact == spoken_compact {
+        let mut score = if app_key == spoken_key {
             1.0
+        } else if app_norm == spoken_norm || app_compact == spoken_compact {
+            0.99
         } else if matches_acronym(&spoken_compact, &app_words) {
             0.96
         } else if let Some(pos) = app_words
@@ -707,6 +787,26 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert!(merged[0].path.as_deref().is_some());
         assert_eq!(merged[1].name, "Roblox Player");
+
+        // Simbol pembeda seperti Notepad vs Notepad++ tidak boleh tertukar.
+        let sym = merge_apps(
+            vec![app("Notepad")],
+            vec![StartApp {
+                name: "Notepad++".into(),
+                app_id: String::new(),
+                path: Some(r"C:\Users\Test\Desktop\Notepad++.lnk".into()),
+            }],
+        );
+        assert_eq!(sym.len(), 2);
+        assert!(sym[0].path.is_none());
+        assert_eq!(
+            best_match("notepad", &sym).map(|a| a.name.as_str()),
+            Some("Notepad")
+        );
+        assert_eq!(
+            best_match("notepad++", &sym).map(|a| a.name.as_str()),
+            Some("Notepad++")
+        );
     }
 
     #[test]

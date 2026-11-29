@@ -77,8 +77,10 @@ pub fn init(dir: PathBuf) {
     s.alarms = alarms;
 }
 
-fn save(s: &Store) {
-    let Some(path) = &s.path else { return };
+fn save(s: &Store) -> Result<(), String> {
+    let Some(path) = &s.path else {
+        return Ok(());
+    };
     let result = (|| -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -90,9 +92,10 @@ fn save(s: &Store) {
         )?;
         fs::rename(&tmp, path)
     })();
-    if let Err(e) = result {
+    result.map_err(|e| {
         log::warn!("alarm: gagal menyimpan alarms.json: {e}");
-    }
+        format!("Alarm gagal disimpan: {e}")
+    })
 }
 
 /// Hitung epoch detik untuk alarm relatif (`In`) atau jam tertentu (`At`, besok bila sudah lewat).
@@ -128,9 +131,16 @@ pub fn resolve_fire_at(spec: &AlarmSpec, now: DateTime<Local>) -> Option<i64> {
     }
 }
 
-/// Tambah alarm baru dan simpan ke disk.
-pub fn add(fire_at: i64, label: String) -> Alarm {
+/// Tambah alarm baru dan simpan ke disk. Menolak bila sudah penuh (`MAX`) atau gagal menyimpan.
+pub fn add(fire_at: i64, label: String) -> Result<Alarm, String> {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    if s.alarms.len() >= MAX {
+        return Err(format!(
+            "Daftar alarm sudah penuh (maksimal {MAX}). Hapus alarm lama terlebih dahulu."
+        ));
+    }
+    let prev_alarms = s.alarms.clone();
+    let prev_id = s.next_id;
     let alarm = Alarm {
         id: s.next_id,
         fire_at,
@@ -139,9 +149,12 @@ pub fn add(fire_at: i64, label: String) -> Alarm {
     s.next_id += 1;
     s.alarms.push(alarm.clone());
     s.alarms.sort_by_key(|a| a.fire_at);
-    s.alarms.truncate(MAX);
-    save(&s);
-    alarm
+    if let Err(e) = save(&s) {
+        s.alarms = prev_alarms;
+        s.next_id = prev_id;
+        return Err(e);
+    }
+    Ok(alarm)
 }
 
 /// Daftar alarm yang sedang aktif, diurutkan dari yang paling dekat.
@@ -151,8 +164,9 @@ pub fn list() -> Vec<Alarm> {
 }
 
 /// Batalkan alarm yang cocok dengan `filter` (atau semua alarm bila `filter` kosong).
-pub fn cancel(filter: Option<&str>) -> usize {
+pub fn cancel(filter: Option<&str>) -> Result<usize, String> {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let prev_alarms = s.alarms.clone();
     let before = s.alarms.len();
     match filter.map(str::trim).filter(|q| !q.is_empty()) {
         None => s.alarms.clear(),
@@ -169,10 +183,14 @@ pub fn cancel(filter: Option<&str>) -> usize {
         }
     }
     let removed = before - s.alarms.len();
-    if removed > 0 {
-        save(&s);
+    if removed == 0 {
+        return Ok(0);
     }
-    removed
+    if let Err(e) = save(&s) {
+        s.alarms = prev_alarms;
+        return Err(e);
+    }
+    Ok(removed)
 }
 
 /// Format jam lokal dari epoch detik (`"07.30"` untuk ID, `"7:30 AM"` untuk EN).
@@ -194,7 +212,7 @@ fn take_due(now: i64) -> Vec<Alarm> {
     let (due, keep): (Vec<Alarm>, Vec<Alarm>) = s.alarms.drain(..).partition(|a| a.fire_at <= now);
     s.alarms = keep;
     if !due.is_empty() {
-        save(&s);
+        let _ = save(&s);
     }
     due
 }
@@ -211,23 +229,27 @@ pub fn start(app: &AppHandle) {
                 continue;
             }
             let en = app.state::<SettingsStore>().get().language == "en";
-            for a in due {
-                let clock = format_clock(a.fire_at, en);
-                let msg = if a.label.is_empty() {
-                    if en {
-                        format!("Alarm for {clock}!")
+            let msgs: Vec<String> = due
+                .into_iter()
+                .map(|a| {
+                    let clock = format_clock(a.fire_at, en);
+                    if a.label.is_empty() {
+                        if en {
+                            format!("Alarm for {clock}!")
+                        } else {
+                            format!("Alarm jam {clock} berbunyi!")
+                        }
+                    } else if en {
+                        format!("Alarm for {clock}: {}!", a.label)
                     } else {
-                        format!("Alarm jam {clock} berbunyi!")
+                        format!("Alarm jam {clock}: {}!", a.label)
                     }
-                } else if en {
-                    format!("Alarm for {clock}: {}!", a.label)
-                } else {
-                    format!("Alarm jam {clock}: {}!", a.label)
-                };
-                log::info!("alarm berbunyi: {msg}");
-                crate::voice::chime(&app);
-                crate::assistant::say(&app, &msg);
-            }
+                })
+                .collect();
+            let combined = msgs.join(" ");
+            log::info!("alarm berbunyi: {combined}");
+            crate::voice::chime(&app);
+            crate::assistant::say(&app, &combined);
         })
         .ok();
 }

@@ -795,7 +795,10 @@ fn set_alarm(spec: crate::alarm::AlarmSpec, l: &Lang) -> Outcome {
             label.clone()
         }
     };
-    let saved = crate::alarm::add(fire_at, label);
+    let saved = match crate::alarm::add(fire_at, label) {
+        Ok(a) => a,
+        Err(e) => return Outcome::say(e),
+    };
     let clock = crate::alarm::format_clock(saved.fire_at, l.0);
     let suffix = if saved.label.is_empty() {
         String::new()
@@ -836,7 +839,10 @@ fn list_alarms(l: &Lang) -> Outcome {
 }
 
 fn cancel_alarms(filter: Option<&str>, l: &Lang) -> Outcome {
-    let n = crate::alarm::cancel(filter);
+    let n = match crate::alarm::cancel(filter) {
+        Ok(n) => n,
+        Err(e) => return Outcome::say(e),
+    };
     if n == 0 {
         return Outcome::say(l.t(
             "Tidak ada alarm yang cocok untuk dibatalkan.",
