@@ -73,7 +73,12 @@ impl Ear {
     }
 
     pub fn arm(&self) {
-        *self.armed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(ARM_SECS));
+        self.arm_for(ARM_SECS);
+    }
+
+    /// Seperti `arm`, dengan masa tunggu sendiri (mis. menunggu jawaban pertanyaan balik).
+    pub fn arm_for(&self, secs: u64) {
+        *self.armed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(secs));
     }
 
     pub fn disarm(&self) {

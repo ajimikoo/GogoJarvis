@@ -57,6 +57,8 @@ pub struct Outcome {
     pub ai_failed: bool,
     /// Bagian awal `reply` yang sudah dikirim ke suara selagi AI masih menulis.
     pub streamed: String,
+    /// AI mengakhiri jawabannya dengan pertanyaan balik: dengarkan jawabannya.
+    pub asks: bool,
 }
 
 impl Outcome {

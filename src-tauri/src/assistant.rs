@@ -34,7 +34,12 @@ pub struct StatePayload {
     /// Label aksi yang dijalankan, mis. "Spotify · Fokus Pagi".
     pub action: Option<String>,
     pub latency_ms: Option<u32>,
+    /// Jarvis menunggu jawaban atas pertanyaannya selama sekian detik (hitung mundur di pulau).
+    pub wait_secs: Option<u8>,
 }
+
+/// Lama menunggu jawaban atas pertanyaan balik atau konfirmasi "ya".
+const FOLLOWUP_SECS: u64 = 10;
 
 #[derive(Default)]
 pub struct Assistant {
@@ -108,6 +113,7 @@ impl Assistant {
 fn emit(app: &AppHandle, payload: &StatePayload) {
     *app.state::<Assistant>().current.lock().unwrap() = payload.state;
     let _ = app.emit(STATE_EVENT, payload);
+    overlay::state(payload);
     tray::reflect_state(app, payload.state);
 }
 
@@ -243,18 +249,22 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
         if let Some(waiting) = outcome.confirm {
             // Tunggu jawaban "ya"/"batal" tanpa perlu menyebut prefix lagi.
             app.state::<Assistant>().set_pending(waiting);
-            app.state::<Ear>().arm();
+            app.state::<Ear>().arm_for(FOLLOWUP_SECS);
             p.state = AssistantState::Listening;
             p.partial.clear();
+            p.wait_secs = Some(FOLLOWUP_SECS as u8);
             emit(&app, &p);
             return;
         }
-        if asked_ai && outcome.reply.trim_end().ends_with('?') {
-            // AI bertanya balik: dengarkan jawabannya tanpa perlu menyebut prefix lagi.
+        if asked_ai && (outcome.asks || brain::asks_back(&p.reply)) {
+            // AI bertanya balik (juga setelah menjalankan aksi, mis. membuka Spotify):
+            // dengarkan jawabannya tanpa perlu menyebut prefix lagi. Pertanyaannya tetap
+            // tampil di pulau dengan hitung mundur selama Jarvis menunggu.
             app.state::<Assistant>().set_followup();
-            app.state::<Ear>().arm();
+            app.state::<Ear>().arm_for(FOLLOWUP_SECS);
             p.state = AssistantState::Listening;
             p.partial.clear();
+            p.wait_secs = Some(FOLLOWUP_SECS as u8);
             emit(&app, &p);
             return;
         }
@@ -387,7 +397,8 @@ pub fn cancel_if_listening(app: &AppHandle) {
 }
 
 fn finish(app: &AppHandle) {
-    // Sembunyikan dulu, baru kosongkan isinya, agar tidak ada kedipan.
-    overlay::hide(app);
+    // Sembunyikan dulu (atau kembali ke pemutar mini), baru kosongkan isinya,
+    // agar tidak ada kedipan.
+    overlay::rest(app);
     emit(app, &StatePayload::default());
 }

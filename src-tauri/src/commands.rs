@@ -27,6 +27,7 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
         crate::tray::set_hotkey_label(&app, &settings.hotkey);
     }
     let saved = store.set(settings)?;
+    crate::island::wake(crate::island::Wake::Settings);
     apply_autostart(&app, saved.launch_at_startup);
 
     // Mikrofon, model, akselerasi, dan sensitivitas butuh telinga dibangun ulang.

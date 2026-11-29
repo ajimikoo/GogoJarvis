@@ -7,6 +7,8 @@ use tauri::{AppHandle, Manager};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum OverlayPosition {
+    /// Pulau hitam di tepi atas layar (dynamic island), bisa jadi pemutar mini.
+    Island,
     Top,
     Center,
     Bottom,
@@ -102,8 +104,12 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Pintasan global untuk bicara, format plugin global-shortcut, mis. "Ctrl+Space".
     pub hotkey: String,
+    /// Tidak dipakai lagi sejak overlay jadi pulau native di tepi atas layar; disimpan
+    /// supaya config lama tetap terbaca.
     pub overlay_position: OverlayPosition,
-    /// Kepekatan kaca 20..=90 (persen).
+    /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
+    pub island_media: bool,
+    /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
     pub hide_after_secs: u8,
@@ -167,7 +173,8 @@ impl Default for Settings {
             launch_at_startup: true,
             close_to_tray: true,
             hotkey: "Ctrl+Space".into(),
-            overlay_position: OverlayPosition::Center,
+            overlay_position: OverlayPosition::Island,
+            island_media: true,
             glass_opacity: 40,
             hide_after_secs: 4,
             prefix: "Hey Jarvis".into(),

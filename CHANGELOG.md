@@ -4,11 +4,15 @@ Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga d
 sebagai catatan rilis di GitHub.
 
 ## 0.6.13
+- Overlay baru “Pulau”: menyatu dengan tepi atas layar dan melebar sesuai status Jarvis (mendengarkan, memproses, bicara). Logo J-Wave jadi penandanya: bar cyan bergerak sesuai status, titik coral menyala saat mikrofon mendengarkan. Pulau digambar langsung oleh kartu grafis (Direct2D), tanpa mesin web, dan berhenti menggambar sama sekali saat diam. Gaya kartu kaca lama dan pilihan posisinya dihapus.
+- Pemutar mini di pulau: saat Jarvis diam dan ada lagu diputar (Spotify, YouTube di browser, pemutar lain), pulau menampilkan judul dan artisnya. Arahkan kursor ke pulau untuk tombol sebelumnya, putar/jeda, berikutnya. Hilang sendiri kalau musik dijeda lebih dari 10 detik atau ada aplikasi layar penuh. Lagu tidak dicek berkala: Windows yang memberi tahu saat lagu berganti atau dijeda. Bisa dimatikan di Pengaturan > Umum.
+- Perbaikan: saat Jarvis bertanya balik (misalnya setelah membuka Spotify, “mau putar lagu apa?”), overlay tidak lagi langsung hilang. Pertanyaannya tetap tampil dengan hitung mundur 10 detik, dan kamu bisa menjawab tanpa menyebut “Jarvis” lagi. “Putar musik di Spotify” tanpa judul kini langsung melanjutkan musik, tidak bertanya dulu.
 - Bunyi “ting” pendek saat “Hey Jarvis” terdengar atau Ctrl+Space ditekan, jadi kamu tahu Jarvis siap mendengar. Bisa dimatikan di Pengaturan > Suara.
 - Potong Jarvis yang sedang bicara: tekan Ctrl+Space, suaranya langsung berhenti dan Jarvis mendengarkan perintah baru.
 - Deteksi suara lebih akurat dengan Silero VAD (model ~1 MB, diunduh otomatis). Kipas, ketikan keyboard, dan musik tidak lagi dianggap ucapan, dan akhir kalimat terdeteksi lebih tepat. Saat ruangan sepi modelnya tidak dijalankan sama sekali, jadi tetap ringan. Kalau modelnya belum ada, Jarvis memakai deteksi lama.
 - Jawaban lebih cepat terdengar: balasan AI diucapkan kalimat per kalimat selagi AI masih menulis, dan jawaban panjang (briefing, Wikipedia) mulai dibacakan tanpa menunggu seluruh teks selesai disusun.
 - Dikte: “Hey Jarvis, ketik halo, rapat jam 3 ya?” mengetik teks itu di aplikasi yang sedang aktif (chat, dokumen, kolom pencarian). Kalau AI aktif, “tuliskan balasan sopan bahwa aku telat” juga bisa langsung diketik.
+- Logo baru “J-Wave”: huruf J dari gelombang suara, dipakai di ikon aplikasi, installer, tray, dan pengaturan. Ikon tray berubah cyan dengan titik merah saat Jarvis mendengar, dan abu-abu saat mic dibisukan.
 - Clipboard dan jendela aktif, hanya kalau kamu minta: “bacakan clipboard”, “jendela apa ini”, atau dengan AI “ringkas teks yang aku copy”, “terjemahkan isi clipboard ke Inggris”. Isinya tidak pernah dibaca kalau tidak disebut.
 
 ## 0.6.12

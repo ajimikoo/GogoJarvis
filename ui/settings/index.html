@@ -10,7 +10,7 @@
 <body>
   <div class="app">
     <nav class="side" role="tablist" aria-label="Bagian pengaturan">
-      <div class="brand"><div class="orb"></div><b>Jarvis</b></div>
+      <div class="brand"><img class="logo" src="../shared/logo.svg" alt="" width="24" height="24"><b>Jarvis</b></div>
       <button class="nav" role="tab" aria-selected="true" data-tab="umum">Umum</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="prefix">Prefix suara</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="suara">Suara</button>
@@ -44,12 +44,8 @@
           <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
         </div>
         <div class="group">
-          <div class="row"><div class="lbl"><b>Posisi overlay</b><span>Tempat pulau kaca muncul.</span></div>
-            <div class="seg" id="overlay_position" role="group" aria-label="Posisi overlay">
-              <button data-value="top">Atas</button><button data-value="center">Tengah</button><button data-value="bottom">Bawah</button>
-            </div></div>
-          <div class="row stack"><div class="lbl"><b>Kepekatan kaca</b><span>Makin rendah, makin tembus pandang.</span></div>
-            <div class="range"><input type="range" id="glass_opacity" min="20" max="90"><output id="glass_opacity_out"></output></div></div>
+          <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat Jarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Hilang sendiri saat musik dijeda atau ada aplikasi layar penuh.</span></div>
+            <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
           <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b></div>
             <select class="select" id="hide_after_secs"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
         </div>

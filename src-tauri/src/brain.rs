@@ -167,7 +167,9 @@ fn system_prompt(s: &Settings) -> String {
          yang paling masuk akal (mis. 'spotifai' = Spotify). \
          Kalau pengguna meminta aksi di komputer, SELALU panggil tool yang sesuai (boleh beberapa \
          tool berurutan untuk perintah majemuk, mis. buka Spotify lalu play_pause). \
-         Untuk memutar musik/video di Spotify atau YouTube, pakai play_media. \
+         Untuk memutar musik/video di Spotify atau YouTube, pakai play_media. Kalau pengguna minta \
+         putar musik tanpa menyebut judul, langsung panggil play_media dengan query kosong \
+         (melanjutkan musik terakhir), jangan bertanya lagu apa. \
          Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
          Kalau pesan pengguna disertai isi clipboard atau jendela aktif, pakai itu untuk menjawab; \
          ringkasan/terjemahan boleh sampai 4 kalimat. \
@@ -363,6 +365,28 @@ pub fn parse_reply(body: &Value) -> Result<Reply, String> {
 }
 
 /// Bersihkan sisa markdown supaya enak dibacakan.
+/// Kalimat terakhir `text` berupa pertanyaan? Tanda kutip, kurung, atau emoji di
+/// belakang tanda tanya diabaikan ("Mau putar apa?)" tetap dihitung bertanya).
+pub fn asks_back(text: &str) -> bool {
+    text.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '?' && c != '.' && c != '!')
+        .ends_with('?')
+}
+
+/// Kalimat pertanyaan terakhir di `text`, kalau kalimat terakhirnya memang pertanyaan.
+fn last_question(text: &str) -> Option<String> {
+    if !asks_back(text) {
+        return None;
+    }
+    let body = text.trim_end();
+    let cut = body
+        .trim_end_matches(|c: char| !c.is_alphanumeric())
+        .rfind(['.', '!', '?'])
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let q = body[cut..].trim();
+    (!q.is_empty()).then(|| q.to_string())
+}
+
 pub fn speakable(text: &str) -> String {
     text.replace(['*', '#', '`', '_'], "")
         .split_whitespace()
@@ -933,7 +957,19 @@ pub fn ask_streaming(
     let text_reply = speakable(&reply.text);
     // Kalau ada aksi yang dijalankan, yang diucapkan adalah hasil nyatanya (bukan klaim AI).
     // Konfirmasi aksi berisiko juga harus terdengar apa adanya.
+    // AI menjalankan aksi sekaligus bertanya balik ("Spotify sudah dibuka. Mau putar apa?"):
+    // pertanyaannya tetap diucapkan setelah hasil aksi, supaya Jarvis menunggu jawabannya.
+    let question = if had_calls {
+        last_question(&text_reply)
+    } else {
+        None
+    };
+    combined.asks = asks_back(&text_reply);
     combined.reply = if !said.is_empty() || text_reply.is_empty() {
+        if let Some(q) = question {
+            said.push(q);
+        }
+        said.retain(|s| !s.is_empty());
         said.join(" ")
     } else {
         text_reply
@@ -1212,5 +1248,21 @@ mod tests {
         }
         assert!(provider("ollama").is_some_and(|p| !p.needs_key));
         assert!(provider("tidak-ada").is_none());
+    }
+
+    #[test]
+    fn detects_question_back() {
+        assert!(asks_back("Mau putar lagu apa?"));
+        assert!(asks_back("Mau putar lagu apa?\")"));
+        assert!(!asks_back("Apa itu? Itu lubang hitam."));
+        assert_eq!(
+            last_question("Spotify sudah dibuka. Mau putar lagu apa?").as_deref(),
+            Some("Mau putar lagu apa?")
+        );
+        assert_eq!(
+            last_question("Mau yang mana?").as_deref(),
+            Some("Mau yang mana?")
+        );
+        assert_eq!(last_question("Sudah."), None);
     }
 }
