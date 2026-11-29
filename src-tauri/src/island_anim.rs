@@ -5,6 +5,8 @@
 use crate::assistant::AssistantState;
 use crate::overlay::Model;
 
+pub const ANIMATION_MS: u32 = 16;
+
 /// Nilai yang bergerak halus menuju target (pegas teredam sederhana).
 #[derive(Debug, Clone, Copy)]
 pub struct Smooth {
@@ -22,9 +24,13 @@ impl Smooth {
 
     /// Maju `dt` detik; true kalau masih bergerak.
     pub fn step(&mut self, dt: f32) -> bool {
+        self.step_to(dt, 0.4)
+    }
+
+    pub fn step_to(&mut self, dt: f32, tolerance: f32) -> bool {
         let k = 1.0 - (-dt / 0.075).exp();
         self.value += (self.target - self.value) * k;
-        if (self.target - self.value).abs() < 0.4 {
+        if (self.target - self.value).abs() < tolerance {
             self.value = self.target;
             return false;
         }
@@ -41,6 +47,15 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::TAU * (t / p - delay)).cos()
 }
 
+pub const MINI_WIDTH: f32 = 300.0;
+pub const PLAYER_WIDTH: f32 = 380.0;
+
+/// Campuran konten mengikuti lebar yang sedang digambar, juga saat arah hover berbalik.
+pub fn player_reveal(width: f32) -> f32 {
+    let p = ((width - MINI_WIDTH) / (PLAYER_WIDTH - MINI_WIDTH)).clamp(0.0, 1.0);
+    p * p * (3.0 - 2.0 * p)
+}
+
 /// Bukaan mata dan waktu tunggu frame berikutnya. Diam menunggu di antara kedipan.
 pub fn idle_blink(elapsed: std::time::Duration) -> (f32, u32) {
     let ms = elapsed.as_millis() as u64;
@@ -52,7 +67,7 @@ pub fn idle_blink(elapsed: std::time::Duration) -> (f32, u32) {
         return (1.0, (4900 - phase) as u32);
     }
     let scale = 1.0 - 0.8 * (std::f32::consts::PI * phase as f32 / 240.0).sin();
-    (scale, 33)
+    (scale, ANIMATION_MS.min((240 - phase) as u32))
 }
 
 /// Skala tinggi tiap bar logo untuk status `state` pada waktu `t`.
@@ -73,6 +88,20 @@ pub enum Mode {
     Card,
     Mini,
     Player,
+}
+
+impl Mode {
+    pub fn is_media(self) -> bool {
+        matches!(self, Self::Mini | Self::Player)
+    }
+
+    pub fn scene_key(self, state: AssistantState) -> (Self, Option<AssistantState>) {
+        match self {
+            Self::Card => (self, Some(state)),
+            Self::Player => (Self::Mini, None),
+            _ => (self, None),
+        }
+    }
 }
 
 pub fn mode_of(m: &Model, hover: bool) -> Mode {
@@ -128,12 +157,28 @@ mod tests {
     }
 
     #[test]
+    fn player_reveal_follows_width_when_hover_reverses() {
+        let mut width = Smooth::new(MINI_WIDTH);
+        assert_eq!(player_reveal(width.value), 0.0);
+        width.target = PLAYER_WIDTH;
+        width.step(0.048);
+        let opening = player_reveal(width.value);
+        assert!(opening > 0.0 && opening < 1.0);
+        width.target = MINI_WIDTH;
+        assert_eq!(player_reveal(width.value), opening);
+        width.step(0.016);
+        assert!(player_reveal(width.value) < opening);
+        assert_eq!(player_reveal(PLAYER_WIDTH), 1.0);
+    }
+
+    #[test]
     fn idle_blink_sleeps_between_blinks() {
         let at = |ms| idle_blink(std::time::Duration::from_millis(ms));
         assert_eq!(at(0), (1.0, 900));
         let (eyes, next) = at(1020);
         assert!(eyes < 0.25);
-        assert_eq!(next, 33);
+        assert_eq!(next, ANIMATION_MS);
+        assert_eq!(at(1139).1, 1);
         assert_eq!(at(1140), (1.0, 4660));
     }
 

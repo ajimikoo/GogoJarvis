@@ -2,8 +2,8 @@
 //!
 //! - Satu thread dengan antrean pesan sendiri. Model diubah lewat `overlay::update`, lalu
 //!   `wake()` mengirim pesan ke thread ini.
-//! - Frame hanya digambar selama ada yang bergerak (ukuran berubah, logo beranimasi saat
-//!   Jarvis aktif, equalizer saat musik bermain, dan kedipan maskot sesekali).
+//! - Frame hanya digambar saat ukuran berubah, logo Jarvis bergerak, maskot berkedip,
+//!   atau posisi lagu pada panel pemutar berubah.
 //! - Saat siaga, padamkan frame di antara kedipan. Layar penuh menyembunyikan maskot.
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use windows::core::{w, Interface, Result, PCWSTR};
+use windows::core::{w, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
@@ -36,7 +36,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
+    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
     MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -47,7 +47,10 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
-use crate::island_anim::{bar_scales, idle_blink, mode_of, wave, Mode, Smooth};
+use crate::island_anim::{
+    bar_scales, idle_blink, mode_of, player_reveal, wave, Mode, Smooth, ANIMATION_MS, MINI_WIDTH,
+    PLAYER_WIDTH,
+};
 use crate::overlay::{self, Model};
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
@@ -57,6 +60,8 @@ const WIN_H: f32 = 300.0;
 const EAR: f32 = 14.0;
 const WM_MODEL: u32 = WM_APP + 1;
 const FRAME_TIMER: usize = 1;
+const MINI_HEIGHT: f32 = 36.0;
+const CARD_WIDTH: f32 = 520.0;
 /// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
 const MOUSE_LEAVE: u32 = 0x02A3;
 
@@ -101,6 +106,7 @@ const SIGNAL: u32 = 0xff6a33;
 const MIC_DOT: u32 = 0xf4f5f6;
 const J_PAPER: u32 = 0xf4f5f6;
 const SPOTIFY: u32 = 0x1ed760;
+const YOUTUBE: u32 = 0xff5555;
 const BROWSER: u32 = 0xd6dde8;
 
 // ---------------------------------------------------------------- tampilan
@@ -110,17 +116,25 @@ struct Gfx {
     dc: ID2D1DeviceContext,
     _target: IDCompositionTarget,
     _visual: IDCompositionVisual,
-    dcomp: IDCompositionDevice,
+    _dcomp: IDCompositionDevice,
     dw: IDWriteFactory,
     dpi: u32,
     cover: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
+    mini_label: Option<MiniLabel>,
+    shape: Option<IslandShape>,
+}
+
+struct IslandShape {
+    size: (f32, f32, f32),
+    geometry: ID2D1PathGeometry,
 }
 
 struct View {
     hwnd: HWND,
     gfx: Option<Gfx>,
-    model: Model,
-    mode: Mode,
+    scene: Scene,
+    opacity: Smooth,
+    outgoing: Vec<FadingScene>,
     w: Smooth,
     h: Smooth,
     r: Smooth,
@@ -132,18 +146,46 @@ struct View {
     started: Instant,
     last_frame: Instant,
     timer_ms: u32,
+    region_pixels: Option<(i32, i32, i32)>,
+    idle_since: Instant,
+    gaze: [Smooth; 2],
+    hit: PlayerHit,
+    transparent: bool,
+}
+
+struct Scene {
+    model: Model,
+    mode: Mode,
+    from_idle: bool,
+    text: AssistantLayouts,
     /// Hitung mundur menunggu jawaban dimulai kapan (kunci: balasan + detik).
     wait_key: String,
     wait_since: Instant,
-    idle_since: Instant,
-    awake_from_idle: Option<Instant>,
-    gaze: (f32, f32),
     /// Lagu terakhir diterima (untuk memperkirakan posisi progres).
     media_at: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct SceneFrame {
+    width: f32,
+    time: f32,
+    gaze: (f32, f32),
+    eyes_open: f32,
+    opacity: f32,
+    mark_progress: f32,
+}
+
+struct FadingScene {
+    scene: Scene,
+    frame: SceneFrame,
+    opacity: Smooth,
+}
+
+#[derive(Default)]
+struct PlayerHit {
     /// Tombol pemutar (x, y, ukuran, aksi) dalam DIP, dari frame terakhir.
     buttons: Vec<(f32, f32, f32, &'static str)>,
     seek_area: Option<(D2D_RECT_F, u64)>,
-    transparent: bool,
 }
 
 fn run() -> Result<()> {
@@ -182,8 +224,17 @@ fn run() -> Result<()> {
         let view = Box::new(View {
             hwnd,
             gfx: None,
-            model: Model::default(),
-            mode: Mode::None,
+            scene: Scene {
+                model: Model::default(),
+                mode: Mode::None,
+                from_idle: false,
+                text: AssistantLayouts::default(),
+                wait_key: String::new(),
+                wait_since: now,
+                media_at: now,
+            },
+            opacity: Smooth::new(0.0),
+            outgoing: Vec::new(),
             w: Smooth::new(140.0),
             h: Smooth::new(36.0),
             r: Smooth::new(18.0),
@@ -194,14 +245,10 @@ fn run() -> Result<()> {
             started: now,
             last_frame: now,
             timer_ms: 0,
-            wait_key: String::new(),
-            wait_since: now,
+            region_pixels: None,
             idle_since: now,
-            awake_from_idle: None,
-            gaze: (0.0, 0.0),
-            media_at: now,
-            buttons: Vec::new(),
-            seek_area: None,
+            gaze: [Smooth::new(0.0); 2],
+            hit: PlayerHit::default(),
             transparent: true,
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
@@ -252,16 +299,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 view.tracking = true;
             }
-            if view.mode == Mode::Idle {
+            if view.scene.mode == Mode::Idle {
                 let scale = view.scale();
                 let x = (lp.0 & 0xffff) as i16 as f32 / scale;
                 let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
-                view.gaze = (
+                view.update_gaze([
                     ((x - WIN_W / 2.0) / 9.0).clamp(-5.0, 5.0),
                     ((y - 11.5) / 5.0).clamp(-2.0, 2.0),
-                );
-                view.schedule(16);
-            } else if !view.hover {
+                ]);
+            } else if view.scene.mode == Mode::Mini {
                 view.hover = true;
                 view.on_model();
             }
@@ -269,9 +315,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         MOUSE_LEAVE => {
             view.tracking = false;
-            if view.mode == Mode::Idle {
-                view.gaze = (0.0, 0.0);
-                view.schedule(16);
+            if view.scene.mode == Mode::Idle {
+                view.update_gaze([0.0; 2]);
             }
             if view.hover {
                 view.hover = false;
@@ -295,50 +340,96 @@ impl View {
         self.gfx.as_ref().map(|g| g.dpi).unwrap_or(96) as f32 / 96.0
     }
 
-    fn on_model(&mut self) {
-        let model = overlay::snapshot();
-        let was = self.mode;
-        if model.media != self.model.media {
-            self.media_at = Instant::now();
+    fn update_gaze(&mut self, target: [f32; 2]) {
+        if self.gaze.map(|axis| axis.target) != target {
+            for (axis, value) in self.gaze.iter_mut().zip(target) {
+                axis.target = value;
+            }
+            self.schedule(ANIMATION_MS);
         }
-        if model.media.is_none() {
+    }
+
+    fn on_model(&mut self) {
+        let now = Instant::now();
+        let model = overlay::snapshot();
+        let was = self.scene.mode;
+        let mut mode = mode_of(&model, self.hover);
+        if !mode.is_media() {
             self.hover = false;
         }
-        self.model = model;
-        self.mode = mode_of(&self.model, self.hover);
-        if self.mode == Mode::Idle && island::fullscreen_busy() {
-            self.mode = Mode::None;
+        if mode == Mode::Idle && island::fullscreen_busy() {
+            mode = Mode::None;
         }
-        if self.mode == Mode::Idle && was != Mode::Idle {
-            self.idle_since = Instant::now();
-            self.gaze = (0.0, 0.0);
-        }
-        if was == Mode::Idle && matches!(self.mode, Mode::Compact | Mode::Card) {
-            self.awake_from_idle = Some(Instant::now());
-        } else if !matches!(self.mode, Mode::Compact | Mode::Card) {
-            self.awake_from_idle = None;
-        }
-        if self.model.media.is_none() {
-            if let Some(gfx) = self.gfx.as_mut() {
-                gfx.cover = None;
+        let media_at = if model.media == self.scene.model.media {
+            self.scene.media_at
+        } else {
+            now
+        };
+        let next_key = mode.scene_key(model.assistant.state);
+        if next_key == was.scene_key(self.scene.model.assistant.state) {
+            self.scene.model = model;
+            self.scene.mode = mode;
+            self.scene.media_at = media_at;
+        } else {
+            let frame = self.scene_frame();
+            let old = std::mem::replace(
+                &mut self.scene,
+                Scene {
+                    model,
+                    mode,
+                    from_idle: was == Mode::Idle && matches!(mode, Mode::Compact | Mode::Card),
+                    text: AssistantLayouts::default(),
+                    media_at,
+                    wait_key: String::new(),
+                    wait_since: now,
+                },
+            );
+            // Ambil kembali opacity terakhir jika segera kembali ke tampilan sebelumnya.
+            let resume = self
+                .outgoing
+                .iter()
+                .position(|old| {
+                    old.scene.mode.scene_key(old.scene.model.assistant.state) == next_key
+                })
+                .map(|index| self.outgoing.remove(index));
+            if was != Mode::None && self.opacity.value > 0.0 {
+                let mut opacity = self.opacity;
+                opacity.target = 0.0;
+                self.outgoing.push(FadingScene {
+                    scene: old,
+                    frame,
+                    opacity,
+                });
+            }
+            self.opacity = Smooth::new(resume.as_ref().map_or(0.0, |old| old.opacity.value));
+            self.opacity.target = if mode == Mode::None { 0.0 } else { 1.0 };
+            if let Some(earlier) = resume {
+                self.scene.text = earlier.scene.text;
+                self.scene.wait_key = earlier.scene.wait_key;
+                self.scene.wait_since = earlier.scene.wait_since;
             }
         }
+        if mode == Mode::Idle && was != Mode::Idle {
+            self.idle_since = now;
+            self.gaze = [Smooth::new(0.0); 2];
+        }
 
-        if self.mode == Mode::None {
+        if mode == Mode::None {
             // Naik kembali ke luar layar, lalu jendela disembunyikan (lihat frame()).
+            self.target_size(self.w.value, self.h.value, self.r.value);
             self.y.target = -(self.h.value + 30.0);
         } else {
             if !self.shown {
-                self.appear(was);
+                self.appear();
             }
             self.y.target = 0.0;
         }
-        self.set_click_through(matches!(self.mode, Mode::Compact | Mode::Card | Mode::None));
-        self.schedule(16);
+        self.set_click_through(matches!(mode, Mode::Compact | Mode::Card | Mode::None));
+        self.schedule(ANIMATION_MS);
     }
 
     /// Tampilkan jendela di monitor tempat kursor berada, mulai dari luar layar (turun).
-    fn appear(&mut self, _was: Mode) {
+    fn appear(&mut self) {
         // SAFETY: jendela milik thread ini.
         unsafe {
             let mut cursor = POINT::default();
@@ -374,7 +465,7 @@ impl View {
                 SWP_NOACTIVATE,
             );
             if self.gfx.as_ref().map(|g| g.dpi) != Some(dpi) {
-                self.gfx = None;
+                self.drop_graphics();
             }
             if self.gfx.is_none() {
                 match Gfx::new(self.hwnd, dpi) {
@@ -426,7 +517,8 @@ impl View {
     }
 
     fn frame(&mut self) {
-        if self.mode == Mode::None && !self.shown {
+        let mode = self.scene.mode;
+        if mode == Mode::None && !self.shown {
             if island::fullscreen_busy() {
                 self.schedule(2000);
             } else {
@@ -434,7 +526,7 @@ impl View {
             }
             return;
         }
-        if self.mode == Mode::Idle && island::fullscreen_busy() {
+        if mode == Mode::Idle && island::fullscreen_busy() {
             self.on_model();
             return;
         }
@@ -442,69 +534,113 @@ impl View {
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
-        let size = self.draw();
-        if let Some((w, h, r)) = size {
-            self.w.target = w;
-            self.h.target = h;
-            self.r.target = r;
+        match mode {
+            Mode::Idle => self.target_size(88.0, 23.0, 10.0),
+            Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
+            Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
+            Mode::Mini => self.target_size(MINI_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Player => {
+                let has_timeline = self
+                    .scene
+                    .model
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.duration_ms > 0);
+                self.target_size(PLAYER_WIDTH, if has_timeline { 86.0 } else { 64.0 }, 26.0);
+            }
+            _ => {}
         }
-        let previous = (self.w.value, self.h.value, self.y.value);
-        let mut moving = false;
         for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.y] {
-            moving |= s.step(dt);
+            s.step(dt);
         }
-        if previous != (self.w.value, self.h.value, self.y.value) {
-            self.region();
+        self.opacity.step_to(dt, 0.01);
+        for previous in &mut self.outgoing {
+            previous.opacity.step_to(dt, 0.01);
+        }
+        self.outgoing
+            .retain(|previous| previous.opacity.value > 0.0);
+        for axis in &mut self.gaze {
+            axis.step_to(dt, 0.05);
+        }
+        self.region();
+        if let Some(height) = self.draw() {
+            self.h.target = height;
         }
 
-        if self.mode == Mode::None && !self.y.moving() {
+        if mode == Mode::None && !self.y.moving() {
             // Sudah naik ke luar layar: sembunyikan dan berhenti menggambar.
             // SAFETY: jendela milik thread ini.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
+            self.outgoing.clear();
             self.schedule(2000);
             return;
         }
 
         // Berapa sering frame berikutnya diperlukan; 0 = semuanya diam.
-        let busy = moving || self.w.moving() || self.h.moving() || self.y.moving();
+        let busy = [self.w, self.h, self.r, self.y, self.opacity]
+            .iter()
+            .any(Smooth::moving)
+            || self.gaze.iter().any(Smooth::moving)
+            || !self.outgoing.is_empty();
         let next = if busy {
-            16
+            ANIMATION_MS
         } else {
-            match self.mode {
+            match mode {
                 Mode::Compact | Mode::Card => 33,
                 Mode::Idle => idle_blink(self.idle_since.elapsed()).1,
-                Mode::Mini if self.model.media.as_ref().is_some_and(|m| m.playing) => 80,
-                Mode::Player if self.model.media.as_ref().is_some_and(|m| m.playing) => 1000,
+                Mode::Player => self.scene.timeline_interval(),
                 _ => 0,
             }
         };
         self.schedule(next);
     }
 
+    fn target_size(&mut self, w: f32, h: f32, r: f32) {
+        self.w.target = w;
+        self.h.target = h;
+        self.r.target = r;
+    }
+
     /// Potong region jendela seukuran pulau (+ telinga dan bayangan): di luar itu klik
     /// tembus ke jendela di bawahnya.
-    fn region(&self) {
+    fn region(&mut self) {
         let s = self.scale();
         let cx = WIN_W / 2.0;
         let half = self.w.value / 2.0 + EAR + 4.0;
         let bottom = (self.h.value + self.y.value + 10.0).max(1.0);
-        // SAFETY: region baru diserahkan ke Windows (SetWindowRgn mengambil alih).
+        let bounds = (
+            ((cx - half) * s) as i32,
+            ((cx + half) * s).ceil() as i32,
+            (bottom * s).ceil() as i32,
+        );
+        if self.region_pixels == Some(bounds) {
+            return;
+        }
+        // SAFETY: Windows mengambil alih region hanya jika SetWindowRgn sukses.
         unsafe {
-            let rgn = CreateRectRgn(
-                ((cx - half) * s) as i32,
-                0,
-                ((cx + half) * s).ceil() as i32,
-                (bottom * s).ceil() as i32,
-            );
-            SetWindowRgn(self.hwnd, Some(rgn), false);
+            let rgn = CreateRectRgn(bounds.0, 0, bounds.1, bounds.2);
+            if !rgn.is_invalid() {
+                if SetWindowRgn(self.hwnd, Some(rgn), false) != 0 {
+                    self.region_pixels = Some(bounds);
+                } else {
+                    let _ = DeleteObject(rgn.into());
+                }
+            }
         }
     }
 
     fn click(&mut self, x: f32, y: f32) {
-        if let Some((r, duration)) = self.seek_area {
+        if self.scene.mode != Mode::Player {
+            return;
+        }
+        let y = y - self.y.value;
+        if !(0.0..=self.h.value).contains(&y) {
+            return;
+        }
+        if let Some((r, duration)) = self.hit.seek_area {
             if (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y) {
                 let fraction = (x - r.left) / (r.right - r.left);
                 let position = (duration as f64 * f64::from(fraction)) as u64;
@@ -517,6 +653,7 @@ impl View {
             }
         }
         let hit = self
+            .hit
             .buttons
             .iter()
             .find(|(bx, by, s, _)| x >= *bx && x <= bx + s && y >= *by && y <= by + s)
@@ -531,7 +668,7 @@ impl View {
     }
 
     /// Gambar satu frame. Hasil: ukuran pulau yang diinginkan (lebar, tinggi, jari-jari).
-    fn draw(&mut self) -> Option<(f32, f32, f32)> {
+    fn draw(&mut self) -> Option<f32> {
         if self.gfx.is_none() {
             // Perangkat grafis sempat hilang: coba buat ulang.
             // SAFETY: jendela milik thread ini.
@@ -545,92 +682,233 @@ impl View {
             Err(e) => {
                 // Perangkat grafis hilang (driver diperbarui, layar penuh): buat ulang nanti.
                 log::warn!("pulau: gagal menggambar: {e}");
-                self.gfx = None;
+                self.drop_graphics();
+                self.hit = PlayerHit::default();
                 None
             }
         }
     }
 
-    fn draw_inner(&mut self) -> Result<Option<(f32, f32, f32)>> {
-        let t = self.started.elapsed().as_secs_f32();
-        let mode = self.mode;
-        let g = self.gfx.as_mut().expect("gfx");
-        if mode == Mode::Player {
-            g.load_cover(self.model.media.as_ref().and_then(|m| m.artwork.as_ref()));
+    fn drop_graphics(&mut self) {
+        self.gfx = None;
+        self.scene.text = AssistantLayouts::default();
+        for previous in &mut self.outgoing {
+            previous.scene.text = AssistantLayouts::default();
         }
-        let dc = &g.dc;
+    }
+
+    fn scene_frame(&self) -> SceneFrame {
+        SceneFrame {
+            width: self.w.value,
+            time: self.started.elapsed().as_secs_f32(),
+            gaze: (self.gaze[0].value, self.gaze[1].value),
+            eyes_open: idle_blink(self.idle_since.elapsed()).0,
+            opacity: self.opacity.value,
+            mark_progress: if self.scene.from_idle {
+                self.opacity.value
+            } else {
+                1.0
+            },
+        }
+    }
+
+    fn draw_inner(&mut self) -> Result<Option<f32>> {
+        let frame = self.scene_frame();
+        let g = self.gfx.as_mut().expect("gfx");
+        let dc = g.dc.clone();
         let p = Painter {
-            dc,
+            dc: &dc,
             dw: &g.dw,
-            cover: g.cover.as_ref().map(|(_, bitmap)| bitmap),
+            cover: None,
+            opacity: 1.0,
         };
-        let mut buttons = Vec::new();
-        let mut seek_area = None;
+        let (w, h, r) = (self.w.value, self.h.value, self.r.value);
+        let x0 = (WIN_W - w) / 2.0;
+        let x1 = x0 + w;
+        let size = (w, h, r);
+        if !g.shape.as_ref().is_some_and(|shape| shape.size == size) {
+            g.shape = Some(IslandShape {
+                size,
+                geometry: p.island_shape(x0, x1, h, r)?,
+            });
+        }
+        let shape = &g.shape.as_ref().expect("bentuk pulau").geometry;
+        let backdrop = p.brush(ISL, 1.0)?;
         // SAFETY: menggambar ke target milik swap chain jendela ini.
-        let want = unsafe {
+        unsafe {
             dc.BeginDraw();
             dc.Clear(Some(&rgba(0, 0.0)));
-            let x0 = (WIN_W - self.w.value) / 2.0;
-            let x1 = x0 + self.w.value;
             dc.SetTransform(&Matrix3x2::translation(0.0, self.y.value));
-            p.island(x0, x1, self.h.value, self.r.value)?;
-            // Isi digambar dalam lebar pulau saat ini; yang melebihi dipotong.
+            dc.FillGeometry(shape, &backdrop, None);
             dc.PushAxisAlignedClip(
                 &D2D_RECT_F {
                     left: x0,
                     top: 0.0,
                     right: x1,
-                    bottom: self.h.value,
+                    bottom: h,
                 },
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             );
-            let waking = self
-                .awake_from_idle
-                .map(|at| (at.elapsed().as_secs_f32() / 0.22).min(1.0));
-            let want = match mode {
-                Mode::Idle => {
-                    p.mascot(
-                        WIN_W / 2.0,
-                        self.gaze,
-                        idle_blink(self.idle_since.elapsed()).0,
-                        1.0,
-                    )?;
-                    Some((88.0, 23.0, 10.0))
-                }
-                Mode::Compact => {
-                    p.active_mark(x0 + 12.0, 9.0, 26.0, AssistantState::Listening, t, waking)?;
-                    Some(p.compact(&self.model, x0, x1)?)
-                }
-                Mode::Card => {
-                    let (since, key) = (&mut self.wait_since, &mut self.wait_key);
-                    p.active_mark(x0 + 22.0, 10.0, 24.0, self.model.assistant.state, t, waking)?;
-                    Some(p.card(&self.model, x0, x1, t, since, key)?)
-                }
-                Mode::Mini => Some(p.mini(self.model.media.as_ref().expect("media"), x0, x1, t)?),
-                Mode::Player => Some(p.player(
-                    self.model.media.as_ref().expect("media"),
-                    self.media_at,
-                    x0,
-                    x1,
-                    &mut buttons,
-                    &mut seek_area,
-                )?),
-                Mode::None => None,
-            };
+        }
+        self.hit.buttons.clear();
+        self.hit.seek_area = None;
+        let draw = (|| {
+            let mut ignored = PlayerHit::default();
+            for previous in &mut self.outgoing {
+                let frame = SceneFrame {
+                    opacity: previous.opacity.value,
+                    ..previous.frame
+                };
+                g.draw_scene(&mut previous.scene, frame, &mut ignored)?;
+            }
+            g.draw_scene(&mut self.scene, frame, &mut self.hit)
+        })();
+        // SAFETY: klip dan sesi gambar ditutup, termasuk bila salah satu scene gagal.
+        unsafe {
             dc.PopAxisAlignedClip();
             dc.SetTransform(&Matrix3x2::identity());
-            dc.EndDraw(None, None)?;
+            let end = dc.EndDraw(None, None);
+            let want = draw?;
+            end?;
             g.swap.Present(1, DXGI_PRESENT(0)).ok()?;
-            g.dcomp.Commit()?;
-            want
+            if self.outgoing.is_empty() && self.scene.model.media.is_none() {
+                g.cover = None;
+                g.mini_label = None;
+            }
+            Ok(want)
+        }
+    }
+}
+
+impl Scene {
+    fn compact_width(&self) -> f32 {
+        if self.model.assistant.partial.trim().is_empty() {
+            240.0
+        } else {
+            460.0
+        }
+    }
+
+    fn timeline_interval(&self) -> u32 {
+        let Some(media) = self
+            .model
+            .media
+            .as_ref()
+            .filter(|m| m.playing && m.duration_ms > 0)
+        else {
+            return 0;
         };
-        self.buttons = buttons;
-        self.seek_area = seek_area;
-        Ok(want)
+        let position = media
+            .position_ms
+            .saturating_add(self.media_at.elapsed().as_millis() as u64);
+        if position >= media.duration_ms {
+            return 0;
+        }
+        // Hitung ulang ketika indikator bergeser kira-kira satu DIP, atau detik berubah.
+        (media.duration_ms / 300).clamp(33, 1000) as u32
     }
 }
 
 impl Gfx {
+    fn draw_scene(
+        &mut self,
+        scene: &mut Scene,
+        frame: SceneFrame,
+        hit: &mut PlayerHit,
+    ) -> Result<Option<f32>> {
+        let reveal = player_reveal(frame.width);
+        let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
+        if let Some(media) = media {
+            if reveal > 0.0 {
+                self.load_cover(media.artwork.as_ref());
+            }
+            if reveal < 1.0 {
+                self.load_mini_label(media)?;
+            }
+        }
+        let p = Painter {
+            dc: &self.dc,
+            dw: &self.dw,
+            cover: self.cover.as_ref().map(|(_, bitmap)| bitmap),
+            opacity: frame.opacity,
+        };
+        let t = frame.time;
+        let mark_x = |dest: f32, size: f32| {
+            let origin = (WIN_W - size) / 2.0;
+            origin + (dest - origin) * frame.mark_progress
+        };
+        match scene.mode {
+            Mode::Idle => p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?,
+            Mode::Compact => {
+                let width = scene.compact_width();
+                let x = (WIN_W - frame.width.min(width)) / 2.0;
+                p.logo(
+                    mark_x(x + 12.0, 26.0),
+                    9.0,
+                    26.0,
+                    AssistantState::Listening,
+                    t,
+                    1.0,
+                )?;
+                p.compact(scene, x, width)?;
+            }
+            Mode::Card => {
+                let x = (WIN_W - frame.width.min(CARD_WIDTH)) / 2.0;
+                p.logo(
+                    mark_x(x + 22.0, 24.0),
+                    10.0,
+                    24.0,
+                    scene.model.assistant.state,
+                    t,
+                    1.0,
+                )?;
+                return p.card(scene, x, t).map(Some);
+            }
+            Mode::Mini | Mode::Player => {
+                let media = media.expect("media");
+                // Kedua layout media tetap pada posisi masing-masing saat hover berbalik.
+                if reveal < 1.0 {
+                    let mini = Painter {
+                        opacity: frame.opacity * (1.0 - reveal),
+                        ..p
+                    };
+                    mini.mini(media, self.mini_label.as_ref().expect("label"))?;
+                }
+                if reveal > 0.0 {
+                    let player = Painter {
+                        opacity: frame.opacity * reveal,
+                        ..p
+                    };
+                    player.player(media, scene.media_at, &mut hit.buttons, &mut hit.seek_area)?;
+                    if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
+                        hit.buttons.clear();
+                        hit.seek_area = None;
+                    }
+                }
+            }
+            Mode::None => {}
+        }
+        Ok(None)
+    }
+
+    fn load_mini_label(&mut self, media: &NowPlaying) -> Result<()> {
+        if self
+            .mini_label
+            .as_ref()
+            .is_some_and(|label| label.title == media.title && label.artist == media.artist)
+        {
+            return Ok(());
+        }
+        let p = Painter {
+            dc: &self.dc,
+            dw: &self.dw,
+            cover: None,
+            opacity: 1.0,
+        };
+        self.mini_label = Some(MiniLabel::new(media, &p)?);
+        Ok(())
+    }
+
     fn load_cover(&mut self, artwork: Option<&Arc<Artwork>>) {
         let Some(artwork) = artwork else {
             self.cover = None;
@@ -738,10 +1016,12 @@ impl Gfx {
                 dc,
                 _target: target,
                 _visual: visual,
-                dcomp,
+                _dcomp: dcomp,
                 dw,
                 dpi,
                 cover: None,
+                mini_label: None,
+                shape: None,
             })
         }
     }
@@ -753,6 +1033,7 @@ struct Painter<'a> {
     dc: &'a ID2D1DeviceContext,
     dw: &'a IDWriteFactory,
     cover: Option<&'a ID2D1Bitmap1>,
+    opacity: f32,
 }
 
 /// Teks satu gaya untuk diukur/digambar.
@@ -762,13 +1043,184 @@ struct Text {
     h: f32,
 }
 
+// Satu layout per peran di setiap scene, termasuk scene yang sedang memudar.
+#[derive(Default)]
+struct AssistantLayouts {
+    status: LayoutSlot,
+    latency: LayoutSlot,
+    user_label: LayoutSlot,
+    heard: LayoutSlot,
+    assistant_label: LayoutSlot,
+    reply: LayoutSlot,
+    action: LayoutSlot,
+}
+
+#[derive(Default)]
+struct LayoutSlot(Option<CachedText>);
+
+#[derive(PartialEq)]
+struct LayoutStyle {
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+    width: f32,
+    wrap: bool,
+}
+
+struct CachedText {
+    value: String,
+    style: LayoutStyle,
+    text: Text,
+    dim: Option<DimmedReply>,
+}
+
+struct DimmedReply {
+    brush: ID2D1SolidColorBrush,
+    opacity: f32,
+    shown: Option<usize>,
+    start: u32,
+}
+
+impl LayoutSlot {
+    fn get(
+        &mut self,
+        dw: &IDWriteFactory,
+        value: &str,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+        width: f32,
+        wrap: bool,
+    ) -> Result<&mut CachedText> {
+        let style = LayoutStyle {
+            size,
+            weight,
+            width,
+            wrap,
+        };
+        if !self
+            .0
+            .as_ref()
+            .is_some_and(|entry| entry.value == value && entry.style == style)
+        {
+            self.0 = Some(CachedText {
+                text: Text::new(dw, value, &style)?,
+                value: value.to_owned(),
+                style,
+                dim: None,
+            });
+        }
+        Ok(self.0.as_mut().expect("layout"))
+    }
+}
+
+impl CachedText {
+    fn dim_unspoken(&mut self, p: &Painter<'_>, shown: usize) -> Result<()> {
+        if self.dim.is_none() {
+            let opaque = Painter { opacity: 1.0, ..*p };
+            self.dim = Some(DimmedReply {
+                brush: opaque.brush(WHITE, 0.38)?,
+                opacity: 1.0,
+                shown: None,
+                start: self.value.encode_utf16().count() as u32,
+            });
+        }
+        let dim = self.dim.as_mut().expect("brush balasan");
+        if dim.opacity != p.opacity {
+            // SAFETY: brush dan layout dimiliki scene yang sama dan memakai device aktif.
+            unsafe { dim.brush.SetOpacity(p.opacity) };
+            dim.opacity = p.opacity;
+        }
+        if dim.shown != Some(shown) {
+            let next = self
+                .value
+                .chars()
+                .take(shown)
+                .map(|c| c.len_utf16() as u32)
+                .sum();
+            update_dim_range(&self.text.layout, dim.start, next, (&dim.brush).into())?;
+            dim.start = next;
+            dim.shown = Some(shown);
+        }
+        Ok(())
+    }
+}
+
+fn update_dim_range(
+    layout: &IDWriteTextLayout,
+    previous: u32,
+    next: u32,
+    effect: &IUnknown,
+) -> Result<()> {
+    if previous == next {
+        return Ok(());
+    }
+    let range = DWRITE_TEXT_RANGE {
+        startPosition: previous.min(next),
+        length: previous.abs_diff(next),
+    };
+    // SAFETY: kedua posisi berada dalam layout dan dihitung dalam unit UTF-16.
+    unsafe { layout.SetDrawingEffect((next < previous).then_some(effect), range) }
+}
+
+struct MiniLabel {
+    title: String,
+    artist: String,
+    text: Text,
+    note: Text,
+    artist_brush: Option<ID2D1SolidColorBrush>,
+}
+
+impl MiniLabel {
+    fn new(media: &NowPlaying, p: &Painter<'_>) -> Result<Self> {
+        let line = if media.artist.is_empty() {
+            media.title.clone()
+        } else {
+            format!("{} · {}", media.title, media.artist)
+        };
+        let text = p.text(
+            &line,
+            13.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            MINI_WIDTH - 84.0,
+            false,
+        )?;
+        let note = p.text("♪", 19.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 24.0, false)?;
+        let artist_brush = if media.artist.is_empty() {
+            None
+        } else {
+            let start = media.title.encode_utf16().count() as u32;
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: start,
+                length: line.encode_utf16().count() as u32 - start,
+            };
+            let brush = p.brush(WHITE, 0.62)?;
+            // SAFETY: rentang berada di dalam layout, brush disimpan bersama layout.
+            unsafe {
+                text.layout
+                    .SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, range)?;
+                text.layout.SetDrawingEffect(&brush, range)?;
+            }
+            Some(brush)
+        };
+        Ok(Self {
+            title: media.title.clone(),
+            artist: media.artist.clone(),
+            text,
+            note,
+            artist_brush,
+        })
+    }
+}
+
 /// Ada di Windows 10 dan 11 (Segoe UI Variable hanya di Windows 11).
 const FONT: PCWSTR = w!("Segoe UI");
 
 impl Painter<'_> {
     fn brush(&self, hex: u32, a: f32) -> Result<ID2D1SolidColorBrush> {
         // SAFETY: membuat brush di device context yang sedang dipakai.
-        unsafe { self.dc.CreateSolidColorBrush(&rgba(hex, a), None) }
+        unsafe {
+            self.dc
+                .CreateSolidColorBrush(&rgba(hex, a * self.opacity), None)
+        }
     }
 
     /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "…") atau
@@ -781,21 +1233,36 @@ impl Painter<'_> {
         max_w: f32,
         wrap: bool,
     ) -> Result<Text> {
+        Text::new(
+            self.dw,
+            s,
+            &LayoutStyle {
+                size,
+                weight,
+                width: max_w,
+                wrap,
+            },
+        )
+    }
+}
+
+impl Text {
+    fn new(dw: &IDWriteFactory, s: &str, style: &LayoutStyle) -> Result<Self> {
         let wide: Vec<u16> = s.encode_utf16().collect();
         // SAFETY: format dan layout DirectWrite dari string lokal.
         unsafe {
-            let format = self.dw.CreateTextFormat(
+            let format = dw.CreateTextFormat(
                 FONT,
                 None,
-                weight,
+                style.weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
-                size,
+                style.size,
                 w!("id-ID"),
             )?;
-            if !wrap {
+            if !style.wrap {
                 format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                let sign = self.dw.CreateEllipsisTrimmingSign(&format)?;
+                let sign = dw.CreateEllipsisTrimmingSign(&format)?;
                 let trim = DWRITE_TRIMMING {
                     granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
                     delimiter: 0,
@@ -803,34 +1270,19 @@ impl Painter<'_> {
                 };
                 format.SetTrimming(&trim, &sign)?;
             }
-            let layout = self
-                .dw
-                .CreateTextLayout(&wide, &format, max_w.max(1.0), 1000.0)?;
+            let layout = dw.CreateTextLayout(&wide, &format, style.width.max(1.0), 1000.0)?;
             let mut m = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut m)?;
             Ok(Text {
                 layout,
-                w: m.widthIncludingTrailingWhitespace.min(max_w),
+                w: m.widthIncludingTrailingWhitespace.min(style.width),
                 h: m.height,
             })
         }
     }
+}
 
-    /// Warnai sebagian teks (mis. bagian balasan yang belum diucapkan).
-    fn color_range(&self, t: &Text, from_utf16: u32, len: u32, hex: u32, a: f32) -> Result<()> {
-        let b = self.brush(hex, a)?;
-        // SAFETY: rentang dalam panjang teks layout.
-        unsafe {
-            t.layout.SetDrawingEffect(
-                &b,
-                DWRITE_TEXT_RANGE {
-                    startPosition: from_utf16,
-                    length: len,
-                },
-            )
-        }
-    }
-
+impl Painter<'_> {
     fn draw_text(&self, t: &Text, x: f32, y: f32, hex: u32, a: f32) -> Result<()> {
         let b = self.brush(hex, a)?;
         // SAFETY: layout dan brush valid untuk frame ini.
@@ -916,9 +1368,9 @@ impl Painter<'_> {
     }
 
     /// Bentuk pulau: atas rata menempel tepi layar, sudut bawah bulat, telinga cekung.
-    fn island(&self, x0: f32, x1: f32, h: f32, r: f32) -> Result<()> {
+    fn island_shape(&self, x0: f32, x1: f32, h: f32, r: f32) -> Result<ID2D1PathGeometry> {
         let r = r.min(h / 2.0).max(0.0);
-        let shape = self.path(|s| {
+        self.path(|s| {
             use D2D1_SWEEP_DIRECTION_CLOCKWISE as CW;
             use D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE as CCW;
             // SAFETY: sink terbuka.
@@ -941,11 +1393,7 @@ impl Painter<'_> {
             Self::arc(s, x0 - EAR, 0.0, EAR, CCW);
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
-        })?;
-        let fill = self.brush(ISL, 1.0)?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe { self.dc.FillGeometry(&shape, &fill, None) };
-        Ok(())
+        })
     }
 
     fn mascot(&self, center: f32, gaze: (f32, f32), scale: f32, alpha: f32) -> Result<()> {
@@ -960,28 +1408,6 @@ impl Painter<'_> {
             )?;
         }
         Ok(())
-    }
-
-    fn active_mark(
-        &self,
-        x: f32,
-        y: f32,
-        size: f32,
-        state: AssistantState,
-        t: f32,
-        wake_progress: Option<f32>,
-    ) -> Result<()> {
-        let p = wake_progress.unwrap_or(1.0);
-        let center = (WIN_W / 2.0) * (1.0 - p) + (x + size / 2.0) * p;
-        if p < 1.0 {
-            self.mascot(
-                center,
-                (0.0, 0.0),
-                1.0 + 0.25 * (p * std::f32::consts::PI).sin(),
-                1.0 - p,
-            )?;
-        }
-        self.logo(center - size / 2.0, y, size, state, t, p)
     }
 
     /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar oranye bergerak
@@ -1082,42 +1508,46 @@ impl Painter<'_> {
     }
 
     /// Mendengarkan (satu baris): logo, label, lalu ucapanmu yang sedang terdengar.
-    fn compact(&self, m: &Model, x0: f32, x1: f32) -> Result<(f32, f32, f32)> {
+    fn compact(&self, scene: &mut Scene, x0: f32, width: f32) -> Result<()> {
         let h = 44.0;
-        let label = self.text(
-            "Mendengarkan…",
-            13.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            200.0,
-            false,
-        )?;
-        self.draw_text(&label, x0 + 44.0, (h - label.h) / 2.0, WHITE, 1.0)?;
-        let partial = m.assistant.partial.trim();
-        if !partial.is_empty() {
-            let left = x0 + 44.0 + label.w + 10.0;
-            let heard = self.text(
-                partial,
-                14.0,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                (x1 - 18.0 - left).max(1.0),
+        let label = &scene
+            .text
+            .status
+            .get(
+                self.dw,
+                "Mendengarkan…",
+                13.0,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                200.0,
                 false,
-            )?;
-            self.draw_text(&heard, left, (h - heard.h) / 2.0, WHITE, 0.62)?;
+            )?
+            .text;
+        self.draw_text(label, x0 + 44.0, (h - label.h) / 2.0, WHITE, 1.0)?;
+        let partial = scene.model.assistant.partial.trim();
+        if !partial.is_empty() {
+            let offset = 44.0 + label.w + 10.0;
+            let heard = &scene
+                .text
+                .heard
+                .get(
+                    self.dw,
+                    partial,
+                    14.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (width - 18.0 - offset).max(1.0),
+                    false,
+                )?
+                .text;
+            self.draw_text(heard, x0 + offset, (h - heard.h) / 2.0, WHITE, 0.62)?;
         }
-        Ok((if partial.is_empty() { 240.0 } else { 460.0 }, h, 22.0))
+        Ok(())
     }
 
     /// Kartu: memproses, bicara, atau menunggu jawaban (dengan hitung mundur).
-    fn card(
-        &self,
-        m: &Model,
-        x0: f32,
-        x1: f32,
-        t: f32,
-        wait_since: &mut Instant,
-        wait_key: &mut String,
-    ) -> Result<(f32, f32, f32)> {
-        let a = &m.assistant;
+    fn card(&self, scene: &mut Scene, x0: f32, t: f32) -> Result<f32> {
+        let a = &scene.model.assistant;
+        let layouts = &mut scene.text;
+        let x1 = x0 + CARD_WIDTH;
         let asking = a.state == AssistantState::Listening;
         let (pad, top) = (22.0, 10.0);
         let status = match a.state {
@@ -1125,27 +1555,40 @@ impl Painter<'_> {
             AssistantState::Thinking => "Memproses",
             _ => "Berbicara",
         };
-        let st = self.text(status, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 300.0, false)?;
-        self.draw_text(&st, x0 + pad + 32.0, top + (24.0 - st.h) / 2.0, WHITE, 1.0)?;
+        let st = &layouts
+            .status
+            .get(
+                self.dw,
+                status,
+                12.0,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                300.0,
+                false,
+            )?
+            .text;
+        self.draw_text(st, x0 + pad + 32.0, top + (24.0 - st.h) / 2.0, WHITE, 1.0)?;
 
         // Kanan atas: lama respons, atau cincin hitung mundur saat menunggu jawaban.
         match (asking, a.wait_secs) {
             (true, Some(secs)) if a.partial.is_empty() => {
                 let key = format!("{}|{secs}", a.reply);
-                if *wait_key != key {
-                    *wait_key = key;
-                    *wait_since = Instant::now();
+                if scene.wait_key != key {
+                    scene.wait_key = key;
+                    scene.wait_since = Instant::now();
                 }
-                let left = 1.0 - wait_since.elapsed().as_secs_f32() / secs.max(1) as f32;
+                let left = 1.0 - scene.wait_since.elapsed().as_secs_f32() / secs.max(1) as f32;
                 self.ring(x1 - pad - 9.0, top + 12.0, left.clamp(0.0, 1.0))?;
             }
             _ => {
-                wait_key.clear();
+                scene.wait_key.clear();
                 if let Some(ms) = a.latency_ms.filter(|_| !asking) {
                     let txt = format!("{:.1} dtk", ms as f32 / 1000.0).replace('.', ",");
-                    let meta = self.text(&txt, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?;
+                    let meta = &layouts
+                        .latency
+                        .get(self.dw, &txt, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?
+                        .text;
                     self.draw_text(
-                        &meta,
+                        meta,
                         x1 - pad - meta.w,
                         top + (24.0 - meta.h) / 2.0,
                         WHITE,
@@ -1157,23 +1600,46 @@ impl Painter<'_> {
 
         let label_w = 60.0;
         let text_x = x0 + pad + label_w;
-        let text_w = x1 - pad - text_x;
+        let text_w = CARD_WIDTH - 2.0 * pad - label_w;
         let mut y = top + 24.0 + 10.0;
-        let you = |y: f32| -> Result<f32> {
-            let lbl = self.text("KAMU", 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, label_w, false)?;
+        let mut you = |y: f32| -> Result<f32> {
+            let lbl = &layouts
+                .user_label
+                .get(
+                    self.dw,
+                    "KAMU",
+                    11.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    label_w,
+                    false,
+                )?
+                .text;
             let body = if a.partial.is_empty() {
                 " "
             } else {
                 a.partial.as_str()
             };
-            let txt = self.text(body, 15.0, DWRITE_FONT_WEIGHT_NORMAL, text_w, true)?;
-            self.draw_text(&lbl, x0 + pad, y + 3.0, WHITE, 0.4)?;
-            self.draw_text(&txt, text_x, y, WHITE, 0.62)?;
+            let txt = &layouts
+                .heard
+                .get(self.dw, body, 15.0, DWRITE_FONT_WEIGHT_NORMAL, text_w, true)?
+                .text;
+            self.draw_text(lbl, x0 + pad, y + 3.0, WHITE, 0.4)?;
+            self.draw_text(txt, text_x, y, WHITE, 0.62)?;
             Ok(txt.h)
         };
-        let jarvis = |y: f32| -> Result<f32> {
-            let lbl = self.text("JARVIS", 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, label_w, false)?;
-            self.draw_text(&lbl, x0 + pad, y + 5.0, WHITE, 0.4)?;
+        let mut jarvis = |y: f32| -> Result<f32> {
+            let lbl = &layouts
+                .assistant_label
+                .get(
+                    self.dw,
+                    "JARVIS",
+                    11.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    label_w,
+                    false,
+                )?
+                .text;
+            self.draw_text(lbl, x0 + pad, y + 5.0, WHITE, 0.4)?;
             if a.state == AssistantState::Thinking {
                 for i in 0..3 {
                     let alpha = 0.25 + 0.75 * wave(t, 1.2, i as f32 * 0.12);
@@ -1187,22 +1653,20 @@ impl Painter<'_> {
                 }
                 return Ok(24.0);
             }
-            let txt = self.text(&a.reply, 17.0, DWRITE_FONT_WEIGHT_MEDIUM, text_w, true)?;
+            let reply = layouts.reply.get(
+                self.dw,
+                &a.reply,
+                17.0,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                text_w,
+                true,
+            )?;
             if a.state == AssistantState::Speaking {
                 // Bagian yang belum diucapkan lebih redup.
-                let said: u32 = a
-                    .reply
-                    .chars()
-                    .take(a.reply_shown)
-                    .map(|c| c.len_utf16() as u32)
-                    .sum();
-                let total = a.reply.encode_utf16().count() as u32;
-                if said < total {
-                    self.color_range(&txt, said, total - said, WHITE, 0.38)?;
-                }
+                reply.dim_unspoken(self, a.reply_shown)?;
             }
-            self.draw_text(&txt, text_x, y, WHITE, 1.0)?;
-            Ok(txt.h)
+            self.draw_text(&reply.text, text_x, y, WHITE, 1.0)?;
+            Ok(reply.text.h)
         };
         if asking {
             y += jarvis(y)? + 8.0;
@@ -1218,13 +1682,23 @@ impl Painter<'_> {
             .filter(|_| a.state == AssistantState::Speaking)
         {
             y += 10.0;
-            let chip = self.text(action, 12.0, DWRITE_FONT_WEIGHT_NORMAL, text_w, false)?;
+            let chip = &layouts
+                .action
+                .get(
+                    self.dw,
+                    action,
+                    12.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    text_w,
+                    false,
+                )?
+                .text;
             let (cw, ch) = (chip.w + 20.0, chip.h + 6.0);
             self.fill_round([x0 + pad, y, x0 + pad + cw, y + ch], ch / 2.0, WHITE, 0.1)?;
-            self.draw_text(&chip, x0 + pad + 10.0, y + 3.0, WHITE, 1.0)?;
+            self.draw_text(chip, x0 + pad + 10.0, y + 3.0, WHITE, 1.0)?;
             y += ch;
         }
-        Ok((520.0, (y + 18.0).ceil(), 28.0))
+        Ok((y + 18.0).ceil())
     }
 
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
@@ -1283,74 +1757,33 @@ impl Painter<'_> {
     fn source_color(np: &NowPlaying) -> u32 {
         if np.spotify {
             SPOTIFY
+        } else if matches!(np.source.as_str(), "YouTube" | "YouTube Music") {
+            YOUTUBE
         } else {
             BROWSER
         }
     }
 
-    /// Pemutar mini ringkas: titik sumber, judul · artis, equalizer di kanan.
-    fn mini(&self, np: &NowPlaying, x0: f32, x1: f32, t: f32) -> Result<(f32, f32, f32)> {
-        let h = 36.0;
+    /// Pemutar mini ringkas: titik sumber, judul · artis, dan not musik di kanan.
+    fn mini(&self, np: &NowPlaying, label: &MiniLabel) -> Result<()> {
+        let x0 = (WIN_W - MINI_WIDTH) / 2.0;
+        let x1 = x0 + MINI_WIDTH;
+        let cy = MINI_HEIGHT / 2.0;
         let color = Self::source_color(np);
-        self.circle(x0 + 20.0, h / 2.0, 6.0, color, 0.18)?;
-        self.circle(x0 + 20.0, h / 2.0, 4.0, color, 1.0)?;
-        let line = if np.artist.is_empty() {
-            np.title.clone()
-        } else {
-            format!("{} · {}", np.title, np.artist)
-        };
-        let txt = self.text(
-            &line,
-            13.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            x1 - 44.0 - (x0 + 34.0),
-            false,
-        )?;
-        if !np.artist.is_empty() {
-            let start = np.title.encode_utf16().count() as u32;
-            let len = line.encode_utf16().count() as u32 - start;
-            // SAFETY: rentang dalam panjang teks.
-            unsafe {
-                txt.layout.SetFontWeight(
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_TEXT_RANGE {
-                        startPosition: start,
-                        length: len,
-                    },
-                )?;
-            }
-            self.color_range(&txt, start, len, WHITE, 0.62)?;
+        self.circle(x0 + 20.0, cy, 6.0, color, 0.18)?;
+        self.circle(x0 + 20.0, cy, 4.0, color, 1.0)?;
+        if let Some(brush) = &label.artist_brush {
+            // SAFETY: brush milik device context ini, masih dipakai oleh layout.
+            unsafe { brush.SetOpacity(self.opacity) };
         }
-        self.draw_text(&txt, x0 + 34.0, (h - txt.h) / 2.0, WHITE, 1.0)?;
-        // Equalizer tetap bergerak selama media sedang diputar.
-        let stroke = self.stroke()?;
-        let b = self.brush(color, 1.0)?;
-        for i in 0..4 {
-            let level = if np.playing {
-                0.25 + 0.75 * wave(t, 1.1, [0.0, 0.18, 0.36, 0.09][i])
-            } else {
-                [0.45, 0.8, 0.6, 0.35][i]
-            };
-            let bx = x1 - 30.0 + i as f32 * 4.0;
-            let bh = 12.0 * level;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe {
-                self.dc.DrawLine(
-                    Vector2 {
-                        X: bx,
-                        Y: h / 2.0 + 6.0,
-                    },
-                    Vector2 {
-                        X: bx,
-                        Y: h / 2.0 + 6.0 - bh,
-                    },
-                    &b,
-                    2.0,
-                    &stroke,
-                );
-            }
-        }
-        Ok((300.0, h, 18.0))
+        self.draw_text(&label.text, x0 + 34.0, cy - label.text.h / 2.0, WHITE, 1.0)?;
+        self.draw_text(
+            &label.note,
+            x1 - 28.0 - label.note.w / 2.0,
+            cy - label.note.h / 2.0,
+            color,
+            if np.playing { 1.0 } else { 0.55 },
+        )
     }
 
     fn draw_cover(&self, cover: &ID2D1Bitmap1, tile: D2D_RECT_F) -> Result<()> {
@@ -1376,7 +1809,7 @@ impl Painter<'_> {
             self.dc.DrawBitmap(
                 cover,
                 Some(&tile),
-                1.0,
+                self.opacity,
                 D2D1_INTERPOLATION_MODE_LINEAR,
                 None,
                 None,
@@ -1392,11 +1825,11 @@ impl Painter<'_> {
         &self,
         np: &NowPlaying,
         at: Instant,
-        x0: f32,
-        x1: f32,
         buttons: &mut Vec<(f32, f32, f32, &'static str)>,
         seek_area: &mut Option<(D2D_RECT_F, u64)>,
-    ) -> Result<(f32, f32, f32)> {
+    ) -> Result<()> {
+        let x0 = (WIN_W - PLAYER_WIDTH) / 2.0;
+        let x1 = x0 + PLAYER_WIDTH;
         let (pad, top) = (18.0, 10.0);
         let color = Self::source_color(np);
         let tile = D2D_RECT_F {
@@ -1505,14 +1938,13 @@ impl Painter<'_> {
             bx += 34.0;
         }
 
-        let mut h = top + 40.0 + 14.0;
         if np.duration_ms > 0 {
             let elapsed = if np.playing {
                 at.elapsed().as_millis() as u64
             } else {
                 0
             };
-            let pos = (np.position_ms + elapsed).min(np.duration_ms);
+            let pos = np.position_ms.saturating_add(elapsed).min(np.duration_ms);
             let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
             let a = self.text(&clock(pos), 11.0, DWRITE_FONT_WEIGHT_NORMAL, 60.0, false)?;
             let b = self.text(
@@ -1546,8 +1978,57 @@ impl Painter<'_> {
                 WHITE,
                 1.0,
             )?;
-            h = y + a.h + 12.0;
         }
-        Ok((380.0, h.ceil(), 26.0))
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod text_layout_tests {
+    use super::*;
+
+    #[test]
+    fn assistant_layout_is_reused_until_text_or_width_changes() -> Result<()> {
+        // SAFETY: DirectWrite factory creation has no preconditions.
+        let dw: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        let mut slot = LayoutSlot::default();
+        let mut layout = |value, width| {
+            slot.get(&dw, value, 15.0, DWRITE_FONT_WEIGHT_NORMAL, width, true)
+                .map(|entry| entry.text.layout.clone())
+        };
+        let first = layout("halo", 120.0)?;
+        assert_eq!(first, layout("halo", 120.0)?);
+        let resized = layout("halo", 180.0)?;
+        assert_ne!(first, resized);
+        assert_ne!(resized, layout("halo Jarvis", 180.0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn cached_reply_clears_dim_effect_as_speech_advances() -> Result<()> {
+        // SAFETY: DirectWrite factory creation has no preconditions.
+        let dw: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        let mut slot = LayoutSlot::default();
+        let reply = slot.get(&dw, "A🦀B", 17.0, DWRITE_FONT_WEIGHT_MEDIUM, 200.0, true)?;
+        let layout = &reply.text.layout;
+        let effect: IUnknown = dw.cast()?;
+        let dimmed = |pos| -> Result<bool> {
+            let mut effect = None;
+            // SAFETY: all tested positions are within the text's UTF-16 length.
+            unsafe { layout.GetDrawingEffect(pos, &mut effect, None)? };
+            Ok(effect.is_some())
+        };
+
+        update_dim_range(layout, 4, 0, &effect)?;
+        assert!(dimmed(0)?);
+        update_dim_range(layout, 0, 3, &effect)?;
+        assert!(!dimmed(2)?);
+        assert!(dimmed(3)?);
+        update_dim_range(layout, 3, 4, &effect)?;
+        assert!(!dimmed(3)?);
+        update_dim_range(layout, 4, 1, &effect)?;
+        assert!(!dimmed(0)?);
+        assert!(dimmed(1)?);
+        Ok(())
     }
 }

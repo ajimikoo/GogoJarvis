@@ -55,7 +55,7 @@ pub struct Artwork {
 pub struct NowPlaying {
     /// Nama sumber yang mudah dikenali, mis. "Spotify", "Chrome".
     pub source: String,
-    /// Sumbernya Spotify (warna titik di pulau).
+    /// Sumbernya Spotify (warna indikator di pulau).
     pub spotify: bool,
     pub title: String,
     pub artist: String,
@@ -191,10 +191,12 @@ pub fn seek(position_ms: u64) -> Result<(), String> {
 /// Nama sumber dari AppUserModelId sesi media, mis. "Spotify.exe" → "Spotify",
 /// "Chrome" → "Chrome", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic" → "Media Player".
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn source_label(app_id: &str) -> (String, bool) {
+pub fn source_label(app_id: &str, subtitle: &str) -> (String, bool) {
     let id = app_id.to_lowercase();
     let known: &[(&str, &str)] = &[
         ("spotify", "Spotify"),
+        ("youtubemusic", "YouTube Music"),
+        ("youtube", "YouTube"),
         ("msedge", "Edge"),
         ("chrome", "Chrome"),
         ("firefox", "Firefox"),
@@ -205,6 +207,16 @@ pub fn source_label(app_id: &str) -> (String, bool) {
         ("vlc", "VLC"),
     ];
     if let Some((_, name)) = known.iter().find(|(k, _)| id.contains(k)) {
+        if matches!(*name, "Edge" | "Chrome" | "Firefox" | "Brave" | "Opera") {
+            let site = match subtitle.trim().to_ascii_lowercase().as_str() {
+                "youtube music" | "music.youtube.com" => Some("YouTube Music"),
+                "youtube" | "youtube.com" | "www.youtube.com" => Some("YouTube"),
+                _ => None,
+            };
+            if let Some(site) = site {
+                return (site.into(), false);
+            }
+        }
         return (name.to_string(), *name == "Spotify");
     }
     let last = app_id
@@ -340,7 +352,11 @@ mod imp {
                 .SourceAppUserModelId()
                 .map(|i| i.to_string_lossy())
                 .unwrap_or_default();
-            let (source, spotify) = source_label(&id);
+            let subtitle = props
+                .Subtitle()
+                .map(|s| s.to_string_lossy())
+                .unwrap_or_default();
+            let (source, spotify) = source_label(&id, &subtitle);
             let info = s.GetPlaybackInfo().ok();
             let playing =
                 info.as_ref().and_then(|i| i.PlaybackStatus().ok()) == Some(Status::Playing);
@@ -552,14 +568,24 @@ mod tests {
 
     #[test]
     fn labels_sources() {
-        assert_eq!(source_label("Spotify.exe"), ("Spotify".into(), true));
-        assert_eq!(source_label("Chrome"), ("Chrome".into(), false));
-        assert_eq!(source_label("MSEdge"), ("Edge".into(), false));
+        assert_eq!(source_label("Spotify.exe", ""), ("Spotify".into(), true));
+        assert_eq!(source_label("Chrome", ""), ("Chrome".into(), false));
+        assert_eq!(source_label("MSEdge", ""), ("Edge".into(), false));
+        assert_eq!(source_label("YouTube.exe", ""), ("YouTube".into(), false));
         assert_eq!(
-            source_label("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic").0,
+            source_label("Chrome", " www.youtube.com "),
+            ("YouTube".into(), false)
+        );
+        assert_eq!(
+            source_label("MSEdge", "music.youtube.com"),
+            ("YouTube Music".into(), false)
+        );
+        assert_eq!(source_label("Chrome", "Vimeo"), ("Chrome".into(), false));
+        assert_eq!(
+            source_label("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "").0,
             "Media Player"
         );
-        assert_eq!(source_label("C:\\Apps\\foobar2000.exe").0, "Foobar2000");
+        assert_eq!(source_label("C:\\Apps\\foobar2000.exe", "").0, "Foobar2000");
     }
 
     #[test]
