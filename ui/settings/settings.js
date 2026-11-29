@@ -40,6 +40,10 @@ function render(s) {
   $("mic_device").value = s.mic_device ?? "";
   $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
   $("chime_enabled").setAttribute("aria-checked", String(s.chime_enabled));
+  $("voice_barge_in").setAttribute("aria-checked", String(s.voice_barge_in));
+  $("voice_match").setAttribute("aria-checked", String(s.voice_match));
+  $("voice_match_strictness").value = s.voice_match_strictness;
+  $("voice_match_strictness_out").textContent = s.voice_match_strictness;
   $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
@@ -49,6 +53,7 @@ function render(s) {
   for (const id of ["briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) $(id).setAttribute("aria-checked", String(s[id]));
   for (const id of ["briefing_city", "briefing_calendar", "music_dir"]) if (document.activeElement !== $(id)) $(id).value = s[id];
   renderPersonas();
+  renderVoiceMatch();
   renderModel();
   renderCommands();
   renderAi();
@@ -470,7 +475,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "island_media", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "island_media", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
@@ -660,7 +665,9 @@ listen("ear://status", (e) => renderStatus(e.payload));
 window.addEventListener("focus", () => loadMics());
 listen("ear://heard", (e) => {
   const { text, for_jarvis } = e.payload;
-  $("heard").textContent = `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
+  $("heard").textContent = text.startsWith("(")
+    ? `Terakhir terdengar: ${text}`
+    : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
 });
 listen("ear://level", (e) => {
   const on = Math.round(e.payload * 10);
@@ -835,3 +842,120 @@ $("miss_clear").addEventListener("click", async () => {
   await invoke("clear_misses").catch((err) => toast(String(err), true));
   await loadMisses();
 });
+
+// Voice Match: bawaan mati. Model (26 MB) baru diunduh saat dinyalakan.
+const VM_KEY = "speaker-match";
+let vm = { model: false, enrolled: false, enrolling: false, phrases: 3 };
+let vmDownloading = false;
+let vmStep = 0;
+
+function vmPhrases() {
+  const p = settings?.prefix ?? "Hey Jarvis";
+  return [`${p}, nyalakan musik`, `${p}, jam berapa sekarang?`, `${p}, pasang timer lima menit`];
+}
+
+function renderVoiceMatch() {
+  if (!settings) return;
+  const on = settings.voice_match;
+  $("vm_progress").hidden = !vmDownloading;
+  $("vm_enroll_row").hidden = !on || vmDownloading;
+  $("vm_strict_row").hidden = !on || !vm.enrolled;
+  $("vm_reset").hidden = !vm.enrolled || vm.enrolling;
+  if (vmDownloading) return;
+  if (!vm.model) {
+    $("vm_enroll_title").textContent = "Model Voice Match belum diunduh";
+    $("vm_enroll_note").textContent = "Dibutuhkan sekali (26 MB), setelah itu berjalan tanpa internet.";
+    $("vm_enroll").textContent = "Unduh 26 MB";
+    $("vm_enroll").disabled = false;
+    return;
+  }
+  if (vm.enrolling) {
+    const phrases = vmPhrases();
+    const next = phrases[Math.min(vmStep, phrases.length - 1)];
+    $("vm_enroll_title").textContent = `Merekam suara (${Math.min(vmStep + 1, vm.phrases)}/${vm.phrases})`;
+    $("vm_enroll_note").textContent = vmStep >= vm.phrases ? "Menyimpan sidik suara…" : `Ucapkan dengan suara biasa: “${next}”`;
+    $("vm_enroll").textContent = "Batal";
+    $("vm_enroll").disabled = vmStep >= vm.phrases;
+    return;
+  }
+  $("vm_enroll").disabled = false;
+  if (vm.enrolled) {
+    $("vm_enroll_title").textContent = "Suaramu sudah terdaftar";
+    $("vm_enroll_note").textContent = "Perintah dari suara lain diabaikan. Daftarkan ulang kalau sering ditolak.";
+    $("vm_enroll").textContent = "Daftarkan ulang";
+  } else {
+    $("vm_enroll_title").textContent = "Daftarkan suaramu";
+    $("vm_enroll_note").textContent = `Ucapkan ${vm.phrases} kalimat pendek. Sebelum terdaftar, semua suara masih diterima.`;
+    $("vm_enroll").textContent = "Daftarkan";
+  }
+}
+
+async function loadVoiceMatch() {
+  try {
+    vm = await invoke("voice_match_status");
+  } catch (err) {
+    toast(String(err), true);
+  }
+  renderVoiceMatch();
+}
+
+async function downloadVoiceMatch() {
+  vmDownloading = true;
+  $("vm_progress_bar").style.width = "0%";
+  renderVoiceMatch();
+  try {
+    await invoke("download_model", { key: VM_KEY });
+    toast("Model Voice Match terpasang");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    vmDownloading = false;
+    await loadVoiceMatch();
+  }
+}
+
+$("voice_match").addEventListener("click", async () => {
+  const on = !settings.voice_match;
+  if (!on && vm.enrolling) await invoke("voice_enroll_cancel");
+  await save({ voice_match: on });
+  await loadVoiceMatch();
+  if (on && !vm.model && !vmDownloading) downloadVoiceMatch();
+});
+$("vm_enroll").addEventListener("click", async () => {
+  if (!vm.model) return downloadVoiceMatch();
+  if (vm.enrolling) {
+    await invoke("voice_enroll_cancel");
+    return loadVoiceMatch();
+  }
+  try {
+    await invoke("voice_enroll_start");
+    vmStep = 0;
+  } catch (err) {
+    toast(String(err), true);
+  }
+  await loadVoiceMatch();
+});
+$("vm_reset").addEventListener("click", async () => {
+  await invoke("voice_match_reset");
+  toast("Sidik suara dihapus");
+  await loadVoiceMatch();
+});
+$("voice_match_strictness").addEventListener("input", (e) => ($("voice_match_strictness_out").textContent = e.target.value));
+$("voice_match_strictness").addEventListener("change", (e) => save({ voice_match_strictness: Number(e.target.value) }));
+listen("ear://enroll", async (e) => {
+  const p = e.payload;
+  vmStep = p.step;
+  if (p.done) {
+    if (p.error) toast(p.error, true);
+    else toast("Suaramu terdaftar");
+    await loadVoiceMatch();
+    return;
+  }
+  renderVoiceMatch();
+});
+listen("models://progress", (e) => {
+  const p = e.payload;
+  if (p.key !== VM_KEY || p.done || !p.total) return;
+  $("vm_progress_bar").style.width = `${Math.round((p.downloaded / p.total) * 100)}%`;
+});
+loadVoiceMatch();

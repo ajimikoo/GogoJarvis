@@ -8,13 +8,13 @@
 //! (`aec`) sehingga wake word tetap bisa memotongnya (barge-in suara). Voice Match
 //! (`voicematch`, bawaan mati) memastikan perintah datang dari suara yang didaftarkan.
 
+pub mod aec;
 pub mod capture;
 pub mod cloud;
 pub mod models;
 pub mod prefix;
 pub mod resample;
 pub mod silero;
-pub mod aec;
 pub mod speaker;
 pub mod transcriber;
 pub mod vad;

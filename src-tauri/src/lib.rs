@@ -28,6 +28,7 @@ mod net;
 mod overlay;
 mod settings;
 mod setup;
+mod timers;
 mod tray;
 mod updater;
 mod voice;
@@ -79,6 +80,7 @@ pub fn run() {
             let store = settings::SettingsStore::load(&handle);
             let current = store.get();
             app.manage(store);
+            app.manage(timers::Timers::load(&handle));
 
             tray::setup(&handle)?;
             overlay::setup(&handle);
@@ -108,6 +110,7 @@ pub fn run() {
             updater::start(&handle);
             briefing::start(&handle);
             island::start(&handle);
+            timers::start(&handle);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -148,6 +151,10 @@ pub fn run() {
             commands::voice_enroll_start,
             commands::voice_enroll_cancel,
             commands::voice_match_reset,
+            commands::timers_list,
+            commands::timer_add,
+            commands::alarm_add,
+            commands::timer_cancel,
             island::media_control,
             tray::tray_action,
         ])

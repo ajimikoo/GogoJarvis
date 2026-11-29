@@ -58,6 +58,8 @@ pub enum Mode {
     Card,
     Mini,
     Player,
+    /// Hitung mundur timer/alarm (saat diam dan tidak ada lagu).
+    Timer,
 }
 
 pub fn mode_of(m: &Model, hover: bool) -> Mode {
@@ -75,6 +77,8 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         } else {
             Mode::Mini
         }
+    } else if m.timer.is_some() {
+        Mode::Timer
     } else {
         Mode::None
     }
@@ -124,5 +128,17 @@ mod tests {
         assert_eq!(mode_of(&m, true), Mode::Compact);
         m.assistant.reply = "Mau putar apa?".into();
         assert_eq!(mode_of(&m, false), Mode::Card);
+        // Timer tampil hanya saat diam dan tanpa lagu.
+        m.timer = Some(crate::timers::IslandTimer {
+            label: "10 menit".into(),
+            alarm: false,
+            due: std::time::Instant::now(),
+            total: std::time::Duration::from_secs(600),
+        });
+        assert_eq!(mode_of(&m, false), Mode::Card);
+        m.active = false;
+        assert_eq!(mode_of(&m, false), Mode::Mini);
+        m.media = None;
+        assert_eq!(mode_of(&m, false), Mode::Timer);
     }
 }

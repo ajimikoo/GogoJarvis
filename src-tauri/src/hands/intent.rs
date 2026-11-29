@@ -3,7 +3,9 @@
 
 use strsim::jaro_winkler;
 
+use super::timeparse;
 use crate::settings::UserCommand;
+use crate::timers::TimerKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
@@ -39,6 +41,14 @@ pub enum Intent {
     Forget,
     /// Briefing: cuaca, jadwal, dan berita.
     Briefing,
+    /// "pasang timer 10 menit": lama dalam detik, `None` = lamanya belum disebut.
+    TimerSet(Option<u64>),
+    /// "alarm jam 6 pagi": (jam, menit) 24 jam, `None` = jamnya belum disebut.
+    AlarmSet(Option<(u8, u8)>),
+    /// "batalkan timer/alarm": `None` = semuanya.
+    TimerCancel(Option<TimerKind>),
+    /// "sisa timer berapa", "alarm apa saja".
+    TimerList,
     /// "ketik …": ketik teks (huruf besar dan tanda baca apa adanya) ke jendela aktif.
     Type(String),
     /// "bacakan clipboard".
@@ -300,6 +310,90 @@ fn parse_dictation(text: &str) -> Option<String> {
     }
 }
 
+const TIMER_WORDS: &[&str] = &["timer", "taimer", "countdown", "pewaktu"];
+const ALARM_WORDS: &[&str] = &[
+    "alarm",
+    "alaram",
+    "weker",
+    "bangunkan",
+    "bangunin",
+    "bangunkan",
+];
+const TIMER_CANCEL: &[&str] = &[
+    "batal", "batalkan", "batalin", "hapus", "hapuskan", "matikan", "matiin", "hentikan", "stop",
+    "cancel", "delete", "remove", "clear", "off",
+];
+const TIMER_LIST: &[&str] = &[
+    "sisa",
+    "tinggal",
+    "lagi",
+    "daftar",
+    "apa",
+    "mana",
+    "berapa",
+    "cek",
+    "lihat",
+    "list",
+    "what",
+    "how",
+    "remaining",
+    "left",
+    "show",
+];
+
+/// Jam sekarang (untuk mengartikan "alarm jam 3" tanpa pagi/sore).
+pub(crate) fn now_hm() -> (u32, u32) {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    (now.hour(), now.minute())
+}
+
+/// Timer dan alarm: pasang, batalkan, atau tanyakan sisanya.
+pub(crate) fn parse_timer(w: &[&str]) -> Option<Intent> {
+    let timer = has_any(w, TIMER_WORDS) || has_all(w, &["hitung", "mundur"]);
+    let alarm = has_any(w, ALARM_WORDS) || has_all(w, &["wake", "me"]);
+    // "ingatkan 10 menit lagi" / "remind me in 5 minutes" = timer; "ingatkan jam 3" = alarm.
+    let remind = has_any(w, &["ingatkan", "ingetin", "ingatin", "remind"]);
+    if !timer && !alarm && !remind {
+        return None;
+    }
+    let kind = match (timer, alarm) {
+        (true, false) => Some(TimerKind::Timer),
+        (false, true) => Some(TimerKind::Alarm),
+        _ => None,
+    };
+    if (timer || alarm) && has_any(w, TIMER_CANCEL) {
+        let all = has_any(w, &["semua", "semuanya", "all"]);
+        return Some(Intent::TimerCancel(if all { None } else { kind }));
+    }
+    let secs = timeparse::duration_secs(w);
+    let (h, m) = now_hm();
+    let clock = timeparse::clock_time(w, h, m);
+    let asks = has_any(w, TIMER_LIST)
+        && secs.is_none()
+        && clock.is_none()
+        && !has_any(
+            w,
+            &["pasang", "set", "setel", "bikin", "buat", "atur", "tambah"],
+        );
+    if (timer || alarm) && asks {
+        return Some(Intent::TimerList);
+    }
+    let to_alarm = |(h, m): (u32, u32)| Intent::AlarmSet(Some((h as u8, m as u8)));
+    if timer {
+        // Tanpa angka ("pasang timer") Jarvis menanyakan lamanya.
+        return Some(Intent::TimerSet(secs));
+    }
+    if let Some(c) = clock {
+        return Some(to_alarm(c));
+    }
+    // "alarm 10 menit lagi", "ingatkan 5 menit lagi" = timer.
+    if let Some(s) = secs {
+        return Some(Intent::TimerSet(Some(s)));
+    }
+    alarm.then_some(Intent::AlarmSet(None))
+}
+
 /// Perubahan volume bawaan (persen) bila pengguna tidak menyebut angka.
 pub const DEFAULT_VOLUME_STEP: u8 = 10;
 
@@ -507,6 +601,10 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         return memory;
     }
     let w: Vec<&str> = norm.split(' ').collect();
+
+    if let Some(timer) = parse_timer(&w) {
+        return timer;
+    }
 
     if has_any(&w, &["briefing", "brifing"])
         || (has_any(&w, &["rangkuman", "ringkasan"]) && has_any(&w, &["pagi", "hari"]))

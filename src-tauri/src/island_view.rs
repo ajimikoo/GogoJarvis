@@ -14,8 +14,9 @@ use std::time::Instant;
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -309,7 +310,10 @@ impl View {
             }
             self.y.target = 0.0;
         }
-        self.set_click_through(matches!(self.mode, Mode::Compact | Mode::Card | Mode::None));
+        self.set_click_through(matches!(
+            self.mode,
+            Mode::Compact | Mode::Card | Mode::Timer | Mode::None
+        ));
         self.schedule(16);
     }
 
@@ -436,6 +440,8 @@ impl View {
         } else {
             match self.mode {
                 Mode::Compact | Mode::Card => 33,
+                // Hitung mundur: cukup sekali per detik.
+                Mode::Timer => 1000,
                 Mode::Mini if now < self.eq_until => 50,
                 Mode::Player if self.model.media.as_ref().is_some_and(|m| m.playing) => 1000,
                 _ => 0,
@@ -545,6 +551,7 @@ impl View {
                     x1,
                     &mut buttons,
                 )?),
+                Mode::Timer => Some(p.timer(self.model.timer.as_ref().expect("timer"), x0, x1)?),
                 Mode::None => None,
             };
             dc.PopAxisAlignedClip();
@@ -1134,6 +1141,81 @@ impl Painter<'_> {
         } else {
             BROWSER
         }
+    }
+
+    /// Hitung mundur: lingkar sisa waktu, angka sisa, lalu nama timer/alarm.
+    fn timer(&self, tv: &crate::timers::IslandTimer, x0: f32, x1: f32) -> Result<(f32, f32, f32)> {
+        let h = 36.0;
+        let left = tv.due.saturating_duration_since(Instant::now());
+        let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
+        let clock = if secs >= 3600 {
+            format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+        } else {
+            format!("{}:{:02}", secs / 60, secs % 60)
+        };
+        // Lingkar: penuh di awal, habis saat selesai.
+        let frac = (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 0.999);
+        let (cx, cy, r) = (x0 + 20.0, h / 2.0, 7.0);
+        self.circle(cx, cy, r, WHITE, 0.14)?;
+        let stroke = self.stroke()?;
+        let accent = self.brush(SIGNAL, 1.0)?;
+        if frac > 0.0 {
+            let end = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
+            let arc = self.path(|s| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+                    s.AddArc(&D2D1_ARC_SEGMENT {
+                        point: Vector2 {
+                            X: cx + r * end.cos(),
+                            Y: cy + r * end.sin(),
+                        },
+                        size: D2D_SIZE_F {
+                            width: r,
+                            height: r,
+                        },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: if frac > 0.5 {
+                            D2D1_ARC_SIZE_LARGE
+                        } else {
+                            D2D1_ARC_SIZE_SMALL
+                        },
+                    });
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+            unsafe { self.dc.DrawGeometry(&arc, &accent, 2.2, &stroke) };
+        }
+        let name = if tv.alarm {
+            format!("Alarm {}", tv.label)
+        } else {
+            format!("Timer {}", tv.label)
+        };
+        let line = format!("{clock}  {name}");
+        let txt = self.text(
+            &line,
+            13.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            x1 - 18.0 - (x0 + 36.0),
+            false,
+        )?;
+        let start = clock.encode_utf16().count() as u32;
+        let len = line.encode_utf16().count() as u32 - start;
+        // SAFETY: rentang dalam panjang teks.
+        unsafe {
+            txt.layout.SetFontWeight(
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_TEXT_RANGE {
+                    startPosition: start,
+                    length: len,
+                },
+            )?;
+        }
+        self.color_range(&txt, start, len, WHITE, 0.62)?;
+        self.draw_text(&txt, x0 + 36.0, (h - txt.h) / 2.0, WHITE, 1.0)?;
+        Ok((250.0, h, 18.0))
     }
 
     /// Pemutar mini ringkas: titik sumber, judul · artis, equalizer di kanan.

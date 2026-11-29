@@ -23,6 +23,8 @@ pub struct Model {
     pub assistant: StatePayload,
     /// Lagu untuk pemutar mini (sudah disaring: dijeda lama atau layar penuh = None).
     pub media: Option<NowPlaying>,
+    /// Timer terdekat untuk hitung mundur di pulau (saat Jarvis diam dan tidak ada lagu).
+    pub timer: Option<crate::timers::IslandTimer>,
 }
 
 static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();
@@ -68,6 +70,14 @@ pub fn state(p: &StatePayload) {
 /// Dipanggil pembaca media setiap lagu yang tampil berubah (atau hilang).
 pub fn set_media(_app: &AppHandle, media: Option<NowPlaying>) {
     update(|m| m.media = media);
+}
+
+/// Dipanggil penjadwal timer setiap timer terdekat berubah (atau habis).
+pub fn set_timer(timer: Option<crate::timers::IslandTimer>) {
+    let same = model().lock().unwrap().timer == timer;
+    if !same {
+        update(|m| m.timer = timer);
+    }
 }
 
 /// Tombol pemutar mini ditekan: ganti ikon langsung, lagu sebenarnya menyusul dari event.

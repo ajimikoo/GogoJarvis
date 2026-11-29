@@ -1,0 +1,18 @@
+# Tanyakan timer/alarm yang aktif dan sisa waktunya.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+sisa timer berapa
+timernya tinggal berapa lagi
+berapa lama lagi timernya
+timer masih berapa menit
+cek timer
+lihat timer
+alarm apa saja yang aktif
+daftar alarm
+ada alarm apa aja
+alarm jam berapa yang sudah dipasang
+how much time is left on the timer
+how long left on my timer
+what alarms do i have
+show my timers
+list alarms

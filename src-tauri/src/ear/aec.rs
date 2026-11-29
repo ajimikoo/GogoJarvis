@@ -121,7 +121,9 @@ impl Aec {
 
         // Perkiraan gema: Σ W_k · X_k, ambil separuh akhir (overlap-save).
         let y_spec = &mut self.scratch;
-        y_spec.iter_mut().for_each(|c| *c = Complex32::new(0.0, 0.0));
+        y_spec
+            .iter_mut()
+            .for_each(|c| *c = Complex32::new(0.0, 0.0));
         for (w, xk) in self.weights.iter().zip(&self.x_hist) {
             for ((acc, wv), xv) in y_spec.iter_mut().zip(w).zip(xk) {
                 *acc += wv * xv;
@@ -238,7 +240,11 @@ mod tests {
         // Detik terakhir: gema harus turun jauh (> 20 dB).
         let tail = 16_000;
         let erle = power(&d[d.len() - tail..]) / power(&out[out.len() - tail..]);
-        assert!(10.0 * erle.log10() > 20.0, "ERLE {:.1} dB", 10.0 * erle.log10());
+        assert!(
+            10.0 * erle.log10() > 20.0,
+            "ERLE {:.1} dB",
+            10.0 * erle.log10()
+        );
     }
 
     #[test]

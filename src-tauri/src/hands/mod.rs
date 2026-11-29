@@ -17,6 +17,7 @@ mod replies;
 mod skills;
 pub mod spotify_ui;
 pub mod system;
+pub mod timeparse;
 
 use chrono::{Datelike, Local, Timelike};
 
@@ -169,7 +170,16 @@ fn remember_done(intent: &Intent, outcome: &Outcome, alive: &dyn Fn() -> bool) {
 }
 
 /// Balasan acak dari `data/replies.json` sesuai bahasa dan persona yang dipakai.
-fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
+/// Jalankan sesuatu pada daftar timer (disimpan di state aplikasi).
+fn timer_store<T>(
+    f: impl FnOnce(&crate::timers::Timers, &tauri::AppHandle) -> Result<T, String>,
+) -> Result<T, String> {
+    use tauri::Manager;
+    let app = crate::timers::app()?;
+    f(&app.state::<crate::timers::Timers>(), app)
+}
+
+pub(crate) fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
     replies::pick(
         settings.language == "en",
         settings.persona().map(|p| p.word.as_str()),
@@ -426,6 +436,46 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(l.t("Memori", "Memory"))
         }
         Intent::Briefing => say("briefing", &[&crate::briefing::build(settings)]).with_action("Briefing"),
+        Intent::TimerSet(None) => say("timer_ask", &[]),
+        Intent::AlarmSet(None) => say("alarm_ask", &[]),
+        Intent::TimerSet(Some(secs)) => match timer_store(|t, app| t.add_timer(app, secs)) {
+            Ok(t) => say("timer_set", &[&t.label]).with_action(format!("Timer · {}", t.label)),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::AlarmSet(Some((h, m))) => {
+            match timer_store(|t, app| t.add_alarm(app, h as u32, m as u32)) {
+                Ok(t) => say("alarm_set", &[&t.label]).with_action(format!("Alarm · {}", t.label)),
+                Err(e) => Outcome::say(e),
+            }
+        }
+        Intent::TimerCancel(kind) => match timer_store(|t, app| Ok(t.cancel_kind(app, kind))) {
+            Ok(0) => say("timer_none", &[]),
+            Ok(n) => say("timer_cancel", &[&n.to_string()]).with_action(l.t("Timer dibatalkan", "Timers cancelled")),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::TimerList => match timer_store(|t, _| Ok(t.list())) {
+            Ok(list) if list.is_empty() => say("timer_none", &[]),
+            Ok(list) => {
+                let items: Vec<String> = list
+                    .iter()
+                    .map(|t| {
+                        let left = crate::timers::remaining_label(t, l.0);
+                        match (t.kind, l.0) {
+                            (crate::timers::TimerKind::Timer, false) => {
+                                format!("timer {} (sisa {left})", t.label)
+                            }
+                            (crate::timers::TimerKind::Timer, true) => {
+                                format!("{} timer ({left} left)", t.label)
+                            }
+                            (crate::timers::TimerKind::Alarm, false) => format!("alarm jam {}", t.label),
+                            (crate::timers::TimerKind::Alarm, true) => format!("alarm at {}", t.label),
+                        }
+                    })
+                    .collect();
+                say("timer_list", &[&items.join(", ")])
+            }
+            Err(e) => Outcome::say(e),
+        },
         Intent::Type(text) if text.trim().is_empty() => {
             Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
         }

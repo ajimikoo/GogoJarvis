@@ -89,7 +89,9 @@ pub fn finish_enroll(app: &AppHandle, model: &Path, samples: &[Vec<f32>]) -> Res
     for (i, a) in prints.iter().enumerate() {
         for b in prints.iter().skip(i + 1) {
             if speaker::similarity(a, b) < 0.35 {
-                return Err("Rekaman kurang konsisten. Coba lagi di tempat yang lebih tenang.".into());
+                return Err(
+                    "Rekaman kurang konsisten. Coba lagi di tempat yang lebih tenang.".into(),
+                );
             }
         }
     }
@@ -120,7 +122,10 @@ impl Matcher {
                 let started = Instant::now();
                 match Speaker::load(&path) {
                     Ok(m) => {
-                        log::info!("Voice Match dimuat dalam {} ms", started.elapsed().as_millis());
+                        log::info!(
+                            "Voice Match dimuat dalam {} ms",
+                            started.elapsed().as_millis()
+                        );
                         *slot.lock().unwrap() = Some(Arc::new(m));
                     }
                     Err(e) => log::warn!("{e}"),

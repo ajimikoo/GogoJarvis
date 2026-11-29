@@ -332,3 +332,27 @@ pub fn voice_enroll_cancel(app: AppHandle) {
 pub fn voice_match_reset(app: AppHandle) {
     voicematch::delete_print(&app);
 }
+
+#[tauri::command]
+pub fn timers_list(app: AppHandle) -> Vec<crate::timers::Timer> {
+    app.state::<crate::timers::Timers>().list()
+}
+
+#[tauri::command]
+pub fn timer_add(app: AppHandle, secs: u64) -> Result<crate::timers::Timer, String> {
+    if secs == 0 {
+        return Err("Isi lama timer".into());
+    }
+    app.state::<crate::timers::Timers>().add_timer(&app, secs)
+}
+
+#[tauri::command]
+pub fn alarm_add(app: AppHandle, hour: u32, minute: u32) -> Result<crate::timers::Timer, String> {
+    app.state::<crate::timers::Timers>()
+        .add_alarm(&app, hour, minute)
+}
+
+#[tauri::command]
+pub fn timer_cancel(app: AppHandle, id: u64) {
+    app.state::<crate::timers::Timers>().cancel(&app, id);
+}

@@ -110,6 +110,26 @@ pub fn chime(app: &AppHandle) {
         });
 }
 
+/// Bunyi timer/alarm selesai: tiga kali "ting" yang lebih jelas, tetap berbunyi walau
+/// bunyi tanda siap dimatikan (yang dihormati hanya volume 0).
+pub fn alert(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    if s.voice_volume == 0 {
+        return;
+    }
+    let volume = (s.voice_volume.max(40) as f32 / 100.0) * 0.6;
+    let (one, rate) = chime_samples();
+    let gap = vec![0.0; rate as usize / 6];
+    let mut samples = Vec::with_capacity((one.len() + gap.len()) * 3);
+    for _ in 0..3 {
+        samples.extend_from_slice(&one);
+        samples.extend_from_slice(&gap);
+    }
+    if let Err(e) = play(&samples, rate, volume, &|| true, None) {
+        log::debug!("bunyi timer: {e}");
+    }
+}
+
 /// Dua nada (A5 lalu E6) dengan selubung halus supaya tidak "klik".
 fn chime_samples() -> (Vec<f32>, u32) {
     const RATE: u32 = 24_000;

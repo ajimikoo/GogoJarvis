@@ -2,6 +2,15 @@
   "_info": "Balasan perintah lokal. Bahasa → persona → kunci → daftar kalimat (dipilih acak). Persona = kata panggilan di Pengaturan > Persona, huruf kecil; kalau persona tidak punya kunci itu, dipakai 'default'. %s diisi berurutan (angka, jam, tanggal, judul jendela, dst.).",
   "id": {
     "default": {
+      "timer_set": ["Timer %s dimulai.", "Oke, timer %s."],
+      "alarm_set": ["Alarm jam %s dipasang.", "Oke, alarm jam %s."],
+      "timer_ask": ["Timer berapa lama? Coba ucapkan, misalnya: pasang timer 10 menit."],
+      "alarm_ask": ["Alarm jam berapa? Coba ucapkan, misalnya: alarm jam 6 pagi."],
+      "timer_cancel": ["%s timer dibatalkan.", "Oke, %s timer dihapus."],
+      "timer_none": ["Tidak ada timer atau alarm yang aktif."],
+      "timer_list": ["Yang aktif: %s."],
+      "timer_done": ["Timer %s selesai.", "Waktunya habis. Timer %s selesai."],
+      "alarm_done": ["Sudah jam %s. Ini alarmmu.", "Alarm jam %s berbunyi."],
       "volume_up": ["Volume dinaikkan.", "Suara saya keraskan.", "Oke, lebih keras."],
       "volume_up_by": ["Volume dinaikkan %s persen.", "Volume naik %s persen."],
       "volume_down": ["Volume diturunkan.", "Suara saya pelankan.", "Oke, lebih pelan."],
@@ -30,6 +39,10 @@
       "cancelled": ["Baik, dibatalkan.", "Oke, tidak jadi."]
     },
     "jarvis": {
+      "timer_set": ["Timer %s dimulai, Bos."],
+      "alarm_set": ["Alarm jam %s sudah saya pasang, Bos."],
+      "timer_done": ["Bos, timer %s sudah selesai."],
+      "alarm_done": ["Bos, sudah jam %s. Ini alarm Anda."],
       "volume_up": ["Volume dinaikkan, Bos.", "Baik, Bos. Lebih keras."],
       "volume_down": ["Volume diturunkan, Bos.", "Baik, Bos. Lebih pelan."],
       "play_pause": ["Baik, Bos.", "Siap, Bos."],
@@ -64,6 +77,15 @@
   },
   "en": {
     "default": {
+      "timer_set": ["%s timer started.", "Okay, %s timer."],
+      "alarm_set": ["Alarm set for %s.", "Okay, alarm at %s."],
+      "timer_ask": ["How long? Try: set a timer for 10 minutes."],
+      "alarm_ask": ["What time? Try: set an alarm for 6 am."],
+      "timer_cancel": ["%s timer(s) cancelled."],
+      "timer_none": ["There are no active timers or alarms."],
+      "timer_list": ["Active: %s."],
+      "timer_done": ["Your %s timer is done.", "Time's up. %s timer finished."],
+      "alarm_done": ["It's %s. This is your alarm.", "Alarm for %s."],
       "volume_up": ["Volume up.", "Turning it up."],
       "volume_up_by": ["Volume up by %s percent."],
       "volume_down": ["Volume down.", "Turning it down."],
