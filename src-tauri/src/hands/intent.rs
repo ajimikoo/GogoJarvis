@@ -63,6 +63,7 @@ pub enum Intent {
         text: String,
         hwnd: isize,
         app: String,
+        identity: String,
     },
     /// "bacakan clipboard".
     ReadClipboard,
@@ -323,14 +324,18 @@ fn parse_dictation(text: &str) -> Option<String> {
     }
 }
 
-/// Ambil kata pertama (huruf kecil) dan sisa string asli sesudahnya.
-fn next_word(s: &str) -> (String, &str) {
+/// Ambil kata pertama (huruf kecil), apakah diikuti pemisah eksplisit (`:`/`,`/`;`),
+/// dan sisa string asli sesudahnya.
+fn next_word_sep(s: &str) -> (String, bool, &str) {
     let end = s.find(|c: char| !c.is_alphanumeric()).unwrap_or(s.len());
     let word = s[..end].to_lowercase();
-    let after = s[end..].trim_start_matches(|c: char| {
+    let tail = &s[end..];
+    let trimmed = tail.trim_start_matches(|c: char| {
         c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-' | '.')
     });
-    (word, after)
+    let sep = &tail[..tail.len() - trimmed.len()];
+    let explicit_sep = sep.contains(':') || sep.contains(',') || sep.contains(';');
+    (word, explicit_sep, trimmed)
 }
 
 /// "kirim pesan Halo, bentar lagi sampai!" / "balas di WhatsApp oke siap" → isi pesan asli.
@@ -338,7 +343,7 @@ fn parse_send_message(text: &str) -> Option<String> {
     let mut rest = text.trim_start_matches(|c: char| !c.is_alphanumeric());
     // Lewati kata pengisi di awal kalimat.
     loop {
-        let (word, after) = next_word(rest);
+        let (word, _, after) = next_word_sep(rest);
         if matches!(
             word.as_str(),
             "tolong" | "coba" | "please" | "oke" | "ok" | "hei"
@@ -349,91 +354,98 @@ fn parse_send_message(text: &str) -> Option<String> {
         break;
     }
 
-    let (verb, after_verb) = next_word(rest);
-    let mut body = match verb.as_str() {
+    let (verb, verb_sep, after_verb) = next_word_sep(rest);
+    let (mut body, mut after_sep) = match verb.as_str() {
         "kirim" | "kirimkan" | "kirimin" => {
-            let (next, after_next) = next_word(after_verb);
+            let (next, next_sep, after_next) = next_word_sep(after_verb);
             if matches!(next.as_str(), "pesan" | "chat" | "balasan") {
-                after_next
+                (after_next, next_sep)
             } else if matches!(next.as_str(), "ke" | "di") {
-                let (dest, after_dest) = next_word(after_next);
+                let (dest, dest_sep, after_dest) = next_word_sep(after_next);
                 if matches!(dest.as_str(), "whatsapp" | "wa" | "discord" | "chat") {
-                    after_dest
+                    (after_dest, dest_sep)
                 } else {
                     return None;
                 }
             } else if matches!(next.as_str(), "whatsapp" | "wa" | "discord") {
-                after_next
+                (after_next, next_sep)
             } else {
                 return None;
             }
         }
         "balas" | "balaskan" | "balasin" => {
-            let (next, after_next) = next_word(after_verb);
+            let (next, next_sep, after_next) = next_word_sep(after_verb);
             if next.is_empty() || matches!(next.as_str(), "dendam" | "budi" | "jasa") {
                 return None;
             }
             if matches!(next.as_str(), "pesan" | "chat" | "ini") {
-                after_next
+                (after_next, next_sep)
             } else {
-                after_verb
+                (after_verb, verb_sep)
             }
         }
         "send" => {
-            let (next, after_next) = next_word(after_verb);
+            let (next, next_sep, after_next) = next_word_sep(after_verb);
             if next == "a" {
-                let (n2, a2) = next_word(after_next);
+                let (n2, n2_sep, a2) = next_word_sep(after_next);
                 if matches!(n2.as_str(), "message" | "chat" | "reply") {
-                    a2
+                    (a2, n2_sep)
                 } else {
                     return None;
                 }
             } else if matches!(next.as_str(), "message" | "chat" | "reply") {
-                after_next
+                (after_next, next_sep)
             } else {
                 return None;
             }
         }
         "reply" => {
-            let (next, after_next) = next_word(after_verb);
+            let (next, next_sep, after_next) = next_word_sep(after_verb);
             if next.is_empty() {
                 return None;
             }
             if matches!(next.as_str(), "message" | "chat") {
-                after_next
+                (after_next, next_sep)
             } else {
-                after_verb
+                (after_verb, verb_sep)
             }
         }
         _ => return None,
     };
 
     // Buang penyebutan target aplikasi atau kata penghubung opsional sebelum isi pesan,
-    // mis. "ke WhatsApp bilang …", "di Discord: …", "on WhatsApp saying …".
+    // kecuali sudah melewati pemisah eksplisit (`:` / `,` / `;`).
     for _ in 0..4 {
-        let (w1, a1) = next_word(body);
+        if after_sep {
+            break;
+        }
+        let (w1, sep1, a1) = next_word_sep(body);
         if matches!(w1.as_str(), "ke" | "di" | "on" | "in" | "to") {
-            let (w2, a2) = next_word(a1);
+            let (w2, sep2, a2) = next_word_sep(a1);
             if matches!(w2.as_str(), "whatsapp" | "wa" | "discord" | "sini" | "here") {
                 body = a2;
+                after_sep = sep2;
                 continue;
             }
             if matches!(w2.as_str(), "chat" | "pesan" | "this") {
-                let (w3, a3) = next_word(a2);
-                body = if matches!(w3.as_str(), "ini" | "chat" | "message") {
-                    a3
+                let (w3, sep3, a3) = next_word_sep(a2);
+                if !sep2 && matches!(w3.as_str(), "ini" | "chat" | "message") {
+                    body = a3;
+                    after_sep = sep3;
                 } else {
-                    a2
-                };
+                    body = a2;
+                    after_sep = sep2;
+                }
                 continue;
             }
         }
         if matches!(
             w1.as_str(),
-            "ini" | "bilang" | "bahwa" | "dengan" | "isi" | "isinya" | "saying" | "that" | "with"
+            "bilang" | "bahwa" | "dengan" | "isi" | "isinya" | "saying" | "that" | "with"
         ) && !a1.is_empty()
         {
             body = a1;
+            after_sep = sep1;
             continue;
         }
         break;
@@ -1556,6 +1568,14 @@ mod tests {
         assert_eq!(
             p("reply on Discord: sounds good"),
             Intent::SendMessage("sounds good".into())
+        );
+        assert_eq!(
+            p("Kirim pesan: Ini penting!"),
+            Intent::SendMessage("Ini penting!".into())
+        );
+        assert_eq!(
+            p("Kirim pesan: Dengan hormat, saya izin"),
+            Intent::SendMessage("Dengan hormat, saya izin".into())
         );
         assert_eq!(p("kirim pesan"), Intent::SendMessage(String::new()));
         assert_eq!(p("kirim email ke bos"), Intent::Unknown);

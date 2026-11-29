@@ -469,17 +469,20 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
             Err(e) => Outcome::say(e),
         },
         Intent::SendMessage(text) => prepare_send_message(&text, l),
-        Intent::SendMessageConfirmed { text, hwnd, app } => {
-            match chat_ui::send_to_window(hwnd, &app, &text) {
-                Ok(()) => Outcome::say(if l.0 {
-                    format!("Message sent to {app}.")
-                } else {
-                    format!("Pesan terkirim ke {app}.")
-                })
-                .with_action(format!("{app} · {}", l.t("Terkirim", "Sent"))),
-                Err(e) => Outcome::say(e),
-            }
-        }
+        Intent::SendMessageConfirmed {
+            text,
+            hwnd,
+            app,
+            identity,
+        } => match chat_ui::send_to_window(hwnd, &app, &identity, &text) {
+            Ok(()) => Outcome::say(if l.0 {
+                format!("Message sent to {app}.")
+            } else {
+                format!("Pesan terkirim ke {app}.")
+            })
+            .with_action(format!("{app} · {}", l.t("Terkirim", "Sent"))),
+            Err(e) => Outcome::say(e),
+        },
         Intent::ReadClipboard => match crate::context::clipboard_text() {
             Some(text) => {
                 let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -563,6 +566,7 @@ fn prepare_send_message(text: &str, l: &Lang) -> Outcome {
             text: clean,
             hwnd: chat.hwnd,
             app: chat.app.to_string(),
+            identity: chat.identity,
         }),
         ..Default::default()
     }
