@@ -73,7 +73,6 @@ impl Vad {
         }
     }
 
-
     pub fn in_speech(&self) -> bool {
         self.in_speech
     }
@@ -276,7 +275,10 @@ mod tests {
         ))
         .unwrap();
         let mut vad = Vad::new(6, 700, Some(model.fresh()));
-        assert!(vad.push(&noise(3.0, 0.01)).is_empty(), "derau dianggap suara");
+        assert!(
+            vad.push(&noise(3.0, 0.01)).is_empty(),
+            "derau dianggap suara"
+        );
         let wav = std::fs::read(std::env::var("JARVIS_WAV").unwrap()).unwrap();
         let speech: Vec<f32> = wav[44..]
             .chunks_exact(2)

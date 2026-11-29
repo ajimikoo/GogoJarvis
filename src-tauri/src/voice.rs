@@ -585,10 +585,16 @@ mod tests {
             ]
         );
         assert_eq!(sentences("Oke."), vec!["Oke."]);
-        assert_eq!(sentences("Versi 3.5 sudah keluar."), vec!["Versi 3.5 sudah keluar."]);
+        assert_eq!(
+            sentences("Versi 3.5 sudah keluar."),
+            vec!["Versi 3.5 sudah keluar."]
+        );
         // Teks bertahap dari AI: kalimat yang belum selesai tetap di buffer.
         let mut buf = String::from("Cuaca Bandung hari ini cerah. Suhu");
-        assert_eq!(take_sentences(&mut buf), vec!["Cuaca Bandung hari ini cerah."]);
+        assert_eq!(
+            take_sentences(&mut buf),
+            vec!["Cuaca Bandung hari ini cerah."]
+        );
         assert_eq!(buf, " Suhu");
         buf.push_str(" 24 derajat.");
         assert!(take_sentences(&mut buf).is_empty());

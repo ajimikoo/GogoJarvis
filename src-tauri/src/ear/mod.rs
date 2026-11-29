@@ -213,7 +213,15 @@ fn run(app: AppHandle) {
         // 4. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
         //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
         while ear.generation.load(Ordering::SeqCst) == gen {
-            listen(&app, gen, &s, whisper.as_mut(), &mut wake, silero.as_ref(), gpu);
+            listen(
+                &app,
+                gen,
+                &s,
+                whisper.as_mut(),
+                &mut wake,
+                silero.as_ref(),
+                gpu,
+            );
         }
     }
 }

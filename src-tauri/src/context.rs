@@ -15,7 +15,10 @@ pub fn wants_clipboard(text: &str) -> bool {
         || (t.contains("yang")
             && ["copy", "kopas", "dicopy", "salin", "kusalin", "copas"]
                 .iter()
-                .any(|w| t.split(|c: char| !c.is_alphanumeric()).any(|x| x.ends_with(w))))
+                .any(|w| {
+                    t.split(|c: char| !c.is_alphanumeric())
+                        .any(|x| x.ends_with(w))
+                }))
 }
 
 /// Pengguna menyebut jendela/aplikasi yang sedang dibuka.
@@ -52,7 +55,10 @@ pub fn for_prompt(text: &str) -> Option<String> {
                 if c.chars().count() == MAX_CLIPBOARD {
                     c.push_str(" …(terpotong)");
                 }
-                log::info!("konteks: isi clipboard ({} karakter) disertakan", c.chars().count());
+                log::info!(
+                    "konteks: isi clipboard ({} karakter) disertakan",
+                    c.chars().count()
+                );
                 parts.push(format!("[Isi clipboard pengguna]\n{c}"));
             }
             None => parts.push("[Clipboard kosong atau bukan teks]".into()),
@@ -106,7 +112,9 @@ pub fn clipboard_text() -> Option<String> {
                 while len < max && *ptr.add(len) != 0 {
                     len += 1;
                 }
-                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)));
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                    ptr, len,
+                )));
                 GlobalUnlock(handle);
             }
         }

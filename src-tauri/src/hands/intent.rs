@@ -211,7 +211,9 @@ fn parse_dictation(text: &str) -> Option<String> {
             rest = after;
             continue;
         }
-        return TYPE_VERBS.contains(&word.as_str()).then(|| after.to_string());
+        return TYPE_VERBS
+            .contains(&word.as_str())
+            .then(|| after.to_string());
     }
 }
 
@@ -365,7 +367,14 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         && has_any(&w, &["baca", "bacakan", "bacain", "isi", "read"])
         && !has_any(
             &w,
-            &["ringkas", "ringkaskan", "terjemahkan", "jelaskan", "summarize", "translate"],
+            &[
+                "ringkas",
+                "ringkaskan",
+                "terjemahkan",
+                "jelaskan",
+                "summarize",
+                "translate",
+            ],
         )
     {
         return Intent::ReadClipboard;
