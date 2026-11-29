@@ -14,6 +14,17 @@ use tauri::AppHandle;
 use crate::assistant::StatePayload;
 use crate::island::NowPlaying;
 
+/// Notifikasi banner Windows yang ditampilkan sementara di Dynamic Island.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationBanner {
+    pub id: u64,
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    /// Warna aksen RGB 24-bit untuk badge notifikasi.
+    pub accent: u32,
+}
+
 /// Apa yang harus digambar pulau.
 #[derive(Debug, Clone, Default)]
 pub struct Model {
@@ -22,6 +33,10 @@ pub struct Model {
     pub assistant: StatePayload,
     /// Lagu untuk pemutar mini, kecuali sudah dijeda terlalu lama.
     pub media: Option<NowPlaying>,
+    /// Notifikasi Windows aktif yang sedang ditampilkan di pulau.
+    pub notification: Option<NotificationBanner>,
+    /// Tampilkan jam lokal (HH:MM) di pulau saat siaga & pemutar mini.
+    pub clock: bool,
     pub fullscreen_line: bool,
 }
 
@@ -44,14 +59,34 @@ pub fn update(change: impl FnOnce(&mut Model)) {
     crate::island_view::wake();
 }
 
-pub fn setup(fullscreen_line: bool) {
-    set_fullscreen_line(fullscreen_line);
+pub fn setup(fullscreen_line: bool, clock: bool) {
+    update(|m| {
+        m.fullscreen_line = fullscreen_line;
+        m.clock = clock;
+    });
     #[cfg(windows)]
     crate::island_view::start();
 }
 
 pub fn set_fullscreen_line(enabled: bool) {
     update(|m| m.fullscreen_line = enabled);
+}
+
+pub fn set_clock(enabled: bool) {
+    update(|m| m.clock = enabled);
+}
+
+/// Tampilkan (atau hilangkan bila `None`) banner notifikasi di pulau.
+pub fn set_notification(banner: Option<NotificationBanner>) {
+    update(|m| m.notification = banner);
+}
+
+/// Tutup notifikasi yang sedang tampil berdasarkan ID banner yang diklik.
+/// Pembaruan overlay dilakukan oleh antrean notifikasi agar klik terlambat tidak
+/// menghapus banner baru yang sudah menggantikannya.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn dismiss_notification(id: u64) {
+    crate::notifications::dismiss_current(id);
 }
 
 /// Jarvis aktif: tampilkan pulau di layar utama Windows.

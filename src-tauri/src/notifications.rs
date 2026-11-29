@@ -1,0 +1,1521 @@
+//! Penangkap notifikasi Windows untuk Dynamic Island Jarvis.
+//!
+//! - Membaca notifikasi toast baru secara real-time dari basis data notifikasi Windows
+//!   (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`) tanpa butuh izin khusus
+//!   atau paket MSIX.
+//! - Menampilkan notifikasi sebagai banner elegan di Dynamic Island Jarvis dengan antrean,
+//!   tutup otomatis, dan klik untuk menutup langsung.
+//! - Menekan banner bawaan Windows selama opsi aktif (dan mengembalikan setelan Windows
+//!   secara otomatis saat opsi dimatikan, saat Jarvis keluar, atau pulih setelah crash).
+//! - Memutar bunyi lembut (`voice::notify_chime`) hanya untuk notifikasi yang tidak memiliki
+//!   suara bawaan (mis. `<audio silent="true"/>` atau saat suara toast Windows dibisukan).
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+use crate::overlay::{self, NotificationBanner};
+use crate::settings::SettingsStore;
+
+/// Warna aksen oranye bawaan Jarvis (sama dengan `SIGNAL` di `island_view`).
+const DEFAULT_ACCENT: u32 = 0xff6a33;
+/// Lama minimal tampil bila ada notifikasi lain menunggu di antrean.
+const MIN_QUEUE_SHOW: Duration = Duration::from_millis(2200);
+/// Batas antrean notifikasi agar tidak menumpuk bila terjadi banjir pesan.
+const MAX_QUEUED: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedToast {
+    pub title: String,
+    pub body: String,
+    /// `<audio silent="true"/>` tertulis eksplisit di payload XML toast.
+    pub silent_in_xml: bool,
+}
+
+#[derive(Debug, Clone)]
+struct QueuedBanner {
+    banner: NotificationBanner,
+    play_sound: bool,
+}
+
+enum QueueEvent {
+    Push(QueuedBanner),
+    Dismiss(u64),
+    ClearAll,
+}
+
+static QUEUE_TX: OnceLock<Mutex<Sender<QueueEvent>>> = OnceLock::new();
+static WATCHER_TX: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+
+/// Mulai pemantau notifikasi Windows dan pengelola antrean banner di Dynamic Island.
+pub fn start(app: &AppHandle) {
+    let (qtx, qrx) = mpsc::channel();
+    let _ = QUEUE_TX.set(Mutex::new(qtx.clone()));
+    let ui_app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("jarvis-notify-ui".into())
+        .spawn(move || run_queue(ui_app, qrx));
+
+    let (wtx, wrx) = mpsc::channel();
+    let _ = WATCHER_TX.set(Mutex::new(wtx));
+    let watch_app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("jarvis-notify-watch".into())
+        .spawn(move || imp::watch(watch_app, qtx, wrx));
+}
+
+/// Dipanggil saat pengaturan Dynamic Island berubah.
+pub fn wake_settings() {
+    if let Some(tx) = WATCHER_TX.get() {
+        let _ = tx.lock().unwrap().send(());
+    }
+}
+
+/// Tutup notifikasi yang sedang tampil di Dynamic Island bila ID-nya masih cocok.
+pub fn dismiss_current(id: u64) {
+    if let Some(tx) = QUEUE_TX.get() {
+        let _ = tx.lock().unwrap().send(QueueEvent::Dismiss(id));
+    }
+}
+
+/// Dipanggil saat Jarvis keluar agar penekanan banner bawaan Windows selalu dikembalikan.
+pub fn shutdown() {
+    imp::shutdown();
+}
+
+fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
+    let mut pending: VecDeque<QueuedBanner> = VecDeque::new();
+    let mut showing: Option<(u64, Instant)> = None;
+
+    loop {
+        let show_secs = app
+            .state::<SettingsStore>()
+            .get()
+            .hide_after_secs
+            .clamp(3, 8) as u64;
+        let full_duration = Duration::from_secs(show_secs);
+
+        let timeout = showing.map(|(_, shown_at)| {
+            let target = if pending.is_empty() {
+                full_duration
+            } else {
+                MIN_QUEUE_SHOW
+            };
+            target.saturating_sub(shown_at.elapsed())
+        });
+
+        let event = match timeout {
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(ev) => Some(ev),
+                Err(RecvTimeoutError::Timeout) => {
+                    advance_queue(&app, &mut pending, &mut showing);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+            None => match rx.recv() {
+                Ok(ev) => Some(ev),
+                Err(_) => return,
+            },
+        };
+
+        let Some(event) = event else { continue };
+        match event {
+            QueueEvent::Push(item) => {
+                if showing.is_none() {
+                    show_banner(&app, item, &mut showing);
+                } else {
+                    if pending.len() >= MAX_QUEUED {
+                        pending.pop_front();
+                    }
+                    pending.push_back(item);
+                }
+            }
+            QueueEvent::Dismiss(id) => {
+                if showing.is_some_and(|(cur, _)| cur == id) {
+                    advance_queue(&app, &mut pending, &mut showing);
+                }
+            }
+            QueueEvent::ClearAll => {
+                pending.clear();
+                showing = None;
+                overlay::set_notification(None);
+            }
+        }
+    }
+}
+
+fn show_banner(app: &AppHandle, item: QueuedBanner, showing: &mut Option<(u64, Instant)>) {
+    let id = item.banner.id;
+    let play_sound = item.play_sound;
+    overlay::set_notification(Some(item.banner));
+    *showing = Some((id, Instant::now()));
+    if play_sound {
+        crate::voice::notify_chime(app);
+    }
+}
+
+fn advance_queue(
+    app: &AppHandle,
+    pending: &mut VecDeque<QueuedBanner>,
+    showing: &mut Option<(u64, Instant)>,
+) {
+    if let Some(next) = pending.pop_front() {
+        show_banner(app, next, showing);
+    } else {
+        *showing = None;
+        overlay::set_notification(None);
+    }
+}
+
+/// Urai XML payload toast Windows menjadi judul, isi, dan status audio senyap.
+pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
+    let stripped = strip_xml_comments(xml);
+    let lower = stripped.to_ascii_lowercase();
+    let mut texts: Vec<String> = Vec::new();
+    let mut cursor = 0;
+
+    while let Some(rel_start) = lower[cursor..].find("<text") {
+        let start = cursor + rel_start;
+        let after_tag = start + 5;
+        let boundary = lower
+            .as_bytes()
+            .get(after_tag)
+            .copied()
+            .is_some_and(|b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
+        if !boundary {
+            cursor = after_tag;
+            continue;
+        }
+        let Some(rel_open_end) = stripped[after_tag..].find('>') else {
+            break;
+        };
+        let open_end = after_tag + rel_open_end;
+        // Tag self-closing `<text/>` tidak punya isi.
+        if stripped[..open_end].trim_end().ends_with('/') {
+            cursor = open_end + 1;
+            continue;
+        }
+        let content_start = open_end + 1;
+        let Some(rel_close) = lower[content_start..].find("</text>") else {
+            break;
+        };
+        let content_end = content_start + rel_close;
+        let cleaned = clean_text(&extract_xml_text(&stripped[content_start..content_end]));
+        if !cleaned.is_empty() {
+            texts.push(cleaned);
+        }
+        cursor = content_end + 7;
+    }
+
+    if texts.is_empty() {
+        return None;
+    }
+
+    // Bila baris pertama sama persis dengan nama aplikasi (mis. Electron/Antigravity),
+    // naikkan baris kedua sebagai judul agar tidak tampil ganda di banner.
+    if texts.len() >= 2 && texts[0].eq_ignore_ascii_case(app_name.trim()) {
+        texts.remove(0);
+    }
+
+    let title = texts.remove(0);
+    let body = texts.join(" · ");
+    let silent_in_xml = has_silent_audio_tag(&strip_cdata(&lower));
+
+    Some(ParsedToast {
+        title,
+        body,
+        silent_in_xml,
+    })
+}
+
+fn strip_cdata(lower_xml: &str) -> String {
+    let mut out = String::with_capacity(lower_xml.len());
+    let mut rest = lower_xml;
+    while let Some(start) = rest.find("<![cdata[") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 9..];
+        let Some(end) = after.find("]]>") else {
+            return out;
+        };
+        rest = &after[end + 3..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Buang komentar XML (`<!-- ... -->`) di luar bagian CDATA agar tag di dalam komentar
+/// tidak ikut terbaca, sekaligus tetap mempertahankan isi `<![CDATA[...]]>`.
+fn strip_xml_comments(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while !rest.is_empty() {
+        let next_comment = rest.find("<!--");
+        let next_cdata = rest.find("<![CDATA[");
+        match (next_comment, next_cdata) {
+            (Some(c), Some(cd)) if cd < c => {
+                out.push_str(&rest[..cd]);
+                let after = &rest[cd + 9..];
+                if let Some(end) = after.find("]]>") {
+                    out.push_str(&rest[cd..cd + 9 + end + 3]);
+                    rest = &after[end + 3..];
+                } else {
+                    out.push_str(&rest[cd..]);
+                    break;
+                }
+            }
+            (Some(c), _) => {
+                out.push_str(&rest[..c]);
+                let after = &rest[c + 4..];
+                let Some(end) = after.find("-->") else {
+                    break;
+                };
+                rest = &after[end + 3..];
+            }
+            (None, _) => {
+                out.push_str(rest);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Urai isi elemen `<text>`: bagian `<![CDATA[...]]>` diambil apa adanya tanpa delimiter,
+/// sedangkan teks biasa di luar CDATA di-unescape entitas XML-nya.
+fn extract_xml_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<![CDATA[") {
+        out.push_str(&decode_xml_entities(&rest[..start]));
+        let after = &rest[start + 9..];
+        if let Some(end) = after.find("]]>") {
+            out.push_str(&after[..end]);
+            rest = &after[end + 3..];
+        } else {
+            out.push_str(after);
+            return out;
+        }
+    }
+    out.push_str(&decode_xml_entities(rest));
+    out
+}
+
+/// Cek apakah ada elemen XML `<audio ...>` dengan atribut tepat `silent="true"`.
+fn has_silent_audio_tag(lower_xml: &str) -> bool {
+    let mut cursor = 0;
+    while let Some(rel) = lower_xml[cursor..].find("<audio") {
+        let after_name = cursor + rel + 6;
+        let boundary = lower_xml
+            .as_bytes()
+            .get(after_name)
+            .copied()
+            .is_some_and(|b| b == b'>' || b == b'/' || b.is_ascii_whitespace());
+        if !boundary {
+            cursor = after_name;
+            continue;
+        }
+        let Some(end_rel) = lower_xml[after_name..].find('>') else {
+            break;
+        };
+        let attrs = &lower_xml[after_name..after_name + end_rel];
+        if xml_attr_equals(attrs, "silent", "true") {
+            return true;
+        }
+        cursor = after_name + end_rel + 1;
+    }
+    false
+}
+
+/// Urai daftar atribut di dalam tag pembuka XML dan cek kecocokan `name="expected"`.
+fn xml_attr_equals(attrs: &str, target_name: &str, expected_value: &str) -> bool {
+    let bytes = attrs.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &attrs[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let quote = bytes[i];
+        let val = if quote == b'"' || quote == b'\'' {
+            i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            let v = &attrs[val_start..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            v
+        } else {
+            let val_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/' {
+                i += 1;
+            }
+            &attrs[val_start..i]
+        };
+        if name == target_name && val.trim() == expected_value {
+            return true;
+        }
+    }
+    false
+}
+
+fn decode_xml_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let Some(semi) = after.find(';') else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        match entity {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                if let Some(ch) = u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                {
+                    out.push(ch);
+                }
+            }
+            _ if entity.starts_with('#') => {
+                if let Some(ch) = entity[1..].parse::<u32>().ok().and_then(char::from_u32) {
+                    out.push(ch);
+                }
+            }
+            _ => {
+                out.push('&');
+                out.push_str(entity);
+                out.push(';');
+            }
+        }
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn clean_text(input: &str) -> String {
+    let filtered: String = input
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            )
+        })
+        .collect();
+    filtered.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Nama aplikasi yang rapi dari `PrimaryId` dan `DisplayName` (bila tersedia).
+pub fn friendly_app_name(primary_id: &str, display_name: &str) -> String {
+    let display = clean_text(display_name);
+    if !display.is_empty() {
+        return display;
+    }
+    let lower = primary_id.to_ascii_lowercase();
+    let known: &[(&str, &str)] = &[
+        ("whatsapp", "WhatsApp"),
+        ("discord", "Discord"),
+        ("telegram", "Telegram"),
+        ("antigravity", "Antigravity"),
+        ("screensketch", "Snipping Tool"),
+        ("youtubemusic", "YouTube Music"),
+        ("youtube", "YouTube"),
+        ("spotify", "Spotify"),
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("slack", "Slack"),
+        ("teams", "Teams"),
+        ("steam", "Steam"),
+        ("vscode", "VS Code"),
+        ("visual studio code", "VS Code"),
+        ("outlook", "Outlook"),
+        ("communicationsapps", "Mail"),
+        ("defender", "Windows Security"),
+        ("nvidia", "NVIDIA"),
+        ("acrobat", "Adobe Acrobat"),
+        ("adobe", "Adobe"),
+        ("yourphone", "Phone Link"),
+        ("immersivecontrolpanel", "Windows"),
+        ("windows.systemtoast", "Windows"),
+        ("windows.system", "Windows"),
+    ];
+    if let Some((_, name)) = known.iter().find(|(k, _)| lower.contains(k)) {
+        return (*name).to_string();
+    }
+
+    let trimmed = primary_id
+        .split('!')
+        .next()
+        .unwrap_or(primary_id)
+        .split('_')
+        .next()
+        .unwrap_or(primary_id);
+    let candidate = trimmed
+        .rsplit(['.', '\\', '/'])
+        .find(|seg| {
+            let s = seg.trim().to_ascii_lowercase();
+            !s.is_empty() && !matches!(s.as_str(), "app" | "exe" | "com" | "desktop" | "squirrel")
+        })
+        .unwrap_or("Notifikasi");
+    let mut chars = candidate.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Notifikasi".to_string(),
+    }
+}
+
+/// Warna aksen badge notifikasi berdasarkan aplikasi pengirim.
+pub fn accent_for_app(app_name: &str, primary_id: &str) -> u32 {
+    let key = format!("{app_name} {primary_id}").to_ascii_lowercase();
+    if key.contains("whatsapp") {
+        0x25d366
+    } else if key.contains("discord") {
+        0x5865f2
+    } else if key.contains("telegram") {
+        0x26a5e4
+    } else if key.contains("spotify") {
+        0x1ed760
+    } else if key.contains("youtube") {
+        0xff5555
+    } else if key.contains("slack") {
+        0xe01e5a
+    } else if key.contains("teams") {
+        0x6264a7
+    } else if key.contains("chrome")
+        || key.contains("edge")
+        || key.contains("brave")
+        || key.contains("mail")
+        || key.contains("outlook")
+    {
+        0x4ea1ff
+    } else {
+        DEFAULT_ACCENT
+    }
+}
+
+/// Aplikasi chat/panggilan yang memutar suara notifikasinya sendiri lewat WASAPI
+/// meskipun mengirim `<audio silent="true"/>` ke sistem toast Windows.
+/// Dicocokkan per token / nama persis agar tidak salah cocok (mis. "online" ≠ "line").
+fn app_plays_own_sound(primary_id: &str, app_name: &str) -> bool {
+    const KNOWN_APPS: &[&str] = &[
+        "discord",
+        "whatsapp",
+        "whatsappdesktop",
+        "telegram",
+        "telegramdesktop",
+        "slack",
+        "teams",
+        "msteams",
+        "microsoft teams",
+        "signal",
+        "line",
+        "steam",
+        "skype",
+        "zoom",
+    ];
+    let norm_name = app_name.trim().to_ascii_lowercase();
+    if KNOWN_APPS.contains(&norm_name.as_str()) {
+        return true;
+    }
+    let lower_id = primary_id.to_ascii_lowercase();
+    lower_id
+        .split(['.', '_', '!', '\\', '/', '-', ' '])
+        .any(|tok| KNOWN_APPS.contains(&tok))
+}
+
+/// Tentukan apakah Jarvis perlu memutar bunyi notifikasi lembut.
+/// Hanya bernilai `true` untuk notifikasi yang tidak memiliki suara bawaan.
+pub fn should_play_jarvis_sound(
+    silent_in_xml: bool,
+    handler_audio_disabled: bool,
+    windows_sound_suppressed: bool,
+    primary_id: &str,
+    app_name: &str,
+) -> bool {
+    if app_plays_own_sound(primary_id, app_name) {
+        return false;
+    }
+    silent_in_xml || handler_audio_disabled || windows_sound_suppressed
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::{
+        accent_for_app, friendly_app_name, parse_toast_xml, should_play_jarvis_sound, QueueEvent,
+        QueuedBanner,
+    };
+    use crate::overlay::NotificationBanner;
+    use crate::settings::SettingsStore;
+    use rusqlite::{
+        backup::{Backup, StepResult},
+        Connection, OpenFlags,
+    };
+    use serde::{Deserialize, Serialize};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Manager};
+
+    const NOTIFY_REG_SUBKEY: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+    const TOASTS_ENABLED_VALUE: &str = "NOC_GLOBAL_SETTING_TOASTS_ENABLED";
+    const BACKUP_FILE: &str = "notify_banner_backup.json";
+
+    static SUPPRESS_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    #[derive(Debug, Default)]
+    struct SuppressionState {
+        shutting_down: bool,
+        /// Status awal nilai Registry sebelum diubah Jarvis (`None` = belum diubah,
+        /// `Some(None)` = sebelumnya tidak ada, `Some(Some(v))` = nilai DWORD sebelumnya).
+        original: Option<Option<u32>>,
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    struct RegBackup {
+        value: Option<u32>,
+        #[serde(default)]
+        restored: bool,
+    }
+
+    static SUPPRESSION_STATE: Mutex<SuppressionState> = Mutex::new(SuppressionState {
+        shutting_down: false,
+        original: None,
+    });
+
+    struct RawToast {
+        id: i64,
+        primary_id: String,
+        display_name: String,
+        payload: String,
+        handler_audio_enabled: bool,
+    }
+
+    pub fn watch(app: AppHandle, queue_tx: Sender<QueueEvent>, settings_rx: Receiver<()>) {
+        // Pulihkan sisa penekanan banner dari sesi sebelumnya bila Jarvis sempat tertutup paksa.
+        recover_stale_backup();
+
+        // Pasang WinEventHook ringan di thread khusus untuk menyembunyikan popup toast
+        // Windows secara instan saat penekanan banner aktif.
+        let _ = std::thread::Builder::new()
+            .name("jarvis-toast-suppress".into())
+            .spawn(run_toast_window_hook);
+
+        let mut last_id: i64 = 0;
+        let mut was_enabled = false;
+        let mut dir_handle = open_dir_watcher();
+
+        loop {
+            let s = app.state::<SettingsStore>().get();
+            let enabled = s.island_notifications;
+            let suppress = enabled && s.island_hide_windows_banner;
+
+            set_windows_banner_suppression(suppress);
+
+            if !enabled {
+                if was_enabled {
+                    let _ = queue_tx.send(QueueEvent::ClearAll);
+                    was_enabled = false;
+                }
+                if has_pending_restore() {
+                    match settings_rx.recv_timeout(Duration::from_secs(2)) {
+                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                } else if settings_rx.recv().is_err() {
+                    break;
+                }
+                while settings_rx.try_recv().is_ok() {}
+                continue;
+            }
+
+            if !was_enabled {
+                match read_max_toast_id() {
+                    Ok(id) => {
+                        last_id = id;
+                        was_enabled = true;
+                    }
+                    Err(e) => {
+                        log::debug!("notifikasi: menunggu wpndatabase siap ({e})");
+                        let _ = settings_rx.recv_timeout(Duration::from_millis(1200));
+                        continue;
+                    }
+                }
+            }
+
+            if dir_handle.is_none() {
+                dir_handle = open_dir_watcher();
+            }
+
+            // Tunggu perubahan folder notifikasi Windows (bangun instan saat toast masuk)
+            // dengan batas 1,2 detik agar tetap responsif jika perubahan pengaturan datang.
+            wait_for_db_change(&mut dir_handle, 1200);
+            let _ = settings_rx.try_recv();
+
+            // Jeda singkat agar transaksi WAL SQLite selesai ditulis sebelum dibaca.
+            std::thread::sleep(Duration::from_millis(60));
+
+            let s = app.state::<SettingsStore>().get();
+            if !s.island_notifications {
+                continue;
+            }
+
+            if let Ok(toasts) = poll_new_toasts(&mut last_id) {
+                let win_dnd = is_windows_dnd_active();
+                for raw in toasts {
+                    let app_name = friendly_app_name(&raw.primary_id, &raw.display_name);
+                    let Some(parsed) = parse_toast_xml(&raw.payload, &app_name) else {
+                        continue;
+                    };
+                    let accent = accent_for_app(&app_name, &raw.primary_id);
+                    let play_sound = should_play_jarvis_sound(
+                        parsed.silent_in_xml,
+                        !raw.handler_audio_enabled,
+                        win_dnd,
+                        &raw.primary_id,
+                        &app_name,
+                    );
+                    let banner = NotificationBanner {
+                        id: raw.id.max(0) as u64,
+                        app: app_name,
+                        title: parsed.title,
+                        body: parsed.body,
+                        accent,
+                    };
+                    let _ = queue_tx.send(QueueEvent::Push(QueuedBanner { banner, play_sound }));
+                }
+            }
+        }
+
+        shutdown();
+        close_dir_watcher(dir_handle);
+    }
+
+    pub fn shutdown() {
+        let should_broadcast = {
+            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            st.shutting_down = true;
+            SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+            restore_locked(&mut st)
+        };
+        if should_broadcast {
+            broadcast_setting_change();
+        }
+    }
+
+    fn wpn_dir() -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("Microsoft").join("Windows").join("Notifications"))
+    }
+
+    fn backup_file_path() -> PathBuf {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("id.gogojarvis.app")
+            .join(BACKUP_FILE)
+    }
+
+    fn write_backup_file(original: Option<u32>, restored: bool) -> bool {
+        let path = backup_file_path();
+        if path
+            .parent()
+            .is_some_and(|p| std::fs::create_dir_all(p).is_err())
+        {
+            return false;
+        }
+        let Ok(json) = serde_json::to_vec(&RegBackup {
+            value: original,
+            restored,
+        }) else {
+            return false;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_err() {
+            return false;
+        }
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return false;
+        }
+        true
+    }
+
+    fn read_backup_file() -> Option<RegBackup> {
+        let data = std::fs::read(backup_file_path()).ok()?;
+        serde_json::from_slice::<RegBackup>(&data).ok()
+    }
+
+    fn remove_backup_file() -> bool {
+        match std::fs::remove_file(backup_file_path()) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+        }
+    }
+
+    fn has_pending_restore() -> bool {
+        SUPPRESSION_STATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .original
+            .is_some()
+    }
+
+    fn recover_stale_backup() {
+        let should_broadcast = {
+            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            match (st.original, read_backup_file()) {
+                (None, Some(b)) if b.restored => {
+                    let _ = remove_backup_file();
+                    false
+                }
+                (None, Some(b)) => {
+                    st.original = Some(b.value);
+                    restore_locked(&mut st)
+                }
+                _ => false,
+            }
+        };
+        if should_broadcast {
+            broadcast_setting_change();
+        }
+    }
+
+    fn with_wpn_conn<T>(f: impl Fn(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+        let dir = wpn_dir().ok_or("LOCALAPPDATA tidak ditemukan")?;
+        let db = dir.join("wpndatabase.db");
+        if !db.exists() {
+            return Err("wpndatabase.db belum tersedia".into());
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&db, flags).map_err(|e| e.to_string())?;
+        let _ = conn.busy_timeout(Duration::from_millis(250));
+        match f(&conn) {
+            Ok(res) => Ok(res),
+            Err(first_err) => {
+                // Fallback konsisten di memori via SQLite Backup API berbatas waktu.
+                let mut mem = Connection::open_in_memory().map_err(|e| e.to_string())?;
+                {
+                    let deadline = Instant::now() + Duration::from_millis(500);
+                    let backup = Backup::new(&conn, &mut mem).map_err(|_| first_err.to_string())?;
+                    loop {
+                        match backup.step(64).map_err(|e| e.to_string())? {
+                            StepResult::Done => break,
+                            StepResult::More => {}
+                            StepResult::Busy | StepResult::Locked => {
+                                if Instant::now() >= deadline {
+                                    return Err("batas waktu snapshot notifikasi habis".into());
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            _ => {
+                                if Instant::now() >= deadline {
+                                    return Err("batas waktu snapshot notifikasi habis".into());
+                                }
+                            }
+                        }
+                        if Instant::now() >= deadline {
+                            return Err("batas waktu snapshot notifikasi habis".into());
+                        }
+                    }
+                }
+                f(&mem).map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    fn read_max_toast_id() -> Result<i64, String> {
+        with_wpn_conn(|conn| {
+            conn.query_row(
+                "SELECT COALESCE(MAX(Id), 0) FROM Notification WHERE Type = 'toast'",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
+    fn poll_new_toasts(last_id: &mut i64) -> Result<Vec<RawToast>, String> {
+        let prev = *last_id;
+        let (next_id, items) = with_wpn_conn(|conn| {
+            // Jalankan cek reset dan pembacaan baris dalam satu transaksi baca konsisten.
+            conn.execute_batch("BEGIN DEFERRED")?;
+            let result = (|| -> rusqlite::Result<(i64, Vec<RawToast>)> {
+                let current_max: i64 = conn.query_row(
+                    "SELECT COALESCE(MAX(Id), 0) FROM Notification WHERE Type = 'toast'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if current_max < prev {
+                    // Database baru dibuat ulang oleh Windows: sinkronkan tanpa memutar ulang lama.
+                    return Ok((current_max, Vec::new()));
+                }
+                if current_max == prev {
+                    return Ok((prev, Vec::new()));
+                }
+                let mut stmt = conn.prepare(
+                    "SELECT n.Id,
+                            COALESCE(h.PrimaryId, ''),
+                            COALESCE(a.AssetValue, ''),
+                            COALESCE(CAST(n.Payload AS TEXT), ''),
+                            COALESCE(s.Value, 1)
+                     FROM Notification n
+                     LEFT JOIN NotificationHandler h ON n.HandlerId = h.RecordId
+                     LEFT JOIN HandlerAssets a
+                            ON a.HandlerId = h.RecordId AND a.AssetKey = 'DisplayName'
+                     LEFT JOIN HandlerSettings s
+                            ON s.HandlerId = h.RecordId AND s.SettingKey = 's:audio'
+                     WHERE n.Type = 'toast' AND n.Id > ?1
+                     ORDER BY n.Id ASC
+                     LIMIT 16",
+                )?;
+                let rows = stmt
+                    .query_map([prev], |row| {
+                        let audio_val: i64 = row.get(4)?;
+                        Ok(RawToast {
+                            id: row.get(0)?,
+                            primary_id: row.get(1)?,
+                            display_name: row.get(2)?,
+                            payload: row.get(3)?,
+                            handler_audio_enabled: audio_val != 0,
+                        })
+                    })?
+                    .filter_map(Result::ok)
+                    .collect::<Vec<_>>();
+                // Majukan hanya sampai ID baris terakhir yang benar-benar dikembalikan,
+                // agar baris melebihi LIMIT 16 tetap terbaca pada siklus berikutnya.
+                let next = rows.last().map_or(prev, |r| r.id);
+                Ok((next, rows))
+            })();
+            let _ = conn.execute_batch("COMMIT");
+            result
+        })?;
+        *last_id = next_id;
+        Ok(items)
+    }
+
+    struct DirWatchHandle(windows_sys::Win32::Foundation::HANDLE);
+    // SAFETY: handle notifikasi direktori hanya dipakai oleh satu thread pemantau.
+    unsafe impl Send for DirWatchHandle {}
+
+    fn open_dir_watcher() -> Option<DirWatchHandle> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FindFirstChangeNotificationW, FILE_NOTIFY_CHANGE_FILE_NAME,
+            FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+        };
+        let dir = wpn_dir()?;
+        let wide: Vec<u16> = dir
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mask =
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME;
+        // SAFETY: `wide` berakhiran nol dan hanya membaca perubahan folder lokal.
+        let handle = unsafe { FindFirstChangeNotificationW(wide.as_ptr(), 0, mask) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(DirWatchHandle(handle))
+        }
+    }
+
+    fn wait_for_db_change(handle: &mut Option<DirWatchHandle>, timeout_ms: u32) {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::Storage::FileSystem::FindNextChangeNotification;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+        let Some(h) = handle.as_ref() else {
+            std::thread::sleep(Duration::from_millis(u64::from(timeout_ms)));
+            return;
+        };
+        // SAFETY: `h.0` adalah handle valid dari `FindFirstChangeNotificationW`.
+        let res = unsafe { WaitForSingleObject(h.0, timeout_ms) };
+        if res == WAIT_OBJECT_0 {
+            // SAFETY: minta event perubahan berikutnya pada handle yang sama.
+            let ok = unsafe { FindNextChangeNotification(h.0) };
+            if ok == 0 {
+                close_dir_watcher(handle.take());
+            }
+        }
+    }
+
+    fn close_dir_watcher(handle: Option<DirWatchHandle>) {
+        use windows_sys::Win32::Storage::FileSystem::FindCloseChangeNotification;
+        if let Some(h) = handle {
+            // SAFETY: menutup handle milik pemantau ini.
+            unsafe {
+                let _ = FindCloseChangeNotification(h.0);
+            }
+        }
+    }
+
+    /// Baca status Do Not Disturb / Focus Assist aktif di Windows 10/11 lewat WNF.
+    fn is_windows_dnd_active() -> bool {
+        use std::ffi::c_void;
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+        #[repr(C)]
+        struct WnfStateName {
+            data: [u32; 2],
+        }
+        type NtQueryWnfStateDataFn = unsafe extern "system" fn(
+            *const WnfStateName,
+            *const c_void,
+            *const c_void,
+            *mut u32,
+            *mut c_void,
+            *mut u32,
+        ) -> i32;
+
+        let ntdll_name: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+        // SAFETY: memanggil fungsi query baca-saja dari `ntdll.dll` sistem.
+        unsafe {
+            let ntdll = GetModuleHandleW(ntdll_name.as_ptr());
+            if ntdll.is_null() {
+                return false;
+            }
+            let Some(proc) = GetProcAddress(ntdll, b"NtQueryWnfStateData\0".as_ptr()) else {
+                return false;
+            };
+            let query: NtQueryWnfStateDataFn = std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                NtQueryWnfStateDataFn,
+            >(proc);
+            // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
+            let state = WnfStateName {
+                data: [0xA3BF_1C75, 0x0D83_063E],
+            };
+            let mut stamp: u32 = 0;
+            let mut value: u32 = 0;
+            let mut size: u32 = std::mem::size_of::<u32>() as u32;
+            let status = query(
+                &state,
+                std::ptr::null(),
+                std::ptr::null(),
+                &mut stamp,
+                (&mut value as *mut u32).cast(),
+                &mut size,
+            );
+            status >= 0 && value != 0
+        }
+    }
+
+    fn set_windows_banner_suppression(enable: bool) {
+        let should_broadcast = {
+            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if enable {
+                if st.shutting_down {
+                    return;
+                }
+                SUPPRESS_ACTIVE.store(true, Ordering::SeqCst);
+                if st.original.is_some() {
+                    false
+                } else {
+                    match read_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE) {
+                        Ok(prev) => {
+                            if write_backup_file(prev, false)
+                                && write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, 0)
+                            {
+                                st.original = Some(prev);
+                                log::info!(
+                                    "notifikasi: banner bawaan Windows ditekan (nilai awal: {prev:?})"
+                                );
+                                true
+                            } else {
+                                if !remove_backup_file() {
+                                    let _ = write_backup_file(prev, true);
+                                }
+                                false
+                            }
+                        }
+                        Err(rc) => {
+                            log::warn!(
+                                "notifikasi: gagal membaca setelan banner Windows (kode {rc}); dibiarkan apa adanya"
+                            );
+                            false
+                        }
+                    }
+                }
+            } else {
+                SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+                restore_locked(&mut st)
+            }
+        };
+        if should_broadcast {
+            broadcast_setting_change();
+        }
+    }
+
+    fn restore_locked(st: &mut SuppressionState) -> bool {
+        let Some(prev) = st.original else {
+            return false;
+        };
+        let ok = match prev {
+            Some(v) => write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v),
+            None => delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE),
+        };
+        if ok {
+            st.original = None;
+            if !remove_backup_file() {
+                // Tandai pemulihan sudah selesai agar startup berikutnya hanya menghapus file,
+                // bukan menulis ulang Registry pengguna.
+                let _ = write_backup_file(prev, true);
+            }
+            log::info!("notifikasi: setelan banner bawaan Windows dikembalikan ({prev:?})");
+            true
+        } else {
+            log::warn!(
+                "notifikasi: gagal mengembalikan setelan banner Windows ({prev:?}); akan dicoba ulang"
+            );
+            false
+        }
+    }
+
+    fn read_reg_dword(subkey: &str, name: &str) -> Result<Option<u32>, u32> {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+        use windows_sys::Win32::System::Registry::{
+            RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
+        };
+        let sub: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let val: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut out: u32 = 0;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        // SAFETY: string berakhiran nol dan `out` berukuran `size`.
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut out as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        match rc {
+            x if x == ERROR_SUCCESS => Ok(Some(out)),
+            x if x == ERROR_FILE_NOT_FOUND => Ok(None),
+            other => Err(other),
+        }
+    }
+
+    fn write_reg_dword(subkey: &str, name: &str, value: u32) -> bool {
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+            REG_DWORD, REG_OPTION_NON_VOLATILE,
+        };
+        let sub: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let val: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: membuka/membuat kunci HKCU milik pengguna aktif.
+        let rc = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != 0 {
+            return false;
+        }
+        let bytes = value.to_le_bytes();
+        // SAFETY: `key` valid dan `bytes` berukuran 4 byte (`REG_DWORD`).
+        let ok = unsafe {
+            RegSetValueExW(
+                key,
+                val.as_ptr(),
+                0,
+                REG_DWORD,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+            ) == 0
+        };
+        // SAFETY: menutup handle kunci yang dibuka di atas.
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        ok
+    }
+
+    fn delete_reg_value(subkey: &str, name: &str) -> bool {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        };
+        let sub: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let val: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: membuka kunci HKCU pengguna aktif.
+        let rc =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_SET_VALUE, &mut key) };
+        if rc == ERROR_FILE_NOT_FOUND {
+            return true;
+        }
+        if rc != ERROR_SUCCESS {
+            return false;
+        }
+        // SAFETY: menghapus nilai yang sebelumnya dibuat oleh Jarvis.
+        let del_rc = unsafe { RegDeleteValueW(key, val.as_ptr()) };
+        // SAFETY: menutup handle kunci yang dibuka di atas.
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        del_rc == ERROR_SUCCESS || del_rc == ERROR_FILE_NOT_FOUND
+    }
+
+    fn broadcast_setting_change() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+        };
+        let topic: Vec<u16> = "Windows.Notifications\0".encode_utf16().collect();
+        let mut result: usize = 0;
+        // SAFETY: `topic` berakhiran nol dan batas tunggu 500 ms mencegah pemblokiran.
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                topic.as_ptr() as _,
+                SMTO_ABORTIFHUNG,
+                500,
+                &mut result,
+            )
+        };
+        if ok == 0 {
+            log::debug!("notifikasi: broadcast WM_SETTINGCHANGE melewati batas waktu");
+        }
+    }
+
+    /// Hook event jendela untuk langsung menyembunyikan jendela toast banner Windows
+    /// (`Windows.UI.Core.CoreWindow` berjudul "New notification" / "Notifikasi baru")
+    /// begitu muncul, tanpa menyentuh Notification Center atau Start Menu.
+    fn run_toast_window_hook() {
+        use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, GetMessageW, TranslateMessage, EVENT_OBJECT_CREATE,
+            EVENT_OBJECT_SHOW, MSG, WINEVENT_OUTOFCONTEXT,
+        };
+        // SAFETY: memasang WinEventHook out-of-context di thread pesan khusus.
+        unsafe {
+            let hooks = [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].map(|ev| {
+                SetWinEventHook(
+                    ev,
+                    ev,
+                    None,
+                    Some(on_toast_window_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            });
+            if hooks.iter().all(|h| h.is_invalid()) {
+                return;
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            for hook in hooks.into_iter().filter(|h| !h.is_invalid()) {
+                let _ = UnhookWinEvent(hook);
+            }
+        }
+    }
+
+    unsafe extern "system" fn on_toast_window_event(
+        _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+        _event: u32,
+        hwnd: windows::Win32::Foundation::HWND,
+        object: i32,
+        child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, ShowWindow, OBJID_WINDOW,
+            SW_HIDE,
+        };
+        if !SUPPRESS_ACTIVE.load(Ordering::Relaxed)
+            || object != OBJID_WINDOW.0
+            || child != 0
+            || hwnd.is_invalid()
+        {
+            return;
+        }
+        let mut cls = [0u16; 64];
+        let mut title = [0u16; 128];
+        // SAFETY: membaca kelas dan judul jendela yang baru muncul.
+        let (cls_len, title_len) = unsafe {
+            (
+                GetClassNameW(hwnd, &mut cls),
+                GetWindowTextW(hwnd, &mut title),
+            )
+        };
+        if cls_len <= 0 || title_len <= 0 {
+            return;
+        }
+        let cls_str = String::from_utf16_lossy(&cls[..cls_len as usize]);
+        if cls_str != "Windows.UI.Core.CoreWindow" {
+            return;
+        }
+        let title_str = String::from_utf16_lossy(&title[..title_len as usize]);
+        let lower_title = title_str.trim().to_ascii_lowercase();
+        let is_toast_title = matches!(
+            lower_title.as_str(),
+            "new notification" | "notifikasi baru" | "pemberitahuan baru"
+        );
+        if !is_toast_title {
+            return;
+        }
+        let mut pid: u32 = 0;
+        // SAFETY: membaca PID pemilik jendela.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        if is_shell_notification_process(pid) {
+            // SAFETY: menyembunyikan jendela toast banner saja (bukan Action Center).
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn is_shell_notification_process(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        if pid == 0 {
+            return false;
+        }
+        // SAFETY: hanya membaca nama proses dengan hak baca terbatas.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) != 0;
+            let _ = CloseHandle(handle);
+            if !ok {
+                return false;
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+            path.ends_with("\\shellexperiencehost.exe") || path.ends_with("\\shellhost.exe")
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::QueueEvent;
+    use std::sync::mpsc::{Receiver, Sender};
+    use tauri::AppHandle;
+
+    pub fn watch(_app: AppHandle, _queue_tx: Sender<QueueEvent>, settings_rx: Receiver<()>) {
+        while settings_rx.recv().is_ok() {}
+    }
+
+    pub fn shutdown() {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_silent_electron_toast_and_dedups_app_name() {
+        let xml = r#"<toast>
+            <visual>
+                <binding template="ToastGeneric">
+                    <text>Antigravity</text>
+                    <text>Agent finished: Jarvis</text>
+                </binding>
+            </visual>
+            <audio silent="true"/>
+        </toast>"#;
+        let parsed = parse_toast_xml(xml, "Antigravity").unwrap();
+        assert_eq!(parsed.title, "Agent finished: Jarvis");
+        assert_eq!(parsed.body, "");
+        assert!(parsed.silent_in_xml);
+    }
+
+    #[test]
+    fn parses_discord_toast_stripping_bidi_and_entities() {
+        let xml = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>\u{2068}FC Barcelona\u{2069} (&amp; News)</text>\
+            <text id=\"2\">\u{2068}@Culer\u{2069}\r\n\r\nMatchday &lt;tonight&gt;</text>\
+            </binding></visual><audio silent=\"true\"/></toast>";
+        let parsed = parse_toast_xml(xml, "Discord").unwrap();
+        assert_eq!(parsed.title, "FC Barcelona (& News)");
+        assert_eq!(parsed.body, "@Culer Matchday <tonight>");
+        assert!(parsed.silent_in_xml);
+    }
+
+    #[test]
+    fn parses_standard_windows_toast_without_silent_audio() {
+        let xml = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text id=\"205\">Screenshot copied to clipboard</text>\
+            <text id=\"206\">Saved to screenshots folder</text>\
+            </binding></visual></toast>";
+        let parsed = parse_toast_xml(xml, "Snipping Tool").unwrap();
+        assert_eq!(parsed.title, "Screenshot copied to clipboard");
+        assert_eq!(parsed.body, "Saved to screenshots folder");
+        assert!(!parsed.silent_in_xml);
+    }
+
+    #[test]
+    fn ignores_commented_or_non_matching_silent_audio_attributes() {
+        let commented = "<toast><!-- <audio silent=\"true\"/> -->\
+            <visual><binding template=\"ToastGeneric\"><text>Hello</text></binding></visual>\
+            </toast>";
+        assert!(!parse_toast_xml(commented, "App").unwrap().silent_in_xml);
+
+        let wrong_attr = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>Hello</text></binding></visual><audio nonsilent=\"true\"/></toast>";
+        assert!(!parse_toast_xml(wrong_attr, "App").unwrap().silent_in_xml);
+
+        let real_attr = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>Hello</text></binding></visual>\
+            <audio src=\"ms-winsoundevent:Notification.Default\" silent = 'true' /></toast>";
+        assert!(parse_toast_xml(real_attr, "App").unwrap().silent_in_xml);
+
+        let cdata = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text><![CDATA[A & B <tag> <!-- keep -->]]></text>\
+            <text>A &amp;amp; B</text>\
+            </binding></visual></toast>";
+        let parsed = parse_toast_xml(cdata, "App").unwrap();
+        assert_eq!(parsed.title, "A & B <tag> <!-- keep -->");
+        assert_eq!(parsed.body, "A &amp; B");
+    }
+
+    #[test]
+    fn sound_policy_plays_only_for_notifications_without_builtin_sound() {
+        // Antigravity: silent in XML, tidak punya suara bawaan -> Jarvis bunyi.
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            "electron.app.Antigravity",
+            "Antigravity"
+        ));
+        // Discord & WhatsApp: punya suara in-app sendiri -> jangan ganda.
+        assert!(!should_play_jarvis_sound(
+            true,
+            false,
+            true,
+            "com.squirrel.Discord.Discord",
+            "Discord"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            false,
+            true,
+            "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+            "WhatsApp"
+        ));
+        // Substring seperti "online" atau "steamer" tidak boleh dianggap "line"/"steam".
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            "com.example.OnlineSync",
+            "OnlineSync"
+        ));
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            "com.example.SteamerApp",
+            "Steamer"
+        ));
+        // Toast Windows biasa saat DND mati: sudah ada suara bawaan Windows -> jangan ganda.
+        assert!(!should_play_jarvis_sound(
+            false,
+            false,
+            false,
+            "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+            "Snipping Tool"
+        ));
+        // Toast Windows biasa saat DND aktif (suara Windows dibisukan) -> Jarvis bunyi.
+        assert!(should_play_jarvis_sound(
+            false,
+            false,
+            true,
+            "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+            "Snipping Tool"
+        ));
+    }
+
+    #[test]
+    fn friendly_app_names_cover_common_windows_ids() {
+        assert_eq!(
+            friendly_app_name("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", ""),
+            "WhatsApp"
+        );
+        assert_eq!(
+            friendly_app_name("com.squirrel.Discord.Discord", ""),
+            "Discord"
+        );
+        assert_eq!(
+            friendly_app_name("electron.app.Antigravity", ""),
+            "Antigravity"
+        );
+        assert_eq!(
+            friendly_app_name("Windows.SystemToast.CameraTroubleshooter", ""),
+            "Windows"
+        );
+        assert_eq!(friendly_app_name("Some.Custom.AppId", "My App"), "My App");
+    }
+}
