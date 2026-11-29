@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "README.md"
+      - "PRIVACY.md"
+      - "LICENSE"
+      - "docs/**"
   # Bisa dijalankan manual dari tab Actions.
   workflow_dispatch:
 
@@ -18,6 +23,9 @@ jobs:
   cek-ringan:
     name: Cek ringan
     if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-pr-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +45,10 @@ jobs:
   installer:
     name: Build & installer (Windows)
     if: github.event_name != 'pull_request'
+    # Satu antrean bersama (main & tag v*) tanpa membatalkan upload release yang sedang berjalan.
+    concurrency:
+      group: ci-windows-installer
+      cancel-in-progress: false
     runs-on: windows-latest
     permissions:
       contents: write
