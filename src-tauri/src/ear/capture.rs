@@ -14,6 +14,106 @@ pub struct MicInfo {
     pub id: String,
     pub name: String,
     pub is_default: bool,
+    pub is_headset: bool,
+}
+
+/// True bila nama perangkat input menandakan mikrofon headset/earphone eksternal
+/// (bukan perangkat virtual/loopback seperti Stereo Mix).
+pub fn is_headset_mic(name: &str) -> bool {
+    let n = name.to_lowercase();
+    const EXCLUDE: &[&str] = &[
+        "stereo mix",
+        "what u hear",
+        "loopback",
+        "cable output",
+        "virtual",
+        "voicemeeter",
+        "wave out",
+    ];
+    if EXCLUDE.iter().any(|k| n.contains(k)) {
+        return false;
+    }
+    const HEADSET: &[&str] = &[
+        "headset",
+        "hands-free",
+        "handsfree",
+        "hand-free",
+        "headphone",
+        "earphone",
+        "earbud",
+        "airpods",
+        "buds",
+        "external mic",
+        "jack mic",
+        "bluetooth",
+    ];
+    HEADSET.iter().any(|k| n.contains(k))
+}
+
+fn device_name(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| "Mikrofon".into())
+}
+
+fn is_supported_format(fmt: SampleFormat) -> bool {
+    matches!(
+        fmt,
+        SampleFormat::F32
+            | SampleFormat::I16
+            | SampleFormat::U16
+            | SampleFormat::I32
+            | SampleFormat::U32
+            | SampleFormat::I8
+            | SampleFormat::U8
+            | SampleFormat::F64
+    )
+}
+
+fn pick_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, String> {
+    if let Some(cfg) = device
+        .default_input_config()
+        .ok()
+        .filter(|c| is_supported_format(c.sample_format()))
+    {
+        return Ok(cfg);
+    }
+    let configs = device
+        .supported_input_configs()
+        .map_err(|e| format!("Mikrofon tidak bisa dibuka: {e}"))?;
+    for range in configs {
+        if !is_supported_format(range.sample_format()) {
+            continue;
+        }
+        let cfg = if range.contains_rate(16_000) {
+            range.with_sample_rate(16_000)
+        } else if range.contains_rate(48_000) {
+            range.with_sample_rate(48_000)
+        } else {
+            range.with_max_sample_rate()
+        };
+        return Ok(cfg);
+    }
+    Err("Format audio mikrofon belum didukung".into())
+}
+
+fn preferred_device(host: &cpal::Host) -> Option<cpal::Device> {
+    let default = host.default_input_device();
+    if default
+        .as_ref()
+        .is_some_and(|d| is_headset_mic(&device_name(d)) && pick_config(d).is_ok())
+    {
+        return default;
+    }
+    if let Ok(devices) = host.input_devices() {
+        for dev in devices {
+            if is_headset_mic(&device_name(&dev)) && pick_config(&dev).is_ok() {
+                return Some(dev);
+            }
+        }
+    }
+    default
 }
 
 pub fn list() -> Vec<MicInfo> {
@@ -32,8 +132,10 @@ pub fn list() -> Vec<MicInfo> {
                 .description()
                 .map(|desc| desc.name().to_string())
                 .unwrap_or_else(|_| id.clone());
+            let is_headset = is_headset_mic(&name);
             Some(MicInfo {
                 is_default: Some(&id) == default_id.as_ref(),
+                is_headset,
                 id,
                 name,
             })
@@ -46,7 +148,7 @@ pub struct Mic {
     _stream: Stream,
     pub rate: u32,
     pub name: String,
-    /// ID perangkat yang dibuka, untuk mendeteksi perubahan mikrofon default Windows.
+    /// ID perangkat yang dibuka, untuk mendeteksi perubahan mikrofon default/headset Windows.
     pub id: Option<String>,
     /// Diset saat WASAPI melapor error (mis. mikrofon dicabut, headset Bluetooth putus).
     failed: Arc<AtomicBool>,
@@ -59,44 +161,85 @@ impl Mic {
     }
 }
 
-/// ID mikrofon default Windows saat ini.
-pub fn default_id() -> Option<String> {
-    cpal::default_host()
-        .default_input_device()
+/// ID mikrofon yang diprioritaskan saat mode otomatis: headset aktif bila ada, lalu default Windows.
+pub fn preferred_id() -> Option<String> {
+    let host = cpal::default_host();
+    preferred_device(&host)
         .and_then(|d| d.id().ok())
         .map(|id| id.to_string())
 }
 
-/// Buka mikrofon (`id` dari pengaturan, atau default Windows). Setiap potongan
-/// audio dikirim ke `tx` sebagai mono f32 pada sample rate perangkat.
+/// True bila perangkat dengan `id` saat ini tersambung dan memiliki konfigurasi input valid.
+pub fn has_device(id: &str) -> bool {
+    let host = cpal::default_host();
+    id.parse()
+        .ok()
+        .and_then(|parsed| host.device_by_id(&parsed))
+        .is_some_and(|d| pick_config(&d).is_ok())
+}
+
+/// Buka mikrofon (`id` dari pengaturan, atau otomatis: headset aktif lalu default Windows).
+/// Setiap potongan audio dikirim ke `tx` sebagai mono f32 pada sample rate perangkat.
 pub fn open(id: Option<&str>, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
     let host = cpal::default_host();
-    let chosen = id
-        .and_then(|id| id.parse().ok())
-        .and_then(|id| host.device_by_id(&id));
-    let device = chosen
-        .or_else(|| host.default_input_device())
-        .ok_or("Mikrofon tidak ditemukan. Sambungkan mikrofon lalu coba lagi.")?;
-    let name = device
-        .description()
-        .map(|d| d.name().to_string())
-        .unwrap_or_else(|_| "Mikrofon".into());
+    let mut candidates: Vec<cpal::Device> = Vec::new();
+    if let Some(wanted) = id {
+        if let Some(dev) = wanted.parse().ok().and_then(|id| host.device_by_id(&id)) {
+            candidates.push(dev);
+        }
+    } else if let Some(dev) = preferred_device(&host) {
+        candidates.push(dev);
+    }
+    if let Some(default) = host.default_input_device() {
+        let def_id = default.id().ok().map(|id| id.to_string());
+        let already = candidates
+            .iter()
+            .any(|c| c.id().ok().map(|id| id.to_string()) == def_id);
+        if !already {
+            candidates.push(default);
+        }
+    }
+    if candidates.is_empty() {
+        return Err("Mikrofon tidak ditemukan. Sambungkan mikrofon lalu coba lagi.".into());
+    }
+    let mut last_err = String::new();
+    for (i, device) in candidates.iter().enumerate() {
+        match open_device(device, tx.clone()) {
+            Ok(mic) => return Ok(mic),
+            Err(e) => {
+                if i + 1 < candidates.len() {
+                    log::warn!(
+                        "mikrofon {} gagal dibuka ({e}), mencoba cadangan",
+                        device_name(device)
+                    );
+                }
+                last_err = e;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn open_device(device: &cpal::Device, tx: Sender<Vec<f32>>) -> Result<Mic, String> {
+    let name = device_name(device);
     let device_id = device.id().ok().map(|id| id.to_string());
     let failed = Arc::new(AtomicBool::new(false));
 
-    let supported = device
-        .default_input_config()
-        .map_err(|e| format!("Mikrofon tidak bisa dibuka: {e}"))?;
+    let supported = pick_config(device)?;
     let format = supported.sample_format();
     let config: StreamConfig = supported.config();
     let channels = config.channels as usize;
     let rate = config.sample_rate;
 
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(&device, &config, channels, tx.clone(), failed.clone()),
-        SampleFormat::I16 => build::<i16>(&device, &config, channels, tx.clone(), failed.clone()),
-        SampleFormat::U16 => build::<u16>(&device, &config, channels, tx.clone(), failed.clone()),
-        SampleFormat::I32 => build::<i32>(&device, &config, channels, tx.clone(), failed.clone()),
+        SampleFormat::F32 => build::<f32>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::I16 => build::<i16>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::U16 => build::<u16>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::I32 => build::<i32>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::U32 => build::<u32>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::I8 => build::<i8>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::U8 => build::<u8>(device, &config, channels, tx, failed.clone()),
+        SampleFormat::F64 => build::<f64>(device, &config, channels, tx, failed.clone()),
         other => return Err(format!("Format audio {other:?} belum didukung")),
     }
     .map_err(|e| format!("Mikrofon tidak bisa dibuka: {e}"))?;
@@ -171,5 +314,16 @@ mod tests {
             &failed,
         );
         assert!(failed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn recognizes_headset_microphones() {
+        assert!(is_headset_mic("Headset (WH-1000XM5 Hands-Free)"));
+        assert!(is_headset_mic("External Mic (Realtek(R) Audio)"));
+        assert!(is_headset_mic("Jack Mic (Realtek Audio)"));
+        assert!(is_headset_mic("AirPods Pro Hands-Free AG Audio"));
+        assert!(!is_headset_mic("Microphone Array (Realtek(R) Audio)"));
+        assert!(!is_headset_mic("Stereo Mix (Realtek(R) Audio)"));
+        assert!(!is_headset_mic("Virtual Headset Loopback"));
     }
 }

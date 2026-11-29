@@ -87,7 +87,7 @@ impl Silero {
 
 /// Sensitivitas 1..=10 → ambang peluang ucapan (tinggi = lebih mudah terpicu).
 pub fn threshold_for(sensitivity: u8) -> f32 {
-    0.7 - (sensitivity.clamp(1, 10) as f32 - 1.0) * 0.04
+    0.65 - (sensitivity.clamp(1, 10) as f32 - 1.0) * 0.04
 }
 
 #[cfg(test)]
@@ -96,9 +96,9 @@ mod tests {
 
     #[test]
     fn threshold_range() {
-        assert!((threshold_for(1) - 0.7).abs() < 1e-6);
-        assert!((threshold_for(6) - 0.5).abs() < 1e-6);
-        assert!(threshold_for(10) > 0.3);
+        assert!((threshold_for(1) - 0.65).abs() < 1e-6);
+        assert!((threshold_for(6) - 0.45).abs() < 1e-6);
+        assert!(threshold_for(10) > 0.25);
     }
 
     /// Uji dengan model asli: `JARVIS_SILERO` = path silero_vad.onnx.

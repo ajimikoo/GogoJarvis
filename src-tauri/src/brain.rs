@@ -235,9 +235,10 @@ fn tools(s: &Settings) -> Value {
         }}),
         json!({"type": "function", "function": {
             "name": "system_action",
-            "description": "Aksi sistem Windows. shutdown dan restart akan meminta konfirmasi pengguna.",
+            "description": "Aksi sistem Windows. shutdown dan restart akan meminta konfirmasi pengguna. Untuk volume_up/volume_down, isi amount (1-100) bila pengguna menyebut angka persen.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": SYSTEM_ACTIONS}
+                "action": {"type": "string", "enum": SYSTEM_ACTIONS},
+                "amount": {"type": "integer", "description": "Persentase perubahan volume (1-100, bawaan 10)"}
             }, "required": ["action"]}
         }}),
     ];
@@ -289,22 +290,32 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             .iter()
             .position(|c| c.phrase.trim().eq_ignore_ascii_case(arg("phrase")))
             .map(Intent::User),
-        "system_action" => Some(match arg("action") {
-            "volume_up" => Intent::VolumeUp,
-            "volume_down" => Intent::VolumeDown,
-            "mute" => Intent::Mute,
-            "play_pause" => Intent::PlayPause,
-            "next_track" => Intent::NextTrack,
-            "previous_track" => Intent::PrevTrack,
-            "show_desktop" => Intent::ShowDesktop,
-            "screenshot" => Intent::Screenshot,
-            "screen_off" => Intent::ScreenOff,
-            "lock" => Intent::Lock,
-            "sleep" => Intent::Sleep,
-            "shutdown" => Intent::Shutdown,
-            "restart" => Intent::Restart,
-            _ => return None,
-        }),
+        "system_action" => {
+            let amount = args
+                .get("amount")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                })
+                .map(|n| n.clamp(1, 100) as u8)
+                .unwrap_or(crate::hands::intent::DEFAULT_VOLUME_STEP);
+            Some(match arg("action") {
+                "volume_up" => Intent::VolumeUp(amount),
+                "volume_down" => Intent::VolumeDown(amount),
+                "mute" => Intent::Mute,
+                "play_pause" => Intent::PlayPause,
+                "next_track" => Intent::NextTrack,
+                "previous_track" => Intent::PrevTrack,
+                "show_desktop" => Intent::ShowDesktop,
+                "screenshot" => Intent::Screenshot,
+                "screen_off" => Intent::ScreenOff,
+                "lock" => Intent::Lock,
+                "sleep" => Intent::Sleep,
+                "shutdown" => Intent::Shutdown,
+                "restart" => Intent::Restart,
+                _ => return None,
+            })
+        }
         _ => None,
     }
 }
@@ -1126,7 +1137,15 @@ mod tests {
         );
         assert_eq!(
             tool_intent(&r.calls[1].0, &r.calls[1].1, &s),
-            Some(Intent::VolumeUp)
+            Some(Intent::VolumeUp(10))
+        );
+        assert_eq!(
+            tool_intent(
+                "system_action",
+                &json!({"action": "volume_down", "amount": 25}),
+                &s
+            ),
+            Some(Intent::VolumeDown(25))
         );
 
         let plain =

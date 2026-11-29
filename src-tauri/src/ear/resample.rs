@@ -77,6 +77,20 @@ pub fn to_mono(data: &[f32], channels: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Naikkan volume segmen ucapan yang pelan sebelum dikirim ke STT agar suara yang agak
+/// jauh/pelan tetap terbaca jelas, dengan batas penguatan supaya derau diam tidak meledak.
+pub fn normalize_speech(audio: &[f32]) -> Vec<f32> {
+    const TARGET_PEAK: f32 = 0.7;
+    const MAX_GAIN: f32 = 12.0;
+    const MIN_PEAK: f32 = 0.005;
+    let peak = audio.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if peak < MIN_PEAK || peak >= TARGET_PEAK {
+        return audio.to_vec();
+    }
+    let gain = (TARGET_PEAK / peak).min(MAX_GAIN);
+    audio.iter().map(|&s| (s * gain).clamp(-1.0, 1.0)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +122,19 @@ mod tests {
     #[test]
     fn mono_mix() {
         assert_eq!(to_mono(&[1.0, 0.0, 0.5, 0.5], 2), vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn normalizes_quiet_speech_without_boosting_silence() {
+        let quiet = vec![0.05, -0.05, 0.02];
+        let boosted = normalize_speech(&quiet);
+        let peak = boosted.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!((peak - 0.6).abs() < 1e-5, "peak {peak}");
+
+        let silence = vec![0.001, -0.001];
+        assert_eq!(normalize_speech(&silence), silence);
+
+        let loud = vec![0.8, -0.4];
+        assert_eq!(normalize_speech(&loud), loud);
     }
 }

@@ -167,7 +167,7 @@ impl WakeWord {
 
 /// Sensitivitas 1..=10 dari pengaturan → ambang skor (tinggi = lebih mudah terpicu).
 pub fn threshold_for(sensitivity: u8) -> f32 {
-    0.85 - (sensitivity.clamp(1, 10) as f32 - 1.0) * 0.06
+    0.75 - (sensitivity.clamp(1, 10) as f32 - 1.0) * 0.055
 }
 
 #[cfg(test)]
@@ -177,9 +177,9 @@ mod tests {
 
     #[test]
     fn threshold_range() {
-        assert!((threshold_for(1) - 0.85).abs() < 1e-6);
-        assert!((threshold_for(6) - 0.55).abs() < 1e-6);
-        assert!(threshold_for(10) > 0.3);
+        assert!((threshold_for(1) - 0.75).abs() < 1e-6);
+        assert!((threshold_for(6) - 0.475).abs() < 1e-6);
+        assert!(threshold_for(10) > 0.2);
     }
 
     /// Uji dengan model asli: `JARVIS_OWW_DIR` berisi melspectrogram.onnx,

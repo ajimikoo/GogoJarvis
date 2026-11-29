@@ -40,7 +40,7 @@ struct Heard {
 }
 
 /// Diam selama ini menandakan perintah selesai diucapkan.
-const END_SILENCE_MS: u32 = 700;
+const END_SILENCE_MS: u32 = 950;
 /// Jeda antar transkrip parsial selama pengguna bicara.
 const PARTIAL_EVERY: Duration = Duration::from_millis(700);
 /// Setelah Ctrl+Space atau prefix tanpa perintah, tunggu perintah selama ini.
@@ -296,6 +296,7 @@ fn listen(
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
     let mut last_device_check = Instant::now();
+    let mut last_preferred = capture::preferred_id();
     // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
     // tidak ada ucapan, atau Whisper yang salah dengar.
     let mut window_start = Instant::now();
@@ -310,13 +311,22 @@ fn listen(
             std::thread::sleep(Duration::from_secs(1));
             return;
         }
-        // Mikrofon default Windows berganti (mis. headset baru disambungkan).
-        if s.mic_device.is_none() && last_device_check.elapsed() >= Duration::from_secs(3) {
+        // Deteksi headset baru disambungkan/dicabut atau mikrofon pilihan tersambung kembali.
+        if last_device_check.elapsed() >= Duration::from_secs(3) {
             last_device_check = Instant::now();
-            if let Some(now) = capture::default_id() {
-                if mic.id.as_deref() != Some(now.as_str()) {
-                    log::info!("mikrofon default berganti, membuka ulang");
+            if let Some(wanted) = s.mic_device.as_deref() {
+                if mic.id.as_deref() != Some(wanted) && capture::has_device(wanted) {
+                    log::info!("mikrofon pilihan tersambung kembali, membuka ulang");
                     return;
+                }
+            } else {
+                let now = capture::preferred_id();
+                if now != last_preferred {
+                    last_preferred = now.clone();
+                    if now != mic.id {
+                        log::info!("perangkat mikrofon berubah, membuka ulang");
+                        return;
+                    }
                 }
             }
         }
@@ -401,9 +411,10 @@ fn listen(
                         continue;
                     }
                     let started = Instant::now();
+                    let normalized = resample::normalize_speech(&segment);
                     let text = match whisper.as_deref_mut() {
-                        Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
-                        None => cloud::transcribe(stt, &segment, &settings),
+                        Some(w) => Ok(run_whisper(w, &normalized, &settings.language)),
+                        None => cloud::transcribe(stt, &normalized, &settings),
                     };
                     if assistant.is_muted()
                         || !assistant.is_current(session)
@@ -514,8 +525,8 @@ fn run_whisper(whisper: &mut Transcriber, audio: &[f32], language: &str) -> Stri
 /// Potongan yang terlalu pendek atau pelan hampir selalu jadi halusinasi Whisper
 /// ("Terima kasih.", "Hmm?"), jadi tidak usah ditranskrip.
 fn too_faint(segment: &[f32]) -> bool {
-    const MIN_SAMPLES: usize = 16_000 * 3 / 10; // 0,3 detik
-    const MIN_RMS: f32 = 0.004;
+    const MIN_SAMPLES: usize = 16_000 * 2 / 10; // 0,2 detik
+    const MIN_RMS: f32 = 0.002;
     if segment.len() < MIN_SAMPLES {
         return true;
     }
