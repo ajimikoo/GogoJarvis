@@ -259,10 +259,16 @@ async function persistSettings(patch) {
   }
 }
 
+let lastMicName = null;
+
 function renderStatus(st) {
   $("ear_status").classList.toggle("bad", !st.ok);
   $("ear_message").textContent = st.message || "Menyiapkan…";
-  $("mic_name").textContent = st.mic ? `Sedang dipakai: ${st.mic}` : "Mikrofon default Windows";
+  $("mic_name").textContent = st.mic ? `Sedang dipakai: ${st.mic}` : "Otomatis (headset / default Windows)";
+  if (st.mic && st.mic !== lastMicName) {
+    lastMicName = st.mic;
+    loadMics();
+  }
 }
 
 async function loadMics() {
@@ -271,12 +277,15 @@ async function loadMics() {
   sel.innerHTML = "";
   const def = document.createElement("option");
   def.value = "";
-  def.textContent = "Default Windows";
+  def.textContent = "Otomatis (Headset / Default)";
   sel.append(def);
   for (const m of mics) {
     const o = document.createElement("option");
     o.value = m.id;
-    o.textContent = m.name;
+    o.textContent =
+      m.is_headset && !m.name.toLowerCase().includes("headset")
+        ? `${m.name} (Headset)`
+        : m.name;
     sel.append(o);
   }
   if (settings) sel.value = settings.mic_device ?? "";
@@ -603,6 +612,7 @@ listen("models://progress", (e) => {
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
+window.addEventListener("focus", () => loadMics());
 listen("ear://heard", (e) => {
   const { text, for_jarvis } = e.payload;
   $("heard").textContent = `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;

@@ -321,13 +321,29 @@ fn run(intent: Intent, settings: &Settings, l: &Lang, alive: &dyn Fn() -> bool) 
             }
         }
         Intent::Date => Outcome::say(date_text(l.0)),
-        Intent::VolumeUp => {
-            system::press(Key::VolumeUp, 5);
-            Outcome::say(l.t("Volume dinaikkan.", "Volume up.")).with_action("Volume +10")
+        Intent::VolumeUp(amount) => {
+            let amount = amount.clamp(1, 100);
+            system::press(Key::VolumeUp, volume_taps(amount));
+            let reply = if amount == intent::DEFAULT_VOLUME_STEP {
+                l.t("Volume dinaikkan.", "Volume up.").to_string()
+            } else if l.0 {
+                format!("Volume up by {amount} percent.")
+            } else {
+                format!("Volume dinaikkan {amount} persen.")
+            };
+            Outcome::say(reply).with_action(format!("Volume +{amount}"))
         }
-        Intent::VolumeDown => {
-            system::press(Key::VolumeDown, 5);
-            Outcome::say(l.t("Volume diturunkan.", "Volume down.")).with_action("Volume −10")
+        Intent::VolumeDown(amount) => {
+            let amount = amount.clamp(1, 100);
+            system::press(Key::VolumeDown, volume_taps(amount));
+            let reply = if amount == intent::DEFAULT_VOLUME_STEP {
+                l.t("Volume diturunkan.", "Volume down.").to_string()
+            } else if l.0 {
+                format!("Volume down by {amount} percent.")
+            } else {
+                format!("Volume diturunkan {amount} persen.")
+            };
+            Outcome::say(reply).with_action(format!("Volume −{amount}"))
         }
         Intent::Mute => {
             system::press(Key::Mute, 1);
@@ -730,6 +746,11 @@ fn open(name: &str, l: &Lang) -> Outcome {
     })
 }
 
+/// Satu tekanan tombol volume Windows mengubah ~2%; bulatkan ke atas minimal 1.
+fn volume_taps(amount: u8) -> u32 {
+    (amount.clamp(1, 100) as u32).div_ceil(2)
+}
+
 pub(crate) fn date_text(en: bool) -> String {
     let now = Local::now();
     let wd = now.weekday().num_days_from_monday() as usize;
@@ -847,7 +868,7 @@ mod tests {
         );
         assert_eq!(
             compound("Buka Chrome, lalu naikkan volume.", &s),
-            Some(vec![Intent::Open("chrome".into()), Intent::VolumeUp])
+            Some(vec![Intent::Open("chrome".into()), Intent::VolumeUp(10)])
         );
         assert_eq!(compound("buka Spotify", &s), None);
         // Koma dari pengenalan suara di sekitar kata pengisi bukan perintah majemuk.

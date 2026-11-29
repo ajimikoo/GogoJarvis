@@ -104,12 +104,12 @@ impl Vad {
 
     /// Apakah frame ini berisi ucapan.
     fn is_speech(&mut self, frame: &[f32], db: f32) -> bool {
-        let energy = db > self.noise_db + self.margin_db && db > -50.0;
+        let energy = db > self.noise_db + self.margin_db && db > -55.0;
         let Some(model) = self.silero.as_mut() else {
             return energy;
         };
         // Ruangan sepi: tidak perlu menjalankan model sama sekali.
-        if !self.in_speech && db < self.noise_db + GATE_DB && db < -45.0 {
+        if !self.in_speech && db < self.noise_db + GATE_DB && db < -52.0 {
             self.gated += 1;
             if self.gated == 16 {
                 model.reset();

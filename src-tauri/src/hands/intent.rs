@@ -16,8 +16,8 @@ pub enum Intent {
     Search(String),
     Time,
     Date,
-    VolumeUp,
-    VolumeDown,
+    VolumeUp(u8),
+    VolumeDown(u8),
     Mute,
     PlayPause,
     /// Putar di Spotify: buka kalau belum jalan, tunggu siap, lalu Play. Isinya judul
@@ -215,6 +215,75 @@ fn parse_dictation(text: &str) -> Option<String> {
             .contains(&word.as_str())
             .then(|| after.to_string());
     }
+}
+
+/// Perubahan volume bawaan (persen) bila pengguna tidak menyebut angka.
+pub const DEFAULT_VOLUME_STEP: u8 = 10;
+
+fn unit_word(w: &str) -> Option<u8> {
+    match w {
+        "satu" | "se" | "one" => Some(1),
+        "dua" | "two" => Some(2),
+        "tiga" | "three" => Some(3),
+        "empat" | "four" => Some(4),
+        "lima" | "five" => Some(5),
+        "enam" | "six" => Some(6),
+        "tujuh" | "seven" => Some(7),
+        "delapan" | "eight" => Some(8),
+        "sembilan" | "nine" => Some(9),
+        _ => None,
+    }
+}
+
+fn parse_volume_amount(words: &[&str]) -> u8 {
+    for (i, &w) in words.iter().enumerate() {
+        if let Some(n) = w.parse::<u16>().ok().filter(|&n| n > 0) {
+            return n.min(100) as u8;
+        }
+        let val = match w {
+            "sedikit" | "dikit" | "little" | "bit" => Some(4),
+            "setengah" | "half" => Some(50),
+            "penuh" | "maksimal" | "maks" | "full" | "max" => Some(100),
+            "seratus" | "hundred" => Some(100),
+            "sepuluh" | "ten" => Some(10),
+            "sebelas" | "eleven" => Some(11),
+            "twelve" => Some(12),
+            "thirteen" => Some(13),
+            "fourteen" => Some(14),
+            "fifteen" => Some(15),
+            "sixteen" => Some(16),
+            "seventeen" => Some(17),
+            "eighteen" => Some(18),
+            "nineteen" => Some(19),
+            "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" => {
+                let tens = match w {
+                    "twenty" => 20,
+                    "thirty" => 30,
+                    "forty" => 40,
+                    "fifty" => 50,
+                    "sixty" => 60,
+                    "seventy" => 70,
+                    "eighty" => 80,
+                    _ => 90,
+                };
+                let ones = words.get(i + 1).and_then(|&n| unit_word(n)).unwrap_or(0);
+                Some((tens + ones).min(100))
+            }
+            _ => unit_word(w).map(|u| match words.get(i + 1).copied() {
+                Some("belas") => 10 + u,
+                Some("puluh") => {
+                    let ones = words.get(i + 2).and_then(|&n| unit_word(n)).unwrap_or(0);
+                    (u * 10 + ones).min(100)
+                }
+                Some("ratus" | "hundred") => 100,
+                _ => u,
+            }),
+        };
+        if let Some(n) = val {
+            return n.clamp(1, 100);
+        }
+    }
+    DEFAULT_VOLUME_STEP
 }
 
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
@@ -477,7 +546,7 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
             ],
         )
     {
-        return Intent::VolumeUp;
+        return Intent::VolumeUp(parse_volume_amount(&w));
     }
     if volume
         && has_any(
@@ -488,7 +557,7 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
             ],
         )
     {
-        return Intent::VolumeDown;
+        return Intent::VolumeDown(parse_volume_amount(&w));
     }
     if has_any(&w, &["lagu", "musik", "music", "track", "song", "video"]) {
         if has_any(
@@ -634,12 +703,23 @@ mod tests {
         assert_eq!(p("matikan komputer"), Intent::Shutdown);
         assert_eq!(p("restart laptop"), Intent::Restart);
         assert_eq!(p("kunci komputer"), Intent::Lock);
-        assert_eq!(p("naikkan volume"), Intent::VolumeUp);
-        assert_eq!(p("kecilkan suaranya"), Intent::VolumeDown);
+        assert_eq!(p("naikkan volume"), Intent::VolumeUp(10));
+        assert_eq!(p("naikkan volume 20"), Intent::VolumeUp(20));
+        assert_eq!(p("naikin volume 30 persen"), Intent::VolumeUp(30));
+        assert_eq!(p("turunkan suara 5"), Intent::VolumeDown(5));
+        assert_eq!(p("kecilkan volume dua puluh lima"), Intent::VolumeDown(25));
+        assert_eq!(p("besarkan suara setengah"), Intent::VolumeUp(50));
+        assert_eq!(p("volume down 15%"), Intent::VolumeDown(15));
+        assert_eq!(
+            p("volume down one hundred percent"),
+            Intent::VolumeDown(100)
+        );
+        assert_eq!(p("naikkan suara sedikit"), Intent::VolumeUp(4));
+        assert_eq!(p("kecilkan suaranya"), Intent::VolumeDown(10));
         assert_eq!(p("matikan layarnya"), Intent::ScreenOff);
         assert_eq!(p("ganti lagunya"), Intent::NextTrack);
-        assert_eq!(p("gedein volumenya"), Intent::VolumeUp);
-        assert_eq!(p("kecilkan suara"), Intent::VolumeDown);
+        assert_eq!(p("gedein volumenya"), Intent::VolumeUp(10));
+        assert_eq!(p("kecilkan suara"), Intent::VolumeDown(10));
         assert_eq!(p("bisukan"), Intent::Mute);
         assert_eq!(p("lagu berikutnya"), Intent::NextTrack);
         assert_eq!(p("jeda musik"), Intent::PlayPause);
