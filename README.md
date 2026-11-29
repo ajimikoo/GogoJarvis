@@ -163,7 +163,7 @@ npm run build    # installer NSIS + MSI di src-tauri/target/release/bundle
 
 Untuk Whisper lokal dengan akselerasi GPU Vulkan (butuh [Vulkan SDK](https://vulkan.lunarg.com/)): `npm run tauri build -- --features gpu-vulkan`.
 
-Installer resmi dibangun oleh GitHub Actions. Setiap push ke `main` menghasilkan rilis baru; build dari commit tertentu bisa diunduh di tab *Actions* sebagai artifact `jarvis-windows-...` (perlu login GitHub, berlaku 14 hari).
+Installer resmi dibangun oleh GitHub Actions. Setiap merge ke `main` yang memicu build mendapat nomor versi otomatis. Build ulang commit yang sama memakai nomor yang sama. Installer bisa diunduh di tab *Actions* sebagai artifact `jarvis-windows-...` (perlu login GitHub, berlaku 14 hari).
 
 <details>
 <summary><b>Untuk maintainer: kunci pembaruan otomatis</b></summary>
