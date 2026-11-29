@@ -1,0 +1,16 @@
+# Sebutkan jendela yang aktif.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+ini aplikasi apa
+lagi buka aplikasi apa
+aku lagi di aplikasi apa
+jendela yang aktif apa
+program apa yang aktif
+lagi di jendela apa
+ini jendela apa ya
+what app is this
+what window is this
+which app am i in
+what program is open
+what's this window
+which window is active

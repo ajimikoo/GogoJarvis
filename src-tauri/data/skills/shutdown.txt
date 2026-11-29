@@ -1,0 +1,22 @@
+# Matikan komputer (selalu minta konfirmasi).
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+matiin laptop
+matiin pc
+matiin komputernya
+matikan laptopnya
+pc off
+laptop off
+komputer off
+power off
+shut down komputer
+udahan matiin komputernya
+aku udah selesai matiin laptop
+turn off the computer
+turn off my laptop
+turn off the pc
+power down
+power off the computer
+switch off the computer
+shut it down
+shut the computer down

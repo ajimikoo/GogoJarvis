@@ -1,0 +1,56 @@
+# Turunkan volume (angka yang disebut ikut dipakai).
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+kecilin suaranya
+kecilin dikit
+pelanin dong
+pelanin suaranya
+pelanin dikit
+suaranya kekencengan
+suaranya kegedean
+kegedean suaranya
+berisik banget
+berisik
+terlalu berisik
+terlalu keras
+terlalu kenceng
+kenceng banget suaranya
+kok keras banget
+telingaku sakit kerasnya
+kurangin volumenya
+kurangi suara
+volume kurangin dikit
+volume turun
+turunin dikit
+turunin lagi
+kecilin lagi
+pelan pelan aja suaranya
+lebih pelan
+lebih pelan dong
+yang lebih kecil
+suara jangan keras keras
+jangan kenceng kenceng
+kurangin dikit suaranya
+too loud
+it's too loud
+way too loud
+that's too loud
+turn it down
+turn down the volume
+turn the sound down
+lower the volume
+lower it a bit
+a bit quieter
+quieter please
+softer please
+decrease the volume
+reduce the volume
+volume down a bit
+not so loud
+less loud
+keep it down
+kenceng amat suaranya
+aduh kenceng banget
+volumenya kegedean
+suaranya terlalu gede
+keras amat

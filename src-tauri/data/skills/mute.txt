@@ -1,0 +1,37 @@
+# Bisukan / nyalakan lagi suara.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+diem dulu suaranya
+heningkan
+heningin
+hilangin suaranya
+matiin suaranya
+matikan suara
+matikan audio
+suara off
+volume nol
+volume ke nol
+nolkan volume
+diamkan suaranya
+senyapkan
+mode senyap
+nyalain suaranya lagi
+nyalakan suara lagi
+balikin suaranya
+suara on lagi
+unmute dong
+bunyiin lagi
+mute dong
+silent
+silence
+mute it
+mute the sound
+mute the audio
+turn off the sound
+turn the sound off
+kill the sound
+no sound please
+sound off
+unmute it
+turn the sound back on
+bring the sound back

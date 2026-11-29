@@ -1,0 +1,142 @@
+# BUKAN perintah lokal: pertanyaan, obrolan, perintah yang butuh nama/judul, atau
+# perintah yang belum didukung. Kalimat seperti ini diserahkan ke AI / Wikipedia.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+apa kabar
+halo
+hai jarvis
+terima kasih
+makasih ya
+kamu siapa
+kamu bisa apa aja
+ceritain lelucon
+ceritakan lelucon
+kasih tau fakta unik
+apa itu lubang hitam
+siapa presiden pertama indonesia
+ibukota australia apa
+berapa tinggi gunung everest
+gimana cara masak rendang
+resep nasi goreng
+cuaca hari ini gimana
+besok hujan nggak
+cuaca di jakarta
+berapa kurs dollar hari ini
+terjemahkan selamat pagi ke bahasa inggris
+artinya serendipity apa
+tuliskan puisi tentang hujan
+buatkan email untuk bos
+bantu aku bikin caption
+ringkas isi clipboard
+terjemahkan isi clipboard
+jelaskan teori relativitas
+berapa seratus dikali tiga
+akar dua berapa
+jam berapa di tokyo
+jam tangan yang bagus apa
+merek jam tangan terbaik
+jam kerja bank sampai kapan
+tanggal berapa lebaran tahun depan
+apa yang terjadi tanggal 17 agustus
+hari apa natal tahun ini
+lagu apa yang lagi hits
+siapa penyanyi lagu ini
+rekomendasi lagu galau
+lagu buat belajar apa ya
+lirik lagu bohemian rhapsody
+suara kucing seperti apa
+kenapa suaraku serak
+cara menghilangkan suara serak
+suara apa itu
+speaker aku rusak kenapa
+kenapa volume laptopku nggak bisa naik
+layar hp aku retak gimana
+monitor yang bagus buat gaming
+kunci jawaban matematika
+kunci gitar lagu kangen
+cara buka kunci hp
+komputer aku lemot kenapa
+cara mempercepat laptop
+laptop yang bagus buat kuliah
+kapan waktu tidur yang baik
+aku ngantuk banget
+aku capek
+aku bosen
+aku lapar
+matikan lampu
+nyalakan lampu kamar
+nyalakan ac
+pesan ojek
+kirim pesan ke ibu
+telepon ayah
+setel alarm jam enam
+ingatkan aku besok rapat
+buka chrome
+buka youtube
+tutup spotify
+cari resep kue
+putar lagu hindia di spotify
+putar video kucing di youtube
+ketik halo semua
+desktop itu apa
+kenapa desktop aku berantakan
+screenshot itu bahasa indonesianya apa
+gimana cara ss di hp
+skip challenge itu apa
+siapa yang menemukan lampu
+apa bedanya ram dan rom
+berita terbaru hari ini
+skor bola tadi malam
+siapa yang menang piala dunia
+hitung mundur sepuluh detik
+bagus banget
+mantap
+oke sip
+nggak apa apa
+aku suka kamu
+kamu pintar
+selamat tidur
+selamat malam
+good morning
+how are you
+hello
+thank you
+thanks a lot
+who are you
+what can you do
+tell me a joke
+what is a black hole
+who is the president of france
+what's the capital of japan
+how tall is mount everest
+how do i cook pasta
+what's the weather like
+will it rain tomorrow
+translate good morning to indonesian
+write a poem about the sea
+help me write an email
+summarize my clipboard
+what time is it in london
+what's a good watch brand
+what happened on july fourth
+what song is this
+recommend me some music
+who sings this song
+what does a cat sound like
+why is my voice hoarse
+my laptop is slow
+best laptop for students
+turn on the lights
+call my mom
+set an alarm for seven
+remind me to call john
+open chrome
+close spotify
+search for pizza near me
+play despacito on youtube
+what is a desktop
+how do i take a screenshot on my phone
+i'm tired
+i'm bored
+good night
+you're awesome

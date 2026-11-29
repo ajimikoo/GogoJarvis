@@ -1,0 +1,27 @@
+# Briefing: cuaca, jadwal, berita.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+ada kabar apa hari ini
+kabar hari ini apa aja
+info pagi ini
+rangkum hari ini
+ringkasin hari ini
+apa agendaku hari ini
+jadwal aku hari ini apa
+gimana hari ini
+update pagi dong
+laporan pagi
+berita dan cuaca hari ini
+rangkuman harian
+kasih aku briefing
+kasih ringkasan pagi
+selamat pagi apa kabar hari ini
+what's my day look like
+give me the rundown
+daily summary
+daily briefing
+what's on my schedule today
+catch me up
+morning update
+morning report
+give me my briefing

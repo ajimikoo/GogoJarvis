@@ -1,0 +1,23 @@
+# Tanggal/hari sekarang.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+tanggal berapa
+tanggal berapa sekarang
+sekarang tanggal berapa
+hari ini tanggal berapa
+hari ini hari apa
+ini hari apa
+sekarang hari apa
+bulan apa sekarang
+tahun berapa sekarang
+cek tanggal
+lihat tanggal
+tanggal hari ini
+what's the date
+what's the date today
+what date is it
+what day is it
+what day is it today
+today's date
+what month is it
+what year is it

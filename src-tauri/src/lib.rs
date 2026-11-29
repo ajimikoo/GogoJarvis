@@ -14,6 +14,7 @@ mod commands;
 mod context;
 mod crashlog;
 mod ear;
+mod guesses;
 mod hands;
 mod history;
 mod hotkey;

@@ -1,0 +1,42 @@
+# Putar atau jeda media yang sedang aktif.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+stop dulu lagunya
+stop musiknya
+setop lagunya
+hentiin lagunya
+berhentiin musiknya
+pause dulu
+pause lagunya
+pause musiknya
+jeda dulu
+jedain
+jedain lagunya
+tahan dulu lagunya
+lanjutin lagunya
+lanjutin musiknya
+lanjutkan musik
+terusin lagunya
+puter lagi lagunya
+mainin lagi
+lanjut dengerin
+musiknya lanjut
+diem dulu musiknya
+berhenti dulu musiknya
+pause
+resume
+resume the music
+resume playback
+continue the song
+continue playing
+keep playing
+pause the music
+pause the song
+pause it
+stop the music
+stop the song
+hold the music
+unpause
+play it again
+play the music
+start the music again

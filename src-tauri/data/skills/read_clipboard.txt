@@ -1,0 +1,19 @@
+# Bacakan isi clipboard.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+baca yang aku copy
+bacain yang aku salin
+bacain yang barusan aku copy
+tadi aku copy apa
+apa yang aku copy tadi
+baca teks yang disalin
+baca salinan
+bacain teks salinan
+isi papan klip apa
+bacakan papan klip
+read what i copied
+read the copied text
+read my clipboard
+what did i copy
+what's in my clipboard
+read out the clipboard

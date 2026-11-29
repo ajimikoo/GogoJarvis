@@ -1,0 +1,15 @@
+# Sebutkan apa yang diingat tentang pengguna.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+kamu inget apa aja soal aku
+kamu tahu apa tentang aku
+apa aja yang kamu tahu soal aku
+ingatanmu tentang aku apa
+apa yang kamu simpan tentang aku
+apa yang kamu catat tentang aku
+kamu kenal aku nggak
+what do you know about me
+what have you remembered
+what do you remember about me
+tell me what you know about me
+what did you save about me

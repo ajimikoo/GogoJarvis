@@ -1,0 +1,17 @@
+# Restart komputer (selalu minta konfirmasi).
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+mulai ulang komputer
+mulai ulang laptop
+nyalain ulang komputer
+hidupkan ulang
+restart pc
+restart laptopnya
+reboot komputer
+reboot pc
+restart windows
+restart the computer
+restart my laptop
+reboot the pc
+reboot
+reboot it

@@ -778,7 +778,7 @@ $("memory_clear").addEventListener("click", async () => {
   toast("Ingatan dihapus");
 });
 
-const VIA_LABEL = { ai: "dijawab AI", wikipedia: "dijawab Wikipedia", none: "tidak terjawab" };
+const VIA_LABEL = { ai: "dijawab AI", wikipedia: "dijawab Wikipedia", lokal: "ditebak lokal", none: "tidak terjawab" };
 async function loadMisses() {
   try {
     const list = await invoke("top_misses");

@@ -1,0 +1,56 @@
+# Naikkan volume (angka yang disebut ikut dipakai).
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+gedein suaranya dong
+gedein dikit
+kerasin dong
+kerasin suaranya
+suaranya kurang kenceng
+suaranya kekecilan
+suaranya kecil banget
+kok suaranya pelan banget
+nggak kedengeran
+gak kedengeran nih
+ga kedengaran suaranya
+aku nggak bisa dengar
+suaranya nggak kedengeran jelas
+tambahin volumenya
+tambah volume dikit
+volume tambah
+volume naik dikit
+kencengin
+kencengin dong suaranya
+kencangkan sedikit
+lebih keras lagi
+lebih kencang dong
+yang lebih keras
+gedein lagi
+naikin lagi
+naikin dikit lagi
+besarin suaranya
+besarin volume
+suara kurang keras
+pelan banget ini
+tolong kerasin volumenya
+make it louder
+louder please
+turn it up
+turn up the volume
+turn the sound up
+crank it up
+pump up the volume
+i can't hear it
+i can barely hear it
+it's too quiet
+too quiet
+it's too soft
+more volume
+bit louder
+a little louder
+raise the volume
+increase the volume
+volume up a bit
+gak kedengeran apa apa
+nggak kedengeran sama sekali
+suaranya nggak ada kedengeran
+kok kecil banget volumenya

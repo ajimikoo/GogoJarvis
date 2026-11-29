@@ -1,0 +1,18 @@
+# Tampilkan desktop.
+# Satu contoh per baris. Lihat data/skills/README.md.
+
+minimize semua
+minimize semua jendela
+kecilin semua jendela
+sembunyiin semua jendela
+tutup sementara semua jendela
+ke layar utama
+lihat layar desktop
+balik ke desktop
+pergi ke desktop
+go to desktop
+show me the desktop
+minimize everything
+minimize all windows
+hide all windows
+back to desktop

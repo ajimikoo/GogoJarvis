@@ -235,7 +235,7 @@ fn unit_word(w: &str) -> Option<u8> {
     }
 }
 
-fn parse_volume_amount(words: &[&str]) -> u8 {
+pub(crate) fn parse_volume_amount(words: &[&str]) -> u8 {
     for (i, &w) in words.iter().enumerate() {
         if let Some(n) = w.parse::<u16>().ok().filter(|&n| n > 0) {
             return n.min(100) as u8;
