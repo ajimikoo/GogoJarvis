@@ -628,6 +628,47 @@ pub fn type_text(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Tekan tombol Enter (`VK_RETURN`) pada jendela yang sedang fokus.
+#[cfg(windows)]
+pub fn press_enter() -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    };
+    let key = |flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0x0D,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [key(0), key(KEYEVENTF_KEYUP)];
+    // SAFETY: `inputs` valid sepanjang panggilan `SendInput`.
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
+    if sent == 0 {
+        return Err(
+            "Tidak bisa menekan Enter di jendela ini. Mungkin aplikasinya berjalan sebagai administrator."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn press_enter() -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 pub fn type_text(_text: &str) -> Result<(), String> {
     Err("Mengetik hanya didukung di Windows.".into())
