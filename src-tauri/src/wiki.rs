@@ -201,7 +201,7 @@ pub fn answer(text: &str, language: &str, ai_failed: bool) -> Option<String> {
             None => search(second, &q).await,
         }
     });
-    let Some((title, extract)) = found else {
+    let Some((_, extract)) = found else {
         log::info!("wikipedia: tidak ada hasil");
         return None;
     };

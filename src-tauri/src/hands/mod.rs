@@ -837,14 +837,14 @@ mod tests {
     #[test]
     fn risky_needs_yes() {
         let s = Settings::default();
-        let ask = handle("matikan komputer", &s, None);
+        let ask = handle("matikan komputer", &s, None, &|| true);
         assert_eq!(ask.confirm, Some(Intent::Shutdown));
         assert!(ask.after.is_none());
 
-        let no = handle("jangan", &s, Some(Intent::Shutdown));
+        let no = handle("jangan", &s, Some(Intent::Shutdown), &|| true);
         assert!(no.after.is_none());
 
-        let yes = handle("ya", &s, Some(Intent::Shutdown));
+        let yes = handle("ya", &s, Some(Intent::Shutdown), &|| true);
         assert_eq!(yes.after, Some(Deferred::Shutdown));
     }
 
@@ -852,15 +852,15 @@ mod tests {
     fn deferred_actions() {
         let s = Settings::default();
         assert_eq!(
-            handle("kunci komputer", &s, None).after,
+            handle("kunci komputer", &s, None, &|| true).after,
             Some(Deferred::Lock)
         );
         assert_eq!(
-            handle("matikan layar", &s, None).confirm,
+            handle("matikan layar", &s, None, &|| true).confirm,
             Some(Intent::ScreenOff)
         );
         assert_eq!(
-            handle("ya", &s, Some(Intent::ScreenOff)).after,
+            handle("ya", &s, Some(Intent::ScreenOff), &|| true).after,
             Some(Deferred::ScreenOff)
         );
     }
