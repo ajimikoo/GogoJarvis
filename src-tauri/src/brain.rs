@@ -1,6 +1,6 @@
 //! "Otak" Jarvis: pertanyaan bebas dan perintah di luar tabel dijawab AI lewat API.
 //!
-//! Gemini, Groq, dan OpenRouter sama-sama punya endpoint berformat OpenAI
+//! Gemini, Groq, dan Ollama sama-sama punya endpoint berformat OpenAI
 //! (`/chat/completions` + tool calling), jadi cukup satu klien. API key disimpan
 //! di Windows Credential Manager, bukan di config.toml.
 
@@ -34,7 +34,7 @@ pub struct Provider {
     pub needs_key: bool,
 }
 
-pub const PROVIDERS: [Provider; 4] = [
+pub const PROVIDERS: [Provider; 3] = [
     Provider {
         id: "gemini",
         name: "Gemini",
@@ -51,15 +51,6 @@ pub const PROVIDERS: [Provider; 4] = [
         models_url: "https://api.groq.com/openai/v1/models",
         default_model: "openai/gpt-oss-120b",
         key_url: "https://console.groq.com/keys",
-        needs_key: true,
-    },
-    Provider {
-        id: "openrouter",
-        name: "OpenRouter",
-        url: "https://openrouter.ai/api/v1/chat/completions",
-        models_url: "https://openrouter.ai/api/v1/models",
-        default_model: "google/gemini-3.8-flash",
-        key_url: "https://openrouter.ai/settings/keys",
         needs_key: true,
     },
     Provider {
@@ -178,10 +169,22 @@ fn system_prompt(s: &Settings) -> String {
          tool berurutan untuk perintah majemuk, mis. buka Spotify lalu play_pause). \
          Untuk memutar musik/video di Spotify atau YouTube, pakai play_media. \
          Jangan pernah bilang sudah melakukan aksi tanpa memanggil tool, dan jangan mengarang hasil. \
+         Kalau pesan pengguna disertai isi clipboard atau jendela aktif, pakai itu untuk menjawab; \
+         ringkasan/terjemahan boleh sampai 4 kalimat. \
          Kalau maksudnya tidak jelas, tanyakan balik dalam satu kalimat pendek. \
-         Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.",
+         Kalau pengguna hanya menyapa, jawab sangat singkat dan tanyakan perintahnya. Waktu sekarang: {now}.{persona}{facts}",
         name = assistant_name(&s.prefix),
+        persona = persona_style(s),
+        facts = crate::memory::prompt_block(s),
     )
+}
+
+/// Gaya bicara persona wake word yang sedang dipakai.
+fn persona_style(s: &Settings) -> String {
+    match s.persona() {
+        Some(p) if !p.style.is_empty() => format!(" Gaya bicaramu: {}", p.style),
+        _ => String::new(),
+    }
 }
 
 /// Nama asisten dari prefix: "Hey Jarvis" → "Jarvis".
@@ -223,9 +226,9 @@ fn tools(s: &Settings) -> Value {
         }}),
         json!({"type": "function", "function": {
             "name": "play_media",
-            "description": "Putar musik di Spotify atau video di YouTube. Spotify dibuka otomatis kalau belum jalan. Untuk YouTube, query = judul/kata kunci video (video pertama hasil pencarian diputar).",
+            "description": "Putar musik di Spotify, video di YouTube, atau lagu dari folder Music di PC (local). Spotify dibuka otomatis kalau belum jalan. Untuk YouTube, query = judul/kata kunci video (video pertama hasil pencarian diputar). Untuk local, query = judul/artis atau kosong untuk acak.",
             "parameters": {"type": "object", "properties": {
-                "service": {"type": "string", "enum": ["spotify", "youtube"]},
+                "service": {"type": "string", "enum": ["spotify", "youtube", "local"]},
                 "query": {"type": "string", "description": "Judul lagu/video; kosongkan untuk melanjutkan musik terakhir di Spotify"}
             }, "required": ["service"]}
         }}),
@@ -235,6 +238,13 @@ fn tools(s: &Settings) -> Value {
             "parameters": {"type": "object", "properties": {
                 "query": {"type": "string"}
             }, "required": ["query"]}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "type_text",
+            "description": "Ketik teks ke aplikasi/jendela yang sedang aktif (dikte), mis. pengguna minta 'ketik ...' atau 'tuliskan balasan ... di sini'. Isi text persis dengan teks yang harus diketik.",
+            "parameters": {"type": "object", "properties": {
+                "text": {"type": "string"}
+            }, "required": ["text"]}
         }}),
         json!({"type": "function", "function": {
             "name": "system_action",
@@ -277,10 +287,16 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             match arg("service").to_lowercase().as_str() {
                 "spotify" => Some(Intent::PlaySpotify(q)),
                 "youtube" => Some(Intent::PlayYouTube(q)),
+                "local" => Some(Intent::PlayLocal(q)),
                 _ => None,
             }
         }
         "web_search" if !arg("query").is_empty() => Some(Intent::Search(arg("query").to_string())),
+        "type_text" => args
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| Intent::Type(t.to_string())),
         "run_custom_command" => s
             .commands
             .iter()
@@ -475,8 +491,7 @@ async fn send(
     let mut req = crate::net::client()
         .post(p.url)
         .timeout(Duration::from_secs(25))
-        .header("content-type", "application/json")
-        .header("X-Title", "Jarvis");
+        .header("content-type", "application/json");
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
@@ -510,6 +525,134 @@ async fn send(
     let value: Value = serde_json::from_str(&text)
         .map_err(|_| Failure::Other(format!("Jawaban {} tidak bisa dibaca.", p.name)))?;
     parse_reply(&value).map_err(Failure::Other)
+}
+
+/// Seperti `send`, tetapi dengan `stream: true`: teks jawaban diteruskan ke `on_text`
+/// sedikit demi sedikit (format SSE OpenAI). Tool call dikumpulkan sampai selesai.
+async fn send_stream(
+    p: &Provider,
+    key: &str,
+    model: &str,
+    messages: &[Value],
+    tools: Option<Value>,
+    on_text: &mut dyn FnMut(&str, bool),
+) -> Result<Reply, Failure> {
+    let mut body = json!({
+        "model": model,
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": 2048,
+        "stream": true,
+    });
+    if let Some(t) = tools {
+        body["tools"] = t;
+    }
+    let mut req = crate::net::client()
+        .post(p.url)
+        .timeout(Duration::from_secs(25))
+        .header("content-type", "application/json");
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
+    }
+    let resp = req
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| Failure::Other(format!("{}: {e}", p.name)))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(Failure::Other(friendly_error(p, status, &text, model)));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut parser = SseReply::default();
+    let mut pending = Vec::<u8>::new();
+    while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
+        let chunk = chunk.map_err(|e| Failure::Other(format!("{}: {e}", p.name)))?;
+        pending.extend_from_slice(&chunk);
+        while let Some(nl) = pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=nl).collect();
+            let line = String::from_utf8_lossy(&line);
+            if parser.line(&line, on_text) {
+                return Ok(parser.finish());
+            }
+        }
+    }
+    Ok(parser.finish())
+}
+
+/// Penyusun jawaban dari potongan SSE `chat.completion.chunk`.
+#[derive(Default)]
+struct SseReply {
+    text: String,
+    calls: Vec<(String, String)>,
+}
+
+impl SseReply {
+    /// Proses satu baris SSE. `true` = aliran selesai (`[DONE]`).
+    /// `on_text(potongan, ada_tool_call)` dipanggil untuk setiap potongan teks.
+    fn line(&mut self, line: &str, on_text: &mut dyn FnMut(&str, bool)) -> bool {
+        let Some(data) = line.trim().strip_prefix("data:") else {
+            return false;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            return true;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return false;
+        };
+        let Some(delta) = v.pointer("/choices/0/delta") else {
+            return false;
+        };
+        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+            for c in calls {
+                let f = c.get("function");
+                let name = f.and_then(|f| f.get("name")).and_then(Value::as_str);
+                let args = match f.and_then(|f| f.get("arguments")) {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Null) | None => String::new(),
+                    Some(v) => v.to_string(),
+                };
+                // Groq memberi `index`; Gemini kadang tidak, tetapi tiap tool call baru punya `id`.
+                let slot = match c.get("index").and_then(Value::as_u64) {
+                    Some(i) => i as usize,
+                    None if c.get("id").is_some() || self.calls.is_empty() => self.calls.len(),
+                    None => self.calls.len() - 1,
+                };
+                while self.calls.len() <= slot {
+                    self.calls.push(Default::default());
+                }
+                if let Some(n) = name {
+                    self.calls[slot].0.push_str(n);
+                }
+                self.calls[slot].1.push_str(&args);
+            }
+        }
+        if let Some(t) = delta.get("content").and_then(Value::as_str) {
+            if !t.is_empty() {
+                self.text.push_str(t);
+                on_text(t, !self.calls.is_empty());
+            }
+        }
+        false
+    }
+
+    fn finish(self) -> Reply {
+        let calls = self
+            .calls
+            .into_iter()
+            .filter(|(n, _)| !n.is_empty())
+            .map(|(n, a)| {
+                let args = serde_json::from_str(&a).unwrap_or(Value::Null);
+                (n, args)
+            })
+            .collect();
+        Reply {
+            text: self.text.trim().to_string(),
+            calls,
+        }
+    }
 }
 
 /// 404, atau 400 yang menyebut model tidak ada/tidak didukung (Gemini dan Groq kadang
@@ -551,7 +694,7 @@ fn forget_default(id: &str) {
     defaults().lock().unwrap().remove(id);
 }
 
-async fn resolved_default(p: &Provider, _key: &str) -> String {
+pub(crate) async fn resolved_default(p: &Provider, _key: &str) -> String {
     defaults()
         .lock()
         .unwrap()
@@ -619,12 +762,6 @@ fn chat_models(p: &Provider, value: &Value) -> Vec<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|m| {
-            // OpenRouter: hanya model yang mendukung tool calling.
-            m.get("supported_parameters")
-                .and_then(Value::as_array)
-                .map_or(true, |ps| ps.iter().any(|x| x == "tools"))
-        })
         .filter_map(|m| m.get("id").and_then(Value::as_str))
         .map(|id| id.trim_start_matches("models/").to_string())
         .filter(|id| {
@@ -657,9 +794,6 @@ fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
         models.iter().filter(|m| *m != not).cloned().collect()
     };
     let models = &models[..];
-    if p.id == "openrouter" {
-        return (not != "openrouter/auto").then(|| "openrouter/auto".to_string());
-    }
     if models.is_empty() {
         return None;
     }
@@ -690,8 +824,7 @@ fn pick_backup(p: &Provider, models: &[String], not: &str) -> Option<String> {
         .find_map(|w| models.iter().find(|m| m.contains(w)))
         .or(models.first())
         .cloned(),
-        "ollama" => models.first().cloned(),
-        _ => Some("openrouter/auto".to_string()),
+        _ => models.first().cloned(),
     }
 }
 
@@ -704,17 +837,73 @@ fn version(model: &str) -> f64 {
 }
 
 /// Tanyakan ke AI, jalankan tool yang dipanggil, dan kembalikan hasil untuk overlay + suara.
+#[allow(dead_code)]
 pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
+    ask_streaming(app, text, s, &|_| {})
+}
+
+/// Seperti `ask`, tetapi setiap kalimat jawaban yang sudah lengkap langsung diberikan ke
+/// `on_sentence` (untuk diucapkan) selagi AI masih menulis. Kalau streaming gagal sebelum
+/// ada kalimat yang keluar, Jarvis memakai permintaan biasa (dengan semua cadangannya).
+pub fn ask_streaming(
+    app: &AppHandle,
+    text: &str,
+    s: &Settings,
+    on_sentence: &dyn Fn(&str),
+) -> Outcome {
     let brain = app.state::<Brain>();
     let mut messages = vec![json!({"role": "system", "content": system_prompt(s)})];
     messages.extend(brain.recent());
-    messages.push(json!({"role": "user", "content": text}));
+    // Clipboard / jendela aktif hanya disertakan kalau pengguna menyebutnya.
+    let content = match crate::context::for_prompt(text) {
+        Some(ctx) => format!("{text}\n\n{ctx}"),
+        None => text.to_string(),
+    };
+    messages.push(json!({"role": "user", "content": content}));
 
-    let reply = match tauri::async_runtime::block_on(chat(s, messages, true)) {
+    let mut streamed = String::new();
+    let mut buf = String::new();
+    let mut on_text = |piece: &str, has_calls: bool| {
+        // Kalau AI memanggil tool, yang diucapkan adalah hasil nyata aksinya.
+        if has_calls {
+            buf.clear();
+            return;
+        }
+        buf.push_str(piece);
+        for sentence in crate::voice::take_sentences(&mut buf) {
+            let sentence = speakable(&sentence);
+            if sentence.is_empty() {
+                continue;
+            }
+            on_sentence(&sentence);
+            if !streamed.is_empty() {
+                streamed.push(' ');
+            }
+            streamed.push_str(&sentence);
+        }
+    };
+    let streaming = tauri::async_runtime::block_on(chat_stream(s, messages.clone(), &mut on_text));
+    let reply = match streaming {
+        Ok(r) => Ok(r),
+        Err(e) if streamed.is_empty() => {
+            log::info!("streaming AI gagal ({e}); memakai permintaan biasa");
+            tauri::async_runtime::block_on(chat(s, messages, true))
+        }
+        // Sudah sempat bicara: pakai yang sudah ada daripada mengulang dari awal.
+        Err(e) => {
+            log::warn!("streaming AI terputus: {e}");
+            Ok(Reply {
+                text: streamed.clone(),
+                calls: Vec::new(),
+            })
+        }
+    };
+    let reply = match reply {
         Ok(r) => r,
         Err(e) => {
             return Outcome {
                 reply: e,
+                ai_failed: true,
                 ..Default::default()
             }
         }
@@ -734,9 +923,10 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
             intent
         })
         .collect();
+    let had_calls = !intents.is_empty();
     let mut said = Vec::new();
     let mut combined = Outcome::default();
-    if !intents.is_empty() {
+    if had_calls {
         combined = hands::run_steps(intents, s);
         said.push(std::mem::take(&mut combined.reply));
     }
@@ -764,8 +954,43 @@ pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
             combined.action = Some(p.name.to_string());
         }
     }
+    // Yang terucap lewat streaming hanya berlaku kalau balasan akhirnya memang teks AI itu.
+    // Kalau ada tool call, hasil aksinya diucapkan utuh (teks AI sebelum tool call
+    // sudah terucap dan tetap ditampilkan di overlay).
+    if !had_calls && !streamed.is_empty() {
+        combined.streamed = if combined.reply.starts_with(&streamed) {
+            streamed
+        } else {
+            // Tidak sama persis (jarang): jangan ulangi kalimat yang sudah terucap.
+            combined.reply.clone()
+        };
+    }
     brain.remember(text, &combined.reply);
+    crate::memory::extract_in_background(text, s);
     combined
+}
+
+/// Permintaan chat streaming dengan model yang sama seperti `chat` (tanpa cadangan model;
+/// kalau gagal, pemanggil memakai `chat` biasa).
+async fn chat_stream(
+    s: &Settings,
+    messages: Vec<Value>,
+    on_text: &mut dyn FnMut(&str, bool),
+) -> Result<Reply, String> {
+    let p = provider(&s.ai_provider).ok_or("Pilih penyedia AI di Pengaturan > Model AI.")?;
+    let key = if p.needs_key {
+        api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?
+    } else {
+        String::new()
+    };
+    let model = if s.ai_model.trim().is_empty() {
+        resolved_default(&p, &key).await
+    } else {
+        s.ai_model.trim().to_string()
+    };
+    send_stream(&p, &key, &model, &messages, Some(tools(s)), on_text)
+        .await
+        .map_err(Failure::message)
 }
 
 /// Tombol "Tes koneksi": satu pertanyaan pendek tanpa tool.
@@ -812,17 +1037,6 @@ mod tests {
             pick_default(&gemini, &with_default).as_deref(),
             Some("gemini-3.8-flash")
         );
-    }
-
-    #[test]
-    fn openrouter_lists_only_tool_models() {
-        let or = provider("openrouter").unwrap();
-        let list = json!({"data": [
-            {"id": "a/tools", "supported_parameters": ["tools", "temperature"]},
-            {"id": "b/no-tools", "supported_parameters": ["temperature"]}
-        ]});
-        assert_eq!(chat_models(&or, &list), vec!["a/tools".to_string()]);
-        assert_eq!(pick_default(&or, &[]).as_deref(), Some("openrouter/auto"));
     }
 
     #[test]
@@ -920,6 +1134,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_streamed_text_and_tool_calls() {
+        let mut r = SseReply::default();
+        let mut pieces = Vec::new();
+        let mut on = |t: &str, calls: bool| pieces.push((t.to_string(), calls));
+        let lines = [
+            r#"data: {"choices":[{"delta":{"role":"assistant","content":"Halo"}}]}"#,
+            "",
+            r#"data: {"choices":[{"delta":{"content":" Bos."}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"open_target","arguments":"{\"tar"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"get\":\"chrome\"}"}}]}}]}"#,
+            ": keep-alive",
+        ];
+        for l in lines {
+            assert!(!r.line(l, &mut on));
+        }
+        assert!(r.line("data: [DONE]", &mut on));
+        let reply = r.finish();
+        assert_eq!(reply.text, "Halo Bos.");
+        assert_eq!(
+            reply.calls,
+            vec![("open_target".to_string(), json!({"target": "chrome"}))]
+        );
+        assert_eq!(pieces[0], ("Halo".to_string(), false));
+
+        // Gemini: tool call utuh tanpa index.
+        let mut g = SseReply::default();
+        g.line(
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"id":"1","function":{"name":"system_action","arguments":"{\"action\":\"mute\"}"}},{"id":"2","function":{"name":"system_action","arguments":"{\"action\":\"lock\"}"}}]}}]}"#,
+            &mut |_, _| {},
+        );
+        assert_eq!(g.finish().calls.len(), 2);
+    }
+
+    #[test]
     fn custom_command_tool() {
         let mut s = Settings::default();
         s.commands.push(UserCommand {
@@ -928,7 +1176,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 6);
+        assert_eq!(t.as_array().unwrap().len(), 7);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
@@ -949,7 +1197,11 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 5);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 6);
+        assert_eq!(
+            tool_intent("type_text", &json!({"text": "Halo, Bos!"}), &s),
+            Some(Intent::Type("Halo, Bos!".into()))
+        );
     }
 
     #[test]

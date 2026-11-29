@@ -3,6 +3,25 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.6.13
+- Bunyi “ting” pendek saat “Hey Jarvis” terdengar atau Ctrl+Space ditekan, jadi kamu tahu Jarvis siap mendengar. Bisa dimatikan di Pengaturan > Suara.
+- Potong Jarvis yang sedang bicara: tekan Ctrl+Space, suaranya langsung berhenti dan Jarvis mendengarkan perintah baru.
+- Deteksi suara lebih akurat dengan Silero VAD (model ~1 MB, diunduh otomatis). Kipas, ketikan keyboard, dan musik tidak lagi dianggap ucapan, dan akhir kalimat terdeteksi lebih tepat. Saat ruangan sepi modelnya tidak dijalankan sama sekali, jadi tetap ringan. Kalau modelnya belum ada, Jarvis memakai deteksi lama.
+- Jawaban lebih cepat terdengar: balasan AI diucapkan kalimat per kalimat selagi AI masih menulis, dan jawaban panjang (briefing, Wikipedia) mulai dibacakan tanpa menunggu seluruh teks selesai disusun.
+- Dikte: “Hey Jarvis, ketik halo, rapat jam 3 ya?” mengetik teks itu di aplikasi yang sedang aktif (chat, dokumen, kolom pencarian). Kalau AI aktif, “tuliskan balasan sopan bahwa aku telat” juga bisa langsung diketik.
+- Clipboard dan jendela aktif, hanya kalau kamu minta: “bacakan clipboard”, “jendela apa ini”, atau dengan AI “ringkas teks yang aku copy”, “terjemahkan isi clipboard ke Inggris”. Isinya tidak pernah dibaca kalau tidak disebut.
+
+## 0.6.12
+- Memori: Jarvis mengingat fakta kecil tentangmu, misalnya nama dan lagu favorit. Bilang “ingat bahwa band favoritku Hindia”, tanya “apa yang kamu ingat tentang aku”, atau “lupakan semua ingatan”. Kalau AI aktif, fakta juga dicatat sendiri dari obrolan. Daftarnya bisa dilihat dan dihapus di Pengaturan > Model AI. Tersimpan hanya di PC ini (maksimal 50 fakta).
+- Cadangan Wikipedia: kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan seperti “apa itu lubang hitam” dijawab dengan ringkasan Wikipedia.
+- Putar musik dari folder Music: “putar musik lokal” memutar lagu acak, “putar Hindia dari folder musik” memutar lagu yang judul, artis, atau albumnya cocok. Foldernya bisa diganti di Pengaturan > Perintah & aplikasi.
+- Briefing pagi: “Hey Jarvis, briefing” membacakan cuaca, jadwal hari ini dari kalender (alamat iCal), dan tiga berita utama. Bisa dibacakan otomatis sekali tiap pagi (Pengaturan > Umum).
+- Persona per wake word: Jarvis, Friday, dan Nova punya gaya bicara, suara, dan kecepatan masing-masing. Bisa diubah di Pengaturan > Suara.
+- Ucapan yang tidak dikenali perintah bawaan kini dicatat, lengkap dengan siapa yang akhirnya menjawab. Yang paling sering muncul tampil di Pengaturan > Perintah & aplikasi, supaya bisa dijadikan perintah sendiri tanpa perlu AI.
+- Pengenalan suara lewat Gemini: cukup isi API key Gemini, perintah suara dikenali di cloud tanpa Whisper lokal. Pilihan baru di Pengaturan > Prefix suara: Otomatis (bawaan: Groq kalau ada key-nya, lalu Gemini, lalu lokal), Groq, Gemini, atau Lokal. Pengaturan lama “Cloud” otomatis jadi “Otomatis”.
+- OpenRouter dihapus dari pilihan AI. Kalau sebelumnya memakai OpenRouter, pilih Gemini atau Groq di Pengaturan > Model AI.
+- Perbaikan: versi sebelumnya di main gagal di-build karena salah panggil fungsi di pencatat crash.
+
 ## 0.6.11
 - Mikrofon dicabut, headset Bluetooth putus, atau mikrofon default Windows berganti: Jarvis membuka ulang mikrofon sendiri, tidak lagi tuli sampai di-restart.
 - Kalimat panjang setelah “Hey Jarvis” tidak lagi terbuang kalau lewat dari 7 detik.

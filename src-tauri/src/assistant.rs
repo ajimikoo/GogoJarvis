@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::hands::{self, intent::Intent};
-use crate::{brain, history};
+use crate::hands::{self, intent::Intent, Outcome};
+use crate::{brain, history, misses, wiki};
 use crate::{ear::Ear, overlay, settings::SettingsStore, tray, voice};
 
 pub const STATE_EVENT: &str = "assistant://state";
@@ -112,12 +112,19 @@ fn emit(app: &AppHandle, payload: &StatePayload) {
 }
 
 /// Ctrl+Space atau "Bicara sekarang" di tray: ucapan berikutnya langsung jadi perintah.
+/// Kalau Jarvis sedang berpikir atau bicara, sesi itu langsung dipotong (barge-in):
+/// sesi baru membuat `alive()` sesi lama jadi false, jadi suaranya berhenti dalam ~30 ms.
 pub fn talk_now(app: &AppHandle) {
     if app.state::<Assistant>().is_muted() {
         return;
     }
+    let interrupted = app.state::<Assistant>().is_busy();
     app.state::<Ear>().arm();
     listening(app, "");
+    if interrupted {
+        log::info!("pintasan ditekan saat Jarvis sibuk: sesi dipotong");
+    }
+    voice::chime(app);
 }
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
@@ -151,52 +158,83 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
     std::thread::spawn(move || {
         let alive = || app.state::<Assistant>().is_current(gen);
         let settings = app.state::<SettingsStore>().get();
-        let pending = app.state::<Assistant>().take_pending();
-        let followup = app.state::<Assistant>().take_followup();
-        let ai = brain::configured(&settings);
-        let mut asked_ai = false;
-        // Jawaban atas pertanyaan balik AI ("iya", "yang kedua") milik percakapan AI,
-        // bukan perintah lokal.
-        let mut outcome = if followup && pending.is_none() && ai {
-            asked_ai = true;
-            brain::ask(&app, &command, &settings)
-        } else {
-            hands::handle(&command, &settings, pending)
-        };
-        if outcome.unknown && ai && !asked_ai {
-            log::info!("tidak dikenal lokal, tanya AI: “{command}”");
-            asked_ai = true;
-            outcome = brain::ask(&app, &command, &settings);
-        }
-        log::info!(
-            "hasil: aksi {:?}, balasan “{}”",
-            outcome.action,
-            outcome.reply
-        );
-        if !alive() {
-            return;
-        }
+        let voice_settings = voice::effective(&app, settings.clone());
+        // Kalimat yang dikirim ke suara selama balasan masih disusun (streaming AI).
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let shown = std::cell::RefCell::new(String::new());
 
-        p.state = AssistantState::Speaking;
-        p.reply_shown = outcome.reply.chars().count();
-        p.reply = outcome.reply.clone();
-        p.action = outcome.action.clone();
-        p.latency_ms = Some(started.elapsed().as_millis() as u32);
-        emit(&app, &p);
-        if settings.history_enabled {
-            history::add(&app, &p.partial, &p.reply, p.action.clone(), p.latency_ms);
-        }
-
-        let spoke = match voice::speak(&app, &outcome.reply, alive) {
-            Ok(()) => settings.voice_enabled,
-            Err(e) => {
-                log::warn!("suara: {e}");
-                false
+        let (outcome, asked_ai, spoke) = std::thread::scope(|scope| {
+            // Suara berjalan di thread sendiri: kalimat pertama sudah terdengar selagi
+            // AI masih menulis kalimat berikutnya.
+            let speaker = scope.spawn(|| voice::speak_stream(&app, &voice_settings, rx, &alive));
+            let on_sentence = |sentence: &str| {
+                if !alive() {
+                    return;
+                }
+                let mut so_far = shown.borrow_mut();
+                if !so_far.is_empty() {
+                    so_far.push(' ');
+                }
+                so_far.push_str(sentence);
+                let _ = tx.send(sentence.to_string());
+                let mut live = p.clone();
+                live.state = AssistantState::Speaking;
+                live.reply = so_far.clone();
+                live.reply_shown = so_far.chars().count();
+                live.latency_ms = Some(started.elapsed().as_millis() as u32);
+                emit(&app, &live);
+            };
+            let (outcome, asked_ai) = decide(&app, &command, &settings, &on_sentence);
+            if !alive() {
+                drop(tx);
+                let _ = speaker.join();
+                return (outcome, asked_ai, false);
             }
-        };
+
+            // Teks lengkap di overlay: yang sudah terucap lewat streaming + hasil aksi (kalau beda).
+            let streamed = shown.borrow().clone();
+            let reply = if streamed.is_empty() || outcome.reply.starts_with(&streamed) {
+                outcome.reply.clone()
+            } else {
+                format!("{streamed} {}", outcome.reply)
+            };
+            p.state = AssistantState::Speaking;
+            p.reply_shown = reply.chars().count();
+            p.reply = reply;
+            p.action = outcome.action.clone();
+            p.latency_ms = Some(started.elapsed().as_millis() as u32);
+            emit(&app, &p);
+            if settings.history_enabled {
+                history::add(&app, &p.partial, &p.reply, p.action.clone(), p.latency_ms);
+            }
+
+            // Bagian balasan yang belum diucapkan (semua, kalau bukan dari streaming AI).
+            let rest = if outcome.streamed.is_empty() {
+                outcome.reply.as_str()
+            } else {
+                outcome
+                    .reply
+                    .strip_prefix(outcome.streamed.as_str())
+                    .unwrap_or(outcome.reply.as_str())
+            };
+            for sentence in voice::sentences(rest) {
+                let _ = tx.send(sentence);
+            }
+            drop(tx);
+            let spoke = match speaker.join() {
+                Ok(Ok(played)) => played,
+                Ok(Err(e)) => {
+                    log::warn!("suara: {e}");
+                    false
+                }
+                Err(_) => false,
+            };
+            (outcome, asked_ai, spoke)
+        });
         if !alive() {
             return;
         }
+
         if let Some(after) = outcome.after {
             finish(&app);
             after.run();
@@ -211,7 +249,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
             emit(&app, &p);
             return;
         }
-        if asked_ai && outcome.after.is_none() && outcome.reply.trim_end().ends_with('?') {
+        if asked_ai && outcome.reply.trim_end().ends_with('?') {
             // AI bertanya balik: dengarkan jawabannya tanpa perlu menyebut prefix lagi.
             app.state::<Assistant>().set_followup();
             app.state::<Ear>().arm();
@@ -232,6 +270,60 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
             finish(&app);
         }
     });
+}
+
+/// Tentukan balasan: perintah lokal, lalu AI (dengan suara streaming), lalu Wikipedia.
+/// Hasil kedua = AI yang menjawab (untuk deteksi pertanyaan balik).
+fn decide(
+    app: &AppHandle,
+    command: &str,
+    settings: &crate::settings::Settings,
+    on_sentence: &dyn Fn(&str),
+) -> (Outcome, bool) {
+    let pending = app.state::<Assistant>().take_pending();
+    let followup = app.state::<Assistant>().take_followup();
+    let ai = brain::configured(settings);
+    let mut asked_ai = false;
+    // Jawaban atas pertanyaan balik AI ("iya", "yang kedua") milik percakapan AI,
+    // bukan perintah lokal.
+    let mut outcome = if followup && pending.is_none() && ai {
+        asked_ai = true;
+        brain::ask_streaming(app, command, settings, on_sentence)
+    } else {
+        hands::handle(command, settings, pending)
+    };
+    let local_miss = outcome.unknown;
+    if outcome.unknown && ai && !asked_ai {
+        log::info!("tidak dikenal lokal, tanya AI: “{command}”");
+        asked_ai = true;
+        outcome = brain::ask_streaming(app, command, settings, on_sentence);
+    }
+    // Cadangan offline: AI tidak ada atau gagal → pertanyaan dijawab dari Wikipedia.
+    let mut via = if asked_ai && !outcome.ai_failed {
+        "ai"
+    } else {
+        "none"
+    };
+    if settings.offline_fallback && (outcome.ai_failed || (outcome.unknown && !asked_ai)) {
+        if let Some(answer) = wiki::answer(command, &settings.language, outcome.ai_failed) {
+            outcome = Outcome {
+                reply: answer,
+                action: Some("Wikipedia".into()),
+                ..Default::default()
+            };
+            asked_ai = false;
+            via = "wikipedia";
+        }
+    }
+    if local_miss {
+        misses::record(command, via, outcome.action.clone());
+    }
+    log::info!(
+        "hasil: aksi {:?}, balasan “{}”",
+        outcome.action,
+        outcome.reply
+    );
+    (outcome, asked_ai)
 }
 
 /// Berapa lama overlay tetap tampil setelah selesai. Kalau balasannya sudah diucapkan,

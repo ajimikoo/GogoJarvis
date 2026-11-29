@@ -25,6 +25,22 @@ pub enum Intent {
     PlaySpotify(Option<String>),
     /// Putar video YouTube pertama untuk judul ini. `None` = judulnya belum disebut.
     PlayYouTube(Option<String>),
+    /// Putar musik dari folder Music. Isinya judul/artis untuk menyaring, `None` = acak.
+    PlayLocal(Option<String>),
+    /// "ingat bahwa …": simpan fakta ke memori.
+    Remember(String),
+    /// "apa yang kamu ingat tentang aku".
+    Recall,
+    /// "lupakan semua ingatan".
+    Forget,
+    /// Briefing: cuaca, jadwal, dan berita.
+    Briefing,
+    /// "ketik …": ketik teks (huruf besar dan tanda baca apa adanya) ke jendela aktif.
+    Type(String),
+    /// "bacakan clipboard".
+    ReadClipboard,
+    /// "jendela apa ini" / "aplikasi apa ini".
+    ActiveWindow,
     NextTrack,
     PrevTrack,
     ScreenOff,
@@ -104,6 +120,101 @@ fn play_query(words: &[&str]) -> Option<String> {
         .filter(|w| !PLAY_VERBS.contains(w) && !OPEN_VERBS.contains(w) && !PLAY_NOISE.contains(w))
         .collect();
     (!q.is_empty()).then(|| q.join(" "))
+}
+
+/// Kata yang menandai musik lokal, dibuang dari judul.
+const LOCAL_NOISE: &[&str] = &[
+    "lokal", "local", "offline", "folder", "file", "komputer", "laptop", "pc", "my", "dari", "di",
+    "from", "ini",
+];
+
+fn is_local(norm: &str, w: &[&str]) -> bool {
+    has_any(w, &["lokal", "local", "offline"])
+        || norm.contains("folder musik")
+        || norm.contains("folder music")
+        || norm.contains("music folder")
+        || ((norm.contains("di komputer") || norm.contains("di laptop") || norm.contains("di pc"))
+            && has_any(w, &["lagu", "musik", "music"]))
+}
+
+/// Perintah memori. Memakai kata asli (sebelum kata pengisi dibuang), karena
+/// "aku"/"kamu" penting di sini.
+fn parse_memory(raw: &[&str]) -> Option<Intent> {
+    let first = *raw.first()?;
+    let joined = raw.join(" ");
+    let memory_words = ["ingatan", "ingatanmu", "memori", "memorimu", "memory"];
+    let about_memory = raw.iter().skip(1).any(|x| memory_words.contains(x));
+    // "lupakan semua" cukup; "hapus …" harus menyebut ingatan/memori ("hapus semua riwayat" bukan).
+    if (matches!(first, "lupakan" | "lupain" | "forget")
+        && (about_memory || raw.iter().any(|x| matches!(*x, "semua" | "everything"))))
+        || (matches!(first, "hapus" | "clear" | "reset") && about_memory)
+    {
+        return Some(Intent::Forget);
+    }
+    let asks = joined.contains("apa yang kamu ingat")
+        || joined.contains("apa yang kau ingat")
+        || joined.contains("apa yang kamu tahu tentang aku")
+        || joined.contains("apa yang kamu tahu tentang saya")
+        || joined.contains("apa saja yang kamu ingat")
+        || joined.contains("what do you remember")
+        || joined.contains("what do you know about me");
+    if asks {
+        return Some(Intent::Recall);
+    }
+    // "ingat bahwa …", "tolong ingat kalau …", "catat bahwa …", "remember that …".
+    let start = raw
+        .iter()
+        .position(|x| !matches!(*x, "tolong" | "coba" | "please" | "oke" | "ok" | "hei"))?;
+    let verb = raw.get(start)?;
+    if !matches!(
+        *verb,
+        "ingat" | "ingatlah" | "ingetin" | "inget" | "catat" | "remember"
+    ) {
+        return None;
+    }
+    let mut rest = &raw[start + 1..];
+    if matches!(
+        rest.first(),
+        Some(&("bahwa" | "kalau" | "kalo" | "that" | "ya"))
+    ) {
+        rest = &rest[1..];
+    }
+    // "ingat nggak …", "ingat apa …" adalah pertanyaan, bukan perintah menyimpan.
+    if rest.len() < 2
+        || matches!(
+            rest[0],
+            "nggak" | "gak" | "ga" | "tidak" | "enggak" | "apa" | "siapa" | "kapan" | "me"
+        )
+    {
+        return None;
+    }
+    Some(Intent::Remember(rest.join(" ")))
+}
+
+/// Kata kerja dikte. "tulis" sengaja tidak termasuk ("tuliskan puisi" = minta AI).
+const TYPE_VERBS: &[&str] = &["ketik", "ketikkan", "ketikan", "ketikin", "type"];
+
+/// "ketik halo, apa kabar?" → "halo, apa kabar?" dari teks asli, supaya huruf besar
+/// dan tanda baca dari pengenalan suara tetap terbawa.
+fn parse_dictation(text: &str) -> Option<String> {
+    let mut rest = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    // Boleh diawali "tolong" / "coba" / "please".
+    loop {
+        let word_end = rest
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(rest.len());
+        let word = rest[..word_end].to_lowercase();
+        let after = rest[word_end..].trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-' | '.')
+        });
+        if matches!(word.as_str(), "tolong" | "coba" | "please") {
+            rest = after;
+            continue;
+        }
+        return TYPE_VERBS
+            .contains(&word.as_str())
+            .then(|| after.to_string());
+    }
 }
 
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
@@ -237,7 +348,44 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(i) = match_user(&norm, commands) {
         return Intent::User(i);
     }
+    if let Some(t) = parse_dictation(text) {
+        return Intent::Type(t);
+    }
+    if let Some(memory) = parse_memory(&raw_words) {
+        return memory;
+    }
     let w: Vec<&str> = norm.split(' ').collect();
+
+    if has_any(&w, &["briefing", "brifing"])
+        || (has_any(&w, &["rangkuman", "ringkasan"]) && has_any(&w, &["pagi", "hari"]))
+        || has_all(&w, &["morning", "briefing"])
+    {
+        return Intent::Briefing;
+    }
+
+    if has_any(&w, &["clipboard", "klipbor"])
+        && has_any(&w, &["baca", "bacakan", "bacain", "isi", "read"])
+        && !has_any(
+            &w,
+            &[
+                "ringkas",
+                "ringkaskan",
+                "terjemahkan",
+                "jelaskan",
+                "summarize",
+                "translate",
+            ],
+        )
+    {
+        return Intent::ReadClipboard;
+    }
+    if w.len() <= 5
+        && has_any(&w, &["jendela", "aplikasi", "window", "app", "program"])
+        && has_any(&w, &["apa", "what", "which"])
+        && has_any(&w, &["ini", "this", "aktif"])
+    {
+        return Intent::ActiveWindow;
+    }
 
     let is_pc = has_any(&w, &["komputer", "laptop", "pc", "computer", "windows"]);
     let turn_off = has_any(&w, &["matikan", "matiin", "shutdown", "shut"]);
@@ -266,6 +414,16 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         && strip_verb(&norm, SEARCH_VERBS).is_none()
     {
         return Intent::Lock;
+    }
+
+    // Musik lokal: "putar musik lokal", "putar lagu Hindia dari folder musik".
+    if has_any(&w, PLAY_VERBS) && is_local(&norm, &w) {
+        let rest: Vec<&str> = w
+            .iter()
+            .copied()
+            .filter(|x| !LOCAL_NOISE.contains(x))
+            .collect();
+        return Intent::PlayLocal(play_query(&rest));
     }
 
     // Putar di Spotify / YouTube (sebelum tombol media biasa).
@@ -513,6 +671,62 @@ mod tests {
         assert_eq!(p("jam berapa sekarang?"), Intent::Time);
         assert_eq!(p("hari apa ini"), Intent::Date);
         assert_eq!(p("tampilkan desktop"), Intent::ShowDesktop);
+    }
+
+    #[test]
+    fn memory_commands() {
+        assert_eq!(
+            p("Ingat bahwa lagu favoritku Evaluasi"),
+            Intent::Remember("lagu favoritku evaluasi".into())
+        );
+        assert_eq!(
+            p("tolong ingat kalau aku suka kunci gitar"),
+            Intent::Remember("aku suka kunci gitar".into())
+        );
+        assert_eq!(p("apa yang kamu ingat tentang aku?"), Intent::Recall);
+        assert_eq!(p("lupakan semua ingatanmu"), Intent::Forget);
+        assert_ne!(
+            p("ingat nggak lagu favoritku"),
+            Intent::Remember("nggak lagu favoritku".into())
+        );
+    }
+
+    #[test]
+    fn local_music_and_briefing() {
+        assert_eq!(p("putar musik lokal"), Intent::PlayLocal(None));
+        assert_eq!(
+            p("putar lagu Hindia dari folder musik"),
+            Intent::PlayLocal(Some("hindia".into()))
+        );
+        assert_eq!(p("play local music"), Intent::PlayLocal(None));
+        assert_eq!(p("putar lagu di komputer"), Intent::PlayLocal(None));
+        assert_eq!(p("briefing pagi dong"), Intent::Briefing);
+        assert_eq!(p("rangkuman pagi"), Intent::Briefing);
+    }
+
+    #[test]
+    fn dictation_keeps_original_text() {
+        assert_eq!(
+            p("Ketik, Halo Bos, rapat jam 3 ya?"),
+            Intent::Type("Halo Bos, rapat jam 3 ya?".into())
+        );
+        assert_eq!(
+            p("tolong ketikkan terima kasih dan sampai jumpa"),
+            Intent::Type("terima kasih dan sampai jumpa".into())
+        );
+        assert_eq!(p("type hello world."), Intent::Type("hello world.".into()));
+        assert_eq!(p("ketik"), Intent::Type(String::new()));
+        assert_eq!(p("tuliskan puisi tentang hujan"), Intent::Unknown);
+    }
+
+    #[test]
+    fn clipboard_and_window() {
+        assert_eq!(p("bacakan clipboard"), Intent::ReadClipboard);
+        assert_eq!(p("apa isi clipboard"), Intent::ReadClipboard);
+        assert_eq!(p("ringkas isi clipboard"), Intent::Unknown);
+        assert_eq!(p("jendela apa ini"), Intent::ActiveWindow);
+        assert_eq!(p("aplikasi apa yang aktif ini"), Intent::ActiveWindow);
+        assert_eq!(p("buka aplikasi spotify"), Intent::Open("spotify".into()));
     }
 
     #[test]

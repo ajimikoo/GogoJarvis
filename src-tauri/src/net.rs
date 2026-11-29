@@ -1,5 +1,5 @@
 //! Satu klien HTTP untuk seluruh Jarvis. Koneksi (dan jabat tangan TLS) ke Groq/Gemini/
-//! OpenRouter dipakai ulang, jadi perintah berikutnya tidak menunggu sambungan baru.
+//! Ollama dipakai ulang, jadi perintah berikutnya tidak menunggu sambungan baru.
 
 use std::sync::OnceLock;
 use std::time::Duration;

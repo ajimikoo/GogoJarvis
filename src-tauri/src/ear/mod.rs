@@ -9,6 +9,7 @@ pub mod cloud;
 pub mod models;
 pub mod prefix;
 pub mod resample;
+pub mod silero;
 pub mod transcriber;
 pub mod vad;
 pub mod wake;
@@ -22,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::assistant::{self, Assistant};
 use crate::settings::{Acceleration, SettingsStore};
 use resample::Resampler;
+use silero::Silero;
 use transcriber::Transcriber;
 use vad::{Vad, VadEvent};
 use wake::WakeWord;
@@ -153,8 +155,10 @@ fn run(app: AppHandle) {
         let gen = ear.generation.load(Ordering::SeqCst);
         let s = app.state::<SettingsStore>().get();
 
-        // 1. Pengenalan suara: cloud (Groq) tanpa model di RAM, atau Whisper lokal.
-        let (mut whisper, gpu) = if s.stt == "cloud" {
+        // 1. Pengenalan suara: cloud (Groq/Gemini) tanpa model di RAM, atau Whisper lokal.
+        let stt = cloud::engine(&s.stt);
+        log::info!("pengenalan suara: {stt:?} (pilihan “{}”)", s.stt);
+        let (mut whisper, gpu) = if stt != cloud::Engine::Local {
             (None, false)
         } else {
             match load_whisper(&app, &s) {
@@ -187,10 +191,37 @@ fn run(app: AppHandle) {
             None
         };
 
-        // 3. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
+        // 3. Silero VAD: memisahkan ucapan dari derau (kipas, keyboard, musik).
+        //    Kalau modelnya belum diunduh, VAD energi yang dipakai.
+        let silero_path = models::path(&app, models::SILERO.key);
+        let silero = if silero_path.exists() {
+            match Silero::load(&silero_path) {
+                Ok(m) => {
+                    log::info!("deteksi suara: Silero VAD");
+                    Some(m)
+                }
+                Err(e) => {
+                    log::warn!("{e}; memakai VAD energi");
+                    None
+                }
+            }
+        } else {
+            log::info!("deteksi suara: VAD energi (model Silero belum diunduh)");
+            None
+        };
+
+        // 4. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
         //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
         while ear.generation.load(Ordering::SeqCst) == gen {
-            listen(&app, gen, &s, whisper.as_mut(), &mut wake, gpu);
+            listen(
+                &app,
+                gen,
+                &s,
+                whisper.as_mut(),
+                &mut wake,
+                silero.as_ref(),
+                gpu,
+            );
         }
     }
 }
@@ -202,9 +233,11 @@ fn listen(
     s: &crate::settings::Settings,
     mut whisper: Option<&mut Transcriber>,
     wake: &mut Option<WakeWord>,
+    silero: Option<&Silero>,
     gpu: bool,
 ) {
     let ear = app.state::<Ear>();
+    let stt = cloud::engine(&s.stt);
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
@@ -216,12 +249,18 @@ fn listen(
         }
     };
     let message = if wake.is_some() {
-        let mode = if whisper.is_some() {
-            "Whisper lokal"
-        } else if crate::brain::api_key("groq").is_some() {
-            "perintah dikenali lewat Groq"
-        } else {
-            "isi API key Groq di tab AI agar perintah bisa dikenali"
+        let mode = match stt {
+            _ if whisper.is_some() => "Whisper lokal",
+            cloud::Engine::Groq if crate::brain::api_key("groq").is_some() => {
+                "perintah dikenali lewat Groq"
+            }
+            cloud::Engine::Gemini if crate::brain::api_key("gemini").is_some() => {
+                "perintah dikenali lewat Gemini"
+            }
+            cloud::Engine::Gemini => {
+                "isi API key Gemini di tab Model AI agar perintah bisa dikenali"
+            }
+            _ => "isi API key Groq di tab Model AI agar perintah bisa dikenali",
         };
         format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
     } else {
@@ -239,9 +278,9 @@ fn listen(
         wake.is_some(),
     );
 
-    // 4. Loop pendengaran
+    // 5. Loop pendengaran
     let mut resampler = Resampler::new(mic.rate);
-    let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS);
+    let mut vad = Vad::new(s.sensitivity, END_SILENCE_MS, silero.map(Silero::fresh));
     // Overlay sedang menampilkan ucapan ini.
     let mut showing = false;
     // Ucapan yang sedang berlangsung dimulai (atau sempat berjalan) saat Jarvis sudah
@@ -307,12 +346,17 @@ fn listen(
         }
 
         let audio = resampler.process(&chunk);
+        // Bunyi "ting" tanda Jarvis siap jangan sampai terdengar sebagai awal ucapan.
+        if app.state::<crate::voice::Voice>().is_chiming() {
+            continue;
+        }
         let settings = app.state::<SettingsStore>().get();
 
         if let Some(w) = wake.as_mut() {
             match w.push(&audio) {
                 Ok(true) => {
                     log::info!("wake word terdengar (skor {:.2})", w.last_score());
+                    crate::voice::chime(app);
                     ear.arm();
                     showing = true;
                     assistant::listening(app, "");
@@ -349,7 +393,7 @@ fn listen(
                     let started = Instant::now();
                     let text = match whisper.as_deref_mut() {
                         Some(w) => Ok(run_whisper(w, &segment, &settings.language)),
-                        None => cloud::transcribe(&segment, &settings.language),
+                        None => cloud::transcribe(stt, &segment, &settings),
                     };
                     let text = match text {
                         Ok(t) => t,

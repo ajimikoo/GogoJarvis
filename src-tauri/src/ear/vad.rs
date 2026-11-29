@@ -1,15 +1,25 @@
-//! Deteksi suara (VAD) berbasis energi dengan lantai derau adaptif.
-//! Ringan dan tanpa model; Whisper menyaring sisanya.
+//! Deteksi suara (VAD): Silero VAD kalau modelnya ada, kalau belum ada pakai energi
+//! dengan lantai derau adaptif.
+//!
+//! Silero hanya dijalankan kalau frame sedikit lebih keras dari derau ruangan, jadi saat
+//! ruangan sepi biayanya nol. Satu frame Silero kira-kira 0,1 ms di CPU.
 
 use std::collections::VecDeque;
 
-/// 30 ms pada 16 kHz.
-pub const FRAME: usize = 480;
-const PRE_ROLL_FRAMES: usize = 10; // 300 ms sebelum suara mulai ikut disimpan
-const START_FRAMES: usize = 3; // 90 ms suara berturut-turut untuk mulai
+use super::silero::{self, Silero};
+
+/// 32 ms pada 16 kHz (ukuran potongan Silero).
+pub const FRAME: usize = silero::CHUNK;
+const FRAME_MS: usize = 32;
+const PRE_ROLL_FRAMES: usize = 10; // 320 ms sebelum suara mulai ikut disimpan
+/// Frame suara berturut-turut untuk mulai: energi 3 (96 ms), Silero 2 (64 ms).
+const START_FRAMES: usize = 3;
+const START_FRAMES_SILERO: usize = 2;
 const MAX_SEGMENT_SECS: usize = 15;
-/// 450 ms pertama hanya dipakai mengukur derau ruangan.
+/// 480 ms pertama hanya dipakai mengukur derau ruangan.
 const WARMUP_FRAMES: usize = 15;
+/// Frame di bawah lantai derau + ini (dan cukup pelan) tidak perlu dinilai Silero.
+const GATE_DB: f32 = 3.0;
 
 #[derive(Debug, PartialEq)]
 pub enum VadEvent {
@@ -32,16 +42,22 @@ pub struct Vad {
     segment: Vec<f32>,
     level: f32,
     frames_seen: usize,
+    silero: Option<Silero>,
+    /// Ambang peluang ucapan Silero.
+    threshold: f32,
+    /// Frame berturut-turut yang dilewati gerbang energi (state Silero di-reset kalau lama).
+    gated: usize,
 }
 
 impl Vad {
     /// `sensitivity` 1..=10: makin tinggi, makin mudah terpicu.
     /// `end_silence_ms`: diam selama ini mengakhiri ucapan.
-    pub fn new(sensitivity: u8, end_silence_ms: u32) -> Self {
+    /// `silero`: model Silero VAD; `None` = VAD energi.
+    pub fn new(sensitivity: u8, end_silence_ms: u32, silero: Option<Silero>) -> Self {
         let s = sensitivity.clamp(1, 10) as f32;
         Self {
             margin_db: 20.0 - s * 1.4, // 18.6 dB (1) .. 6 dB (10)
-            end_frames: (end_silence_ms as usize / 30).max(5),
+            end_frames: (end_silence_ms as usize / FRAME_MS).max(5),
             noise_db: -60.0,
             pending: Vec::new(),
             pre_roll: VecDeque::new(),
@@ -51,6 +67,9 @@ impl Vad {
             segment: Vec::new(),
             level: 0.0,
             frames_seen: 0,
+            silero,
+            threshold: silero::threshold_for(sensitivity),
+            gated: 0,
         }
     }
 
@@ -78,6 +97,37 @@ impl Vad {
         self.quiet_run = 0;
         self.segment.clear();
         self.level = 0.0;
+        if let Some(s) = self.silero.as_mut() {
+            s.reset();
+        }
+    }
+
+    /// Apakah frame ini berisi ucapan.
+    fn is_speech(&mut self, frame: &[f32], db: f32) -> bool {
+        let energy = db > self.noise_db + self.margin_db && db > -50.0;
+        let Some(model) = self.silero.as_mut() else {
+            return energy;
+        };
+        // Ruangan sepi: tidak perlu menjalankan model sama sekali.
+        if !self.in_speech && db < self.noise_db + GATE_DB && db < -45.0 {
+            self.gated += 1;
+            if self.gated == 16 {
+                model.reset();
+            }
+            return false;
+        }
+        self.gated = 0;
+        match model.prob(frame) {
+            // Histeresis: setelah ucapan mulai, ambang sedikit diturunkan agar jeda
+            // napas di tengah kalimat tidak langsung memotong ucapan.
+            Ok(p) if self.in_speech => p >= self.threshold - 0.15,
+            Ok(p) => p >= self.threshold,
+            Err(e) => {
+                log::warn!("Silero VAD gagal, kembali ke VAD energi: {e}");
+                self.silero = None;
+                energy
+            }
+        }
     }
 
     pub fn push(&mut self, samples: &[f32]) -> Vec<VadEvent> {
@@ -96,7 +146,6 @@ impl Vad {
         let rms = (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt();
         let db = 20.0 * rms.max(1e-6).log10();
         self.level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-        let loud = db > self.noise_db + self.margin_db && db > -50.0;
         self.frames_seen += 1;
         if self.frames_seen <= WARMUP_FRAMES {
             self.noise_db = if self.frames_seen == 1 {
@@ -106,6 +155,7 @@ impl Vad {
             };
             return None;
         }
+        let loud = self.is_speech(&frame, db);
 
         if !self.in_speech {
             // Lantai derau mengikuti suasana ruangan saat tidak ada ucapan.
@@ -117,7 +167,12 @@ impl Vad {
                 self.pre_roll.pop_front();
             }
             self.loud_run = if loud { self.loud_run + 1 } else { 0 };
-            if self.loud_run >= START_FRAMES {
+            let start = if self.silero.is_some() {
+                START_FRAMES_SILERO
+            } else {
+                START_FRAMES
+            };
+            if self.loud_run >= start {
                 self.in_speech = true;
                 self.quiet_run = 0;
                 self.segment = self.pre_roll.drain(..).flatten().collect();
@@ -165,7 +220,7 @@ mod tests {
 
     #[test]
     fn detects_one_utterance() {
-        let mut vad = Vad::new(6, 700);
+        let mut vad = Vad::new(6, 700, None);
         let mut events = vad.push(&noise(1.0, 0.002));
         assert!(events.is_empty());
         events.extend(vad.push(&tone(1.2, 0.3)));
@@ -183,13 +238,13 @@ mod tests {
 
     #[test]
     fn ignores_steady_noise() {
-        let mut vad = Vad::new(6, 700);
+        let mut vad = Vad::new(6, 700, None);
         assert!(vad.push(&noise(5.0, 0.01)).is_empty());
     }
 
     #[test]
     fn caps_long_segments() {
-        let mut vad = Vad::new(6, 700);
+        let mut vad = Vad::new(6, 700, None);
         vad.push(&noise(0.5, 0.002));
         let events = vad.push(&tone(16.0, 0.3));
         assert!(events.iter().any(|e| matches!(e, VadEvent::SpeechEnd(_))));
@@ -197,7 +252,7 @@ mod tests {
 
     #[test]
     fn reset_clears_active_speech() {
-        let mut vad = Vad::new(6, 700);
+        let mut vad = Vad::new(6, 700, None);
         vad.push(&noise(0.6, 0.002));
         let events = vad.push(&tone(0.5, 0.3));
         assert!(events.contains(&VadEvent::SpeechStart));
@@ -208,5 +263,35 @@ mod tests {
         assert!(!vad.in_speech());
         assert!(vad.current_segment().is_empty());
         assert_eq!(vad.level(), 0.0);
+    }
+
+    /// Uji dengan model asli: `JARVIS_SILERO` = silero_vad.onnx,
+    /// `JARVIS_WAV` = rekaman WAV 16 kHz mono 16-bit berisi ucapan.
+    #[test]
+    #[ignore]
+    fn real_silero_finds_speech_not_noise() {
+        let model = Silero::load(std::path::Path::new(
+            &std::env::var("JARVIS_SILERO").unwrap(),
+        ))
+        .unwrap();
+        let mut vad = Vad::new(6, 700, Some(model.fresh()));
+        assert!(
+            vad.push(&noise(3.0, 0.01)).is_empty(),
+            "derau dianggap suara"
+        );
+        let wav = std::fs::read(std::env::var("JARVIS_WAV").unwrap()).unwrap();
+        let speech: Vec<f32> = wav[44..]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+            .collect();
+        let mut vad = Vad::new(6, 700, Some(model));
+        vad.push(&noise(0.6, 0.002));
+        let ends = vad
+            .push(&speech)
+            .into_iter()
+            .filter(|e| matches!(e, VadEvent::SpeechEnd(_)))
+            .count();
+        println!("{ends} ucapan");
+        assert!(ends >= 1);
     }
 }

@@ -100,3 +100,13 @@ button, input, select { font: inherit; color: inherit; }
 .changelog h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
 .changelog ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .changelog li { color: var(--text-2); line-height: 1.45; }
+
+/* Persona, memori, dan perintah yang sering tidak dikenali. */
+.persona { display: grid; grid-template-columns: 80px 170px 110px minmax(0, 1fr); gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
+.persona b { font-weight: 600; }
+.persona .input, .persona .select { width: 100%; min-width: 0; }
+.persona.active b::after { content: " · aktif"; font-weight: 400; color: var(--accent); font-size: 12px; }
+.fact { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-top: 1px solid var(--border); }
+.fact span { flex: 1; min-width: 0; }
+.fact .count { flex: none; font-size: 12px; color: var(--text-2); }
+#persona_list:empty, #memory_list:empty, #miss_list:empty { display: none; }

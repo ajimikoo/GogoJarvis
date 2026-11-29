@@ -125,7 +125,7 @@ pub fn init(dir: PathBuf) {
         default_hook(info);
     }));
 
-    native::install(dir().expect("LOG_DIR baru diisi"));
+    native::install(self::dir().expect("LOG_DIR baru diisi"));
     log::info!(
         "Jarvis {} mulai · CPU: {}",
         env!("CARGO_PKG_VERSION"),

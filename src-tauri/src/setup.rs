@@ -1,5 +1,5 @@
 //! Persiapan saat pertama jalan: unduh semua model yang dibutuhkan secara berurutan
-//! (Whisper, wake word prefix, mesin Piper + suara), tanpa pengguna harus mencari tombolnya.
+//! (Whisper, wake word prefix, Silero VAD, mesin Piper + suara), tanpa pengguna harus mencari tombolnya.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -44,7 +44,7 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
     let have = |key: &str| models::path(app, key).exists();
     let whisper = models::spec(&s.whisper_model);
     // Mode cloud tidak butuh model Whisper sama sekali.
-    if s.stt == "local" && !have(whisper.key) {
+    if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
         items.push(Item {
             key: whisper.key.into(),
             label: format!("Pengenalan suara ({})", whisper.key),
@@ -58,6 +58,14 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
             key: wake,
             label: format!("Wake word “{}”", s.prefix),
             approx_mb: 3,
+            optional: true,
+        });
+    }
+    if !have(models::SILERO.key) {
+        items.push(Item {
+            key: models::SILERO.key.into(),
+            label: "Deteksi suara (Silero VAD)".into(),
+            approx_mb: models::SILERO.approx_mb,
             optional: true,
         });
     }
@@ -139,7 +147,7 @@ pub fn first_run(app: &AppHandle) {
     // Model wajib yang belum ada, atau model "hey jarvis" yang selalu tersedia untuk diunduh.
     if missing(app, &s)
         .iter()
-        .any(|i| !i.optional || i.key == models::HEY_JARVIS)
+        .any(|i| !i.optional || i.key == models::HEY_JARVIS || i.key == models::SILERO.key)
     {
         start(app);
     }

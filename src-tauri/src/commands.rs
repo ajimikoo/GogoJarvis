@@ -88,7 +88,7 @@ pub fn build_info() -> BuildInfo {
 #[tauri::command]
 pub async fn test_voice(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let s = app.state::<SettingsStore>().get();
+        let s = crate::voice::effective(&app, app.state::<SettingsStore>().get());
         let text = if s.language == "en" {
             "Good day. I am ready to help."
         } else {
@@ -140,6 +140,7 @@ pub fn ai_providers() -> Vec<crate::brain::ProviderInfo> {
 
 #[tauri::command]
 pub fn set_api_key(
+    app: AppHandle,
     provider: String,
     key: String,
 ) -> Result<Vec<crate::brain::ProviderInfo>, String> {
@@ -147,6 +148,10 @@ pub fn set_api_key(
         return Err("Penyedia tidak dikenal".into());
     }
     crate::brain::set_api_key(&provider, &key)?;
+    // Pengenalan suara "Otomatis" bergantung pada key mana yang ada.
+    if app.state::<SettingsStore>().get().stt == "auto" {
+        app.state::<Ear>().restart();
+    }
     Ok(crate::brain::providers_info())
 }
 
@@ -229,4 +234,45 @@ pub fn set_spotify(id: String, secret: String) -> Result<bool, String> {
 pub async fn test_spotify() -> Result<String, String> {
     let t = crate::spotify::search("Hindia").await?;
     Ok(format!("{} – {}", t.name, t.artist))
+}
+
+// ---------- Memori, perintah gagal, briefing ----------
+
+#[tauri::command]
+pub fn memory_list() -> Vec<crate::memory::Fact> {
+    crate::memory::list()
+}
+
+#[tauri::command]
+pub fn memory_delete(index: usize) -> Vec<crate::memory::Fact> {
+    crate::memory::delete(index);
+    crate::memory::list()
+}
+
+#[tauri::command]
+pub fn memory_clear() {
+    crate::memory::clear();
+}
+
+/// Ucapan yang paling sering tidak dikenali aturan lokal (untuk dijadikan perintah).
+#[tauri::command]
+pub fn top_misses() -> Vec<crate::misses::TopMiss> {
+    crate::misses::top(10)
+}
+
+#[tauri::command]
+pub fn clear_misses() {
+    crate::misses::clear();
+}
+
+/// Tombol "Coba briefing": susun lalu bacakan lewat overlay.
+#[tauri::command]
+pub async fn briefing_now(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<SettingsStore>().get();
+        let text = crate::briefing::build(&s);
+        assistant::say(&app, &text);
+    })
+    .await
+    .map_err(|e| e.to_string())
 }

@@ -39,12 +39,16 @@ function render(s) {
   $("sensitivity_out").textContent = s.sensitivity;
   $("mic_device").value = s.mic_device ?? "";
   $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
+  $("chime_enabled").setAttribute("aria-checked", String(s.chime_enabled));
   $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
   $("voice_speed_out").textContent = `${s.voice_speed}%`;
   $("voice_volume").value = s.voice_volume;
   $("voice_volume_out").textContent = `${s.voice_volume}%`;
+  for (const id of ["briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["briefing_city", "briefing_calendar", "music_dir"]) if (document.activeElement !== $(id)) $(id).value = s[id];
+  renderPersonas();
   renderModel();
   renderCommands();
   renderAi();
@@ -52,6 +56,7 @@ function render(s) {
 
 function renderAi() {
   if (!settings) return;
+  renderModel(); // catatan pengenalan suara ikut berubah saat API key diisi
   pressed("ai_provider", settings.ai_provider);
   const p = aiProviders.find((x) => x.id === settings.ai_provider);
   $("ai_details").hidden = !p;
@@ -198,17 +203,30 @@ function renderWake() {
   $("wake_download").textContent = busy ? "Mengunduh…" : "Unduh model wake word";
 }
 
+// Sama dengan ear::cloud::engine: Otomatis = Groq kalau ada key-nya, lalu Gemini, lalu lokal.
+function sttEngine() {
+  if (!settings) return "local";
+  if (settings.stt !== "auto") return settings.stt;
+  const has = (id) => aiProviders.some((p) => p.id === id && p.has_key);
+  return has("groq") ? "groq" : has("gemini") ? "gemini" : "local";
+}
+
 function renderModel() {
   if (!settings) return;
   renderWake();
   renderVoice();
   // Mode cloud: tidak ada model Whisper di PC, jadi barisnya disembunyikan.
-  const local = settings.stt === "local";
+  const engine = sttEngine();
+  const local = engine === "local";
   $("whisper_row").hidden = !local;
   $("model_row").hidden = !local;
+  const sttName = { groq: "Groq", gemini: "Gemini" }[engine];
+  const hasKey = (id) => aiProviders.some((p) => p.id === id && p.has_key);
   $("stt_note").textContent = local
-    ? "Whisper berjalan di PC ini tanpa internet. Lebih berat di CPU dan RAM."
-    : "Hemat RAM: hanya perintah setelah prefix yang dikirim ke Groq. Butuh internet dan API key Groq di tab Model AI.";
+    ? settings.stt === "auto"
+      ? "Otomatis: belum ada API key Groq atau Gemini, jadi Whisper berjalan di PC ini tanpa internet (lebih berat di CPU dan RAM)."
+      : "Whisper berjalan di PC ini tanpa internet. Lebih berat di CPU dan RAM."
+    : `${settings.stt === "auto" ? "Otomatis memakai " : ""}${sttName}: hanya perintah setelah prefix yang dikirim, hemat RAM. ${hasKey(engine) ? "API key sudah ada." : `Isi API key ${sttName} di tab Model AI.`}`;
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
   $("model_title").textContent = `Model ${name}`;
@@ -367,11 +385,13 @@ document.querySelectorAll(".nav").forEach((n) =>
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.dataset.panel !== n.dataset.tab));
     if (n.dataset.tab === "prefix") loadMics();
     if (n.dataset.tab === "riwayat") loadHistory();
+    if (n.dataset.tab === "ai") loadMemory();
+    if (n.dataset.tab === "perintah") loadMisses();
     if (n.dataset.tab === "changelog") loadChangelog();
   }),
 );
 
-for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_enabled", "history_enabled"]) {
+for (const id of ["launch_at_startup", "close_to_tray", "auto_update", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
@@ -638,3 +658,126 @@ async function loadChangelog() {
   }
   changelogLoaded = true;
 }
+
+// ---------- Briefing, persona, memori, perintah gagal ----------
+for (const id of ["briefing_city", "briefing_calendar", "music_dir"]) {
+  $(id).addEventListener("change", (e) => save({ [id]: e.target.value.trim() }));
+}
+$("briefing_now").addEventListener("click", async () => {
+  $("briefing_now").disabled = true;
+  try {
+    await invoke("briefing_now");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    $("briefing_now").disabled = false;
+  }
+});
+
+function renderPersonas() {
+  const list = $("persona_list");
+  list.innerHTML = "";
+  if (!settings) return;
+  const word = settings.prefix.trim().split(/\s+/).pop().toLowerCase();
+  (settings.personas ?? []).forEach((p, i) => {
+    const row = document.createElement("div");
+    row.className = "persona" + (settings.persona_enabled && p.word.toLowerCase() === word ? " active" : "");
+    const name = document.createElement("b");
+    name.textContent = p.word;
+    const voice = document.createElement("select");
+    voice.className = "select";
+    voice.setAttribute("aria-label", `Suara ${p.word}`);
+    voice.append(new Option("Suara umum", ""), ...Object.entries(VOICE_NAMES).map(([k, v]) => new Option(v, k)));
+    voice.value = p.voice;
+    const speed = document.createElement("select");
+    speed.className = "select";
+    speed.setAttribute("aria-label", `Kecepatan ${p.word}`);
+    for (const v of [80, 90, 100, 110, 115, 120, 130]) speed.append(new Option(`${v}%`, String(v)));
+    if (![...speed.options].some((o) => o.value === String(p.speed))) speed.append(new Option(`${p.speed}%`, String(p.speed)));
+    speed.value = String(p.speed);
+    const style = document.createElement("input");
+    style.className = "input";
+    style.value = p.style;
+    style.placeholder = "Gaya bicara, mis. ceria dan santai";
+    style.setAttribute("aria-label", `Gaya bicara ${p.word}`);
+    const update = () => {
+      const personas = settings.personas.map((x, j) =>
+        j === i ? { ...x, voice: voice.value, speed: Number(speed.value), style: style.value.trim() } : x,
+      );
+      save({ personas });
+    };
+    voice.addEventListener("change", update);
+    speed.addEventListener("change", update);
+    style.addEventListener("change", update);
+    row.append(name, voice, speed, style);
+    list.append(row);
+  });
+}
+
+function factRow(text, onDelete, count) {
+  const row = document.createElement("div");
+  row.className = "fact";
+  const t = document.createElement("span");
+  t.textContent = text;
+  row.append(t);
+  if (count !== undefined) {
+    const c = document.createElement("span");
+    c.className = "count";
+    c.textContent = count;
+    row.append(c);
+  }
+  if (onDelete) {
+    const del = document.createElement("button");
+    del.className = "icon-btn";
+    del.textContent = "×";
+    del.title = "Hapus";
+    del.setAttribute("aria-label", "Hapus");
+    del.addEventListener("click", onDelete);
+    row.append(del);
+  }
+  return row;
+}
+
+function renderMemory(facts) {
+  $("memory_list").replaceChildren(
+    ...facts.map((f, i) =>
+      factRow(f.text, async () => {
+        try {
+          renderMemory(await invoke("memory_delete", { index: i }));
+        } catch (err) {
+          toast(String(err), true);
+        }
+      }),
+    ),
+  );
+  $("memory_clear").disabled = facts.length === 0;
+}
+async function loadMemory() {
+  try {
+    renderMemory(await invoke("memory_list"));
+  } catch (err) {
+    toast(String(err), true);
+  }
+}
+$("memory_clear").addEventListener("click", async () => {
+  await invoke("memory_clear").catch((err) => toast(String(err), true));
+  await loadMemory();
+  toast("Ingatan dihapus");
+});
+
+const VIA_LABEL = { ai: "dijawab AI", wikipedia: "dijawab Wikipedia", none: "tidak terjawab" };
+async function loadMisses() {
+  try {
+    const list = await invoke("top_misses");
+    $("miss_list").replaceChildren(
+      ...list.map((m) => factRow(m.text, null, [`${m.count}×`, VIA_LABEL[m.via] ?? m.via, m.action].filter(Boolean).join(" · "))),
+    );
+    $("miss_clear").disabled = list.length === 0;
+  } catch (err) {
+    toast(String(err), true);
+  }
+}
+$("miss_clear").addEventListener("click", async () => {
+  await invoke("clear_misses").catch((err) => toast(String(err), true));
+  await loadMisses();
+});

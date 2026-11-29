@@ -6,6 +6,7 @@
 pub mod close;
 pub mod intent;
 pub mod media;
+pub mod music;
 pub mod system;
 
 use chrono::{Datelike, Local, Timelike};
@@ -52,6 +53,10 @@ pub struct Outcome {
     pub confirm: Option<Intent>,
     /// Bukan perintah yang dikenal: serahkan ke AI kalau tersedia.
     pub unknown: bool,
+    /// AI dicoba tapi gagal (tanpa key, kuota habis, offline): boleh pakai cadangan Wikipedia.
+    pub ai_failed: bool,
+    /// Bagian awal `reply` yang sudah dikirim ke suara selagi AI masih menulis.
+    pub streamed: String,
 }
 
 impl Outcome {
@@ -94,7 +99,8 @@ pub fn handle(text: &str, settings: &Settings, pending: Option<Intent>) -> Outco
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
     // yang tidak dikenal, seluruh kalimat diserahkan ke AI (bukan digabung jadi nama app).
-    if pending.is_none() && !matches!(intent, Intent::User(_)) {
+    // Teks dikte boleh berisi "dan"/koma: jangan dipecah jadi beberapa langkah.
+    if pending.is_none() && !matches!(intent, Intent::User(_) | Intent::Type(_)) {
         if let Some(steps) = compound(text, settings) {
             return run_steps(steps, settings);
         }
@@ -322,6 +328,53 @@ fn run(intent: Intent, settings: &Settings, l: &Lang) -> Outcome {
         }
         Intent::PlaySpotify(q) => play_spotify(q, l),
         Intent::PlayYouTube(q) => play_youtube(q, l),
+        Intent::PlayLocal(q) => play_local(q, settings, l),
+        Intent::Remember(fact) => {
+            if !settings.memory_enabled {
+                return Outcome::say(l.t(
+                    "Memori sedang dimatikan di Pengaturan > Model AI.",
+                    "Memory is turned off in Settings > AI model.",
+                ));
+            }
+            match crate::memory::remember(&fact) {
+                Some(saved) => Outcome::say(format!("{} {saved}.", l.t("Baik, saya ingat:", "Got it, I'll remember:")))
+                    .with_action(l.t("Memori", "Memory")),
+                None => Outcome::say(l.t("Apa yang perlu saya ingat?", "What should I remember?")),
+            }
+        }
+        Intent::Recall => Outcome::say(crate::memory::recall_text(l.0)).with_action(l.t("Memori", "Memory")),
+        Intent::Forget => {
+            crate::memory::clear();
+            Outcome::say(l.t("Semua ingatan tentangmu sudah saya hapus.", "I've forgotten everything about you."))
+                .with_action(l.t("Memori", "Memory"))
+        }
+        Intent::Briefing => Outcome::say(crate::briefing::build(settings)).with_action("Briefing"),
+        Intent::Type(text) if text.trim().is_empty() => {
+            Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
+        }
+        Intent::Type(text) => match system::type_text(&text) {
+            Ok(()) => Outcome::say(l.t("Sudah saya ketik.", "Typed."))
+                .with_action(format!("Ketik · {}", text.chars().take(40).collect::<String>())),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::ReadClipboard => match crate::context::clipboard_text() {
+            Some(text) => {
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut short: String = text.chars().take(400).collect();
+                if short.chars().count() < text.chars().count() {
+                    short.push_str(l.t(" … dan seterusnya.", " … and so on."));
+                }
+                Outcome::say(short).with_action("Clipboard")
+            }
+            None => Outcome::say(l.t("Clipboard kosong atau bukan teks.", "The clipboard is empty or not text.")),
+        },
+        Intent::ActiveWindow => match crate::context::active_window() {
+            Some((title, exe)) if !title.trim().is_empty() => Outcome::say(format!(
+                "{} {title} ({exe}).",
+                l.t("Jendela yang aktif:", "The active window is")
+            )),
+            _ => Outcome::say(l.t("Tidak ada jendela aplikasi yang aktif.", "No app window is active.")),
+        },
         Intent::NextTrack => {
             system::press(Key::Next, 1);
             Outcome::say(l.t("Lagu berikutnya.", "Next track."))
@@ -430,6 +483,29 @@ fn play_spotify_track(q: &str, l: &Lang) -> Outcome {
                 Err(e) => Outcome::say(e),
             }
         }
+    }
+}
+
+/// Putar lagu dari folder Music lewat pemutar bawaan Windows (playlist .m3u8).
+fn play_local(query: Option<String>, settings: &Settings, l: &Lang) -> Outcome {
+    match music::prepare(&settings.music_dir, query.as_deref(), l.0) {
+        Ok(found) => match system::shell_open(&found.playlist.to_string_lossy()) {
+            Ok(()) => {
+                let reply = match (&query, l.0) {
+                    (Some(_), false) => format!("Memutar {}.", found.first),
+                    (Some(_), true) => format!("Playing {}.", found.first),
+                    (None, false) => {
+                        format!("Memutar {} lagu acak dari folder musik.", found.count)
+                    }
+                    (None, true) => {
+                        format!("Shuffling {} songs from your Music folder.", found.count)
+                    }
+                };
+                Outcome::say(reply).with_action(format!("Musik lokal · {}", found.first))
+            }
+            Err(e) => Outcome::say(e),
+        },
+        Err(e) => Outcome::say(e),
     }
 }
 
@@ -616,7 +692,7 @@ fn open(name: &str, l: &Lang) -> Outcome {
     })
 }
 
-fn date_text(en: bool) -> String {
+pub(crate) fn date_text(en: bool) -> String {
     let now = Local::now();
     let wd = now.weekday().num_days_from_monday() as usize;
     let m = now.month0() as usize;

@@ -144,6 +144,11 @@ pub fn windows() -> Vec<Win> {
     imp::top_windows()
 }
 
+/// Jendela yang sedang aktif: (judul, nama program), kecuali Jarvis sendiri.
+pub fn active_window() -> Option<(String, String)> {
+    imp::active_window()
+}
+
 pub fn close(target: &str) -> Result<String, String> {
     let wins = imp::top_windows();
     let Some((plan, label)) = plan(target, &wins) else {
@@ -267,11 +272,35 @@ mod imp {
         }
         Ok(())
     }
+
+    /// Jendela di depan: (judul, nama program). `None` kalau itu Jarvis sendiri.
+    pub fn active_window() -> Option<(String, String)> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        // SAFETY: hanya membaca judul dan pemilik jendela.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == std::process::id() {
+                return None;
+            }
+            let mut buf = [0u16; 512];
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+            Some((title, exe_name(pid)))
+        }
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
     use super::Win;
+    pub fn active_window() -> Option<(String, String)> {
+        None
+    }
     pub fn top_windows() -> Vec<Win> {
         Vec::new()
     }

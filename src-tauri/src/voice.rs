@@ -3,6 +3,9 @@
 //! piper.exe dibiarkan hidup di latar belakang dengan `--output_dir`: setiap baris
 //! teks di stdin menghasilkan satu file WAV dan path-nya dicetak di stdout. Model
 //! suara cukup dimuat sekali, jadi balasan berikutnya langsung terdengar.
+//!
+//! Balasan diucapkan per kalimat: kalimat kedua disusun Piper selagi kalimat pertama
+//! diputar, dan balasan AI bisa mulai terdengar sebelum AI selesai menulis.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +13,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
@@ -44,12 +47,65 @@ pub struct Voice {
     piper: Mutex<Option<Piper>>,
     /// True selama audio sedang diputar; telinga mengabaikan mikrofon saat ini.
     playing: AtomicBool,
+    /// Bunyi tanda siap sedang diputar sampai waktu ini.
+    chime_until: Mutex<Option<Instant>>,
 }
 
 impl Voice {
     pub fn is_playing(&self) -> bool {
         self.playing.load(Ordering::Relaxed)
     }
+
+    /// True selama bunyi tanda siap diputar (mikrofon diabaikan sebentar).
+    pub fn is_chiming(&self) -> bool {
+        matches!(*self.chime_until.lock().unwrap(), Some(t) if t > Instant::now())
+    }
+}
+
+/// Lama bunyi tanda siap.
+const CHIME_MS: u64 = 60;
+
+/// Bunyi "ting" pendek (dua nada naik, ~60 ms) saat wake word terdengar atau pintasan
+/// ditekan, supaya pengguna tahu Jarvis siap mendengar. Disintesis langsung, tanpa file.
+pub fn chime(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    if !s.chime_enabled || s.voice_volume == 0 {
+        return;
+    }
+    // Mikrofon diabaikan selama bunyi + sisa buffer speaker.
+    *app.state::<Voice>().chime_until.lock().unwrap() =
+        Some(Instant::now() + Duration::from_millis(CHIME_MS + 140));
+    let volume = s.voice_volume as f32 / 100.0 * 0.35;
+    let _ = std::thread::Builder::new()
+        .name("jarvis-chime".into())
+        .spawn(move || {
+            let (samples, rate) = chime_samples();
+            if let Err(e) = play(&samples, rate, volume, &|| true) {
+                log::debug!("chime: {e}");
+            }
+        });
+}
+
+/// Dua nada (A5 lalu E6) dengan selubung halus supaya tidak "klik".
+fn chime_samples() -> (Vec<f32>, u32) {
+    const RATE: u32 = 24_000;
+    let n = (RATE as u64 * CHIME_MS / 1000) as usize;
+    let half = n / 2;
+    let samples = (0..n)
+        .map(|i| {
+            let (freq, j, len) = if i < half {
+                (880.0, i, half)
+            } else {
+                (1318.5, i - half, n - half)
+            };
+            let t = j as f32 / RATE as f32;
+            let x = j as f32 / len as f32;
+            // Naik cepat 10%, lalu turun.
+            let env = if x < 0.1 { x / 0.1 } else { (1.0 - x) / 0.9 };
+            (2.0 * std::f32::consts::PI * freq * t).sin() * env
+        })
+        .collect();
+    (samples, RATE)
 }
 
 /// Suara siap dipakai: mesin Piper dan model suara (.onnx + .onnx.json) sudah diunduh.
@@ -75,7 +131,7 @@ pub fn warm_up(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         cleanup_temp_wavs();
-        let s = app.state::<SettingsStore>().get();
+        let s = effective(&app, app.state::<SettingsStore>().get());
         if s.voice_enabled && ready(&app, &s) {
             let voice = app.state::<Voice>();
             let mut guard = voice.piper.lock().unwrap();
@@ -197,37 +253,151 @@ fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, Stri
 }
 
 /// Ucapkan teks dan tunggu sampai selesai. Berhenti lebih awal kalau `alive()` jadi false.
-pub fn speak(app: &AppHandle, text: &str, alive: impl Fn() -> bool) -> Result<(), String> {
-    let s = app.state::<SettingsStore>().get();
+pub fn speak(app: &AppHandle, text: &str, alive: impl Fn() -> bool + Sync) -> Result<(), String> {
+    let s = effective(app, app.state::<SettingsStore>().get());
     speak_with(app, &s, text, alive)
+}
+
+/// Pengaturan suara setelah persona wake word diterapkan. Kalau suara persona belum
+/// diunduh, pakai suara umum (kecepatan persona tetap berlaku).
+pub fn effective(app: &AppHandle, s: Settings) -> Settings {
+    let general = s.voice.clone();
+    let mut p = s.with_persona_voice();
+    if p.voice != general && !ready(app, &p) {
+        p.voice = general;
+    }
+    p
 }
 
 pub fn speak_with(
     app: &AppHandle,
     s: &Settings,
     text: &str,
-    alive: impl Fn() -> bool,
+    alive: impl Fn() -> bool + Sync,
 ) -> Result<(), String> {
-    if !s.voice_enabled || text.trim().is_empty() {
-        return Ok(());
+    let (tx, rx) = mpsc::channel();
+    for sentence in sentences(text) {
+        let _ = tx.send(sentence);
+    }
+    drop(tx);
+    speak_stream(app, s, rx, &alive).map(|_| ())
+}
+
+/// Ucapkan kalimat yang datang lewat `rx` sampai pengirimnya selesai. Piper menyusun
+/// kalimat berikutnya selagi kalimat sekarang diputar. Hasil `true` = ada yang diputar.
+pub fn speak_stream(
+    app: &AppHandle,
+    s: &Settings,
+    rx: Receiver<String>,
+    alive: &(impl Fn() -> bool + Sync),
+) -> Result<bool, String> {
+    if !s.voice_enabled {
+        return Ok(false);
     }
     if !ready(app, s) {
-        return Err("Suara Piper belum diunduh".into());
-    }
-    let wav = synthesize(app, s, text)?;
-    let audio = read_wav(&wav);
-    let _ = std::fs::remove_file(&wav);
-    let (samples, rate) = audio?;
-    if !alive() {
-        return Ok(());
+        // Kosongkan antrean supaya pengirim tidak menunggu siapa-siapa.
+        let any = rx.iter().any(|t| !t.trim().is_empty());
+        return if any {
+            Err("Suara Piper belum diunduh".into())
+        } else {
+            Ok(false)
+        };
     }
     let voice = app.state::<Voice>();
-    voice.playing.store(true, Ordering::Relaxed);
-    let result = play(&samples, rate, s.voice_volume as f32 / 100.0, &alive);
-    // Beri jeda kecil agar gema terakhir tidak tertangkap mikrofon.
-    std::thread::sleep(Duration::from_millis(150));
-    voice.playing.store(false, Ordering::Relaxed);
-    result
+    let (audio_tx, audio_rx) = mpsc::sync_channel::<Result<(Vec<f32>, u32), String>>(2);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for text in rx {
+                if !alive() {
+                    break;
+                }
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let audio = synthesize(app, s, &text).and_then(|wav| {
+                    let audio = read_wav(&wav);
+                    let _ = std::fs::remove_file(&wav);
+                    audio
+                });
+                let failed = audio.is_err();
+                if audio_tx.send(audio).is_err() || failed {
+                    break;
+                }
+            }
+        });
+
+        let mut played = false;
+        let mut result = Ok(());
+        for audio in audio_rx.iter() {
+            if !alive() {
+                break;
+            }
+            let (samples, rate) = match audio {
+                Ok(a) => a,
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            };
+            voice.playing.store(true, Ordering::Relaxed);
+            played = true;
+            if let Err(e) = play(&samples, rate, s.voice_volume as f32 / 100.0, alive) {
+                result = Err(e);
+                break;
+            }
+        }
+        // Lepaskan penyusun suara kalau pemutaran berhenti lebih awal.
+        drop(audio_rx);
+        if played {
+            // Beri jeda kecil agar gema terakhir tidak tertangkap mikrofon.
+            std::thread::sleep(Duration::from_millis(150));
+            voice.playing.store(false, Ordering::Relaxed);
+        }
+        result.map(|()| played)
+    })
+}
+
+/// Potong teks jadi kalimat untuk diucapkan satu per satu.
+pub fn sentences(text: &str) -> Vec<String> {
+    let mut buf = text.to_string();
+    let mut out = take_sentences(&mut buf);
+    let rest = buf.trim();
+    if !rest.is_empty() {
+        out.push(rest.to_string());
+    }
+    out
+}
+
+/// Kalimat terpendek yang diucapkan sendiri; yang lebih pendek digabung ke kalimat
+/// berikutnya (mis. "Oke." atau singkatan "dr.").
+const MIN_SENTENCE: usize = 12;
+
+/// Ambil kalimat yang sudah lengkap dari depan `buf` (diakhiri . ! ? … atau baris baru
+/// lalu spasi). Sisa yang belum lengkap tetap di `buf`, untuk teks yang datang bertahap.
+pub fn take_sentences(buf: &mut String) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let chars: Vec<(usize, char)> = buf.char_indices().collect();
+    for (k, &(i, c)) in chars.iter().enumerate() {
+        let end_mark = matches!(c, '.' | '!' | '?' | '…' | '\n');
+        if !end_mark {
+            continue;
+        }
+        let Some(&(_, next)) = chars.get(k + 1) else {
+            break; // belum tahu: bisa jadi "3." dari "3.5"
+        };
+        if c != '\n' && !next.is_whitespace() {
+            continue;
+        }
+        let end = i + c.len_utf8();
+        let sentence = buf[start..end].trim();
+        if sentence.chars().count() >= MIN_SENTENCE {
+            out.push(sentence.to_string());
+            start = end;
+        }
+    }
+    buf.drain(..start);
+    out
 }
 
 /// Baca WAV PCM 16-bit (keluaran Piper) menjadi mono f32.
@@ -402,6 +572,41 @@ mod tests {
         assert_eq!(rate, 22050);
         assert_eq!(s, vec![0.0, 0.5, -1.0]);
         assert!(parse_wav(b"nope").is_err());
+    }
+
+    #[test]
+    fn splits_sentences() {
+        assert_eq!(
+            sentences("Ibu kota Jepang adalah Tokyo. Penduduknya 14 juta orang! Ada lagi?"),
+            vec![
+                "Ibu kota Jepang adalah Tokyo.",
+                "Penduduknya 14 juta orang!",
+                "Ada lagi?",
+            ]
+        );
+        assert_eq!(sentences("Oke."), vec!["Oke."]);
+        assert_eq!(
+            sentences("Versi 3.5 sudah keluar."),
+            vec!["Versi 3.5 sudah keluar."]
+        );
+        // Teks bertahap dari AI: kalimat yang belum selesai tetap di buffer.
+        let mut buf = String::from("Cuaca Bandung hari ini cerah. Suhu");
+        assert_eq!(
+            take_sentences(&mut buf),
+            vec!["Cuaca Bandung hari ini cerah."]
+        );
+        assert_eq!(buf, " Suhu");
+        buf.push_str(" 24 derajat.");
+        assert!(take_sentences(&mut buf).is_empty());
+        assert_eq!(sentences(&buf), vec!["Suhu 24 derajat."]);
+    }
+
+    #[test]
+    fn chime_is_short_and_quiet_at_edges() {
+        let (s, rate) = chime_samples();
+        assert_eq!(s.len() as u32, rate * CHIME_MS as u32 / 1000);
+        assert!(s[0].abs() < 0.01 && s[s.len() - 1].abs() < 0.05);
+        assert!(s.iter().all(|x| x.abs() <= 1.0));
     }
 
     #[test]

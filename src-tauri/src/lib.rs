@@ -3,18 +3,22 @@
 //! Tahap 1: tray, autostart, tutup ke tray, satu instance, overlay, pintasan global.
 //! Tahap 2: mikrofon, deteksi suara, Whisper lokal, dan prefix suara satu kata.
 //! Tahap 3: menjalankan perintah (aplikasi, situs, sistem) dan membalas dengan suara Piper.
-//! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq, OpenRouter) dengan tool calling.
+//! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq, Ollama) dengan tool calling.
 //! Tahap 5: riwayat, unduh model otomatis saat pertama jalan, installer dari CI.
 //! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 
 mod assistant;
 mod brain;
+mod briefing;
 mod commands;
+mod context;
 mod crashlog;
 mod ear;
 mod hands;
 mod history;
 mod hotkey;
+mod memory;
+mod misses;
 mod net;
 mod overlay;
 mod settings;
@@ -23,6 +27,7 @@ mod spotify;
 mod tray;
 mod updater;
 mod voice;
+mod wiki;
 mod windows;
 
 use tauri::Manager;
@@ -31,17 +36,21 @@ use tauri_plugin_autostart::MacosLauncher;
 /// Argumen yang dipakai saat Jarvis dijalankan oleh Windows saat startup.
 pub const TRAY_ARG: &str = "--tray";
 
-/// Folder log, sama dengan `app_local_data_dir()` Tauri (`%LOCALAPPDATA%\id.gogojarvis.app`).
-fn log_dir() -> std::path::PathBuf {
+/// Folder data, sama dengan `app_local_data_dir()` Tauri (`%LOCALAPPDATA%\id.gogojarvis.app`).
+fn data_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("id.gogojarvis.app")
-        .join("logs")
+}
+
+fn log_dir() -> std::path::PathBuf {
+    data_dir().join("logs")
 }
 
 pub fn run() {
     crashlog::init(log_dir());
+    memory::init(data_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
@@ -79,6 +88,7 @@ pub fn run() {
             voice::warm_up(&handle);
             hands::system::warm_start_apps();
             updater::start(&handle);
+            briefing::start(&handle);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -110,6 +120,12 @@ pub fn run() {
             commands::setup_start,
             commands::check_update,
             commands::install_update,
+            commands::memory_list,
+            commands::memory_delete,
+            commands::memory_clear,
+            commands::top_misses,
+            commands::clear_misses,
+            commands::briefing_now,
             overlay::overlay_fit,
         ])
         .run(tauri::generate_context!())
