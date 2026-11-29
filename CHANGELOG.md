@@ -3,6 +3,13 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.6.16
+- Perintah untuk menaikkan atau menurunkan volume mengikuti angka yang disebut, misalnya “naikkan volume 20 persen”.
+- Ucapan pelan lebih mudah tertangkap. Mode mikrofon otomatis memprioritaskan mikrofon headset dan beralih saat headset disambungkan atau dilepas.
+- Klik kiri pada ikon tray membuka panel tindakan cepat. Jarvis tetap berjalan saat jendela Pengaturan ditutup, dan Pengaturan bisa dibuka kembali dari tray.
+- Jarvis bisa membuka Spotify desktop yang tidak muncul di menu Start dengan mencari instalasinya atau memakai protokol Spotify yang terdaftar di Windows.
+- Build installer Windows dapat berjalan paralel. Upload ke GitHub Releases tetap diproses satu per satu.
+
 ## 0.6.15
 - Perbaikan mikrofon putus-sambung terus-menerus (“Mikrofon terputus. Mencoba lagi…”) pada beberapa perangkat audio Windows (mis. Realtek Microphone Array): gangguan buffer sementara (`xrun`) dari WASAPI kini diabaikan sehingga stream tetap berjalan normal, termasuk saat Jarvis berbicara lewat speaker.
 - Perbaikan pembatalan sesi, pengaturan, pencatatan log, dan pemeriksaan pembaruan (termasuk pemeriksaan ulang sesi sebelum membuka hasil pencarian media).
