@@ -178,9 +178,13 @@ async function saveCommands(commands) {
 }
 
 const PREBUILT_WAKES = new Set(["wake-hey-jarvis", "wake-hey-luna"]);
+let queuedWake = null;
 
 async function downloadWake(key) {
-  if (downloading) return;
+  if (downloading) {
+    if (downloading !== key) queuedWake = key;
+    return;
+  }
   downloading = key;
   renderWake();
   try {
@@ -190,7 +194,17 @@ async function downloadWake(key) {
     toast(String(err), true);
   } finally {
     downloading = null;
-    await loadModels();
+    try {
+      await loadModels();
+    } catch (err) {
+      renderWake();
+      toast(String(err), true);
+    }
+    const next = queuedWake;
+    queuedWake = null;
+    if (next && !models.some((x) => x.key === next && x.installed)) {
+      downloadWake(next);
+    }
   }
 }
 
