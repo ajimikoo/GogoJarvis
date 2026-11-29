@@ -5,6 +5,13 @@
 //! 76 frame mel terakhir diubah jadi satu embedding 96 dimensi, lalu
 //! 16 embedding terakhir (sekitar 1,3 detik) dinilai oleh model kata.
 //! Biayanya kecil dan tetap, jauh di bawah Whisper, jadi aman berjalan terus.
+//!
+//! Dua tahap: tahap pertama adalah gerbang suara yang nyaris gratis (energi audio
+//! dibanding derau latar). Mel-spectrogram (murah, ~0,05 ms) tetap dihitung setiap
+//! 80 ms, tetapi model embedding (bagian termahal, ~2 ms) dan model kata baru jalan
+//! saat ada bunyi yang menonjol. Begitu gerbang terbuka, embedding untuk potongan
+//! yang tadi dilewati dihitung dari mel yang disimpan, jadi awal kata tidak hilang
+//! dan akurasinya sama dengan menilai terus-menerus.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -20,6 +27,54 @@ const FEATURES: usize = 16;
 const EMBED_DIM: usize = 96;
 /// Jangan menilai sampai buffer fitur terisi audio asli (16 × 80 ms).
 const WARMUP_CHUNKS: usize = FEATURES;
+/// Mel yang disimpan: cukup untuk menghitung ulang 16 embedding terakhir.
+const MEL_KEEP: usize = MEL_WINDOW + MEL_STEP * (FEATURES - 1);
+
+/// Tahap pertama: buka hanya saat ada bunyi yang jelas di atas derau latar.
+#[derive(Debug, Clone)]
+pub struct VoiceGate {
+    floor: f32,
+    hold: usize,
+}
+
+impl Default for VoiceGate {
+    fn default() -> Self {
+        Self {
+            floor: f32::MAX,
+            hold: 0,
+        }
+    }
+}
+
+impl VoiceGate {
+    /// Bunyi minimal 6 dB di atas derau latar.
+    const RATIO: f32 = 2.0;
+    /// Di bawah ini (≈ -56 dBFS) dianggap hening.
+    const ABS_MIN: f32 = 0.0015;
+    /// Tetap terbuka 1,6 detik setelah bunyi terakhir (jeda antar kata).
+    const HOLD: usize = 20;
+
+    /// RMS satu potongan 80 ms (-1..1). True = jalankan tahap kedua.
+    pub fn update(&mut self, rms: f32) -> bool {
+        if rms < self.floor {
+            self.floor = rms.max(1e-5);
+        } else {
+            // Naik pelan (~1 dB/detik), supaya derau yang menetap (kipas) ikut jadi latar.
+            self.floor *= 1.01;
+        }
+        if rms > Self::ABS_MIN && rms > self.floor * Self::RATIO {
+            self.hold = Self::HOLD;
+        } else if self.hold > 0 {
+            self.hold -= 1;
+        }
+        self.hold > 0
+    }
+
+    /// Paksa terbuka sebentar.
+    pub fn open(&mut self) {
+        self.hold = Self::HOLD;
+    }
+}
 
 pub struct WakeWord {
     mel: Plan,
@@ -31,6 +86,13 @@ pub struct WakeWord {
     mels: VecDeque<[f32; 32]>,
     feats: VecDeque<[f32; EMBED_DIM]>,
     chunks_seen: usize,
+    gate: VoiceGate,
+    /// False = tahap kedua selalu jalan (untuk membandingkan di tes).
+    gated: bool,
+    /// Potongan yang embedding-nya dilewati selama gerbang tertutup.
+    stale: usize,
+    /// Jumlah embedding yang benar-benar dihitung (untuk mengukur penghematan).
+    embeds: u64,
     /// Setelah terdeteksi, abaikan beberapa penilaian agar satu ucapan = satu deteksi.
     cooldown: usize,
     last_score: f32,
@@ -64,6 +126,10 @@ impl WakeWord {
             mels: VecDeque::from(vec![[1.0; 32]; MEL_WINDOW]),
             feats: VecDeque::from(vec![[0.0; EMBED_DIM]; FEATURES]),
             chunks_seen: 0,
+            gate: VoiceGate::default(),
+            gated: true,
+            stale: 0,
+            embeds: 0,
             cooldown: 0,
             last_score: 0.0,
         })
@@ -71,6 +137,17 @@ impl WakeWord {
 
     pub fn last_score(&self) -> f32 {
         self.last_score
+    }
+
+    /// (potongan 80 ms yang masuk, embedding yang dihitung): penghematan tahap pertama.
+    pub fn stats(&self) -> (u64, u64) {
+        (self.chunks_seen as u64, self.embeds)
+    }
+
+    /// Paksa tahap kedua aktif sebentar (mis. mendengar barge-in selagi Jarvis bicara,
+    /// saat suara Jarvis sendiri sudah diredam dan derau latarnya berubah).
+    pub fn force_open(&mut self) {
+        self.gate.open();
     }
 
     /// Masukkan audio 16 kHz mono (-1..1). True jika wake word baru saja terdengar.
@@ -111,31 +188,37 @@ impl WakeWord {
             }
             self.mels.push_back(row);
         }
-        while self.mels.len() > MEL_WINDOW + MEL_STEP * 4 {
+        while self.mels.len() > MEL_KEEP {
             self.mels.pop_front();
         }
 
-        // 2. Embedding dari 76 frame mel terakhir.
-        let start = self.mels.len() - MEL_WINDOW;
-        let flat: Vec<f32> = self.mels.iter().skip(start).flatten().copied().collect();
-        let emb_in = tract_ndarray::Array4::from_shape_vec((1, MEL_WINDOW, 32, 1), flat)
-            .map_err(|e| e.to_string())?;
-        let out = self
-            .embed
-            .run(tvec!(Tensor::from(emb_in).into()))
-            .map_err(|e| e.to_string())?;
-        let emb = out[0]
-            .to_plain_array_view::<f32>()
-            .map_err(|e| e.to_string())?;
-        let mut feat = [0.0f32; EMBED_DIM];
-        for (dst, src) in feat.iter_mut().zip(emb.iter()) {
-            *dst = *src;
+        // Tahap 1: gerbang suara. Saat tertutup, embedding dan model kata dilewati.
+        let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt();
+        let open = self.gate.update(rms) || !self.gated;
+        self.chunks_seen += 1;
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
         }
-        self.feats.push_back(feat);
-        self.feats.pop_front();
+        if !open {
+            self.stale = (self.stale + 1).min(FEATURES);
+            self.last_score = 0.0;
+            return Ok(false);
+        }
+
+        // 2. Embedding dari 76 frame mel terakhir. Potongan yang tadi dilewati dihitung
+        //    dulu dari mel yang disimpan, urut dari yang paling lama.
+        let stale = std::mem::take(&mut self.stale);
+        for back in (0..=stale).rev() {
+            let end = match self.mels.len().checked_sub(back * MEL_STEP) {
+                Some(e) if e >= MEL_WINDOW => e,
+                _ => continue,
+            };
+            let feat = self.embed(end)?;
+            self.feats.push_back(feat);
+            self.feats.pop_front();
+        }
 
         // 3. Nilai kata dari 16 embedding terakhir.
-        self.chunks_seen += 1;
         if self.chunks_seen < WARMUP_CHUNKS {
             return Ok(false);
         }
@@ -154,7 +237,6 @@ impl WakeWord {
         self.last_score = score;
 
         if self.cooldown > 0 {
-            self.cooldown -= 1;
             return Ok(false);
         }
         if score >= self.threshold {
@@ -162,6 +244,31 @@ impl WakeWord {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Embedding 96 dimensi dari 76 frame mel yang berakhir di indeks `end`.
+    fn embed(&mut self, end: usize) -> Result<[f32; EMBED_DIM], String> {
+        self.embeds += 1;
+        let flat: Vec<f32> = self
+            .mels
+            .range(end - MEL_WINDOW..end)
+            .flatten()
+            .copied()
+            .collect();
+        let emb_in = tract_ndarray::Array4::from_shape_vec((1, MEL_WINDOW, 32, 1), flat)
+            .map_err(|e| e.to_string())?;
+        let out = self
+            .embed
+            .run(tvec!(Tensor::from(emb_in).into()))
+            .map_err(|e| e.to_string())?;
+        let emb = out[0]
+            .to_plain_array_view::<f32>()
+            .map_err(|e| e.to_string())?;
+        let mut feat = [0.0f32; EMBED_DIM];
+        for (dst, src) in feat.iter_mut().zip(emb.iter()) {
+            *dst = *src;
+        }
+        Ok(feat)
     }
 }
 
@@ -174,6 +281,25 @@ pub fn threshold_for(sensitivity: u8) -> f32 {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn gate_ignores_steady_noise_and_opens_on_speech() {
+        let mut g = VoiceGate::default();
+        // Kipas yang stabil: setelah beberapa saat gerbang tertutup.
+        for _ in 0..40 {
+            g.update(0.01);
+        }
+        assert!(!g.update(0.01));
+        // Ucapan 4× lebih keras dari derau: terbuka, lalu bertahan sebentar.
+        assert!(g.update(0.04));
+        for _ in 0..VoiceGate::HOLD - 1 {
+            assert!(g.update(0.01));
+        }
+        assert!(!g.update(0.01));
+        // Hening total tidak pernah membuka gerbang.
+        let mut g = VoiceGate::default();
+        assert!((0..50).all(|_| !g.update(0.0005)));
+    }
 
     #[test]
     fn threshold_range() {
@@ -195,21 +321,29 @@ mod tests {
             .chunks_exact(4)
             .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect();
-        let mut ww = WakeWord::load(
-            &dir.join("melspectrogram.onnx"),
-            &dir.join("embedding_model.onnx"),
-            &dir.join(word),
-            0.5,
-        )
-        .unwrap();
-        let mut max = 0.0f32;
-        let mut hits = 0;
-        for c in audio.chunks(CHUNK) {
-            if ww.push(c).unwrap() {
-                hits += 1;
+        for gated in [false, true] {
+            let mut ww = WakeWord::load(
+                &dir.join("melspectrogram.onnx"),
+                &dir.join("embedding_model.onnx"),
+                &dir.join(&word),
+                0.5,
+            )
+            .unwrap();
+            ww.gated = gated;
+            let mut max = 0.0f32;
+            let mut hits = Vec::new();
+            let started = std::time::Instant::now();
+            for (i, c) in audio.chunks(CHUNK).enumerate() {
+                if ww.push(c).unwrap() {
+                    hits.push(i as f32 * 0.08);
+                }
+                max = max.max(ww.last_score());
             }
-            max = max.max(ww.last_score());
+            let (chunks, embeds) = ww.stats();
+            println!(
+                "gerbang {gated}: skor maks {max:.4}, deteksi di {hits:?} dtk, embedding {embeds}/{chunks}, {:?}",
+                started.elapsed()
+            );
         }
-        println!("max score {max:.4}, deteksi {hits}");
     }
 }

@@ -10,6 +10,8 @@ pub mod models;
 pub mod prefix;
 pub mod resample;
 pub mod silero;
+pub mod aec;
+pub mod speaker;
 pub mod transcriber;
 pub mod vad;
 pub mod wake;
