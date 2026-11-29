@@ -1,0 +1,21 @@
+name: Usul fitur
+description: Ide perintah baru atau perubahan perilaku Jarvis
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: masalah
+    attributes:
+      label: Kamu ingin Jarvis melakukan apa?
+      description: Ceritakan situasinya. Contoh ucapan sangat membantu, misalnya "Hey Jarvis, putar playlist kerja".
+    validations:
+      required: true
+  - type: textarea
+    id: sekarang
+    attributes:
+      label: Yang kamu lakukan sekarang
+      description: Cara yang kamu pakai saat ini, atau kenapa belum bisa.
+  - type: textarea
+    id: lain
+    attributes:
+      label: Catatan lain
+      description: Aplikasi yang terlibat, contoh dari asisten lain, atau gambar.
