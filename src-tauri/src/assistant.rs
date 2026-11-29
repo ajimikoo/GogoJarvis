@@ -245,7 +245,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
             p.action = outcome.action.clone();
             p.latency_ms = Some(started.elapsed().as_millis() as u32);
             emit(&app, &p);
-            if p.action.as_deref() != Some("Salin") {
+            if !outcome.skip_remember {
                 remember_reply(&p.reply);
             }
             if app.state::<SettingsStore>().get().history_enabled {

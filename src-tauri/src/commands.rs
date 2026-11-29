@@ -39,8 +39,12 @@ pub fn save_settings(
     if saved.island_volume_hud != old.island_volume_hud {
         crate::hud::set_enabled(saved.island_volume_hud);
     }
+    if saved.island_battery != old.island_battery {
+        crate::overlay::set_battery(saved.island_battery);
+    }
     if saved.island_notifications != old.island_notifications
         || saved.island_hide_windows_banner != old.island_hide_windows_banner
+        || saved.read_incoming_messages != old.read_incoming_messages
     {
         crate::notifications::wake_settings();
     }
@@ -307,6 +311,145 @@ pub async fn briefing_now(app: AppHandle) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+// ---------- Nada dering alarm kustom ----------
+
+fn ringtones_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("id.gogojarvis.app")
+        .join("ringtones")
+}
+
+/// Buka dialog pilih file audio Windows lalu salin ke folder nada dering Jarvis.
+#[tauri::command]
+pub async fn pick_alarm_audio(app: AppHandle) -> Result<Option<Settings>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<Settings>, String> {
+        #[cfg(not(windows))]
+        {
+            let _ = app;
+            return Err("Pemilih file audio hanya tersedia di Windows.".into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use std::path::PathBuf;
+            use std::process::Command;
+
+            const SCRIPT: &str = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Title = 'Pilih audio alarm untuk Jarvis'
+$d.Filter = 'Audio (*.wav;*.mp3;*.m4a;*.wma)|*.wav;*.mp3;*.m4a;*.wma'
+$d.CheckFileExists = $true
+if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::Out.Write($d.FileName)
+}
+"#;
+            let mut cmd = Command::new("powershell");
+            cmd.args(["-NoProfile", "-STA", "-Command", SCRIPT])
+                .creation_flags(0x0800_0000);
+            let out = cmd
+                .output()
+                .map_err(|e| format!("Gagal membuka dialog file: {e}"))?;
+            let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if chosen.is_empty() {
+                return Ok(None);
+            }
+            let src = PathBuf::from(&chosen);
+            let meta = std::fs::metadata(&src)
+                .map_err(|e| format!("File audio tidak bisa dibaca: {e}"))?;
+            if meta.len() > 20 * 1024 * 1024 {
+                return Err("Ukuran file audio maksimal 20 MB.".into());
+            }
+            let ext = src
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .filter(|e| matches!(e.as_str(), "wav" | "mp3" | "m4a" | "wma"))
+                .ok_or("Format audio harus WAV, MP3, M4A, atau WMA.")?;
+            let stem = src
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Nada kustom")
+                .chars()
+                .take(64)
+                .collect::<String>();
+            let id = format!(
+                "t{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            );
+            let dir = ringtones_dir();
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("Gagal membuat folder nada dering: {e}"))?;
+            let dest = dir.join(format!("{id}.{ext}"));
+            std::fs::copy(&src, &dest)
+                .map_err(|e| format!("Gagal menyalin file audio alarm: {e}"))?;
+
+            let store = app.state::<SettingsStore>();
+            let mut next = store.get();
+            next.alarm_custom_tones
+                .push(crate::settings::CustomRingtone {
+                    id: id.clone(),
+                    name: stem,
+                    path: dest.to_string_lossy().into_owned(),
+                });
+            next.alarm_ringtone = format!("custom:{id}");
+            let saved = store.set(next)?;
+            let _ = app.emit(SETTINGS_EVENT, &saved);
+            Ok(Some(saved))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Hapus nada dering alarm kustom berdasarkan ID.
+#[tauri::command]
+pub fn remove_alarm_audio(app: AppHandle, id: String) -> Result<Settings, String> {
+    let store = app.state::<SettingsStore>();
+    let mut next = store.get();
+    let dir = ringtones_dir();
+    if let Some(pos) = next.alarm_custom_tones.iter().position(|t| t.id == id) {
+        let removed = next.alarm_custom_tones.remove(pos);
+        let p = std::path::PathBuf::from(&removed.path);
+        if let (Ok(file), Ok(root)) = (std::fs::canonicalize(&p), std::fs::canonicalize(&dir)) {
+            if file.starts_with(&root) {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+    if next.alarm_ringtone == format!("custom:{id}") {
+        next.alarm_ringtone = "classic".into();
+    }
+    let saved = store.set(next)?;
+    let _ = app.emit(SETTINGS_EVENT, &saved);
+    Ok(saved)
+}
+
+/// Putar pratinjau nada dering alarm (~4 detik) dari Pengaturan.
+#[tauri::command]
+pub async fn preview_alarm_ringtone(app: AppHandle, ringtone: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<SettingsStore>().get();
+        crate::voice::play_alarm_ringtone(&app, &ringtone, &s.alarm_custom_tones, 4, true);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Hentikan pratinjau nada dering alarm.
+#[tauri::command]
+pub fn stop_alarm_preview() {
+    crate::voice::stop_alarm_preview();
 }
 
 /// Batas lama timer dari Pengaturan (sama dengan batas kolom isian).

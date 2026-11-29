@@ -16,6 +16,8 @@ pub(super) fn followable(i: &Intent) -> bool {
         i,
         Intent::VolumeUp(_)
             | Intent::VolumeDown(_)
+            | Intent::BrightnessUp(_)
+            | Intent::BrightnessDown(_)
             | Intent::NextTrack
             | Intent::PrevTrack
             | Intent::PlayPause
@@ -68,13 +70,22 @@ pub fn resolve(text: &str, last: &Intent) -> Option<Intent> {
     if words.is_empty() || words.len() > 4 {
         return None;
     }
-    let media = !matches!(last, Intent::VolumeUp(_) | Intent::VolumeDown(_));
-    // "lagi dong", "sekali lagi", "again": ulangi volume atau pindah lagu.
+    let media = !matches!(
+        last,
+        Intent::VolumeUp(_)
+            | Intent::VolumeDown(_)
+            | Intent::BrightnessUp(_)
+            | Intent::BrightnessDown(_)
+    );
+    // "lagi dong", "sekali lagi", "again": ulangi volume, kecerahan, atau pindah lagu.
     if only(&words, REPEAT, REPEAT_EXTRA) {
         return match last {
-            Intent::VolumeUp(_) | Intent::VolumeDown(_) | Intent::NextTrack | Intent::PrevTrack => {
-                Some(last.clone())
-            }
+            Intent::VolumeUp(_)
+            | Intent::VolumeDown(_)
+            | Intent::BrightnessUp(_)
+            | Intent::BrightnessDown(_)
+            | Intent::NextTrack
+            | Intent::PrevTrack => Some(last.clone()),
             _ => None,
         };
     }

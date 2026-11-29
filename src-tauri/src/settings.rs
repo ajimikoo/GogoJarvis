@@ -110,6 +110,36 @@ pub struct UserCommand {
     pub target: String,
 }
 
+/// Nada dering alarm kustom yang ditambahkan pengguna.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomRingtone {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+/// Alias kontak WhatsApp agar perintah suara langsung membuka nomor yang tepat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContactAlias {
+    pub name: String,
+    pub phone: String,
+}
+
+/// Normalisasi nomor telepon WhatsApp ke format digit internasional (mis. `0812-3456` → `628123456`).
+pub fn normalize_whatsapp_phone(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return String::new();
+    }
+    if let Some(rest) = digits.strip_prefix("08") {
+        format!("628{rest}")
+    } else if let Some(rest) = digits.strip_prefix('0') {
+        format!("62{rest}")
+    } else {
+        digits
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -128,10 +158,21 @@ pub struct Settings {
     pub island_volume_hud: bool,
     /// Pulau: tampilkan jam (HH:MM) di Dynamic Island saat siaga dan pemutar mini.
     pub island_clock: bool,
+    /// Pulau: tampilkan ikon baterai melingkar (dengan petir saat cas) di Dynamic Island.
+    pub island_battery: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
     pub island_notifications: bool,
     /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
     pub island_hide_windows_banner: bool,
+    /// Bacakan pesan chat yang masuk (WhatsApp, Discord, dll.) beserta nama pengirimnya.
+    pub read_incoming_messages: bool,
+    /// Nada dering alarm aktif: bawaan ("classic", "radar", "gentle", "digital", "morning")
+    /// atau ID kustom ("custom:<id>").
+    pub alarm_ringtone: String,
+    /// Daftar file audio alarm yang ditambahkan sendiri oleh pengguna.
+    pub alarm_custom_tones: Vec<CustomRingtone>,
+    /// Daftar alias kontak + nomor WhatsApp untuk pengiriman pesan akurat.
+    pub contacts: Vec<ContactAlias>,
     /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
     pub island_fullscreen_line: bool,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
@@ -209,8 +250,13 @@ impl Default for Settings {
             island_lyrics: false,
             island_volume_hud: true,
             island_clock: true,
+            island_battery: true,
             island_notifications: true,
             island_hide_windows_banner: true,
+            read_incoming_messages: false,
+            alarm_ringtone: "classic".into(),
+            alarm_custom_tones: Vec::new(),
+            contacts: Vec::new(),
             island_fullscreen_line: true,
             glass_opacity: 40,
             hide_after_secs: 4,
@@ -317,6 +363,35 @@ impl Settings {
                 p.voice.clear();
             }
         }
+        let mut seen_tone_ids = std::collections::HashSet::new();
+        self.alarm_custom_tones.retain_mut(|t| {
+            t.id = t.id.trim().to_string();
+            t.path = t.path.trim().to_string();
+            if t.id.is_empty() || t.path.is_empty() || !seen_tone_ids.insert(t.id.clone()) {
+                return false;
+            }
+            t.name = t.name.trim().chars().take(80).collect();
+            if t.name.is_empty() {
+                t.name = "Nada kustom".into();
+            }
+            true
+        });
+        let valid_ringtone = matches!(
+            self.alarm_ringtone.as_str(),
+            "classic" | "radar" | "gentle" | "digital" | "morning"
+        ) || self
+            .alarm_ringtone
+            .strip_prefix("custom:")
+            .is_some_and(|id| self.alarm_custom_tones.iter().any(|t| t.id == id));
+        if !valid_ringtone {
+            self.alarm_ringtone = "classic".into();
+        }
+        for c in &mut self.contacts {
+            c.name = c.name.trim().chars().take(64).collect();
+            c.phone = normalize_whatsapp_phone(&c.phone);
+        }
+        self.contacts
+            .retain(|c| !c.name.is_empty() && (8..=15).contains(&c.phone.len()));
         self
     }
 
@@ -411,5 +486,19 @@ mod tests {
         assert!(old.island_fullscreen_line);
         let disabled: Settings = toml::from_str("island_fullscreen_line = false").unwrap();
         assert!(!disabled.island_fullscreen_line);
+    }
+
+    #[test]
+    fn normalizes_whatsapp_phone_and_defaults_new_options() {
+        assert_eq!(normalize_whatsapp_phone("0812-3456-7890"), "6281234567890");
+        assert_eq!(
+            normalize_whatsapp_phone("+62 857 1234 5678"),
+            "6285712345678"
+        );
+        assert_eq!(normalize_whatsapp_phone("abc"), "");
+        let def = Settings::default();
+        assert!(def.island_battery);
+        assert!(!def.read_incoming_messages);
+        assert_eq!(def.alarm_ringtone, "classic");
     }
 }

@@ -52,11 +52,15 @@
             <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Tampilkan jam di Dynamic Island</b><span>Menampilkan jam saat ini (HH:MM) di pulau ketika siaga maupun saat pemutar mini tampil.</span></div>
             <button class="switch" role="switch" id="island_clock" aria-checked="false" aria-label="Tampilkan jam di Dynamic Island"></button></div>
+          <div class="row"><div class="lbl"><b>Tampilkan ikon baterai di Dynamic Island</b><span>Menampilkan ikon baterai melingkar (dengan ikon petir di tengah saat charger tercolok) di pulau saat siaga dan pemutar mini.</span></div>
+            <button class="switch" role="switch" id="island_battery" aria-checked="false" aria-label="Tampilkan ikon baterai di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Notifikasi Windows di Dynamic Island</b><span>Menampilkan banner notifikasi Windows langsung di Dynamic Island (klik untuk menutup) dan memutar nada lembut untuk notifikasi yang tidak punya suara bawaan.</span></div>
             <button class="btn" id="open_notifications">Notifikasi Windows</button>
             <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
-          <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Menekan popup notifikasi di pojok layar selama Jarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau Jarvis keluar.</span></div>
+          <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama Jarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau Jarvis keluar.</span></div>
             <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
+          <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
+            <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
           <div class="row"><div class="lbl"><b>Ringkas Dynamic Island saat jendela diperbesar</b><span>Pulau menjadi garis saat jendela di-maximize atau masuk layar penuh. Arahkan kursor ke garis untuk membukanya. Saat opsi mati, pulau tersembunyi ketika siaga dalam mode layar penuh.</span></div>
             <button class="switch" role="switch" id="island_fullscreen_line" aria-checked="false" aria-label="Ringkas Dynamic Island saat jendela diperbesar"></button></div>
           <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b></div>
@@ -146,6 +150,13 @@
             <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5"><output id="voice_volume_out"></output></div></div>
         </div>
         <div class="group">
+          <div class="row"><div class="lbl"><b>Nada dering alarm</b><span>Pilih nada dering bawaan atau tambahkan file audio sendiri (WAV, MP3, M4A, WMA).</span></div>
+            <select class="select" id="alarm_ringtone"></select>
+            <button class="btn" id="alarm_preview">Tes</button>
+            <button class="btn primary" id="alarm_add_audio">Tambah audio…</button></div>
+          <div id="alarm_custom_list"></div>
+        </div>
+        <div class="group">
           <div class="row"><div class="lbl"><b>Persona per wake word</b><span id="persona_note">Tiap wake word punya gaya bicara, suara, dan kecepatan sendiri. Yang dipakai adalah persona yang cocok dengan prefix aktif.</span></div>
             <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word"></button></div>
           <div id="persona_list"></div>
@@ -195,6 +206,13 @@
         <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
 
         <div class="group">
+          <div class="row"><div class="lbl"><b>Kontak WhatsApp</b><span>Simpan nama panggilan dan nomor WhatsApp (mis. 0812…) agar perintah “kirim pesan … ke Budi di WhatsApp” 100% akurat. Kontak yang belum disimpan tetap dicari otomatis di WhatsApp.</span></div>
+            <button class="btn primary" id="contact_add">Tambah kontak</button></div>
+          <div id="contact_list"></div>
+          <p class="muted small" id="contact_empty" style="padding:0 16px 12px">Belum ada alias kontak tersimpan.</p>
+        </div>
+
+        <div class="group">
           <div class="row"><div class="lbl"><b>Folder musik lokal</b><span>Untuk “putar musik lokal” atau “putar Hindia dari folder musik”. Kosongkan untuk memakai folder Music.</span></div>
             <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music"></div>
         </div>
@@ -212,6 +230,10 @@
               <li><b>tutup …</b> aplikasi (misalnya Spotify, Chrome) atau tab dan jendela yang judulnya cocok (misalnya YouTube)</li>
               <li><b>cari …</b> mencari di Google</li>
               <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
+              <li><b>naikkan / turunkan kecerahan</b>, <b>atur kecerahan 60 persen</b>, <b>redupkan layar</b></li>
+              <li><b>berapa 125 kali 18</b>, <b>20 persen dari 450 ribu</b>, <b>50 km berapa meter</b> (hitung &amp; konversi offline)</li>
+              <li><b>pasang alarm jam 7 pagi</b>, <b>timer 10 menit</b>, <b>lihat / batalkan alarm</b></li>
+              <li><b>kirim pesan …</b> (ke chat aktif WhatsApp/Discord) atau <b>kirim pesan … ke Budi di WhatsApp</b> (konfirmasi “ya” dulu)</li>
               <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
               <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
               <li><b>putar musik lokal</b>, <b>putar Hindia dari folder musik</b></li>

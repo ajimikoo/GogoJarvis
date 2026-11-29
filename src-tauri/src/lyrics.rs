@@ -93,23 +93,28 @@ pub fn on_track(media: Option<&NowPlaying>, enabled: bool) {
 
     let key_task = key.clone();
     tauri::async_runtime::spawn(async move {
-        let lrc = fetch_or_cached(&key_task, &artist, &title, duration_secs).await;
-        let still_current = current_key()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_deref()
-            == Some(key_task.as_str());
-        if !still_current {
+        let result = fetch_or_cached(&key_task, &artist, &title, duration_secs).await;
+        let parsed = result.map(|lrc| {
+            lrc.as_deref()
+                .map(parse_lrc)
+                .filter(|lines| lines.iter().any(|l| !l.text.is_empty()))
+        });
+        let mut guard = current_key().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_deref() != Some(key_task.as_str()) {
             return;
         }
-        let parsed = lrc
-            .as_deref()
-            .map(parse_lrc)
-            .filter(|lines| lines.iter().any(|l| !l.text.is_empty()));
-        crate::overlay::set_lyrics(parsed.map(|lines| SyncedLyrics {
-            key: key_task,
-            lines: Arc::new(lines),
-        }));
+        match parsed {
+            Some(lines) => {
+                crate::overlay::set_lyrics(lines.map(|lines| SyncedLyrics {
+                    key: key_task,
+                    lines: Arc::new(lines),
+                }));
+            }
+            None => {
+                // Gagal jaringan sementara: kosongkan kunci agar pemanggilan berikutnya bisa mengulang.
+                *guard = None;
+            }
+        }
     });
 }
 
@@ -280,7 +285,7 @@ fn parse_timestamp(tag: &str) -> Option<u64> {
         0 => 0,
         1 => frac.parse::<u64>().ok()? * 100,
         2 => frac.parse::<u64>().ok()? * 10,
-        _ => frac[..3].parse::<u64>().ok()?,
+        _ => frac.get(..3)?.parse::<u64>().ok()?,
     };
     Some(m * 60_000 + s * 1000 + ms)
 }
@@ -364,17 +369,14 @@ async fn fetch_or_cached(
     artist: &str,
     title: &str,
     duration_secs: u32,
-) -> Option<String> {
+) -> Option<Option<String>> {
     if let Some(cached) = read_cache(key) {
-        return cached;
+        return Some(cached);
     }
-    let found = fetch_lrclib(artist, title, duration_secs).await;
+    let found = fetch_lrclib(artist, title, duration_secs).await?;
     // Hanya cache bila request selesai (termasuk hasil tidak ditemukan agar tidak spam).
-    if let Some(res) = found {
-        write_cache(key, res.as_deref());
-        return res;
-    }
-    None
+    write_cache(key, found.as_deref());
+    Some(found)
 }
 
 /// `Some(Some(lrc))` = ditemukan, `Some(None)` = tidak ada lirik (boleh di-cache negatif),
@@ -499,5 +501,10 @@ mod tests {
             split_track_query("Secukupnya (Live)", "Hindia - Topic"),
             ("Hindia".into(), "Secukupnya".into())
         );
+    }
+
+    #[test]
+    fn handles_non_ascii_timestamp_fraction_without_panic() {
+        assert!(parse_lrc("[00:00.💖]uji\n").is_empty());
     }
 }

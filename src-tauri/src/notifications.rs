@@ -5,10 +5,13 @@
 //!   atau paket MSIX.
 //! - Menampilkan notifikasi sebagai banner elegan di Dynamic Island Jarvis dengan antrean,
 //!   tutup otomatis, dan klik untuk menutup langsung.
-//! - Menekan banner bawaan Windows selama opsi aktif (dan mengembalikan setelan Windows
-//!   secara otomatis saat opsi dimatikan, saat Jarvis keluar, atau pulih setelah crash).
+//! - Memblokir banner bawaan Windows 11 selama opsi aktif lewat antarmuka `IQuietHoursSettings`
+//!   (`Microsoft.QuietHoursProfile.AlarmsOnly`) sambil tetap menerima semua notifikasi di
+//!   `wpndatabase.db`, lalu mengembalikan profil awal secara otomatis saat opsi dimatikan,
+//!   saat Jarvis keluar, atau pulih setelah crash.
 //! - Memutar bunyi lembut (`voice::notify_chime`) hanya untuk notifikasi yang tidak memiliki
-//!   suara bawaan (mis. `<audio silent="true"/>` atau saat suara toast Windows dibisukan).
+//!   suara bawaan, dan opsional membacakan pesan chat masuk (WhatsApp/Discord/dll.) beserta
+//!   nama pengirimnya bila diaktifkan di Pengaturan.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -128,8 +131,9 @@ enum QueueEvent {
 
 static QUEUE_TX: OnceLock<Mutex<Sender<QueueEvent>>> = OnceLock::new();
 static WATCHER_TX: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+static READER_TX: OnceLock<Mutex<Sender<String>>> = OnceLock::new();
 
-/// Mulai pemantau notifikasi Windows dan pengelola antrean banner di Dynamic Island.
+/// Mulai pemantau notifikasi Windows, antrean banner, dan pembaca pesan chat opsional.
 pub fn start(app: &AppHandle) {
     let (qtx, qrx) = mpsc::channel();
     let _ = QUEUE_TX.set(Mutex::new(qtx.clone()));
@@ -138,12 +142,66 @@ pub fn start(app: &AppHandle) {
         .name("jarvis-notify-ui".into())
         .spawn(move || run_queue(ui_app, qrx));
 
+    let (rtx, rrx) = mpsc::channel();
+    let _ = READER_TX.set(Mutex::new(rtx));
+    let reader_app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("jarvis-chat-reader".into())
+        .spawn(move || run_chat_reader(reader_app, rrx));
+
     let (wtx, wrx) = mpsc::channel();
     let _ = WATCHER_TX.set(Mutex::new(wtx));
     let watch_app = app.clone();
     let _ = std::thread::Builder::new()
         .name("jarvis-notify-watch".into())
         .spawn(move || imp::watch(watch_app, qtx, wrx));
+}
+
+fn enqueue_chat_speech(text: String) {
+    if let Some(tx) = READER_TX.get() {
+        let _ = tx.lock().unwrap().send(text);
+    }
+}
+
+fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
+    while let Ok(first) = rx.recv() {
+        // Bila beberapa pesan masuk bersamaan, baca paling banyak 3 pesan terbaru agar tidak basi.
+        let mut batch = VecDeque::from([first]);
+        while let Ok(more) = rx.try_recv() {
+            if batch.len() >= 3 {
+                batch.pop_front();
+            }
+            batch.push_back(more);
+        }
+        for msg in batch {
+            let s = app.state::<SettingsStore>().get();
+            if !s.read_incoming_messages || !s.voice_enabled || s.voice_volume == 0 {
+                continue;
+            }
+            // Tunggu sebentar jika Jarvis sedang bicara/mendengar, jangan memotong perintah pengguna.
+            let wait_deadline = Instant::now() + Duration::from_secs(4);
+            while (app.state::<crate::assistant::Assistant>().is_busy()
+                || app.state::<crate::ear::Ear>().is_armed())
+                && Instant::now() < wait_deadline
+            {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            if app.state::<crate::assistant::Assistant>().is_busy()
+                || app.state::<crate::ear::Ear>().is_armed()
+            {
+                continue;
+            }
+            let alive = || {
+                let s = app.state::<SettingsStore>().get();
+                s.read_incoming_messages
+                    && !app.state::<crate::assistant::Assistant>().is_busy()
+                    && !app.state::<crate::ear::Ear>().is_armed()
+            };
+            if let Err(e) = crate::voice::speak(&app, &msg, alive) {
+                log::debug!("notifikasi suara chat: {e}");
+            }
+        }
+    }
 }
 
 /// Dipanggil saat pengaturan Dynamic Island berubah.
@@ -204,6 +262,7 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
         let Some(event) = event else { continue };
         match event {
             QueueEvent::Push(item) => {
+                push_recent(&item.banner);
                 if showing.is_none() {
                     show_banner(&app, item, &mut showing);
                 } else {
@@ -230,7 +289,6 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
 fn show_banner(app: &AppHandle, item: QueuedBanner, showing: &mut Option<(u64, Instant)>) {
     let id = item.banner.id;
     let play_sound = item.play_sound;
-    push_recent(&item.banner);
     overlay::set_notification(Some(item.banner));
     *showing = Some((id, Instant::now()));
     if play_sound {
@@ -643,17 +701,101 @@ fn app_plays_own_sound(primary_id: &str, app_name: &str) -> bool {
         .any(|tok| KNOWN_APPS.contains(&tok))
 }
 
+/// Tentukan apakah notifikasi berasal dari aplikasi pesan/chat (WhatsApp, Discord, dll.).
+pub fn is_chat_notification(primary_id: &str, app_name: &str) -> bool {
+    const CHAT_APPS: &[&str] = &[
+        "whatsapp",
+        "whatsappdesktop",
+        "discord",
+        "telegram",
+        "telegramdesktop",
+        "slack",
+        "teams",
+        "msteams",
+        "microsoft teams",
+        "signal",
+        "line",
+        "messenger",
+        "instagram",
+    ];
+    let norm = app_name.trim().to_ascii_lowercase();
+    if CHAT_APPS.contains(&norm.as_str()) {
+        return true;
+    }
+    let lower_id = primary_id.to_ascii_lowercase();
+    lower_id
+        .split(['.', '_', '!', '\\', '/', '-', ' '])
+        .any(|tok| CHAT_APPS.contains(&tok))
+}
+
+/// Susun kalimat pengumuman suara untuk pesan chat masuk (selalu menyebut nama pengirim).
+pub fn format_chat_announcement(
+    app_name: &str,
+    sender: &str,
+    body: &str,
+    en: bool,
+) -> Option<String> {
+    let sender = sender.trim();
+    let body = body.trim();
+    if sender.is_empty() && body.is_empty() {
+        return None;
+    }
+    let clipped_body: String = if body.chars().count() > 200 {
+        let head: String = body.chars().take(197).collect();
+        format!("{head}...")
+    } else {
+        body.to_string()
+    };
+    let app = app_name.trim();
+    if sender.is_empty() {
+        return Some(if en {
+            format!("New message on {app}: {clipped_body}")
+        } else {
+            format!("Pesan baru di {app}: {clipped_body}")
+        });
+    }
+    if clipped_body.is_empty() {
+        return Some(if en {
+            format!("New message from {sender} on {app}.")
+        } else {
+            format!("Pesan baru dari {sender} di {app}.")
+        });
+    }
+    Some(if en {
+        format!("Message from {sender} on {app}: {clipped_body}")
+    } else {
+        format!("Pesan dari {sender} di {app}: {clipped_body}")
+    })
+}
+
+/// Aplikasi yang mematikan suara in-app sendiri saat Focus Assist (`AlarmsOnly`) aktif.
+fn app_mutes_in_focus_assist(primary_id: &str, app_name: &str) -> bool {
+    const APPS: &[&str] = &["telegram", "telegramdesktop"];
+    let norm_name = app_name.trim().to_ascii_lowercase();
+    if APPS.contains(&norm_name.as_str()) {
+        return true;
+    }
+    let lower_id = primary_id.to_ascii_lowercase();
+    lower_id
+        .split(['.', '_', '!', '\\', '/', '-', ' '])
+        .any(|tok| APPS.contains(&tok))
+}
+
 /// Tentukan apakah Jarvis perlu memutar bunyi notifikasi lembut.
-/// Hanya bernilai `true` untuk notifikasi yang tidak memiliki suara bawaan.
+/// Hanya bernilai `true` untuk notifikasi yang tidak memiliki suara bawaan, atau ketika
+/// suara bawaan aplikasi dibisukan semata-mata karena Jarvis mengaktifkan `AlarmsOnly`.
 pub fn should_play_jarvis_sound(
     silent_in_xml: bool,
     handler_audio_disabled: bool,
     windows_sound_suppressed: bool,
+    jarvis_induced_alarms_only: bool,
     primary_id: &str,
     app_name: &str,
 ) -> bool {
     if app_plays_own_sound(primary_id, app_name) {
-        return false;
+        return jarvis_induced_alarms_only
+            && !handler_audio_disabled
+            && app_mutes_in_focus_assist(primary_id, app_name);
     }
     silent_in_xml || handler_audio_disabled || windows_sound_suppressed
 }
@@ -661,8 +803,8 @@ pub fn should_play_jarvis_sound(
 #[cfg(windows)]
 mod imp {
     use super::{
-        accent_for_app, friendly_app_name, parse_toast_xml, should_play_jarvis_sound, QueueEvent,
-        QueuedBanner,
+        accent_for_app, enqueue_chat_speech, format_chat_announcement, friendly_app_name,
+        is_chat_notification, parse_toast_xml, should_play_jarvis_sound, QueueEvent, QueuedBanner,
     };
     use crate::overlay::NotificationBanner;
     use crate::settings::SettingsStore;
@@ -682,19 +824,57 @@ mod imp {
         "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
     const TOASTS_ENABLED_VALUE: &str = "NOC_GLOBAL_SETTING_TOASTS_ENABLED";
     const BACKUP_FILE: &str = "notify_banner_backup.json";
+    /// Profil Jangan Ganggu (AlarmsOnly) di Windows 11: memblokir seluruh banner popup toast
+    /// sambil tetap mencatat semua notifikasi ke `wpndatabase.db` untuk Dynamic Island Jarvis.
+    const PROFILE_ALARMS_ONLY: &str = "Microsoft.QuietHoursProfile.AlarmsOnly";
+    const PROFILE_PRIORITY_ONLY: &str = "Microsoft.QuietHoursProfile.PriorityOnly";
+
+    fn profile_is_dnd(profile: &str) -> bool {
+        profile.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY)
+            || profile.eq_ignore_ascii_case(PROFILE_PRIORITY_ONLY)
+    }
+
+    /// True bila `AlarmsOnly` saat ini masih aktif semata-mata karena Jarvis menekan banner
+    /// (pengguna sebelumnya tidak sedang mengaktifkan Jangan Ganggu dan belum menggantinya).
+    fn is_jarvis_induced_alarms_only() -> bool {
+        let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(prev) = st.original_profile.clone() else {
+            return false;
+        };
+        match quiet_hours::get_profile() {
+            Some(cur) if cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) => !profile_is_dnd(&prev),
+            Some(_) => {
+                st.original_profile = None;
+                st.user_overrode_profile = true;
+                if !remove_backup_file() {
+                    let _ = write_backup_file(&prev, true);
+                }
+                false
+            }
+            None => false,
+        }
+    }
 
     static SUPPRESS_ACTIVE: AtomicBool = AtomicBool::new(false);
 
     #[derive(Debug, Default)]
     struct SuppressionState {
         shutting_down: bool,
-        /// Status awal nilai Registry sebelum diubah Jarvis (`None` = belum diubah,
-        /// `Some(None)` = sebelumnya tidak ada, `Some(Some(v))` = nilai DWORD sebelumnya).
-        original: Option<Option<u32>>,
+        /// Profil QuietHours awal sebelum diubah Jarvis (`None` = belum diubah).
+        original_profile: Option<String>,
+        /// True bila pengguna mengganti profil Windows sendiri selama blokir banner aktif;
+        /// cegah Jarvis mengambil alih lagi sampai opsi dimatikan lalu dinyalakan ulang.
+        user_overrode_profile: bool,
+        /// Sisa cadangan Registry versi lama yang belum berhasil dipulihkan.
+        pending_legacy_reg: Option<Option<u32>>,
     }
 
     #[derive(Debug, Serialize, Deserialize)]
-    struct RegBackup {
+    struct BannerBackup {
+        #[serde(default)]
+        profile: Option<String>,
+        /// Sisa cadangan Registry dari versi lama (`NOC_GLOBAL_SETTING_TOASTS_ENABLED`).
+        #[serde(default)]
         value: Option<u32>,
         #[serde(default)]
         restored: bool,
@@ -702,7 +882,9 @@ mod imp {
 
     static SUPPRESSION_STATE: Mutex<SuppressionState> = Mutex::new(SuppressionState {
         shutting_down: false,
-        original: None,
+        original_profile: None,
+        user_overrode_profile: false,
+        pending_legacy_reg: None,
     });
 
     struct RawToast {
@@ -729,16 +911,19 @@ mod imp {
 
         loop {
             let s = app.state::<SettingsStore>().get();
-            let enabled = s.island_notifications;
-            let suppress = enabled && s.island_hide_windows_banner;
+            let watch_needed = s.island_notifications || s.read_incoming_messages;
+            let suppress = s.island_notifications && s.island_hide_windows_banner;
 
             set_windows_banner_suppression(suppress);
+            // Cek kepemilikan profil QuietHours di setiap iterasi, tidak bergantung pada
+            // keberhasilan membaca database notifikasi.
+            let _ = is_jarvis_induced_alarms_only();
+            if !s.island_notifications {
+                let _ = queue_tx.send(QueueEvent::ClearAll);
+            }
 
-            if !enabled {
-                if was_enabled {
-                    let _ = queue_tx.send(QueueEvent::ClearAll);
-                    was_enabled = false;
-                }
+            if !watch_needed {
+                was_enabled = false;
                 if has_pending_restore() {
                     match settings_rx.recv_timeout(Duration::from_secs(2)) {
                         Ok(()) | Err(RecvTimeoutError::Timeout) => {}
@@ -778,22 +963,37 @@ mod imp {
             std::thread::sleep(Duration::from_millis(60));
 
             let s = app.state::<SettingsStore>().get();
-            if !s.island_notifications {
+            if !s.island_notifications && !s.read_incoming_messages {
                 continue;
             }
 
             if let Ok(toasts) = poll_new_toasts(&mut last_id) {
                 let win_dnd = is_windows_dnd_active();
+                // Cek ulang setelah menunggu database agar pilihan DND pengguna terbaru dihormati.
+                let jarvis_induced_alarms_only = is_jarvis_induced_alarms_only();
+                let jarvis_alarms_only = win_dnd && jarvis_induced_alarms_only;
+                let en = s.language == "en";
                 for raw in toasts {
                     let app_name = friendly_app_name(&raw.primary_id, &raw.display_name);
                     let Some(parsed) = parse_toast_xml(&raw.payload, &app_name) else {
                         continue;
                     };
+                    if let Some(speech) = (s.read_incoming_messages
+                        && is_chat_notification(&raw.primary_id, &app_name))
+                    .then(|| format_chat_announcement(&app_name, &parsed.title, &parsed.body, en))
+                    .flatten()
+                    {
+                        enqueue_chat_speech(speech);
+                    }
+                    if !s.island_notifications {
+                        continue;
+                    }
                     let accent = accent_for_app(&app_name, &raw.primary_id);
                     let play_sound = should_play_jarvis_sound(
                         parsed.silent_in_xml,
                         !raw.handler_audio_enabled,
                         win_dnd,
+                        jarvis_alarms_only,
                         &raw.primary_id,
                         &app_name,
                     );
@@ -814,15 +1014,10 @@ mod imp {
     }
 
     pub fn shutdown() {
-        let should_broadcast = {
-            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
-            st.shutting_down = true;
-            SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
-            restore_locked(&mut st)
-        };
-        if should_broadcast {
-            broadcast_setting_change();
-        }
+        let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.shutting_down = true;
+        SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+        let _ = restore_locked(&mut st);
     }
 
     fn wpn_dir() -> Option<PathBuf> {
@@ -839,7 +1034,7 @@ mod imp {
             .join(BACKUP_FILE)
     }
 
-    fn write_backup_file(original: Option<u32>, restored: bool) -> bool {
+    fn write_backup_file(profile: &str, restored: bool) -> bool {
         let path = backup_file_path();
         if path
             .parent()
@@ -847,8 +1042,9 @@ mod imp {
         {
             return false;
         }
-        let Ok(json) = serde_json::to_vec(&RegBackup {
-            value: original,
+        let Ok(json) = serde_json::to_vec(&BannerBackup {
+            profile: Some(profile.to_string()),
+            value: None,
             restored,
         }) else {
             return false;
@@ -864,9 +1060,9 @@ mod imp {
         true
     }
 
-    fn read_backup_file() -> Option<RegBackup> {
+    fn read_backup_file() -> Option<BannerBackup> {
         let data = std::fs::read(backup_file_path()).ok()?;
-        serde_json::from_slice::<RegBackup>(&data).ok()
+        serde_json::from_slice::<BannerBackup>(&data).ok()
     }
 
     fn remove_backup_file() -> bool {
@@ -878,30 +1074,49 @@ mod imp {
     }
 
     fn has_pending_restore() -> bool {
-        SUPPRESSION_STATE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .original
-            .is_some()
+        let st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.original_profile.is_some() || st.pending_legacy_reg.is_some()
+    }
+
+    fn try_restore_legacy_locked(st: &mut SuppressionState) -> bool {
+        let Some(val) = st.pending_legacy_reg else {
+            return true;
+        };
+        let ok = match val {
+            Some(v) => write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v),
+            None => delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE),
+        };
+        if ok {
+            st.pending_legacy_reg = None;
+            let _ = remove_backup_file();
+            broadcast_setting_change();
+            true
+        } else {
+            false
+        }
     }
 
     fn recover_stale_backup() {
-        let should_broadcast = {
-            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
-            match (st.original, read_backup_file()) {
-                (None, Some(b)) if b.restored => {
-                    let _ = remove_backup_file();
-                    false
-                }
-                (None, Some(b)) => {
-                    st.original = Some(b.value);
-                    restore_locked(&mut st)
-                }
-                _ => false,
-            }
+        let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(b) = read_backup_file() else {
+            return;
         };
-        if should_broadcast {
-            broadcast_setting_change();
+        if b.restored {
+            let _ = remove_backup_file();
+            return;
+        }
+        match b.profile {
+            Some(profile) => {
+                if st.original_profile.is_none() {
+                    st.original_profile = Some(profile);
+                    let _ = restore_locked(&mut st);
+                }
+            }
+            None => {
+                // Pulihkan cadangan Registry dari versi lama (`NOC_GLOBAL_SETTING_TOASTS_ENABLED`).
+                st.pending_legacy_reg = Some(b.value);
+                let _ = try_restore_legacy_locked(&mut st);
+            }
         }
     }
 
@@ -1125,102 +1340,172 @@ mod imp {
         }
     }
 
-    fn set_windows_banner_suppression(enable: bool) {
-        let should_broadcast = {
-            let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
-            if enable {
-                if st.shutting_down {
-                    return;
-                }
-                SUPPRESS_ACTIVE.store(true, Ordering::SeqCst);
-                if st.original.is_some() {
-                    false
-                } else {
-                    match read_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE) {
-                        Ok(prev) => {
-                            if write_backup_file(prev, false)
-                                && write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, 0)
-                            {
-                                st.original = Some(prev);
-                                log::info!(
-                                    "notifikasi: banner bawaan Windows ditekan (nilai awal: {prev:?})"
-                                );
-                                true
-                            } else {
-                                if !remove_backup_file() {
-                                    let _ = write_backup_file(prev, true);
-                                }
-                                false
-                            }
-                        }
-                        Err(rc) => {
-                            log::warn!(
-                                "notifikasi: gagal membaca setelan banner Windows (kode {rc}); dibiarkan apa adanya"
-                            );
-                            false
-                        }
+    /// Antarmuka COM `IQuietHoursSettings` di Windows 11 (`QuietHours.dll`, `WpnUserService`).
+    /// Mengatur profil Jangan Ganggu (`AlarmsOnly`) sehingga banner popup Windows 100% diblokir
+    /// namun seluruh notifikasi tetap masuk ke `wpndatabase.db` untuk Dynamic Island Jarvis.
+    mod quiet_hours {
+        use std::ffi::c_void;
+        use windows::core::{IUnknown, Interface, GUID, HRESULT};
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_LOCAL_SERVER,
+            COINIT_MULTITHREADED,
+        };
+
+        const CLSID_QUIET_HOURS_SETTINGS: GUID =
+            GUID::from_u128(0xf533_21fa_34f8_4b7f_b9a3_3618_77cb_94cf);
+        const IID_IQUIET_HOURS_SETTINGS: GUID =
+            GUID::from_u128(0x6bff_4732_81ec_4ffb_ae67_b6c1_bc29_631f);
+
+        #[repr(C)]
+        struct Vtbl {
+            query_interface:
+                unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+            add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+            release: unsafe extern "system" fn(*mut c_void) -> u32,
+            get_user_selected_profile:
+                unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT,
+            put_user_selected_profile:
+                unsafe extern "system" fn(*mut c_void, *const u16) -> HRESULT,
+        }
+
+        struct Handle(*mut c_void);
+
+        impl Drop for Handle {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    // SAFETY: `self.0` adalah pointer COM valid dari `IUnknown::query`.
+                    unsafe {
+                        let vtbl = *(self.0 as *const *const Vtbl);
+                        ((*vtbl).release)(self.0);
                     }
                 }
-            } else {
-                SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
-                restore_locked(&mut st)
             }
-        };
-        if should_broadcast {
-            broadcast_setting_change();
+        }
+
+        fn open() -> Option<Handle> {
+            // SAFETY: memanggil COM `CLSID_QuietHoursSettings` pada layanan sesi pengguna.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let unk: IUnknown =
+                    CoCreateInstance(&CLSID_QUIET_HOURS_SETTINGS, None, CLSCTX_LOCAL_SERVER)
+                        .ok()?;
+                let mut raw: *mut c_void = std::ptr::null_mut();
+                let hr = unk.query(&IID_IQUIET_HOURS_SETTINGS, &mut raw);
+                if hr.is_err() || raw.is_null() {
+                    return None;
+                }
+                Some(Handle(raw))
+            }
+        }
+
+        pub fn get_profile() -> Option<String> {
+            let h = open()?;
+            let mut ptr: *mut u16 = std::ptr::null_mut();
+            // SAFETY: memanggil `get_user_selected_profile` sesuai vtable COM.
+            unsafe {
+                let vtbl = *(h.0 as *const *const Vtbl);
+                let hr = ((*vtbl).get_user_selected_profile)(h.0, &mut ptr);
+                if hr.is_err() || ptr.is_null() {
+                    return None;
+                }
+                let mut len = 0usize;
+                while len < 512 && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                CoTaskMemFree(Some(ptr.cast()));
+                Some(text)
+            }
+        }
+
+        pub fn set_profile(profile: &str) -> bool {
+            let Some(h) = open() else {
+                return false;
+            };
+            let wide: Vec<u16> = profile.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: `wide` berakhiran nol dan hidup sampai panggilan COM selesai.
+            unsafe {
+                let vtbl = *(h.0 as *const *const Vtbl);
+                ((*vtbl).put_user_selected_profile)(h.0, wide.as_ptr()).is_ok()
+            }
+        }
+    }
+
+    fn set_windows_banner_suppression(enable: bool) {
+        let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !try_restore_legacy_locked(&mut st) {
+            // Jangan timpa file cadangan Registry lama sebelum berhasil dipulihkan.
+            return;
+        }
+        if enable {
+            if st.shutting_down {
+                return;
+            }
+            SUPPRESS_ACTIVE.store(true, Ordering::SeqCst);
+            if st.original_profile.is_some() || st.user_overrode_profile {
+                return;
+            }
+            let Some(prev) = quiet_hours::get_profile() else {
+                log::warn!(
+                    "notifikasi: IQuietHoursSettings tidak tersedia; blokir banner hanya lewat hook jendela"
+                );
+                return;
+            };
+            if prev.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) {
+                // Pengguna sudah mengaktifkan mode AlarmsOnly sendiri; jangan ubah saat keluar.
+                return;
+            }
+            if write_backup_file(&prev, false) && quiet_hours::set_profile(PROFILE_ALARMS_ONLY) {
+                st.original_profile = Some(prev.clone());
+                log::info!(
+                    "notifikasi: banner bawaan Windows diblokir via QuietHours AlarmsOnly (profil awal: {prev})"
+                );
+            } else if !remove_backup_file() {
+                let _ = write_backup_file(&prev, true);
+            }
+        } else {
+            SUPPRESS_ACTIVE.store(false, Ordering::SeqCst);
+            st.user_overrode_profile = false;
+            let _ = restore_locked(&mut st);
         }
     }
 
     fn restore_locked(st: &mut SuppressionState) -> bool {
-        let Some(prev) = st.original else {
+        let _ = try_restore_legacy_locked(st);
+        let Some(prev) = st.original_profile.clone() else {
             return false;
         };
-        let ok = match prev {
-            Some(v) => write_reg_dword(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE, v),
-            None => delete_reg_value(NOTIFY_REG_SUBKEY, TOASTS_ENABLED_VALUE),
-        };
-        if ok {
-            st.original = None;
-            if !remove_backup_file() {
-                // Tandai pemulihan sudah selesai agar startup berikutnya hanya menghapus file,
-                // bukan menulis ulang Registry pengguna.
-                let _ = write_backup_file(prev, true);
+        match quiet_hours::get_profile() {
+            Some(cur) if !cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) => {
+                st.original_profile = None;
+                if !remove_backup_file() {
+                    let _ = write_backup_file(&prev, true);
+                }
+                log::info!(
+                    "notifikasi: profil QuietHours sudah diubah pengguna ({cur}); tidak ditimpa"
+                );
+                return true;
             }
-            log::info!("notifikasi: setelan banner bawaan Windows dikembalikan ({prev:?})");
+            Some(_) => {}
+            None => {
+                // Profil saat ini tidak terbaca: jangan menimpa pilihan pengguna, simpan
+                // cadangan dan coba lagi nanti.
+                log::warn!("notifikasi: profil QuietHours tidak terbaca; pemulihan dicoba ulang");
+                return false;
+            }
+        }
+        if quiet_hours::set_profile(&prev) {
+            st.original_profile = None;
+            if !remove_backup_file() {
+                let _ = write_backup_file(&prev, true);
+            }
+            log::info!("notifikasi: profil banner bawaan Windows dikembalikan ({prev})");
             true
         } else {
             log::warn!(
-                "notifikasi: gagal mengembalikan setelan banner Windows ({prev:?}); akan dicoba ulang"
+                "notifikasi: gagal mengembalikan profil QuietHours ({prev}); akan dicoba ulang"
             );
             false
-        }
-    }
-
-    fn read_reg_dword(subkey: &str, name: &str) -> Result<Option<u32>, u32> {
-        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-        use windows_sys::Win32::System::Registry::{
-            RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
-        };
-        let sub: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
-        let val: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut out: u32 = 0;
-        let mut size: u32 = std::mem::size_of::<u32>() as u32;
-        // SAFETY: string berakhiran nol dan `out` berukuran `size`.
-        let rc = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                sub.as_ptr(),
-                val.as_ptr(),
-                RRF_RT_REG_DWORD,
-                std::ptr::null_mut(),
-                (&mut out as *mut u32).cast(),
-                &mut size,
-            )
-        };
-        match rc {
-            x if x == ERROR_SUCCESS => Ok(Some(out)),
-            x if x == ERROR_FILE_NOT_FOUND => Ok(None),
-            other => Err(other),
         }
     }
 
@@ -1528,6 +1813,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             "electron.app.Antigravity",
             "Antigravity"
         ));
@@ -1536,6 +1822,7 @@ mod tests {
             true,
             false,
             true,
+            true,
             "com.squirrel.Discord.Discord",
             "Discord"
         ));
@@ -1543,12 +1830,50 @@ mod tests {
             true,
             false,
             true,
+            true,
             "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
             "WhatsApp"
+        ));
+        // Telegram mematikan suara sendiri saat Focus Assist aktif:
+        // - bila Jarvis yang mengaktifkan AlarmsOnly -> Jarvis bunyi pengganti;
+        // - bila pengguna mengaktifkan DND sendiri -> tetap hening;
+        // - bila DND mati -> Telegram memutar suara sendiri.
+        assert!(should_play_jarvis_sound(
+            true,
+            false,
+            true,
+            true,
+            "Telegram.TelegramDesktop",
+            "Telegram"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            false,
+            true,
+            false,
+            "Telegram.TelegramDesktop",
+            "Telegram"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            false,
+            false,
+            false,
+            "Telegram.TelegramDesktop",
+            "Telegram"
+        ));
+        assert!(!should_play_jarvis_sound(
+            true,
+            true,
+            true,
+            true,
+            "Telegram.TelegramDesktop",
+            "Telegram"
         ));
         // Substring seperti "online" atau "steamer" tidak boleh dianggap "line"/"steam".
         assert!(should_play_jarvis_sound(
             true,
+            false,
             false,
             false,
             "com.example.OnlineSync",
@@ -1556,6 +1881,7 @@ mod tests {
         ));
         assert!(should_play_jarvis_sound(
             true,
+            false,
             false,
             false,
             "com.example.SteamerApp",
@@ -1566,6 +1892,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
             "Snipping Tool"
         ));
@@ -1573,6 +1900,7 @@ mod tests {
         assert!(should_play_jarvis_sound(
             false,
             false,
+            true,
             true,
             "Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
             "Snipping Tool"
@@ -1598,5 +1926,34 @@ mod tests {
             "Windows"
         );
         assert_eq!(friendly_app_name("Some.Custom.AppId", "My App"), "My App");
+    }
+
+    #[test]
+    fn formats_incoming_chat_announcements_with_sender() {
+        assert!(is_chat_notification(
+            "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+            "WhatsApp"
+        ));
+        assert!(is_chat_notification(
+            "com.squirrel.Discord.Discord",
+            "Discord"
+        ));
+        assert!(!is_chat_notification(
+            "electron.app.Antigravity",
+            "Antigravity"
+        ));
+
+        assert_eq!(
+            format_chat_announcement("WhatsApp", "Budi", "Bentar lagi sampai", false),
+            Some("Pesan dari Budi di WhatsApp: Bentar lagi sampai".into())
+        );
+        assert_eq!(
+            format_chat_announcement("Discord", "Alex", "Ready for raid?", true),
+            Some("Message from Alex on Discord: Ready for raid?".into())
+        );
+        assert_eq!(
+            format_chat_announcement("WhatsApp", "Mama", "", false),
+            Some("Pesan baru dari Mama di WhatsApp.".into())
+        );
     }
 }

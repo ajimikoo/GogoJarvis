@@ -765,6 +765,15 @@ pub struct BatteryStatus {
     pub remaining_secs: Option<u32>,
 }
 
+/// Urai bit `BatteryFlag` dari Win32 `SYSTEM_POWER_STATUS` (`255` = status tidak diketahui).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_battery_flags(flag: u8) -> (bool, bool) {
+    if flag == 255 {
+        return (false, false);
+    }
+    ((flag & 128) != 0, (flag & 8) != 0)
+}
+
 #[cfg(windows)]
 pub fn battery_status() -> Option<BatteryStatus> {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -780,8 +789,7 @@ pub fn battery_status() -> Option<BatteryStatus> {
     if unsafe { GetSystemPowerStatus(&mut s) } == 0 {
         return None;
     }
-    let no_battery = (s.BatteryFlag & 128) != 0;
-    let charging = (s.BatteryFlag & 8) != 0;
+    let (no_battery, charging) = parse_battery_flags(s.BatteryFlag);
     let on_ac = s.ACLineStatus == 1;
     let percent = (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent);
     let remaining_secs =
@@ -816,8 +824,15 @@ pub fn format_battery(st: BatteryStatus, en: bool) -> String {
             "Status baterai belum bisa dibaca sekarang.".into()
         };
     };
+    if st.charging {
+        return if en {
+            format!("Battery is at {pct} percent and charging.")
+        } else {
+            format!("Baterai {pct} persen, sedang diisi daya.")
+        };
+    }
     if st.on_ac {
-        if pct >= 100 && !st.charging {
+        if pct >= 100 {
             return if en {
                 "Battery is at 100 percent and fully charged.".into()
             } else {
@@ -825,9 +840,9 @@ pub fn format_battery(st: BatteryStatus, en: bool) -> String {
             };
         }
         return if en {
-            format!("Battery is at {pct} percent and charging.")
+            format!("Battery is at {pct} percent, plugged in and not charging.")
         } else {
-            format!("Baterai {pct} persen, sedang diisi daya.")
+            format!("Baterai {pct} persen, tersambung daya dan tidak mengisi.")
         };
     }
     if let Some(secs) = st.remaining_secs {
@@ -856,6 +871,194 @@ pub fn format_battery(st: BatteryStatus, en: bool) -> String {
     }
 }
 
+/// Atur kecerahan layar ke persentase tertentu (`0..=100`).
+/// Memakai WMI (`WmiMonitorBrightnessMethods`) untuk layar laptop, dengan cadangan
+/// DDC/CI (`dxva2.dll`) untuk monitor eksternal.
+#[cfg(windows)]
+pub fn set_brightness(level: u8) -> Result<u8, String> {
+    let target = level.min(100);
+    if wmi_set_brightness(target).is_ok() {
+        return Ok(target);
+    }
+    ddc_set_brightness(target)?;
+    Ok(target)
+}
+
+/// Naikkan atau turunkan kecerahan layar sebesar `delta` persen (mis. `+15` atau `-15`).
+#[cfg(windows)]
+pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
+    if let Ok(cur) = wmi_get_brightness() {
+        let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
+        wmi_set_brightness(next)?;
+        return Ok(next);
+    }
+    if let Ok(cur) = ddc_get_brightness() {
+        let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
+        ddc_set_brightness(next)?;
+        return Ok(next);
+    }
+    Err("Layar ini tidak mendukung pengaturan kecerahan otomatis.".into())
+}
+
+#[cfg(not(windows))]
+pub fn set_brightness(level: u8) -> Result<u8, String> {
+    Ok(level.min(100))
+}
+
+#[cfg(not(windows))]
+pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
+    Ok((50 + delta).clamp(0, 100) as u8)
+}
+
+#[cfg(windows)]
+fn wmi_get_brightness() -> Result<u8, String> {
+    let out = hidden(Command::new("powershell").args([
+        "-NoProfile",
+        "-Command",
+        "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1).CurrentBrightness",
+    ]))
+    .output()
+    .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("WMI tidak tersedia".into());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim()
+        .parse::<u8>()
+        .map(|v| v.min(100))
+        .map_err(|_| "Nilai kecerahan WMI tidak valid".into())
+}
+
+#[cfg(windows)]
+fn wmi_set_brightness(target: u8) -> Result<(), String> {
+    let script = format!(
+        "$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; \
+         if (-not $m) {{ exit 1 }}; \
+         $r = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]{target} }} -ErrorAction Stop; \
+         if ($null -ne $r -and $null -ne $r.ReturnValue -and $r.ReturnValue -ne 0) {{ exit 1 }}"
+    );
+    let out = hidden(Command::new("powershell").args(["-NoProfile", "-Command", &script]))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err("Gagal mengatur kecerahan layar lewat WMI".into())
+    }
+}
+
+#[cfg(windows)]
+fn with_primary_physical_monitor<T>(
+    f: impl FnOnce(
+        windows_sys::Win32::Foundation::HANDLE,
+        windows_sys::Win32::Foundation::HMODULE,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
+    use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE, POINT};
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, HMONITOR, MONITOR_DEFAULTTOPRIMARY};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    struct PhysicalMonitor {
+        handle: HANDLE,
+        desc: [u16; 128],
+    }
+    type GetCountFn = unsafe extern "system" fn(HMONITOR, *mut u32) -> i32;
+    type GetListFn = unsafe extern "system" fn(HMONITOR, u32, *mut PhysicalMonitor) -> i32;
+    type DestroyFn = unsafe extern "system" fn(u32, *mut PhysicalMonitor) -> i32;
+
+    let dll: Vec<u16> = "dxva2.dll\0".encode_utf16().collect();
+    // SAFETY: memanggil API DDC/CI standar `dxva2.dll` untuk monitor utama.
+    unsafe {
+        let lib = LoadLibraryW(dll.as_ptr());
+        if lib.is_null() {
+            return Err("dxva2.dll tidak tersedia".into());
+        }
+        let result = (|| -> Result<T, String> {
+            let p_count =
+                GetProcAddress(lib, b"GetNumberOfPhysicalMonitorsFromHMONITOR\0".as_ptr())
+                    .ok_or("API monitor tidak ditemukan")?;
+            let p_list = GetProcAddress(lib, b"GetPhysicalMonitorsFromHMONITOR\0".as_ptr())
+                .ok_or("API monitor tidak ditemukan")?;
+            let p_destroy = GetProcAddress(lib, b"DestroyPhysicalMonitors\0".as_ptr())
+                .ok_or("API monitor tidak ditemukan")?;
+            let get_count: GetCountFn =
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, GetCountFn>(p_count);
+            let get_list: GetListFn =
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, GetListFn>(p_list);
+            let destroy: DestroyFn =
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, DestroyFn>(p_destroy);
+
+            let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            let mut count: u32 = 0;
+            if get_count(hmon, &mut count) == 0 || count == 0 {
+                return Err("Monitor fisik tidak ditemukan".into());
+            }
+            let mut mons: Vec<PhysicalMonitor> = (0..count)
+                .map(|_| PhysicalMonitor {
+                    handle: std::ptr::null_mut(),
+                    desc: [0u16; 128],
+                })
+                .collect();
+            if get_list(hmon, count, mons.as_mut_ptr()) == 0 {
+                return Err("Monitor tidak mendukung DDC/CI".into());
+            }
+            let out = f(mons[0].handle, lib);
+            let _ = destroy(count, mons.as_mut_ptr());
+            out
+        })();
+        let _ = FreeLibrary(lib);
+        result
+    }
+}
+
+#[cfg(windows)]
+fn ddc_get_brightness() -> Result<u8, String> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    type GetBrightnessFn = unsafe extern "system" fn(HANDLE, *mut u32, *mut u32, *mut u32) -> i32;
+
+    with_primary_physical_monitor(|mon, lib| unsafe {
+        let proc = GetProcAddress(lib, b"GetMonitorBrightness\0".as_ptr())
+            .ok_or("GetMonitorBrightness tidak ditemukan")?;
+        let get_fn: GetBrightnessFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBrightnessFn>(proc);
+        let (mut min_b, mut cur_b, mut max_b) = (0u32, 0u32, 0u32);
+        if get_fn(mon, &mut min_b, &mut cur_b, &mut max_b) == 0 || max_b <= min_b {
+            return Err("Monitor tidak mendukung pembacaan kecerahan".into());
+        }
+        let pct = ((cur_b.saturating_sub(min_b)) * 100) / (max_b - min_b);
+        Ok(pct.min(100) as u8)
+    })
+}
+
+#[cfg(windows)]
+fn ddc_set_brightness(target: u8) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    type GetBrightnessFn = unsafe extern "system" fn(HANDLE, *mut u32, *mut u32, *mut u32) -> i32;
+    type SetBrightnessFn = unsafe extern "system" fn(HANDLE, u32) -> i32;
+
+    with_primary_physical_monitor(|mon, lib| unsafe {
+        let p_get = GetProcAddress(lib, b"GetMonitorBrightness\0".as_ptr())
+            .ok_or("GetMonitorBrightness tidak ditemukan")?;
+        let p_set = GetProcAddress(lib, b"SetMonitorBrightness\0".as_ptr())
+            .ok_or("SetMonitorBrightness tidak ditemukan")?;
+        let get_fn: GetBrightnessFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBrightnessFn>(p_get);
+        let set_fn: SetBrightnessFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, SetBrightnessFn>(p_set);
+        let (mut min_b, mut cur_b, mut max_b) = (0u32, 0u32, 0u32);
+        if get_fn(mon, &mut min_b, &mut cur_b, &mut max_b) == 0 || max_b <= min_b {
+            return Err("Layar ini tidak mendukung pembacaan rentang kecerahan DDC/CI.".into());
+        }
+        let mapped = min_b + ((max_b - min_b) * u32::from(target.min(100))) / 100;
+        if set_fn(mon, mapped) == 0 {
+            return Err("Layar ini tidak mendukung pengaturan kecerahan otomatis.".into());
+        }
+        Ok(())
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -962,5 +1165,54 @@ mod tests {
         assert!(list[1].ends_with(PathBuf::from("WindowsApps").join("Spotify.exe")));
         assert!(list[2].ends_with(PathBuf::from("Spotify").join("Spotify.exe")));
         assert!(spotify_exe_candidates(None, Some("")).is_empty());
+    }
+
+    #[test]
+    fn battery_flags_and_formatting() {
+        assert_eq!(parse_battery_flags(255), (false, false));
+        assert_eq!(parse_battery_flags(128), (true, false));
+        assert_eq!(parse_battery_flags(8), (false, true));
+        assert_eq!(parse_battery_flags(9), (false, true));
+
+        let plugged_not_charging = BatteryStatus {
+            percent: Some(80),
+            charging: false,
+            on_ac: true,
+            no_battery: false,
+            remaining_secs: None,
+        };
+        assert_eq!(
+            format_battery(plugged_not_charging, false),
+            "Baterai 80 persen, tersambung daya dan tidak mengisi."
+        );
+        assert_eq!(
+            format_battery(plugged_not_charging, true),
+            "Battery is at 80 percent, plugged in and not charging."
+        );
+
+        let charging = BatteryStatus {
+            charging: true,
+            ..plugged_not_charging
+        };
+        assert_eq!(
+            format_battery(charging, false),
+            "Baterai 80 persen, sedang diisi daya."
+        );
+        assert_eq!(
+            format_battery(charging, true),
+            "Battery is at 80 percent and charging."
+        );
+
+        let full = BatteryStatus {
+            percent: Some(100),
+            charging: false,
+            on_ac: true,
+            no_battery: false,
+            remaining_secs: None,
+        };
+        assert_eq!(
+            format_battery(full, false),
+            "Baterai 100 persen, sudah penuh."
+        );
     }
 }

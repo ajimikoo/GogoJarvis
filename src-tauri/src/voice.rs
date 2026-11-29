@@ -46,12 +46,27 @@ const SYNTH_PER_CHAR: Duration = Duration::from_millis(40);
 #[derive(Default)]
 pub struct Voice {
     piper: Mutex<Option<Piper>>,
-    /// True selama audio sedang diputar; telinga mengabaikan mikrofon saat ini.
-    playing: AtomicBool,
+    /// Jumlah pemutar audio aktif (TTS / alarm / pratinjau); > 0 = telinga abaikan mikrofon.
+    playing_owners: AtomicUsize,
     /// Bunyi tanda siap sedang diputar sampai waktu ini.
     chime_until: Mutex<Option<Instant>>,
     /// Kalimat yang sedang diputar, dibaca telinga sebagai acuan peredam gema.
     echo: Mutex<Option<EchoSource>>,
+}
+
+struct PlayGuard<'a>(&'a Voice);
+
+impl<'a> PlayGuard<'a> {
+    fn acquire(voice: &'a Voice) -> Self {
+        voice.playing_owners.fetch_add(1, Ordering::SeqCst);
+        Self(voice)
+    }
+}
+
+impl Drop for PlayGuard<'_> {
+    fn drop(&mut self) {
+        self.0.playing_owners.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Audio yang sedang diputar beserta posisi putarnya (dimajukan callback speaker).
@@ -64,7 +79,7 @@ struct EchoSource {
 
 impl Voice {
     pub fn is_playing(&self) -> bool {
-        self.playing.load(Ordering::Relaxed)
+        self.playing_owners.load(Ordering::SeqCst) > 0
     }
 
     /// True selama bunyi tanda siap diputar (mikrofon diabaikan sebentar).
@@ -177,6 +192,249 @@ fn notify_chime_samples() -> (Vec<f32>, u32) {
         })
         .collect();
     (samples, RATE)
+}
+
+static ALARM_PREVIEW_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Hentikan pratinjau nada dering alarm yang sedang diputar.
+pub fn stop_alarm_preview() {
+    ALARM_PREVIEW_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Sintesis melodi nada dering alarm bawaan (mono 24 kHz, -1..1).
+pub fn alarm_ringtone_samples(id: &str) -> (Vec<f32>, u32) {
+    const RATE: u32 = 24_000;
+    // Daftar (frekuensi_hz, durasi_ms, harmonik) — 0.0 Hz = jeda hening.
+    let pattern: &[(f32, u32, f32)] = match id {
+        "radar" => &[
+            (987.8, 120, 0.25),
+            (784.0, 120, 0.25),
+            (659.3, 120, 0.25),
+            (987.8, 180, 0.25),
+            (0.0, 220, 0.0),
+            (987.8, 120, 0.25),
+            (784.0, 120, 0.25),
+            (659.3, 120, 0.25),
+            (987.8, 220, 0.25),
+        ],
+        "gentle" => &[
+            (523.3, 240, 0.12),
+            (659.3, 240, 0.12),
+            (784.0, 240, 0.12),
+            (1046.5, 420, 0.15),
+            (0.0, 180, 0.0),
+            (659.3, 240, 0.12),
+            (784.0, 240, 0.12),
+            (1046.5, 520, 0.15),
+        ],
+        "digital" => &[
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 280, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+            (0.0, 75, 0.0),
+            (1760.0, 95, 0.35),
+        ],
+        "morning" => &[
+            (698.5, 170, 0.18),
+            (880.0, 170, 0.18),
+            (1046.5, 170, 0.18),
+            (1396.9, 320, 0.15),
+            (0.0, 140, 0.0),
+            (1046.5, 170, 0.18),
+            (1396.9, 440, 0.15),
+        ],
+        _ => &[
+            // "classic": lonceng klasik hangat
+            (523.3, 210, 0.20),
+            (659.3, 210, 0.20),
+            (784.0, 210, 0.20),
+            (1046.5, 360, 0.22),
+            (0.0, 200, 0.0),
+            (523.3, 210, 0.20),
+            (659.3, 210, 0.20),
+            (784.0, 210, 0.20),
+            (1046.5, 420, 0.22),
+        ],
+    };
+    let mut out = Vec::new();
+    for &(freq, ms, harm) in pattern {
+        let len = (RATE as u64 * u64::from(ms) / 1000) as usize;
+        if freq <= 0.0 {
+            out.resize(out.len() + len, 0.0);
+            continue;
+        }
+        for j in 0..len {
+            let t = j as f32 / RATE as f32;
+            let x = j as f32 / len.max(1) as f32;
+            let attack = (x / 0.08).min(1.0);
+            let decay = (-2.8 * x).exp();
+            let env = attack * decay;
+            let base = (std::f32::consts::TAU * freq * t).sin();
+            let over = (std::f32::consts::TAU * freq * 2.0 * t).sin() * harm;
+            out.push(((base + over) / (1.0 + harm)) * env);
+        }
+    }
+    (out, RATE)
+}
+
+/// Putar nada dering alarm terpilih (bawaan atau file audio kustom pengguna) hingga `max_secs`.
+pub fn play_alarm_ringtone(
+    app: &AppHandle,
+    ringtone_id: &str,
+    custom_tones: &[crate::settings::CustomRingtone],
+    max_secs: u64,
+    preview: bool,
+) {
+    let s = app.state::<SettingsStore>().get();
+    if s.voice_volume == 0 {
+        return;
+    }
+    let gen = if preview {
+        ALARM_PREVIEW_GEN.fetch_add(1, Ordering::SeqCst) + 1
+    } else {
+        ALARM_PREVIEW_GEN.load(Ordering::SeqCst)
+    };
+    let clamped_secs = max_secs.clamp(1, 15);
+    let deadline = Instant::now() + Duration::from_secs(clamped_secs);
+    let alive = || {
+        Instant::now() < deadline && (!preview || ALARM_PREVIEW_GEN.load(Ordering::SeqCst) == gen)
+    };
+    let volume = (s.voice_volume as f32 / 100.0 * 0.55).clamp(0.0, 1.0);
+    let voice_state = app.state::<Voice>();
+    let _play_guard = PlayGuard::acquire(&voice_state);
+
+    let mut played_custom = false;
+    if let Some(path) = ringtone_id
+        .strip_prefix("custom:")
+        .and_then(|id| custom_tones.iter().find(|t| t.id == id))
+        .map(|t| Path::new(&t.path))
+        .filter(|p| p.is_file())
+    {
+        played_custom = play_custom_audio_file(path, volume, s.voice_volume, clamped_secs, &alive);
+    }
+    if !played_custom && alive() {
+        let (samples, rate) = alarm_ringtone_samples(ringtone_id);
+        if let Err(e) = play(&samples, rate, volume, &alive, None) {
+            log::debug!("alarm ringtone: {e}");
+        }
+    }
+}
+
+fn bound_custom_wav(mut samples: Vec<f32>, rate: u32, max_secs: u64) -> Option<(Vec<f32>, u32)> {
+    if !(8_000..=192_000).contains(&rate) || samples.is_empty() {
+        return None;
+    }
+    let limit = (rate as usize).saturating_mul(max_secs.clamp(1, 15) as usize);
+    samples.truncate(limit);
+    Some((samples, rate))
+}
+
+fn play_custom_audio_file(
+    path: &Path,
+    volume: f32,
+    volume_pct: u8,
+    max_secs: u64,
+    alive: &impl Fn() -> bool,
+) -> bool {
+    const MAX_WAV_BYTES: u64 = 32 * 1024 * 1024;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ext == "wav" {
+        // File WAV yang gagal validasi ukuran/format langsung jatuh ke nada bawaan,
+        // jangan diteruskan ke MCI.
+        let Some((samples, rate)) = std::fs::metadata(path)
+            .ok()
+            .filter(|m| m.len() <= MAX_WAV_BYTES)
+            .and_then(|_| std::fs::read(path).ok())
+            .and_then(|bytes| parse_wav(&bytes).ok())
+            .and_then(|(samples, rate)| bound_custom_wav(samples, rate, max_secs))
+        else {
+            return false;
+        };
+        return play(&samples, rate, volume, alive, None).is_ok();
+    }
+    #[cfg(windows)]
+    {
+        play_mci_audio(path, volume_pct, alive)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (volume_pct, alive);
+        false
+    }
+}
+
+#[cfg(windows)]
+fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> bool {
+    use std::sync::atomic::AtomicU64;
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type MciSendStringWFn = unsafe extern "system" fn(*const u16, *mut u16, u32, usize) -> u32;
+    static MCI_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    let Some(path_str) = path.to_str() else {
+        return false;
+    };
+    if path_str.contains('"') || path_str.contains('\0') {
+        return false;
+    }
+    let alias = format!("jarvis_alarm_{}", MCI_SEQ.fetch_add(1, Ordering::Relaxed));
+    let dll_name: Vec<u16> = "winmm.dll\0".encode_utf16().collect();
+    // SAFETY: memuat `winmm.dll` bawaan Windows dan memanggil `mciSendStringW`.
+    unsafe {
+        let lib = LoadLibraryW(dll_name.as_ptr());
+        if lib.is_null() {
+            return false;
+        }
+        let Some(proc) = GetProcAddress(lib, b"mciSendStringW\0".as_ptr()) else {
+            let _ = FreeLibrary(lib);
+            return false;
+        };
+        let mci: MciSendStringWFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, MciSendStringWFn>(proc);
+        let send = |cmd: &str| -> (u32, String) {
+            let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut buf = [0u16; 128];
+            let rc = mci(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, 0);
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            (rc, String::from_utf16_lossy(&buf[..len]))
+        };
+        let (rc, _) = send(&format!("open \"{path_str}\" alias {alias}"));
+        if rc != 0 {
+            let _ = FreeLibrary(lib);
+            return false;
+        }
+        let vol = u32::from(volume_pct.min(100)) * 10;
+        let _ = send(&format!("setaudio {alias} volume to {vol}"));
+        if !alive() {
+            let _ = send(&format!("close {alias}"));
+            let _ = FreeLibrary(lib);
+            return true;
+        }
+        let (play_rc, _) = send(&format!("play {alias}"));
+        if play_rc == 0 {
+            while alive() {
+                let (st_rc, mode) = send(&format!("status {alias} mode"));
+                if st_rc != 0 || !mode.trim().eq_ignore_ascii_case("playing") {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
+        let _ = send(&format!("stop {alias}"));
+        let _ = send(&format!("close {alias}"));
+        let _ = FreeLibrary(lib);
+        play_rc == 0
+    }
 }
 
 /// Mesin yang menyusun ucapan.
@@ -344,27 +602,79 @@ fn ensure<'a>(
 }
 
 /// Ubah teks jadi file WAV. Satu kali coba ulang kalau proses Piper mati atau macet.
-fn synthesize(app: &AppHandle, s: &Settings, text: &str) -> Result<PathBuf, String> {
+/// Mengembalikan `Ok(None)` bila dibatalkan lebih awal oleh `alive()`.
+fn synthesize(
+    app: &AppHandle,
+    s: &Settings,
+    text: &str,
+    alive: &impl Fn() -> bool,
+) -> Result<Option<PathBuf>, String> {
+    if !alive() {
+        return Ok(None);
+    }
     let voice = app.state::<Voice>();
     let mut guard = voice.piper.lock().unwrap();
     let line = text.replace(['\r', '\n'], " ");
     let mut last_err = String::new();
     for _ in 0..2 {
+        if !alive() {
+            return Ok(None);
+        }
         let piper = ensure(app, s, &mut guard)?;
-        let result = (|| -> Result<PathBuf, String> {
-            writeln!(piper.stdin, "{line}").map_err(|e| e.to_string())?;
-            piper.stdin.flush().map_err(|e| e.to_string())?;
-            // Piper yang macet tidak boleh menahan Jarvis selamanya.
+        enum SynthStep {
+            Ready(PathBuf),
+            CancelledClean,
+            CancelledPending,
+            Failed(String),
+        }
+        let step = (|| -> SynthStep {
+            if let Err(e) = writeln!(piper.stdin, "{line}") {
+                return SynthStep::Failed(e.to_string());
+            }
+            if let Err(e) = piper.stdin.flush() {
+                return SynthStep::Failed(e.to_string());
+            }
+            // Piper yang macet tidak boleh menahan Jarvis selamanya, dan pembatalan
+            // (`alive() == false`) segera melepas mutex untuk ucapan perintah pengguna.
             let timeout = SYNTH_BASE + SYNTH_PER_CHAR * line.chars().count() as u32;
-            match piper.lines.recv_timeout(timeout) {
-                Ok(out) => Ok(PathBuf::from(out.trim())),
-                Err(RecvTimeoutError::Timeout) => Err("Piper tidak menjawab".into()),
-                Err(RecvTimeoutError::Disconnected) => Err("Piper berhenti".into()),
+            let deadline = Instant::now() + timeout;
+            loop {
+                let slice = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(50));
+                match piper.lines.recv_timeout(slice) {
+                    Ok(out) => {
+                        let path = PathBuf::from(out.trim());
+                        if !alive() {
+                            let _ = std::fs::remove_file(&path);
+                            return SynthStep::CancelledClean;
+                        }
+                        return SynthStep::Ready(path);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if !alive() {
+                            return SynthStep::CancelledPending;
+                        }
+                        if Instant::now() >= deadline {
+                            return SynthStep::Failed("Piper tidak menjawab".into());
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return SynthStep::Failed("Piper berhenti".into());
+                    }
+                }
             }
         })();
-        match result {
-            Ok(p) => return Ok(p),
-            Err(e) => {
+        match step {
+            SynthStep::Ready(p) => return Ok(Some(p)),
+            SynthStep::CancelledClean => return Ok(None),
+            SynthStep::CancelledPending => {
+                // Hentikan proses Piper agar baris stdout yang tertunda tidak mengacaukan
+                // permintaan berikutnya yang memakai mutex yang sama.
+                *guard = None;
+                return Ok(None);
+            }
+            SynthStep::Failed(e) => {
                 last_err = e;
                 *guard = None;
             }
@@ -435,7 +745,11 @@ pub fn speak_stream(
                 if text.trim().is_empty() {
                     continue;
                 }
-                let audio = synth_audio(app, s, engine, &text);
+                let audio = match synth_audio(app, s, engine, &text, alive) {
+                    Ok(Some(a)) => Ok(a),
+                    Ok(None) => break,
+                    Err(e) => Err(e),
+                };
                 let failed = audio.is_err();
                 if audio_tx.send(audio).is_err() || failed {
                     break;
@@ -444,6 +758,7 @@ pub fn speak_stream(
         });
 
         let mut played = false;
+        let mut play_guard: Option<PlayGuard<'_>> = None;
         let mut result = Ok(());
         for audio in audio_rx.iter() {
             if !alive() {
@@ -456,7 +771,9 @@ pub fn speak_stream(
                     break;
                 }
             };
-            voice.playing.store(true, Ordering::Relaxed);
+            if play_guard.is_none() {
+                play_guard = Some(PlayGuard::acquire(&voice));
+            }
             played = true;
             let volume = s.voice_volume as f32 / 100.0;
             if let Err(e) = play(&samples, rate, volume, alive, Some(&voice.echo)) {
@@ -472,7 +789,7 @@ pub fn speak_stream(
             if alive() {
                 std::thread::sleep(Duration::from_millis(150));
             }
-            voice.playing.store(false, Ordering::Relaxed);
+            drop(play_guard);
         }
         result.map(|()| played)
     })
@@ -484,13 +801,20 @@ fn synth_audio(
     s: &Settings,
     engine: Engine,
     text: &str,
-) -> Result<(Vec<f32>, u32), String> {
+    alive: &impl Fn() -> bool,
+) -> Result<Option<(Vec<f32>, u32)>, String> {
+    if !alive() {
+        return Ok(None);
+    }
     if engine == Engine::Windows {
         let line = text.replace(['\r', '\n'], " ");
         let result = crate::winvoice::synthesize(&line, locale(&s.voice), s.voice_speed)
             .and_then(|wav| parse_wav(&wav));
+        if !alive() {
+            return Ok(None);
+        }
         match result {
-            Ok(audio) => return Ok(audio),
+            Ok(audio) => return Ok(Some(audio)),
             Err(e) if piper_ready(app, s) => log::warn!("{e}; pakai Piper"),
             Err(e) => {
                 // Instalasi baru dengan suara Windows tidak mengunduh Piper. Kalau suara
@@ -501,11 +825,12 @@ fn synth_audio(
             }
         }
     }
-    synthesize(app, s, text).and_then(|wav| {
-        let audio = read_wav(&wav);
-        let _ = std::fs::remove_file(&wav);
-        audio
-    })
+    let Some(wav) = synthesize(app, s, text, alive)? else {
+        return Ok(None);
+    };
+    let audio = read_wav(&wav);
+    let _ = std::fs::remove_file(&wav);
+    audio.map(Some)
 }
 
 /// Unduh mesin Piper + suara yang dipilih di latar, sekali per sesi aplikasi.
@@ -600,14 +925,25 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
             rate = u32_at(body + 4);
             bits = u16_at(body + 14);
         } else if id == b"data" {
+            if rate == 0 {
+                return Err("WAV dengan sample rate tidak valid".into());
+            }
             if bits != 16 {
                 return Err(format!("WAV {bits}-bit belum didukung"));
             }
             let end = (body + size).min(bytes.len());
-            let frame = 2 * channels as usize;
+            let ch = channels as usize;
+            let frame = 2 * ch;
+            let inv = 1.0 / (32768.0 * ch as f32);
             let samples = bytes[body..end]
                 .chunks_exact(frame)
-                .map(|f| i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0)
+                .map(|f| {
+                    let sum: f32 = f
+                        .chunks_exact(2)
+                        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32)
+                        .sum();
+                    sum * inv
+                })
                 .collect();
             return Ok((samples, rate));
         }
@@ -635,6 +971,21 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
+/// Batas atas sampel setelah resample (~10 menit pada 48 kHz ≈ 115 MB) agar header WAV
+/// cacat (mis. sample rate 1 Hz) tidak pernah memicu alokasi memori berlebih.
+const MAX_RESAMPLED_SAMPLES: usize = 48_000 * 600;
+
+fn projected_resampled_len(input_len: usize, from: u32, to: u32) -> Option<usize> {
+    if from == 0 {
+        return None;
+    }
+    if from == to || input_len == 0 {
+        return Some(input_len);
+    }
+    let scaled = (input_len as u128).checked_mul(u128::from(to))?;
+    usize::try_from(scaled / u128::from(from)).ok()
+}
+
 fn play(
     samples: &[f32],
     rate: u32,
@@ -651,6 +1002,12 @@ fn play(
         .map_err(|e| format!("Speaker tidak bisa dibuka: {e}"))?;
     let format = supported.sample_format();
     let config: StreamConfig = supported.config();
+    let Some(projected) = projected_resampled_len(samples.len(), rate, config.sample_rate) else {
+        return Err("Sample rate audio tidak valid".into());
+    };
+    if projected > MAX_RESAMPLED_SAMPLES {
+        return Err("Durasi atau ukuran audio melebihi batas aman".into());
+    }
     let audio: Arc<Vec<f32>> = Arc::new(
         resample(samples, rate, config.sample_rate)
             .into_iter()
@@ -849,5 +1206,30 @@ mod tests {
         let input = vec![0.0; 22050];
         assert_eq!(resample(&input, 22050, 48000).len(), 48000);
         assert_eq!(resample(&input, 22050, 22050).len(), 22050);
+    }
+
+    #[test]
+    fn synthesizes_all_builtin_alarm_ringtones_safely() {
+        for id in ["classic", "radar", "gentle", "digital", "morning"] {
+            let (samples, rate) = alarm_ringtone_samples(id);
+            assert_eq!(rate, 24_000);
+            assert!(samples.len() > 24_000, "ringtone {id} terlalu pendek");
+            assert!(samples.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+        }
+    }
+
+    #[test]
+    fn bounds_custom_wav_rate_and_duration() {
+        assert!(bound_custom_wav(vec![0.1; 100], 1, 5).is_none());
+        assert!(bound_custom_wav(vec![0.1; 100], 500_000, 5).is_none());
+        assert!(bound_custom_wav(vec![], 44_100, 5).is_none());
+        let (clipped, rate) = bound_custom_wav(vec![0.25; 48_000 * 10], 48_000, 3).unwrap();
+        assert_eq!(rate, 48_000);
+        assert_eq!(clipped.len(), 48_000 * 3);
+        assert_eq!(projected_resampled_len(100, 0, 48_000), None);
+        assert!(projected_resampled_len(65_536, 1, 48_000).unwrap() > MAX_RESAMPLED_SAMPLES);
+        assert!(
+            projected_resampled_len(48_000 * 10, 48_000, 48_000).unwrap() <= MAX_RESAMPLED_SAMPLES
+        );
     }
 }
