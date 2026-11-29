@@ -13,6 +13,10 @@ pub enum Intent {
     Open(String),
     /// Tutup jendela/tab (judul cocok) atau aplikasi (nama proses), mis. "YouTube", "Spotify".
     Close(String),
+    /// Kecilkan jendela ke taskbar. Isinya nama aplikasi/judul, `None` = jendela aktif.
+    Minimize(Option<String>),
+    /// Besarkan jendela memenuhi layar. Isinya nama aplikasi/judul, `None` = jendela aktif.
+    Maximize(Option<String>),
     Search(String),
     Time,
     Date,
@@ -100,6 +104,75 @@ const CLOSE_VERBS: &[&str] = &[
     "exit",
     "kill",
 ];
+/// Kata kerja yang pasti soal jendela: boleh langsung diikuti nama aplikasi.
+const MINIMIZE_VERBS: &[&str] = &[
+    "minimize",
+    "minimise",
+    "minimalkan",
+    "minimalin",
+    "minimkan",
+];
+const MAXIMIZE_VERBS: &[&str] = &[
+    "maximize",
+    "maximise",
+    "maksimalkan",
+    "maksimalin",
+    "maksimumkan",
+];
+/// Kata kerja umum ("kecilkan font", "besarkan tulisan"): hanya dianggap perintah jendela
+/// kalau kata "jendela"/"window" disebut.
+const SHRINK_VERBS: &[&str] = &["kecilkan", "kecilin", "perkecil"];
+const GROW_VERBS: &[&str] = &["besarkan", "gedein", "perbesar", "penuhkan"];
+
+/// "minimize chrome", "kecilkan jendela ini", "maximize" → (maximize?, target).
+/// Target `None` = jendela yang sedang aktif.
+fn parse_window(norm: &str, w: &[&str]) -> Option<Intent> {
+    let first = *w.first()?;
+    let window_word = has_any(w, &["jendela", "window"]);
+    let max = if MAXIMIZE_VERBS.contains(&first) || (window_word && GROW_VERBS.contains(&first)) {
+        true
+    } else if MINIMIZE_VERBS.contains(&first) || (window_word && SHRINK_VERBS.contains(&first)) {
+        false
+    } else {
+        return None;
+    };
+    let rest = norm.split_once(' ').map_or("", |(_, r)| r);
+    let target: Vec<&str> = rest
+        .split(' ')
+        .filter(|x| {
+            !x.is_empty()
+                && !matches!(
+                    *x,
+                    "jendela"
+                        | "jendelanya"
+                        | "window"
+                        | "aplikasi"
+                        | "app"
+                        | "tab"
+                        | "ini"
+                        | "itu"
+                        | "aktif"
+                        | "active"
+                        | "this"
+                        | "current"
+                        | "yang"
+                        | "lagi"
+                        | "layar"
+                        | "penuh"
+                )
+        })
+        .collect();
+    let target = (!target.is_empty()).then(|| target.join(" "));
+    if !max && matches!(target.as_deref(), Some("semua" | "semuanya" | "all")) {
+        return Some(Intent::ShowDesktop);
+    }
+    Some(if max {
+        Intent::Maximize(target)
+    } else {
+        Intent::Minimize(target)
+    })
+}
+
 /// Kata kerja "putar" (bukan jeda).
 const PLAY_VERBS: &[&str] = &[
     "putar", "putarkan", "putarin", "puter", "puterin", "muter", "setel", "setelin", "mainkan",
@@ -606,6 +679,9 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     {
         return Intent::ShowDesktop;
     }
+    if let Some(intent) = parse_window(&norm, &w) {
+        return intent;
+    }
     // Pertanyaan jam/tanggal yang pendek dan tanpa tempat ("jam berapa di Tokyo" → AI,
     // "apa merek jam bagus" → AI).
     let short_question = w.len() <= 4 && !has_any(&w, &["di", "in", "at"]);
@@ -751,6 +827,23 @@ mod tests {
         assert_eq!(p("jam berapa sekarang?"), Intent::Time);
         assert_eq!(p("hari apa ini"), Intent::Date);
         assert_eq!(p("tampilkan desktop"), Intent::ShowDesktop);
+        assert_eq!(
+            p("minimize Chrome"),
+            Intent::Minimize(Some("chrome".into()))
+        );
+        assert_eq!(p("minimize"), Intent::Minimize(None));
+        assert_eq!(p("kecilkan jendela ini"), Intent::Minimize(None));
+        assert_eq!(
+            p("kecilkan jendela Spotify"),
+            Intent::Minimize(Some("spotify".into()))
+        );
+        assert_eq!(p("minimize semua jendela"), Intent::ShowDesktop);
+        assert_eq!(p("maximize Word"), Intent::Maximize(Some("word".into())));
+        assert_eq!(p("maksimalkan jendela ini"), Intent::Maximize(None));
+        assert_eq!(p("besarkan jendela"), Intent::Maximize(None));
+        // Tanpa kata "jendela", kata kerja umum bukan perintah jendela.
+        assert!(!matches!(p("perbesar tulisan"), Intent::Maximize(_)));
+        assert_eq!(p("kecilkan suara"), Intent::VolumeDown(10));
     }
 
     #[test]

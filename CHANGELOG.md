@@ -3,6 +3,10 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## Belum dirilis
+- Panel tray kini dibuka dengan klik kanan. Klik kiri pada ikon tray tidak melakukan apa pun, dan menu bawaan Windows yang lama diganti panel yang sama.
+- Perintah jendela: “Hey Jarvis, minimize Chrome”, “kecilkan jendela ini”, “maximize Word”, atau “maksimalkan jendela” untuk jendela yang sedang aktif. “Minimize semua jendela” menampilkan desktop.
+
 ## 0.6.16
 - Perintah untuk menaikkan atau menurunkan volume mengikuti angka yang disebut, misalnya “naikkan volume 20 persen”.
 - Ucapan pelan lebih mudah tertangkap. Mode mikrofon otomatis memprioritaskan mikrofon headset dan beralih saat headset disambungkan atau dilepas.
