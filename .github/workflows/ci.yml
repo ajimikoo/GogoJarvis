@@ -12,6 +12,7 @@ on:
       - "SECURITY.md"
       - "CONTRIBUTING.md"
       - "CODE_OF_CONDUCT.md"
+      - "ACCESSIBILITY.md"
       - "docs/**"
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/pull_request_template.md"
