@@ -41,6 +41,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Pulau (overlay) digambar native: Direct2D + DirectWrite + DirectComposition, tanpa webview.
 windows = { version = "0.62", features = [
     "Media_Control",
+    # Suara Windows (Microsoft Andika) untuk balasan Bahasa Indonesia.
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
     "Foundation",
     "Foundation_Collections",
     "Win32_Foundation",

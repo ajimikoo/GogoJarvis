@@ -33,6 +33,7 @@ mod updater;
 mod voice;
 mod wiki;
 mod windows;
+mod winvoice;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
@@ -123,6 +124,8 @@ pub fn run() {
             commands::ear_status,
             commands::build_info,
             commands::test_voice,
+            commands::voice_status,
+            commands::open_speech_settings,
             commands::ai_providers,
             commands::set_api_key,
             commands::test_ai,

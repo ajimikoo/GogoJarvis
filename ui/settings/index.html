@@ -100,19 +100,23 @@
 
       <section class="panel" data-panel="suara" hidden>
         <div class="p-head">
-          <div><h1>Suara</h1><p class="muted">Suara balasan dengan Piper, berjalan di PC tanpa internet.</p></div>
+          <div><h1>Suara</h1><p class="muted">Suara balasan berjalan di PC tanpa internet: suara Windows untuk Bahasa Indonesia, Piper untuk English.</p></div>
           <button class="btn primary" id="test_voice">Tes suara</button>
         </div>
         <div class="group">
           <div class="row"><div class="lbl"><b>Jarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
           <div class="row"><div class="lbl"><b>Bunyi tanda siap</b><span>“Ting” pendek saat wake word terdengar atau pintasan ditekan. Tekan pintasan saat Jarvis bicara untuk memotongnya.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Bunyi tanda siap"></button></div>
+          <div class="row"><div class="lbl"><b>Mesin suara</b><span id="tts_note"></span></div>
+            <div class="seg" id="tts" role="group" aria-label="Mesin suara"><button data-value="auto">Otomatis</button><button data-value="windows">Windows</button><button data-value="piper">Piper</button></div></div>
+          <div class="row" id="winvoice_row" hidden><div class="lbl"><b>Suara Windows belum terpasang</b><span id="winvoice_note"></span></div>
+            <button class="btn" id="open_speech">Buka Settings Windows</button></div>
           <div class="row"><div class="lbl"><b>Pilihan suara</b><span>Pilih suara yang sesuai dengan bahasa perintahmu.</span></div>
             <select class="select" id="voice">
               <option value="voice-id">Bahasa Indonesia (news_tts)</option>
               <option value="voice-en-gb">English, Inggris (Alan)</option>
               <option value="voice-en-us">English, Amerika (Lessac)</option>
             </select></div>
-          <div class="row"><div class="lbl"><b id="voice_title">Suara</b><span id="voice_note"></span>
+          <div class="row" id="voice_dl_row"><div class="lbl"><b id="voice_title">Suara</b><span id="voice_note"></span>
               <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div></div>
             <button class="btn primary" id="voice_download">Unduh</button></div>
         </div>

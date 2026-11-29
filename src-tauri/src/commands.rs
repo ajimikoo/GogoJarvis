@@ -101,12 +101,39 @@ pub async fn test_voice(app: AppHandle) -> Result<(), String> {
         let mut s2 = s;
         s2.voice_enabled = true;
         if !crate::voice::ready(&app, &s2) {
-            return Err("Unduh suaranya dulu.".to_string());
+            return Err("Unduh suara Piper atau pasang suara Windows dulu.".to_string());
         }
         crate::voice::speak_with(&app, &s2, text, || true)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct VoiceStatus {
+    /// Nama suara Windows untuk bahasa yang dipilih, mis. "Microsoft Andika".
+    windows_voice: Option<String>,
+    /// Mesin yang dipakai sekarang: "windows", "piper", atau null (belum ada suara).
+    engine: Option<&'static str>,
+}
+
+/// Status suara untuk tab Suara di Pengaturan.
+#[tauri::command]
+pub fn voice_status(app: AppHandle) -> VoiceStatus {
+    let s = app.state::<SettingsStore>().get();
+    VoiceStatus {
+        windows_voice: crate::winvoice::voice_name(crate::voice::locale(&s.voice)),
+        engine: crate::voice::engine(&app, &s).map(|e| match e {
+            crate::voice::Engine::Windows => "windows",
+            crate::voice::Engine::Piper => "piper",
+        }),
+    }
+}
+
+/// Buka Settings Windows > Ucapan untuk memasang suara Bahasa Indonesia.
+#[tauri::command]
+pub fn open_speech_settings() -> Result<(), String> {
+    crate::hands::system::shell_open("ms-settings:speech")
 }
 
 /// Buka halaman API key penyedia AI di browser (hanya alamat yang dikenal).
