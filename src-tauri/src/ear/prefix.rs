@@ -123,6 +123,21 @@ mod tests {
     }
 
     #[test]
+    fn hey_luna() {
+        assert_eq!(
+            strip("Hey Luna, buka Chrome.", "Hey Luna").as_deref(),
+            Some("buka Chrome.")
+        );
+        assert_eq!(strip("Hei, Luna.", "Hey Luna").as_deref(), Some(""));
+        assert_eq!(
+            strip("Luna buka Spotify", "Hey Luna").as_deref(),
+            Some("buka Spotify")
+        );
+        assert_eq!(strip("hey kamu", "Hey Luna"), None);
+        assert!(is_only_wake("Hey Luna!", "Hey Luna"));
+    }
+
+    #[test]
     fn exact_with_comma() {
         assert_eq!(
             strip("Jarvis, buka Chrome.", "Jarvis").as_deref(),
