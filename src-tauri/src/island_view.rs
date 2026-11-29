@@ -832,10 +832,6 @@ impl Painter<'_> {
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
         })?;
-        // Bayangan lembut: beberapa lapis tipis di bawah pulau.
-        for (i, a) in [(1.0, 0.18), (3.0, 0.10), (6.0, 0.05)] {
-            self.fill_round([x0 + 2.0, h - 20.0, x1 - 2.0, h + i], r.max(4.0), 0, a)?;
-        }
         let fill = self.brush(ISL, 1.0)?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe { self.dc.FillGeometry(&shape, &fill, None) };
@@ -851,7 +847,6 @@ impl Painter<'_> {
         let scales = bar_scales(state, t);
         let bars = [(10.0, 26.0, 38.0), (21.0, 16.0, 46.0), (32.0, 22.0, 32.0)];
         let stroke = self.stroke()?;
-        let glow = self.brush(CYAN, 0.22)?;
         let cyan = self.brush(CYAN, 1.0)?;
         for ((bx, top, bottom), s) in bars.into_iter().zip(scales) {
             let mid = (top + bottom) / 2.0;
@@ -868,7 +863,6 @@ impl Painter<'_> {
             );
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
-                self.dc.DrawLine(a, b, &glow, 11.0 * k, &stroke);
                 self.dc.DrawLine(a, b, &cyan, 6.0 * k, &stroke);
             }
         }

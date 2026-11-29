@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-<defs>
-<radialGradient id="bg" cx="50%" cy="35%" r="75%"><stop offset="0" stop-color="#18222e"/><stop offset="1" stop-color="#07080c"/></radialGradient>
-</defs>
-<rect width="64" height="64" rx="14" fill="url(#bg)"/>
-<rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
-<g transform="translate(32 32) scale(0.86) translate(-31 -29.5)"><path d="M14 22V38" stroke="#19e6ff" stroke-width="8" stroke-linecap="round"/><path d="M48 8V40A11 11 0 0 1 26 40V37" fill="none" stroke="#eef2f6" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="3.5 1.5 55 55"><path d="M14 22V38" stroke="#19c8eb" stroke-width="8" stroke-linecap="round"/><path d="M48 8V40A11 11 0 0 1 26 40V37" fill="none" stroke="#0b8fae" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>

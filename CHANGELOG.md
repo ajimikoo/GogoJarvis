@@ -3,6 +3,9 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.6.14
+- Tampilan lebih bersih tanpa efek glow: logo J-Wave kini datar tanpa pendar, dan pulau di tepi atas layar tidak lagi memakai bayangan lembut. Ikon aplikasi, installer, dan tray kini transparan tanpa kotak latar. Ikon tray otomatis berganti warna gelap saat taskbar Windows memakai tema terang, dan logo di Pengaturan mengikuti tema terang/gelap.
+
 ## 0.6.13
 - Ollama dihapus dari pilihan AI: Jarvis kini hanya memakai Gemini atau Groq. Kalau sebelumnya memakai Ollama, pilih Gemini atau Groq di Pengaturan > Model AI.
 - Overlay baru “Pulau”: menyatu dengan tepi atas layar dan melebar sesuai status Jarvis (mendengarkan, memproses, bicara). Logo J-Wave jadi penandanya: bar cyan bergerak sesuai status, titik coral menyala saat mikrofon mendengarkan. Pulau digambar langsung oleh kartu grafis (Direct2D), tanpa mesin web, dan berhenti menggambar sama sekali saat diam. Gaya kartu kaca lama dan pilihan posisinya dihapus.

@@ -13,13 +13,6 @@
 
   --r-inner: 8px; --r-el: 12px; --r-box: 16px; --r-chat: 28px;
   --ease: cubic-bezier(0.24, 1, 0.4, 1); --fast: 175ms; --med: 410ms;
-
-  /* Kaca overlay selalu gelap karena berada di atas desktop. */
-  --glass-alpha: 0.46;
-  --glass: rgba(18, 20, 26, var(--glass-alpha));
-  --glass-line: rgba(255, 255, 255, 0.16);
-  --glass-text: #ffffff; --glass-text-2: rgba(255, 255, 255, 0.62);
-  --glow: #6d9cfe;
 }
 @media (prefers-color-scheme: dark) {
   :root {
