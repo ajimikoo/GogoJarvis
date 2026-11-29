@@ -8,6 +8,7 @@ let gpuBuild = false;
 let downloading = null;
 let toastTimer;
 let aiProviders = [];
+let voiceStatus = { windows_voice: null, engine: null };
 
 function toast(text, isError = false) {
   const t = $("toast");
@@ -30,6 +31,7 @@ function render(s) {
   pressed("prefix", s.prefix);
   pressed("whisper_model", s.whisper_model);
   pressed("stt", s.stt);
+  pressed("tts", s.tts);
   pressed("acceleration", s.acceleration);
   $("hide_after_secs").value = String(s.hide_after_secs);
   $("language").value = s.language;
@@ -98,8 +100,41 @@ async function loadModelList(p) {
 
 const VOICE_NAMES = { "voice-id": "Bahasa Indonesia", "voice-en-gb": "English (Alan)", "voice-en-us": "English (Lessac)" };
 
+const LOCALES = { "voice-id": "id-ID", "voice-en-gb": "en-GB", "voice-en-us": "en-US" };
+const LANG_NAMES = { "id-ID": "Bahasa Indonesia", "en-GB": "English (Inggris)", "en-US": "English (Amerika)" };
+
+async function loadVoiceStatus() {
+  try {
+    voiceStatus = await invoke("voice_status");
+  } catch {
+    voiceStatus = { windows_voice: null, engine: null };
+  }
+  renderVoice();
+}
+
+// Sama dengan voice::prefers_windows: Otomatis = Windows untuk Bahasa Indonesia.
+function prefersWindows() {
+  if (settings.tts === "windows") return true;
+  if (settings.tts === "piper") return false;
+  return (LOCALES[settings.voice] ?? "id-ID") === "id-ID";
+}
+
 function renderVoice() {
   if (!settings) return;
+  const locale = LOCALES[settings.voice] ?? "id-ID";
+  const lang = LANG_NAMES[locale];
+  const wantWindows = prefersWindows();
+  const usingWindows = voiceStatus.engine === "windows";
+  const auto = settings.tts === "auto" ? "Otomatis: " : "";
+  $("tts_note").textContent = usingWindows
+    ? `${auto}${voiceStatus.windows_voice} dari Windows. Offline, langsung jalan, tanpa unduhan.`
+    : wantWindows
+      ? `${auto}suara Windows ${lang} belum terpasang, jadi sementara pakai Piper.`
+      : `${auto}Piper, suara offline yang diunduh sekali. Paling bagus untuk English.`;
+  $("winvoice_row").hidden = !wantWindows || !!voiceStatus.windows_voice;
+  $("winvoice_note").textContent = `Di Windows: Waktu & bahasa > Ucapan > Tambah suara, pilih ${lang}. Setelah terpasang, buka lagi tab ini.`;
+  // Suara Windows dipakai: Piper tidak perlu diunduh.
+  $("voice_dl_row").hidden = usingWindows && wantWindows;
   const m = models.find((x) => x.key === settings.voice);
   const engine = models.find((x) => x.key === "piper");
   const busy = downloading === settings.voice;
@@ -113,7 +148,7 @@ function renderVoice() {
   $("voice_download").disabled = busy;
   $("voice_download").textContent = busy ? "Mengunduh…" : "Unduh suara";
   $("voice_progress").hidden = !busy;
-  $("test_voice").disabled = !installed;
+  $("test_voice").disabled = !installed && !voiceStatus.engine;
 }
 
 const KIND_LABEL = { app: "Aplikasi / folder", url: "Situs", shell: "Perintah" };
@@ -325,6 +360,7 @@ async function loadMics() {
 async function loadModels() {
   models = await invoke("model_status");
   renderModel();
+  loadVoiceStatus();
 }
 
 // ---------- Riwayat ----------
@@ -426,6 +462,7 @@ document.querySelectorAll(".nav").forEach((n) =>
     document.querySelectorAll(".nav").forEach((x) => x.setAttribute("aria-selected", String(x === n)));
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.dataset.panel !== n.dataset.tab));
     if (n.dataset.tab === "prefix") loadMics();
+    if (n.dataset.tab === "suara") loadVoiceStatus();
     if (n.dataset.tab === "riwayat") loadHistory();
     if (n.dataset.tab === "ai") loadMemory();
     if (n.dataset.tab === "perintah") loadMisses();
@@ -437,7 +474,7 @@ for (const id of ["launch_at_startup", "auto_update", "island_media", "voice_ena
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
-for (const id of ["prefix", "stt", "whisper_model", "acceleration"]) {
+for (const id of ["prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
@@ -499,7 +536,11 @@ $("update_btn").addEventListener("click", async () => {
 listen("update://status", (e) => renderUpdate(e.payload));
 
 $("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
-$("voice").addEventListener("change", (e) => save({ voice: e.target.value }));
+$("voice").addEventListener("change", (e) => save({ voice: e.target.value }).then(loadVoiceStatus));
+$("tts").addEventListener("click", () => saveQueue.then(loadVoiceStatus));
+// Kembali dari Settings Windows setelah memasang suara: perbarui statusnya.
+window.addEventListener("focus", () => settings && loadVoiceStatus());
+$("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
 $("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));
 $("voice_volume").addEventListener("input", (e) => ($("voice_volume_out").textContent = `${e.target.value}%`));

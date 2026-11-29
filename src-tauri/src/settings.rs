@@ -132,7 +132,11 @@ pub struct Settings {
     pub sensitivity: u8,
     /// Jarvis membalas dengan suara Piper (kalau suaranya sudah diunduh).
     pub voice_enabled: bool,
-    /// Kunci suara Piper, mis. "voice-id" (lihat ear::models::VOICES).
+    /// Mesin suara: "auto" (suara Windows untuk Bahasa Indonesia, Piper untuk English),
+    /// "windows", atau "piper".
+    pub tts: String,
+    /// Kunci suara Piper, mis. "voice-id" (lihat ear::models::VOICES). Juga menentukan
+    /// bahasa suara Windows.
     pub voice: String,
     /// Kecepatan bicara 50..=200 (persen).
     pub voice_speed: u8,
@@ -187,6 +191,7 @@ impl Default for Settings {
             acceleration: Acceleration::Auto,
             sensitivity: 6,
             voice_enabled: true,
+            tts: "auto".into(),
             voice: "voice-id".into(),
             voice_speed: 100,
             voice_volume: 80,
@@ -243,6 +248,9 @@ impl Settings {
         }
         self.voice_speed = self.voice_speed.clamp(50, 200);
         self.voice_volume = self.voice_volume.min(100);
+        if !matches!(self.tts.as_str(), "auto" | "windows" | "piper") {
+            self.tts = "auto".into();
+        }
         if !self.voice.starts_with("voice-") {
             self.voice = Settings::default().voice;
         }

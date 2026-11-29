@@ -51,7 +51,7 @@ Sambungkan Gemini atau Groq dengan API key sendiri untuk pertanyaan bebas. AI bi
 <td valign="top">
 
 ### 🔊 Suara lokal
-Balasan diucapkan Piper TTS di PC kamu, dengan suara Indonesia dan Inggris. Jawaban AI mulai terdengar kalimat per kalimat.
+Balasan diucapkan di PC kamu tanpa internet: suara Windows (Microsoft Andika) untuk Bahasa Indonesia, Piper untuk English. Jawaban AI mulai terdengar kalimat per kalimat.
 
 </td>
 <td valign="top">
@@ -91,7 +91,7 @@ Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfir
 ## Mulai dalam 3 langkah
 
 1. **Unduh dan pasang.** Ambil `Jarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
-2. **Biarkan Jarvis menyiapkan diri.** Saat pertama jalan, Jarvis langsung ke tray dan mengunduh model wake word, Silero VAD, dan suara Piper (sekitar 85 MB, sekali saja).
+2. **Biarkan Jarvis menyiapkan diri.** Saat pertama jalan, Jarvis langsung ke tray dan mengunduh model wake word dan Silero VAD. Suara Piper (sekitar 85 MB, sekali saja) hanya diunduh kalau suara Windows untuk bahasamu belum terpasang.
 3. **Isi satu API key (opsional).** Klik ikon tray, pilih *Pengaturan*, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
 
 Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
@@ -105,7 +105,7 @@ Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab le
 | --- | --- |
 | **Umum** | Jalankan saat Windows menyala, pintasan, pemutar mini di pulau, briefing pagi, pembaruan otomatis |
 | **Prefix suara** | Wake word (Jarvis, Friday, Atlas, Nova, Wok) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
-| **Suara** | Suara Piper (`news_tts` Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
+| **Suara** | Mesin suara (Otomatis, Windows, atau Piper), pilihan suara (Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
 | **Model AI** | Penyedia (Gemini bawaan `gemini-3.8-flash`, Groq bawaan `gpt-oss-120b`), API key di Windows Credential Manager, pilihan model, memori |
 | **Perintah & aplikasi** | Tabel perintah buatan sendiri, folder musik, dan daftar ucapan yang sering tidak dikenali |
 | **Riwayat** | 300 percakapan terakhir, tersimpan lokal |
@@ -117,7 +117,7 @@ Jarvis mengecek rilis baru saat mulai dan setiap 6 jam. Kalau *Perbarui otomatis
 
 Jarvis tidak punya akun, analitik, atau server sendiri.
 
-- **Selalu lokal:** deteksi wake word, suara balasan Piper, riwayat, memori, dan log.
+- **Selalu lokal:** deteksi wake word, suara balasan (Windows atau Piper), riwayat, memori, dan log.
 - **Ke cloud hanya kalau kamu atur:** potongan suara perintah dan teks percakapan ke Groq atau Gemini, memakai API key milikmu sendiri.
 - **Clipboard dan jendela aktif** hanya dibaca kalau kamu memintanya.
 - **Uninstall** menghapus entri autostart, dan centang *Delete the application data* menghapus semua data lokal.
@@ -208,7 +208,7 @@ src-tauri/
   src/commands.rs    # command yang dipanggil UI lewat invoke
   src/ear/           # mikrofon, resample, openWakeWord, Silero VAD, STT Groq/Gemini/Whisper, unduh model
   src/hands/         # pengurai perintah, aksi Windows, tutup jendela, Spotify/YouTube, musik lokal
-  src/voice.rs       # proses latar Piper TTS (streaming per kalimat) dan pemutar audio cpal
+  src/voice.rs       # suara Windows atau Piper TTS (streaming per kalimat) dan pemutar audio cpal
   src/brain.rs       # klien AI OpenAI-compatible (Gemini, Groq) + tool calling
   src/memory.rs      # memori fakta kecil (facts.json)
   src/wiki.rs        # cadangan jawaban dari Wikipedia

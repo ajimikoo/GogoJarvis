@@ -69,7 +69,11 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
             optional: true,
         });
     }
-    if !have(models::PIPER.key) || !have(&s.voice) {
+    // Suara Windows (Andika) dipakai untuk Bahasa Indonesia: Piper tidak perlu diunduh.
+    let loc = crate::voice::locale(&s.voice);
+    let windows_voice =
+        crate::voice::prefers_windows(&s.tts, loc) && crate::winvoice::voice_name(loc).is_some();
+    if !windows_voice && (!have(models::PIPER.key) || !have(&s.voice)) {
         let voice = models::spec(&s.voice);
         let engine = if have(models::PIPER.key) {
             0
