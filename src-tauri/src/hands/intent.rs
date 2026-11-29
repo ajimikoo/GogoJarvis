@@ -710,7 +710,10 @@ mod tests {
         assert_eq!(p("kecilkan volume dua puluh lima"), Intent::VolumeDown(25));
         assert_eq!(p("besarkan suara setengah"), Intent::VolumeUp(50));
         assert_eq!(p("volume down 15%"), Intent::VolumeDown(15));
-        assert_eq!(p("volume down one hundred percent"), Intent::VolumeDown(100));
+        assert_eq!(
+            p("volume down one hundred percent"),
+            Intent::VolumeDown(100)
+        );
         assert_eq!(p("naikkan suara sedikit"), Intent::VolumeUp(4));
         assert_eq!(p("kecilkan suaranya"), Intent::VolumeDown(10));
         assert_eq!(p("matikan layarnya"), Intent::ScreenOff);

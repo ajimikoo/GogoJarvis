@@ -298,6 +298,7 @@ fn listen(
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
     let mut last_device_check = Instant::now();
+    let retry_at = Instant::now() + Duration::from_secs(30);
     // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
     // tidak ada ucapan, atau Whisper yang salah dengar.
     let mut window_start = Instant::now();
@@ -319,7 +320,8 @@ fn listen(
                 let now_present = capture::has_device(wanted);
                 let reappeared = now_present && !wanted_present;
                 wanted_present = now_present;
-                if reappeared && mic.id.as_deref() != Some(wanted) {
+                let retry_due = now_present && !vad.in_speech() && Instant::now() >= retry_at;
+                if mic.id.as_deref() != Some(wanted) && (reappeared || retry_due) {
                     log::info!("mikrofon pilihan tersambung kembali, membuka ulang");
                     return;
                 }
