@@ -118,6 +118,33 @@ File data lokal:
 - Pengaturan: `%APPDATA%\id.gogojarvis.app\config.toml`
 - Model, riwayat, dan log crash: `%LOCALAPPDATA%\id.gogojarvis.app\`
 
+## Privasi
+
+Jarvis tidak punya akun, analitik, atau server sendiri. Rincian apa yang tersimpan lokal dan apa yang dikirim ke Groq, Gemini, atau layanan lain ada di [PRIVACY.md](PRIVACY.md).
+
+## Code signing policy
+
+> Ringkasan: installer Windows rencananya akan ditandatangani lewat program gratis SignPath Foundation. Saat ini installer **belum** ditandatangani.
+
+Windows installers of Jarvis are planned to be signed through the free code signing program of the [SignPath Foundation](https://signpath.org/). Until that is approved and set up, releases are **not yet signed**. Once it is active:
+
+- Free code signing will be provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- Only installers built by GitHub Actions from this repository's `main` branch (the *Release* step in [`ci.yml`](.github/workflows/ci.yml)) will be submitted for signing. Locally built binaries are never signed.
+- Every signing request will be approved manually by an approver listed below.
+
+### Team roles
+
+| Role | Members |
+| --- | --- |
+| Committers and reviewers | [ajimikoo](https://github.com/ajimikoo) |
+| Approvers | [ajimikoo](https://github.com/ajimikoo) |
+
+Contributions from people outside this list arrive as pull requests and are reviewed by a committer before they are merged.
+
+### Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Speech and text are sent to Groq or Google Gemini only after the user enters their own API key for that service; everything else stays on the user's computer. See [PRIVACY.md](PRIVACY.md) for the full list.
+
 ## Lisensi
 
 [MIT](LICENSE)

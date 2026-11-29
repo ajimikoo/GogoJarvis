@@ -53,7 +53,13 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
+    "publisher": "ajimikoo",
+    "copyright": "Copyright (c) 2026 ajimikoo",
+    "homepage": "https://github.com/ajimikoo/GogoJarvis",
+    "license": "MIT",
+    "category": "Utility",
     "shortDescription": "Asisten suara Windows di system tray dengan overlay kaca transparan",
+    "longDescription": "Jarvis is an open-source voice assistant for Windows that lives in the system tray. It listens for a local wake word, controls Windows apps and media, and can optionally use Groq or Google Gemini with the user's own API key.",
     "windows": {
       "nsis": {
         "installMode": "currentUser"

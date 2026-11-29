@@ -2,6 +2,9 @@
 name = "gogojarvis"
 version = "0.6.13"
 description = "Asisten suara Windows di system tray dengan overlay kaca transparan"
+authors = ["ajimikoo"]
+license = "MIT"
+repository = "https://github.com/ajimikoo/GogoJarvis"
 edition = "2021"
 rust-version = "1.77"
 
