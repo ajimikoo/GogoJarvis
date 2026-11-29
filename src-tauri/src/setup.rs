@@ -145,9 +145,10 @@ pub fn first_run(app: &AppHandle) {
         }
     }
     // Model wajib yang belum ada, atau model wake word siap unduh ("Hey Jarvis"/"Hey Luna").
-    if missing(app, &s).iter().any(|i| {
-        !i.optional || models::is_prebuilt_wake(&i.key) || i.key == models::SILERO.key
-    }) {
+    if missing(app, &s)
+        .iter()
+        .any(|i| !i.optional || models::is_prebuilt_wake(&i.key) || i.key == models::SILERO.key)
+    {
         start(app);
     }
 }
