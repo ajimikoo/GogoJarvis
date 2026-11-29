@@ -32,6 +32,8 @@ strsim = "0.11"
 reqwest = { version = "0.13", features = ["stream", "multipart"] }
 futures-util = "0.3"
 tract-onnx = "0.23"
+# FFT untuk peredam gema dan fitur Voice Match (sudah ikut terpasang lewat tract).
+rustfft = "6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 keyring = { version = "3", features = ["windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

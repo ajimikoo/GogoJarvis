@@ -68,11 +68,6 @@ impl Aec {
         }
     }
 
-    /// Mulai dari nol (mis. di awal kalimat baru, speaker/ruangan bisa saja berubah).
-    pub fn reset(&mut self) {
-        *self = Self::new();
-    }
-
     /// Pengurangan gema saat ini dalam dB (untuk log).
     pub fn erle_db(&self) -> f32 {
         10.0 * self.erle.max(1e-6).log10()

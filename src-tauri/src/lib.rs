@@ -144,6 +144,10 @@ pub fn run() {
             commands::top_misses,
             commands::clear_misses,
             commands::briefing_now,
+            commands::voice_match_status,
+            commands::voice_enroll_start,
+            commands::voice_enroll_cancel,
+            commands::voice_match_reset,
             island::media_control,
             tray::tray_action,
         ])

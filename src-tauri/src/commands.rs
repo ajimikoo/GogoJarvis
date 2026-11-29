@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::ear::{capture, models, Ear, EarStatus};
+use crate::ear::{capture, models, voicematch, Ear, EarStatus};
 use crate::{
     assistant, hotkey,
     settings::{Settings, SettingsStore},
@@ -287,4 +287,48 @@ pub async fn briefing_now(app: AppHandle) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct VoiceMatchStatus {
+    /// Model Voice Match sudah diunduh.
+    model: bool,
+    /// Suara sudah didaftarkan.
+    enrolled: bool,
+    enrolling: bool,
+    phrases: usize,
+}
+
+#[tauri::command]
+pub fn voice_match_status(app: AppHandle) -> VoiceMatchStatus {
+    VoiceMatchStatus {
+        model: models::is_installed(&app, models::SPEAKER.key),
+        enrolled: voicematch::load_print(&app).is_some(),
+        enrolling: app.state::<Ear>().is_enrolling(),
+        phrases: voicematch::ENROLL_PHRASES,
+    }
+}
+
+/// Mulai merekam kalimat pendaftaran (model harus sudah diunduh).
+#[tauri::command]
+pub fn voice_enroll_start(app: AppHandle) -> Result<(), String> {
+    if !models::is_installed(&app, models::SPEAKER.key) {
+        return Err("Model Voice Match belum diunduh".into());
+    }
+    if app.state::<crate::assistant::Assistant>().is_muted() {
+        return Err("Mikrofon sedang dibisukan".into());
+    }
+    app.state::<Ear>().start_enroll();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_enroll_cancel(app: AppHandle) {
+    app.state::<Ear>().cancel_enroll();
+}
+
+/// Hapus sidik suara yang tersimpan.
+#[tauri::command]
+pub fn voice_match_reset(app: AppHandle) {
+    voicematch::delete_print(&app);
 }

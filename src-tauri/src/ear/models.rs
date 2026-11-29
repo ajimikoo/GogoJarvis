@@ -1,6 +1,6 @@
 //! Model diunduh saat pertama kali dipakai ke `%LOCALAPPDATA%\id.gogojarvis.app\models\`:
 //! Whisper (pengenalan suara), openWakeWord (deteksi prefix), Silero (deteksi suara),
-//! dan Piper (suara balasan).
+//! Piper (suara balasan), dan model Voice Match (hanya kalau dinyalakan).
 
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -54,6 +54,14 @@ pub const SILERO: ModelSpec = ModelSpec {
     file: "silero_vad_16k.onnx",
     url: "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k_op15.onnx",
     approx_mb: 2,
+};
+
+/// Voice Match: WeSpeaker ResNet34 (VoxCeleb), diunduh hanya kalau Voice Match dinyalakan.
+pub const SPEAKER: ModelSpec = ModelSpec {
+    key: "speaker-match",
+    file: "wespeaker_en_voxceleb_resnet34.onnx",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx",
+    approx_mb: 26,
 };
 
 /// Model satu kata untuk tiap prefix. Dilatih dengan `training/` lalu diunggah
@@ -153,7 +161,7 @@ pub fn wake_key(prefix: &str) -> String {
 fn all() -> impl Iterator<Item = ModelSpec> {
     WHISPER_MODELS
         .into_iter()
-        .chain([OWW_MEL, OWW_EMBED, SILERO])
+        .chain([OWW_MEL, OWW_EMBED, SILERO, SPEAKER])
         .chain(WAKE_WORDS)
         .chain([PIPER])
         .chain(VOICES)
@@ -248,6 +256,7 @@ fn expected_bytes(key: &str) -> Option<u64> {
         "wake-hey-jarvis" => Some(1_271_370),
         "wake-hey-luna" => Some(206_975),
         "silero-vad" => Some(1_250_932),
+        "speaker-match" => Some(26_534_365),
         _ => None,
     }
 }

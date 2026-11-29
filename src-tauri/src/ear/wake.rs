@@ -81,6 +81,8 @@ pub struct WakeWord {
     embed: Plan,
     word: Plan,
     threshold: f32,
+    /// Ambang dinaikkan sedikit (saat mendengar barge-in selagi Jarvis bicara).
+    strict: bool,
     raw: VecDeque<f32>,
     pending: Vec<f32>,
     mels: VecDeque<[f32; 32]>,
@@ -120,6 +122,7 @@ impl WakeWord {
             embed: load(embed, &[1, MEL_WINDOW, 32, 1])?,
             word: load(word, &[1, FEATURES, EMBED_DIM])?,
             threshold,
+            strict: false,
             raw: VecDeque::from(vec![0.0; CHUNK + MEL_CONTEXT]),
             pending: Vec::new(),
             // openWakeWord mengisi awal buffer mel dengan 1.
@@ -142,6 +145,20 @@ impl WakeWord {
     /// (potongan 80 ms yang masuk, embedding yang dihitung): penghematan tahap pertama.
     pub fn stats(&self) -> (u64, u64) {
         (self.chunks_seen as u64, self.embeds)
+    }
+
+    /// Ambang lebih tinggi selama Jarvis bicara: sisa gema yang lolos peredam
+    /// tidak boleh memicu barge-in palsu.
+    pub fn set_strict(&mut self, strict: bool) {
+        self.strict = strict;
+    }
+
+    fn effective_threshold(&self) -> f32 {
+        if self.strict {
+            (self.threshold + 0.1).min(0.95)
+        } else {
+            self.threshold
+        }
     }
 
     /// Paksa tahap kedua aktif sebentar (mis. mendengar barge-in selagi Jarvis bicara,
@@ -239,7 +256,7 @@ impl WakeWord {
         if self.cooldown > 0 {
             return Ok(false);
         }
-        if score >= self.threshold {
+        if score >= self.effective_threshold() {
             self.cooldown = 12; // ~1 detik
             return Ok(true);
         }

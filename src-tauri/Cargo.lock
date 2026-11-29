@@ -1811,6 +1811,7 @@ dependencies = [
  "keyring",
  "log",
  "reqwest",
+ "rustfft",
  "serde",
  "serde_json",
  "strsim",
