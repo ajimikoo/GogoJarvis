@@ -130,7 +130,7 @@ async fn send_gemini(
     let status = res.status();
     let text = res.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
-        log::warn!("gemini stt {status} ({model}): {text}");
+        log::warn!("gemini stt {status} ({model})");
         return Err(match status.as_u16() {
             400 if text.to_lowercase().contains("api key") => {
                 "API key Gemini ditolak. Periksa kuncinya di Pengaturan > Model AI.".into()
@@ -225,7 +225,7 @@ async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String
     let status = res.status();
     let body = res.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
-        log::warn!("groq stt {status}: {body}");
+        log::warn!("groq stt {status}");
         return Err(match status.as_u16() {
             401 | 403 => "API key Groq ditolak. Periksa kuncinya di Pengaturan > AI.".into(),
             429 => "Batas pemakaian Groq tercapai. Coba lagi sebentar lagi.".into(),

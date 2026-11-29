@@ -829,7 +829,7 @@ fn version(model: &str) -> f64 {
 /// Tanyakan ke AI, jalankan tool yang dipanggil, dan kembalikan hasil untuk overlay + suara.
 #[allow(dead_code)]
 pub fn ask(app: &AppHandle, text: &str, s: &Settings) -> Outcome {
-    ask_streaming(app, text, s, &|_| {})
+    ask_streaming(app, text, s, &|_| {}, &|| true)
 }
 
 /// Seperti `ask`, tetapi setiap kalimat jawaban yang sudah lengkap langsung diberikan ke
@@ -840,7 +840,11 @@ pub fn ask_streaming(
     text: &str,
     s: &Settings,
     on_sentence: &dyn Fn(&str),
+    alive: &dyn Fn() -> bool,
 ) -> Outcome {
+    if !alive() {
+        return Outcome::default();
+    }
     let brain = app.state::<Brain>();
     let mut messages = vec![json!({"role": "system", "content": system_prompt(s)})];
     messages.extend(brain.recent());
@@ -873,6 +877,9 @@ pub fn ask_streaming(
         }
     };
     let streaming = tauri::async_runtime::block_on(chat_stream(s, messages.clone(), &mut on_text));
+    if !alive() {
+        return Outcome::default();
+    }
     let reply = match streaming {
         Ok(r) => Ok(r),
         Err(e) if streamed.is_empty() => {
@@ -899,25 +906,22 @@ pub fn ask_streaming(
         }
     };
 
+    if !alive() {
+        return Outcome::default();
+    }
+
     // Jalankan aksi yang diminta AI lewat jalur yang sama dengan perintah suara
     // (termasuk "buka Spotify" + play_pause → putar di Spotify tanpa jeda).
     let intents: Vec<Intent> = reply
         .calls
         .iter()
-        .filter_map(|(name, args)| {
-            let intent = tool_intent(name, args, s);
-            match &intent {
-                Some(i) => log::info!("AI → {i:?}"),
-                None => log::warn!("AI memanggil tool tidak dikenal: {name} {args}"),
-            }
-            intent
-        })
+        .filter_map(|(name, args)| tool_intent(name, args, s))
         .collect();
     let had_calls = !intents.is_empty();
     let mut said = Vec::new();
     let mut combined = Outcome::default();
     if had_calls {
-        combined = hands::run_steps(intents, s);
+        combined = hands::run_steps(intents, s, alive);
         said.push(std::mem::take(&mut combined.reply));
     }
     let text_reply = speakable(&reply.text);
@@ -943,7 +947,7 @@ pub fn ask_streaming(
     // Tidak ada aksi dan tidak ada teks (jawaban terpotong, diblokir, atau tool tidak dikenal):
     // jangan bilang "Sudah." seolah-olah ada yang dikerjakan.
     if combined.reply.is_empty() {
-        log::warn!("AI tidak memberi jawaban maupun aksi untuk “{text}”");
+        log::warn!("AI tidak memberi jawaban maupun aksi");
         combined.reply = if s.language == "en" {
             "Sorry, the AI gave no answer. Please try again."
         } else {
@@ -966,6 +970,9 @@ pub fn ask_streaming(
             // Tidak sama persis (jarang): jangan ulangi kalimat yang sudah terucap.
             combined.reply.clone()
         };
+    }
+    if !alive() {
+        return Outcome::default();
     }
     brain.remember(text, &combined.reply);
     crate::memory::extract_in_background(text, s);

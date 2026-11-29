@@ -240,9 +240,16 @@ function renderModel() {
     : "Versi ini dibangun tanpa dukungan GPU, jadi semua pilihan berjalan di CPU.";
 }
 
-async function save(patch) {
+let saveQueue = Promise.resolve();
+
+function save(patch) {
+  saveQueue = saveQueue.then(() => persistSettings(patch));
+  return saveQueue;
+}
+
+async function persistSettings(patch) {
   try {
-    settings = await invoke("save_settings", { settings: { ...settings, ...patch } });
+    settings = await invoke("save_settings", { patch });
     render(settings);
     toast("Tersimpan");
   } catch (err) {

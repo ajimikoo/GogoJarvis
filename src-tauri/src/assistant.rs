@@ -66,8 +66,12 @@ impl Assistant {
         self.generation.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn is_current(&self, gen: u64) -> bool {
-        self.generation.load(Ordering::SeqCst) == gen
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn is_current(&self, gen: u64) -> bool {
+        self.generation() == gen
     }
 
     fn set_pending(&self, intent: Intent) {
@@ -148,8 +152,18 @@ pub fn listening(app: &AppHandle, heard: &str) {
 }
 
 /// Perintah lengkap sudah terdengar: jalankan, tampilkan balasan, lalu ucapkan dengan Piper.
-pub fn command(app: &AppHandle, heard: &str, command: &str) {
-    let gen = app.state::<Assistant>().next_generation();
+pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
+    let assistant = app.state::<Assistant>();
+    let gen = session.wrapping_add(1);
+    if assistant.is_muted()
+        || assistant
+            .generation
+            .compare_exchange(session, gen, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+    {
+        return;
+    }
+    app.state::<Ear>().disarm();
     let started = Instant::now();
     let mut p = StatePayload {
         state: AssistantState::Thinking,
@@ -162,7 +176,10 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
     let app = app.clone();
     let command = command.to_string();
     std::thread::spawn(move || {
-        let alive = || app.state::<Assistant>().is_current(gen);
+        let alive = || {
+            let assistant = app.state::<Assistant>();
+            assistant.is_current(gen) && !assistant.is_muted()
+        };
         let settings = app.state::<SettingsStore>().get();
         let voice_settings = voice::effective(&app, settings.clone());
         // Kalimat yang dikirim ke suara selama balasan masih disusun (streaming AI).
@@ -190,7 +207,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
                 live.latency_ms = Some(started.elapsed().as_millis() as u32);
                 emit(&app, &live);
             };
-            let (outcome, asked_ai) = decide(&app, &command, &settings, &on_sentence);
+            let (outcome, asked_ai) = decide(&app, &command, &settings, &on_sentence, &alive);
             if !alive() {
                 drop(tx);
                 let _ = speaker.join();
@@ -210,7 +227,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str) {
             p.action = outcome.action.clone();
             p.latency_ms = Some(started.elapsed().as_millis() as u32);
             emit(&app, &p);
-            if settings.history_enabled {
+            if app.state::<SettingsStore>().get().history_enabled {
                 history::add(&app, &p.partial, &p.reply, p.action.clone(), p.latency_ms);
             }
 
@@ -289,7 +306,11 @@ fn decide(
     command: &str,
     settings: &crate::settings::Settings,
     on_sentence: &dyn Fn(&str),
+    alive: &dyn Fn() -> bool,
 ) -> (Outcome, bool) {
+    if !alive() {
+        return (Outcome::default(), false);
+    }
     let pending = app.state::<Assistant>().take_pending();
     let followup = app.state::<Assistant>().take_followup();
     let ai = brain::configured(settings);
@@ -298,15 +319,15 @@ fn decide(
     // bukan perintah lokal.
     let mut outcome = if followup && pending.is_none() && ai {
         asked_ai = true;
-        brain::ask_streaming(app, command, settings, on_sentence)
+        brain::ask_streaming(app, command, settings, on_sentence, alive)
     } else {
-        hands::handle(command, settings, pending)
+        hands::handle(command, settings, pending, alive)
     };
     let local_miss = outcome.unknown;
-    if outcome.unknown && ai && !asked_ai {
-        log::info!("tidak dikenal lokal, tanya AI: “{command}”");
+    if alive() && outcome.unknown && ai && !asked_ai {
+        log::info!("perintah tidak dikenal lokal, tanya AI");
         asked_ai = true;
-        outcome = brain::ask_streaming(app, command, settings, on_sentence);
+        outcome = brain::ask_streaming(app, command, settings, on_sentence, alive);
     }
     // Cadangan offline: AI tidak ada atau gagal → pertanyaan dijawab dari Wikipedia.
     let mut via = if asked_ai && !outcome.ai_failed {
@@ -314,7 +335,8 @@ fn decide(
     } else {
         "none"
     };
-    if settings.offline_fallback && (outcome.ai_failed || (outcome.unknown && !asked_ai)) {
+    if alive() && settings.offline_fallback && (outcome.ai_failed || (outcome.unknown && !asked_ai))
+    {
         if let Some(answer) = wiki::answer(command, &settings.language, outcome.ai_failed) {
             outcome = Outcome {
                 reply: answer,
@@ -325,13 +347,12 @@ fn decide(
             via = "wikipedia";
         }
     }
-    if local_miss {
+    if local_miss && alive() && app.state::<SettingsStore>().get().history_enabled {
         misses::record(command, via, outcome.action.clone());
     }
     log::info!(
-        "hasil: aksi {:?}, balasan “{}”",
-        outcome.action,
-        outcome.reply
+        "perintah diproses: aksi={}, sumber={via}",
+        outcome.action.is_some()
     );
     (outcome, asked_ai)
 }
@@ -385,6 +406,7 @@ pub fn say(app: &AppHandle, message: &str) {
 pub fn cancel(app: &AppHandle) {
     app.state::<Assistant>().next_generation();
     app.state::<Assistant>().take_pending();
+    app.state::<Assistant>().take_followup();
     app.state::<Ear>().disarm();
     finish(app);
 }

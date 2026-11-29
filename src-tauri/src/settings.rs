@@ -208,6 +208,20 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn with_patch(
+        &self,
+        patch: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, String> {
+        let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        value
+            .as_object_mut()
+            .expect("Settings serializes as an object")
+            .extend(patch);
+        serde_json::from_value::<Self>(value)
+            .map(Self::sanitized)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.glass_opacity = self.glass_opacity.clamp(20, 90);
         self.hide_after_secs = self.hide_after_secs.clamp(1, 30);
@@ -327,5 +341,25 @@ impl SettingsStore {
         fs::rename(&tmp, &self.path).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
         *self.current.lock().unwrap() = settings.clone();
         Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_patches_keep_prior_changes() {
+        let settings = Settings::default()
+            .with_patch(
+                serde_json::from_value(serde_json::json!({"voice_enabled": false})).unwrap(),
+            )
+            .unwrap()
+            .with_patch(
+                serde_json::from_value(serde_json::json!({"history_enabled": false})).unwrap(),
+            )
+            .unwrap();
+        assert!(!settings.voice_enabled);
+        assert!(!settings.history_enabled);
     }
 }
