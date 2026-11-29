@@ -3,6 +3,9 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.6.17
+- Warna baru “Grafit + Amber”: logo, pulau, ikon tray, ikon aplikasi, dan jendela Pengaturan kini memakai grafit hangat dengan aksen amber, seperti lampu VU meter di perangkat audio. Titik mikrofon jadi merah rekam. Bar logo di pulau mendapat glow amber tipis.
+
 ## 0.6.16
 - Perintah untuk menaikkan atau menurunkan volume mengikuti angka yang disebut, misalnya “naikkan volume 20 persen”.
 - Ucapan pelan lebih mudah tertangkap. Mode mikrofon otomatis memprioritaskan mikrofon headset dan beralih saat headset disambungkan atau dilepas.

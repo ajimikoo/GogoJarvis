@@ -1,6 +1,6 @@
 [package]
 name = "gogojarvis"
-version = "0.6.16"
+version = "0.6.17"
 description = "Asisten suara Windows di system tray dengan overlay kaca transparan"
 authors = ["GogoJarvis contributors"]
 license = "MIT"
