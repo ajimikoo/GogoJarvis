@@ -252,4 +252,4 @@ Jarvis berdiri di atas proyek-proyek open source ini:
 
 ## Lisensi
 
-[MIT](LICENSE) © 2026 ajimikoo
+[MIT](LICENSE) © 2026 GogoJarvis contributors
