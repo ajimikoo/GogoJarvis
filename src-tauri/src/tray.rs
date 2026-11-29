@@ -14,7 +14,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::{assistant, assistant::AssistantState, windows};
+use crate::{assistant, assistant::AssistantState, mic_mute, windows};
 
 pub const TRAY_ID: &str = "jarvis";
 
@@ -135,11 +135,14 @@ impl PanelClick {
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     app.manage(Mutex::new(PanelClick::default()));
 
+    let muted = app.state::<assistant::Assistant>().is_muted();
+    let icon = if muted { Icon::Muted } else { Icon::Idle };
+    CURRENT.store(icon as u8, Ordering::Relaxed);
     let light = light_taskbar();
     LIGHT.store(light, Ordering::Relaxed);
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(Image::from_bytes(Icon::Idle.bytes(light))?)
-        .tooltip("Jarvis · siaga")
+        .icon(Image::from_bytes(icon.bytes(light))?)
+        .tooltip(muted_tooltip(muted))
         .on_tray_icon_event(|tray, event| {
             let app = tray.app_handle();
             let click = app.state::<Mutex<PanelClick>>();
@@ -282,7 +285,7 @@ pub fn tray_action(window: WebviewWindow, action: Action) -> Result<bool, String
     let app = window.app_handle();
     match action {
         Action::State => {}
-        Action::ToggleMute => set_muted(app, !app.state::<assistant::Assistant>().is_muted()),
+        Action::ToggleMute => toggle_mute(app)?,
         Action::Settings => {
             window.hide().map_err(|e| e.to_string())?;
             windows::show_settings(app);
@@ -293,16 +296,31 @@ pub fn tray_action(window: WebviewWindow, action: Action) -> Result<bool, String
     Ok(app.state::<assistant::Assistant>().is_muted())
 }
 
-fn set_muted(app: &AppHandle, muted: bool) {
-    app.state::<assistant::Assistant>().set_muted(muted);
+fn toggle_mute(app: &AppHandle) -> Result<(), String> {
+    let assistant = app.state::<assistant::Assistant>();
+    let muted = !assistant.is_muted();
     if muted {
+        assistant.set_muted(true);
         assistant::cancel(app);
     }
-    set_icon(
-        app,
-        if muted { Icon::Muted } else { Icon::Idle },
-        muted_tooltip(muted),
-    );
+    let saved = mic_mute::save(&crate::data_dir().join(mic_mute::FILE_NAME), muted);
+    if !muted {
+        saved.as_ref().map_err(|e| {
+            let message = format!("Gagal mengaktifkan mikrofon: {e}");
+            log::warn!("{message}");
+            message
+        })?;
+        assistant.set_muted(false);
+    }
+    let tooltip = match saved {
+        Ok(()) => muted_tooltip(muted),
+        Err(e) => {
+            log::warn!("Status bisu mikrofon gagal disimpan: {e}");
+            "Jarvis · mikrofon dibisukan sementara (gagal menyimpan)"
+        }
+    };
+    set_icon(app, if muted { Icon::Muted } else { Icon::Idle }, tooltip);
+    Ok(())
 }
 
 fn muted_tooltip(muted: bool) -> &'static str {
