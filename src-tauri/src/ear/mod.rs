@@ -323,6 +323,11 @@ fn listen(
     let mut segments = 0u32;
     // Peredam gema: hanya ada selama Jarvis bicara.
     let mut echo: Option<EchoState> = None;
+    // Ambang ketat hanya untuk selama Jarvis bicara. `listen` bisa berhenti di tengah
+    // bicara (mis. dibisukan), jadi selalu mulai dari ambang normal.
+    if let Some(w) = wake.as_mut() {
+        w.set_strict(false);
+    }
 
     while ear.generation.load(Ordering::SeqCst) == gen {
         // Dibisukan: kembali ke `run`, yang menutup mikrofon (drop stream) selama bisu.
