@@ -347,16 +347,19 @@ impl Settings {
                 p.voice.clear();
             }
         }
-        self.alarm_custom_tones
-            .retain(|t| !t.id.trim().is_empty() && !t.path.trim().is_empty());
-        for t in &mut self.alarm_custom_tones {
+        let mut seen_tone_ids = std::collections::HashSet::new();
+        self.alarm_custom_tones.retain_mut(|t| {
             t.id = t.id.trim().to_string();
+            t.path = t.path.trim().to_string();
+            if t.id.is_empty() || t.path.is_empty() || !seen_tone_ids.insert(t.id.clone()) {
+                return false;
+            }
             t.name = t.name.trim().chars().take(80).collect();
             if t.name.is_empty() {
                 t.name = "Nada kustom".into();
             }
-            t.path = t.path.trim().to_string();
-        }
+            true
+        });
         let valid_ringtone = matches!(
             self.alarm_ringtone.as_str(),
             "classic" | "radar" | "gentle" | "digital" | "morning"

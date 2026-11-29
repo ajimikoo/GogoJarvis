@@ -418,8 +418,10 @@ pub fn remove_alarm_audio(app: AppHandle, id: String) -> Result<Settings, String
     if let Some(pos) = next.alarm_custom_tones.iter().position(|t| t.id == id) {
         let removed = next.alarm_custom_tones.remove(pos);
         let p = std::path::PathBuf::from(&removed.path);
-        if p.starts_with(&dir) {
-            let _ = std::fs::remove_file(p);
+        if let (Ok(file), Ok(root)) = (std::fs::canonicalize(&p), std::fs::canonicalize(&dir)) {
+            if file.starts_with(&root) {
+                let _ = std::fs::remove_file(file);
+            }
         }
     }
     if next.alarm_ringtone == format!("custom:{id}") {

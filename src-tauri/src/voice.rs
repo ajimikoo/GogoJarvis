@@ -318,7 +318,7 @@ pub fn play_alarm_ringtone(
     {
         played_custom = play_custom_audio_file(path, volume, s.voice_volume, clamped_secs, &alive);
     }
-    if !played_custom {
+    if !played_custom && alive() {
         let (samples, rate) = alarm_ringtone_samples(ringtone_id);
         if let Err(e) = play(&samples, rate, volume, &alive, None) {
             log::debug!("alarm ringtone: {e}");
@@ -348,14 +348,18 @@ fn play_custom_audio_file(
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    if let Some((samples, rate)) = (ext == "wav")
-        .then(|| std::fs::metadata(path).ok())
-        .flatten()
-        .filter(|m| m.len() <= MAX_WAV_BYTES)
-        .and_then(|_| std::fs::read(path).ok())
-        .and_then(|bytes| parse_wav(&bytes).ok())
-        .and_then(|(samples, rate)| bound_custom_wav(samples, rate, max_secs))
-    {
+    if ext == "wav" {
+        // File WAV yang gagal validasi ukuran/format langsung jatuh ke nada bawaan,
+        // jangan diteruskan ke MCI.
+        let Some((samples, rate)) = std::fs::metadata(path)
+            .ok()
+            .filter(|m| m.len() <= MAX_WAV_BYTES)
+            .and_then(|_| std::fs::read(path).ok())
+            .and_then(|bytes| parse_wav(&bytes).ok())
+            .and_then(|(samples, rate)| bound_custom_wav(samples, rate, max_secs))
+        else {
+            return false;
+        };
         return play(&samples, rate, volume, alive, None).is_ok();
     }
     #[cfg(windows)]
@@ -411,6 +415,11 @@ fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> boo
         }
         let vol = u32::from(volume_pct.min(100)) * 10;
         let _ = send(&format!("setaudio {alias} volume to {vol}"));
+        if !alive() {
+            let _ = send(&format!("close {alias}"));
+            let _ = FreeLibrary(lib);
+            return true;
+        }
         let (play_rc, _) = send(&format!("play {alias}"));
         if play_rc == 0 {
             while alive() {
@@ -923,10 +932,18 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
                 return Err(format!("WAV {bits}-bit belum didukung"));
             }
             let end = (body + size).min(bytes.len());
-            let frame = 2 * channels as usize;
+            let ch = channels as usize;
+            let frame = 2 * ch;
+            let inv = 1.0 / (32768.0 * ch as f32);
             let samples = bytes[body..end]
                 .chunks_exact(frame)
-                .map(|f| i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0)
+                .map(|f| {
+                    let sum: f32 = f
+                        .chunks_exact(2)
+                        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32)
+                        .sum();
+                    sum * inv
+                })
                 .collect();
             return Ok((samples, rate));
         }
