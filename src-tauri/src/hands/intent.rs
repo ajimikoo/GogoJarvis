@@ -434,7 +434,10 @@ fn split_alarm_label<'a>(raw: &'a [&'a str]) -> (&'a [&'a str], String) {
         if w == "buat" && matches!(next, "alarm" | "timer" | "weker") {
             continue;
         }
-        if matches!(w, "for" | "untuk" | "buat") && looks_like_time_start(next) {
+        if matches!(w, "for" | "untuk" | "buat")
+            && looks_like_time_start(next)
+            && !raw[..pos].iter().any(|&t| looks_like_time_start(t))
+        {
             continue;
         }
         return (&raw[..pos], raw[pos + 1..].join(" ").trim().to_string());
@@ -1327,6 +1330,13 @@ mod tests {
             Intent::SetAlarmIn {
                 seconds: 1500,
                 label: String::new(),
+            }
+        );
+        assert_eq!(
+            p("set timer for 10 minutes for 7-minute workout"),
+            Intent::SetAlarmIn {
+                seconds: 600,
+                label: "7 minute workout".into(),
             }
         );
         assert_eq!(
