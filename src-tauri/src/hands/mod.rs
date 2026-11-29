@@ -430,11 +430,17 @@ fn play_spotify(query: Option<String>, l: &Lang, alive: &dyn Fn() -> bool) -> Ou
     if let Some(q) = query {
         return play_spotify_track(&q, l, alive);
     }
-    if !media::has_session("spotify") && !system::open_spotify() {
-        return Outcome::say(l.t(
-            "Spotify belum terpasang di komputer ini.",
-            "Spotify isn't installed on this computer.",
-        ));
+    if !media::has_session("spotify") {
+        match system::open_spotify() {
+            system::SpotifyLaunch::Opened => {}
+            system::SpotifyLaunch::Failed(e) => return Outcome::say(e),
+            system::SpotifyLaunch::NotInstalled => {
+                return Outcome::say(l.t(
+                    "Spotify belum terpasang di komputer ini.",
+                    "Spotify isn't installed on this computer.",
+                ));
+            }
+        }
     }
     // Menunggu Spotify siap terjadi di latar: jawaban langsung keluar.
     media::play_when_ready("spotify", std::time::Duration::from_secs(20));
@@ -685,10 +691,16 @@ fn open(name: &str, l: &Lang) -> Outcome {
         };
     }
     let lower = name.trim().to_lowercase();
-    if is_spotify_target(&lower)
-        && (system::open_spotify() || system::shell_open("https://open.spotify.com").is_ok())
-    {
-        return ok("Spotify");
+    if is_spotify_target(&lower) {
+        match system::open_spotify() {
+            system::SpotifyLaunch::Opened => return ok("Spotify"),
+            system::SpotifyLaunch::Failed(e) => return Outcome::say(e),
+            system::SpotifyLaunch::NotInstalled => {
+                if system::shell_open("https://open.spotify.com").is_ok() {
+                    return ok("Spotify");
+                }
+            }
+        }
     }
     if let Some(target) = lookup(ALIASES, &lower) {
         if system::shell_open(target).is_ok() {

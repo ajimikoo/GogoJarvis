@@ -186,10 +186,22 @@ pub fn has_uri_scheme(_scheme: &str) -> bool {
     false
 }
 
+/// Hasil percobaan membuka aplikasi desktop Spotify.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpotifyLaunch {
+    Opened,
+    NotInstalled,
+    Failed(String),
+}
+
 /// Buka aplikasi desktop Spotify: menu Start, lokasi `Spotify.exe` standar, lalu URI `spotify:`.
-pub fn open_spotify() -> bool {
-    if find_start_app("spotify").is_some_and(|app| open_start_app(&app).is_ok()) {
-        return true;
+pub fn open_spotify() -> SpotifyLaunch {
+    let mut last_err: Option<String> = None;
+    if let Some(app) = find_start_app("spotify") {
+        match open_start_app(&app) {
+            Ok(()) => return SpotifyLaunch::Opened,
+            Err(e) => last_err = Some(e),
+        }
     }
     let appdata = std::env::var("APPDATA").ok();
     let localappdata = std::env::var("LOCALAPPDATA").ok();
@@ -197,11 +209,23 @@ pub fn open_spotify() -> bool {
         if !path.is_file() {
             continue;
         }
-        if path.to_str().is_some_and(|s| shell_open(s).is_ok()) {
-            return true;
+        if let Some(s) = path.to_str() {
+            match shell_open(s) {
+                Ok(()) => return SpotifyLaunch::Opened,
+                Err(e) => last_err = Some(e),
+            }
         }
     }
-    has_uri_scheme("spotify") && shell_open("spotify:").is_ok()
+    if has_uri_scheme("spotify") {
+        match shell_open("spotify:") {
+            Ok(()) => return SpotifyLaunch::Opened,
+            Err(e) => last_err = Some(e),
+        }
+    }
+    match last_err {
+        Some(e) => SpotifyLaunch::Failed(e),
+        None => SpotifyLaunch::NotInstalled,
+    }
 }
 
 #[cfg(windows)]
