@@ -52,6 +52,10 @@ if [[ -n "$release" ]]; then
     previous_commit=$(release_commit "$release")
   fi
   if ! git merge-base --is-ancestor "$previous_commit" "$GITHUB_SHA"; then
+    if [[ -n "$pending_sha" ]]; then
+      echo "::error::Upload $tag untuk commit $pending_sha belum selesai. Jalankan ulang job publikasi commit tersebut."
+      exit 1
+    fi
     echo "Publikasi $tag dilewati. Rilis sudah mencatat commit $previous_commit."
     exit 0
   fi
@@ -76,16 +80,14 @@ fi
 printf '\n<!-- jarvis-build: %s -->\n' "$GITHUB_SHA" >> "$notes_file"
 
 latest=false
-if [[ -z "$release" || "$draft" == true ]]; then
-  # Hanya build dari riwayat main yang dapat menjadi target auto-update.
-  if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
-    latest=true
-    latest_release=$(find_release)
-    if [[ -n "$latest_release" ]]; then
-      latest_commit=$(release_commit "$latest_release")
-      if ! git merge-base --is-ancestor "$latest_commit" "$GITHUB_SHA"; then
-        latest=false
-      fi
+# Hanya build dari riwayat main yang dapat menjadi target auto-update.
+if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+  latest=true
+  latest_release=$(find_release)
+  if [[ -n "$latest_release" ]]; then
+    latest_commit=$(release_commit "$latest_release")
+    if ! git merge-base --is-ancestor "$latest_commit" "$GITHUB_SHA"; then
+      latest=false
     fi
   fi
 fi
@@ -99,11 +101,13 @@ if [[ -n "$release" ]]; then
     echo "::error::Upload $tag terhenti. Jalankan ulang job publikasi untuk commit $GITHUB_SHA."
     exit 1
   fi
+  publish_options=()
   if [[ "$draft" == true ]]; then
-    gh release edit "$tag" --target "$GITHUB_SHA" --draft=false --latest="$latest" --notes-file "$notes_file"
-  else
-    gh release edit "$tag" --notes-file "$notes_file"
+    publish_options=(--target "$GITHUB_SHA" --draft=false --latest="$latest")
+  elif [[ "$latest" == true ]]; then
+    publish_options=(--latest)
   fi
+  gh release edit "$tag" "${publish_options[@]}" --notes-file "$notes_file"
 else
   if [[ -f dist/latest.json ]]; then
     assets+=(dist/latest.json)
