@@ -23,6 +23,7 @@ mod island_anim;
 #[cfg(windows)]
 mod island_view;
 mod memory;
+mod mic_mute;
 mod misses;
 mod net;
 mod overlay;
@@ -80,6 +81,11 @@ pub fn run() {
             let current = store.get();
             app.manage(store);
 
+            let muted = mic_mute::load(&data_dir().join(mic_mute::FILE_NAME)).unwrap_or_else(|e| {
+                log::warn!("Status bisu mikrofon tidak bisa dibaca: {e}");
+                true
+            });
+            handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
             overlay::setup(&handle);
             commands::apply_autostart(&handle, current.launch_at_startup);
