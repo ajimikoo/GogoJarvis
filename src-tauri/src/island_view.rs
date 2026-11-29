@@ -16,8 +16,9 @@ use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -68,6 +69,7 @@ const FULLSCREEN_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
 const BATTERY_REFRESH_MS: u32 = 15_000;
+const TIMER_WIDTH: f32 = 250.0;
 const CARD_WIDTH: f32 = 520.0;
 const FULLSCREEN_LINE_WIDTH: f32 = 108.0;
 const FULLSCREEN_LINE_HEIGHT: f32 = 4.0;
@@ -111,9 +113,9 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
 
 const ISL: u32 = 0x0b0c0e;
 const WHITE: u32 = 0xffffff;
-const SIGNAL: u32 = 0xff6a33;
-const MIC_DOT: u32 = 0xf4f5f6;
-const J_PAPER: u32 = 0xf4f5f6;
+const AMBER: u32 = 0xf0a030;
+const SIGNAL_RED: u32 = 0xe5483b;
+const J_BONE: u32 = 0xede7db;
 const SPOTIFY: u32 = 0x1ed760;
 const YOUTUBE: u32 = 0xff5555;
 const BROWSER: u32 = 0xd6dde8;
@@ -651,7 +653,7 @@ impl View {
         }
         let assistant_click_through =
             matches!(mode, Mode::Compact | Mode::Card) && !(can_reveal && self.fullscreen_hover);
-        self.set_click_through(mode == Mode::None || assistant_click_through);
+        self.set_click_through(matches!(mode, Mode::None | Mode::Timer) || assistant_click_through);
         self.schedule(ANIMATION_MS);
     }
 
@@ -784,6 +786,7 @@ impl View {
             }
             Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
+            Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
             Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0),
             Mode::Mini => self.target_size(
                 mini_width(self.scene.model.clock, show_battery),
@@ -865,6 +868,8 @@ impl View {
                 }
                 Mode::Mini => status_refresh,
                 Mode::Notify => self.clock_interval(clock_now),
+                // Hitung mundur: cukup sekali per detik.
+                Mode::Timer => 1000,
                 Mode::Player => self.scene.timeline_interval(frame.media_position),
                 _ => 0,
             }
@@ -1281,6 +1286,11 @@ impl Gfx {
                         hit.buttons.clear();
                         hit.seek_area = None;
                     }
+                }
+            }
+            Mode::Timer => {
+                if let Some(timer) = scene.model.timer.as_ref() {
+                    p.timer(timer)?;
                 }
             }
             Mode::None => {}
@@ -1818,15 +1828,15 @@ impl Painter<'_> {
             self.fill_round(
                 [eye - 2.5, y - 4.0 * scale, eye + 2.5, y + 4.0 * scale],
                 2.0,
-                J_PAPER,
+                J_BONE,
                 alpha,
             )?;
         }
         Ok(())
     }
 
-    /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar oranye bergerak
-    /// sesuai status, titik putih saat mikrofon mendengarkan.
+    /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar amber bergerak
+    /// sesuai status, titik merah saat mikrofon mendengarkan.
     fn logo(
         &self,
         x: f32,
@@ -1842,9 +1852,9 @@ impl Painter<'_> {
         let scales = bar_scales(state, t);
         let bars = [(10.0, 26.0, 38.0), (21.0, 16.0, 46.0), (32.0, 22.0, 32.0)];
         let stroke = self.stroke()?;
-        // Glow tipis: garis oranye transparan yang sedikit lebih lebar di bawah bar.
-        let glow = self.brush(SIGNAL, 0.16 * alpha)?;
-        let signal = self.brush(SIGNAL, alpha)?;
+        // Glow tipis: garis amber transparan yang sedikit lebih lebar di bawah bar.
+        let glow = self.brush(AMBER, 0.16 * alpha)?;
+        let amber = self.brush(AMBER, alpha)?;
         for ((bx, top, bottom), s) in bars.into_iter().zip(scales) {
             let mid = (top + bottom) / 2.0;
             let half = (bottom - top) / 2.0 * s;
@@ -1861,7 +1871,7 @@ impl Painter<'_> {
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
                 self.dc.DrawLine(a, b, &glow, 10.0 * k, &stroke);
-                self.dc.DrawLine(a, b, &signal, 6.0 * k, &stroke);
+                self.dc.DrawLine(a, b, &amber, 6.0 * k, &stroke);
             }
         }
         let thinking = state == AssistantState::Thinking;
@@ -1893,13 +1903,13 @@ impl Painter<'_> {
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
         })?;
-        let jb = self.brush(J_PAPER, j_alpha * alpha)?;
+        let jb = self.brush(J_BONE, j_alpha * alpha)?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe { self.dc.DrawGeometry(&j, &jb, 6.0 * k, &stroke) };
         if state == AssistantState::Listening {
             let a = 0.7 + 0.3 * wave(t, 1.6, 0.0);
             self.circle(px(50.0), py(5.5), 3.6 * k + 1.5, ISL, alpha)?;
-            self.circle(px(50.0), py(5.5), 3.6 * k, MIC_DOT, a * alpha)?;
+            self.circle(px(50.0), py(5.5), 3.6 * k, SIGNAL_RED, a * alpha)?;
         }
         Ok(())
     }
@@ -2119,7 +2129,7 @@ impl Painter<'_> {
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
         let r = 8.0;
         let bg = self.brush(WHITE, 0.14)?;
-        let fg = self.brush(SIGNAL, 1.0)?;
+        let fg = self.brush(AMBER, 1.0)?;
         let stroke = self.stroke()?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe {
@@ -2307,6 +2317,67 @@ impl Painter<'_> {
             )?;
         }
         Ok(())
+    }
+
+    /// Hitung mundur: lingkar sisa waktu (aksen), angka sisa, lalu nama alarm/timer.
+    fn timer(&self, tv: &overlay::IslandTimer) -> Result<()> {
+        let x0 = (WIN_W - TIMER_WIDTH) / 2.0;
+        let x1 = x0 + TIMER_WIDTH;
+        let h = MINI_HEIGHT;
+        let left = tv.due.saturating_duration_since(Instant::now());
+        let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
+        let clock = if secs >= 3600 {
+            format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+        } else {
+            format!("{}:{:02}", secs / 60, secs % 60)
+        };
+        // Lingkar penuh di awal, habis saat berbunyi.
+        let frac = (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 0.999);
+        let (cx, cy, r) = (x0 + 20.0, h / 2.0, 7.0);
+        self.circle(cx, cy, r, WHITE, 0.14)?;
+        if frac > 0.0 {
+            let end = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
+            let arc = self.path(|s| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+                    s.AddArc(&D2D1_ARC_SEGMENT {
+                        point: Vector2 {
+                            X: cx + r * end.cos(),
+                            Y: cy + r * end.sin(),
+                        },
+                        size: D2D_SIZE_F {
+                            width: r,
+                            height: r,
+                        },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: if frac > 0.5 {
+                            D2D1_ARC_SIZE_LARGE
+                        } else {
+                            D2D1_ARC_SIZE_SMALL
+                        },
+                    });
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            let accent = self.brush(AMBER, 1.0)?;
+            let stroke = self.stroke()?;
+            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+            unsafe { self.dc.DrawGeometry(&arc, &accent, 2.2, &stroke) };
+        }
+        let avail = x1 - 18.0 - (x0 + 36.0);
+        let num = self.text(&clock, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, avail, false)?;
+        self.draw_text(&num, x0 + 36.0, (h - num.h) / 2.0, WHITE, 1.0)?;
+        let name_x = x0 + 36.0 + num.w + 8.0;
+        let name = self.text(
+            &tv.label,
+            13.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            (x1 - 18.0 - name_x).max(1.0),
+            false,
+        )?;
+        self.draw_text(&name, name_x, (h - name.h) / 2.0, WHITE, 0.62)
     }
 
     /// Pemutar mini ringkas: titik sumber, judul · artis, jam & baterai opsional, dan not musik di kanan.

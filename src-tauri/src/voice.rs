@@ -50,6 +50,16 @@ pub struct Voice {
     playing: AtomicBool,
     /// Bunyi tanda siap sedang diputar sampai waktu ini.
     chime_until: Mutex<Option<Instant>>,
+    /// Kalimat yang sedang diputar, dibaca telinga sebagai acuan peredam gema.
+    echo: Mutex<Option<EchoSource>>,
+}
+
+/// Audio yang sedang diputar beserta posisi putarnya (dimajukan callback speaker).
+struct EchoSource {
+    audio: Arc<Vec<f32>>,
+    pos: Arc<AtomicUsize>,
+    rate: u32,
+    read: usize,
 }
 
 impl Voice {
@@ -60,6 +70,19 @@ impl Voice {
     /// True selama bunyi tanda siap diputar (mikrofon diabaikan sebentar).
     pub fn is_chiming(&self) -> bool {
         matches!(*self.chime_until.lock().unwrap(), Some(t) if t > Instant::now())
+    }
+
+    /// Sampel suara Jarvis yang sudah dikirim ke speaker sejak panggilan sebelumnya,
+    /// beserta sample rate-nya. Kosong kalau tidak ada kalimat yang sedang diputar.
+    pub fn take_echo(&self) -> (Vec<f32>, u32) {
+        let mut guard = self.echo.lock().unwrap();
+        let Some(src) = guard.as_mut() else {
+            return (Vec::new(), 0);
+        };
+        let pos = src.pos.load(Ordering::Relaxed).min(src.audio.len());
+        let out = src.audio[src.read.min(pos)..pos].to_vec();
+        src.read = pos;
+        (out, src.rate)
     }
 }
 
@@ -83,7 +106,7 @@ pub fn chime(app: &AppHandle) {
         .name("jarvis-chime".into())
         .spawn(move || {
             let (samples, rate) = chime_samples();
-            if let Err(e) = play(&samples, rate, volume, &|| true) {
+            if let Err(e) = play(&samples, rate, volume, &|| true, None) {
                 log::debug!("chime: {e}");
             }
         });
@@ -103,7 +126,7 @@ pub fn notify_chime(app: &AppHandle) {
         .name("jarvis-notify-chime".into())
         .spawn(move || {
             let (samples, rate) = notify_chime_samples();
-            if let Err(e) = play(&samples, rate, volume, &|| true) {
+            if let Err(e) = play(&samples, rate, volume, &|| true, None) {
                 log::debug!("notify chime: {e}");
             }
         });
@@ -652,7 +675,8 @@ pub fn speak_stream(
             };
             voice.playing.store(true, Ordering::Relaxed);
             played = true;
-            if let Err(e) = play(&samples, rate, s.voice_volume as f32 / 100.0, alive) {
+            let volume = s.voice_volume as f32 / 100.0;
+            if let Err(e) = play(&samples, rate, volume, alive, Some(&voice.echo)) {
                 result = Err(e);
                 break;
             }
@@ -660,8 +684,11 @@ pub fn speak_stream(
         // Lepaskan penyusun suara kalau pemutaran berhenti lebih awal.
         drop(audio_rx);
         if played {
-            // Beri jeda kecil agar gema terakhir tidak tertangkap mikrofon.
-            std::thread::sleep(Duration::from_millis(150));
+            // Beri jeda kecil agar gema terakhir tidak tertangkap mikrofon. Kalau dipotong
+            // (barge-in), langsung dengarkan lagi supaya awal perintah tidak hilang.
+            if alive() {
+                std::thread::sleep(Duration::from_millis(150));
+            }
             voice.playing.store(false, Ordering::Relaxed);
         }
         result.map(|()| played)
@@ -825,7 +852,13 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
-fn play(samples: &[f32], rate: u32, volume: f32, alive: &impl Fn() -> bool) -> Result<(), String> {
+fn play(
+    samples: &[f32],
+    rate: u32,
+    volume: f32,
+    alive: &impl Fn() -> bool,
+    echo: Option<&Mutex<Option<EchoSource>>>,
+) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -853,6 +886,28 @@ fn play(samples: &[f32], rate: u32, volume: f32, alive: &impl Fn() -> bool) -> R
         other => return Err(format!("Format speaker {other:?} belum didukung")),
     }
     .map_err(|e| format!("Speaker tidak bisa dibuka: {e}"))?;
+    if let Some(echo) = echo {
+        *echo.lock().unwrap() = Some(EchoSource {
+            audio: audio.clone(),
+            pos: pos.clone(),
+            rate: config.sample_rate,
+            read: 0,
+        });
+    }
+    // Acuan gema dilepas lagi apa pun hasilnya (selesai, dipotong, atau speaker error).
+    struct ClearEcho<'a>(Option<(&'a Mutex<Option<EchoSource>>, Arc<AtomicUsize>)>);
+    impl Drop for ClearEcho<'_> {
+        fn drop(&mut self) {
+            if let Some((echo, pos)) = &self.0 {
+                let mut guard = echo.lock().unwrap();
+                // Hapus hanya acuan milik putaran ini; putaran lain mungkin sudah menggantinya.
+                if guard.as_ref().is_some_and(|src| Arc::ptr_eq(&src.pos, pos)) {
+                    *guard = None;
+                }
+            }
+        }
+    }
+    let _clear = ClearEcho(echo.map(|e| (e, pos.clone())));
     stream
         .play()
         .map_err(|e| format!("Speaker gagal memutar: {e}"))?;

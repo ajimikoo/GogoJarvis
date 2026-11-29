@@ -2,6 +2,10 @@
 //!
 //! Thread latar memeriksa tiap detik: begitu waktunya tiba, Jarvis membunyikan nada
 //! pemberitahuan lalu mengucapkan pengingat di pulau overlay.
+//!
+//! Alarm yang tinggal kurang dari satu jam ditampilkan sebagai hitung mundur di pulau
+//! (saat Jarvis diam dan tidak ada lagu), dan daftar ini juga bisa diatur dari
+//! Pengaturan > Timer & alarm.
 
 use std::fs;
 use std::path::PathBuf;
@@ -24,6 +28,47 @@ pub struct Alarm {
     /// Keterangan opsional (mis. "bangun", "rapat").
     #[serde(default)]
     pub label: String,
+    /// Kapan dipasang (epoch detik), untuk lingkar hitung mundur di pulau.
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+pub const CHANGED_EVENT: &str = "alarms://changed";
+/// Alarm baru tampil di pulau mulai sekian detik sebelum berbunyi.
+const ISLAND_WITHIN: i64 = 3600;
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// Kabari Pengaturan dan pulau bahwa daftar alarm berubah.
+fn notify(alarms: &[Alarm]) {
+    if let Some(app) = APP.get() {
+        use tauri::Emitter;
+        let _ = app.emit(CHANGED_EVENT, ());
+    }
+    crate::overlay::set_timer(island_timer(alarms, Local::now().timestamp()));
+}
+
+/// Hitung mundur untuk pulau: alarm terdekat yang tinggal kurang dari satu jam.
+pub fn island_timer(alarms: &[Alarm], now: i64) -> Option<crate::overlay::IslandTimer> {
+    let a = alarms
+        .iter()
+        .filter(|a| a.fire_at - now <= ISLAND_WITHIN)
+        .min_by_key(|a| a.fire_at)?;
+    let left = (a.fire_at - now).max(0) as u64;
+    let total = if a.created_at > 0 && a.created_at < a.fire_at {
+        (a.fire_at - a.created_at) as u64
+    } else {
+        ISLAND_WITHIN as u64
+    };
+    Some(crate::overlay::IslandTimer {
+        label: if a.label.is_empty() {
+            format!("Alarm {}", format_clock(a.fire_at, false))
+        } else {
+            a.label.clone()
+        },
+        due: std::time::Instant::now() + Duration::from_secs(left),
+        total: Duration::from_secs(total.max(left)),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +190,7 @@ pub fn add(fire_at: i64, label: String) -> Result<Alarm, String> {
         id: s.next_id,
         fire_at,
         label: label.trim().to_string(),
+        created_at: Local::now().timestamp(),
     };
     s.next_id += 1;
     s.alarms.push(alarm.clone());
@@ -154,7 +200,24 @@ pub fn add(fire_at: i64, label: String) -> Result<Alarm, String> {
         s.next_id = prev_id;
         return Err(e);
     }
+    notify(&s.alarms);
     Ok(alarm)
+}
+
+/// Batalkan satu alarm (tombol × di Pengaturan). True kalau ada.
+pub fn cancel_id(id: u64) -> Result<bool, String> {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let prev_alarms = s.alarms.clone();
+    s.alarms.retain(|a| a.id != id);
+    if s.alarms.len() == prev_alarms.len() {
+        return Ok(false);
+    }
+    if let Err(e) = save(&s) {
+        s.alarms = prev_alarms;
+        return Err(e);
+    }
+    notify(&s.alarms);
+    Ok(true)
 }
 
 /// Daftar alarm yang sedang aktif, diurutkan dari yang paling dekat.
@@ -190,6 +253,7 @@ pub fn cancel(filter: Option<&str>) -> Result<usize, String> {
         s.alarms = prev_alarms;
         return Err(e);
     }
+    notify(&s.alarms);
     Ok(removed)
 }
 
@@ -213,6 +277,7 @@ fn take_due(now: i64) -> Vec<Alarm> {
     s.alarms = keep;
     if !due.is_empty() {
         let _ = save(&s);
+        notify(&s.alarms);
     }
     due
 }
@@ -221,12 +286,21 @@ fn take_due(now: i64) -> Vec<Alarm> {
 /// Setiap alarm yang jatuh tempo diumumkan sampai tuntas secara berurutan lewat
 /// `assistant::say_blocking` agar alarm berikutnya tidak memotong pengingat sebelumnya.
 pub fn start(app: &AppHandle) {
+    let _ = APP.set(app.clone());
     let app = app.clone();
+    // Alarm dari alarms.json yang sudah dekat langsung tampil di pulau.
+    notify(&list());
     std::thread::Builder::new()
         .name("jarvis-alarm".into())
         .spawn(move || loop {
             let due = take_due(Local::now().timestamp());
             if due.is_empty() {
+                // Alarm jauh baru masuk jendela satu jam: tampilkan di pulau (sekali per menit cukup).
+                if Local::now().second() == 0 {
+                    // Dipegang kuncinya supaya tidak menimpa hasil batal/tambah yang bersamaan.
+                    let s = store().lock().unwrap_or_else(|e| e.into_inner());
+                    crate::overlay::set_timer(island_timer(&s.alarms, Local::now().timestamp()));
+                }
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
@@ -266,6 +340,26 @@ pub fn start(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn island_shows_nearest_alarm_within_an_hour() {
+        let now = 1_000_000;
+        let a = |id, mins: i64, label: &str| Alarm {
+            id,
+            fire_at: now + mins * 60,
+            label: label.into(),
+            created_at: now - 60,
+        };
+        assert!(island_timer(&[a(1, 120, "jauh")], now).is_none());
+        let t = island_timer(&[a(1, 120, "jauh"), a(2, 9, "teh")], now).unwrap();
+        assert_eq!(t.label, "teh");
+        assert_eq!(t.total.as_secs(), 600);
+        // Tanpa label: jam alarmnya.
+        assert!(island_timer(&[a(3, 5, "")], now)
+            .unwrap()
+            .label
+            .starts_with("Alarm "));
+    }
 
     #[test]
     fn resolves_relative_and_clock_alarms() {

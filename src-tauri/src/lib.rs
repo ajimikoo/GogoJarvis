@@ -164,6 +164,9 @@ pub fn run() {
             commands::remove_alarm_audio,
             commands::preview_alarm_ringtone,
             commands::stop_alarm_preview,
+            commands::alarms_list,
+            commands::alarm_add,
+            commands::alarm_cancel,
             island::media_control,
             tray::tray_action,
         ])

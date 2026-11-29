@@ -3,7 +3,11 @@
 //! Berjalan di thread sendiri. Yang berjalan terus hanya openWakeWord (ringan).
 //! Setelah prefix terdengar atau Ctrl+Space ditekan, potongan perintah dikirim ke
 //! Groq (mode cloud, bawaan) atau ditranskrip Whisper lokal (mode offline).
+//!
+//! Selagi Jarvis bicara, mikrofon dibersihkan dari suaranya sendiri oleh peredam gema
+//! (`aec`) sehingga wake word tetap bisa memotongnya (barge-in suara).
 
+pub mod aec;
 pub mod capture;
 pub mod cloud;
 pub mod models;
@@ -22,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::assistant::{self, Assistant};
 use crate::settings::{Acceleration, SettingsStore};
+use aec::Aec;
 use resample::Resampler;
 use silero::Silero;
 use transcriber::Transcriber;
@@ -325,6 +330,13 @@ fn listen(
     let mut window_start = Instant::now();
     let mut peak = 0f32;
     let mut segments = 0u32;
+    // Peredam gema: hanya ada selama Jarvis bicara.
+    let mut echo: Option<EchoState> = None;
+    // Ambang ketat hanya untuk selama Jarvis bicara. `listen` bisa berhenti di tengah
+    // bicara (mis. dibisukan), jadi selalu mulai dari ambang normal.
+    if let Some(w) = wake.as_mut() {
+        w.set_strict(false);
+    }
 
     while ear.generation.load(Ordering::SeqCst) == gen {
         // Dibisukan: kembali ke `run`, yang menutup mikrofon (drop stream) selama bisu.
@@ -392,13 +404,40 @@ fn listen(
         };
         // Jangan dengarkan suara Jarvis sendiri atau saat mikrofon dibisukan;
         // reset VAD agar sisa ucapan sebelumnya tidak terbawa setelahnya.
-        if app.state::<Assistant>().is_muted() || app.state::<crate::voice::Voice>().is_playing() {
+        let voice = app.state::<crate::voice::Voice>();
+        let muted = app.state::<Assistant>().is_muted();
+        if muted || voice.is_playing() {
             if vad.in_speech() || showing {
                 vad.reset();
                 showing = false;
                 segment_armed = false;
             }
+            // Barge-in suara: selagi Jarvis bicara, suaranya dikurangkan dari mikrofon dan
+            // hanya wake word yang didengarkan. Ucapan wake word memotong Jarvis.
+            let barge_in = app.state::<SettingsStore>().get().voice_barge_in;
+            if let (false, true, Some(w)) = (muted, barge_in, wake.as_mut()) {
+                let audio = resampler.process(&chunk);
+                let st = echo.get_or_insert_with(EchoState::default);
+                let clean = st.process(&voice, &audio);
+                w.set_strict(true);
+                w.force_open();
+                if let Ok(true) = w.push(&clean) {
+                    log::info!(
+                        "barge-in suara: wake word terdengar saat Jarvis bicara (skor {:.2}, gema diredam {:.0} dB)",
+                        w.last_score(),
+                        st.aec.erle_db()
+                    );
+                    assistant::talk_now(app);
+                    showing = true;
+                }
+            }
             continue;
+        }
+        if let Some(st) = echo.take() {
+            log::debug!("peredam gema selesai ({:.0} dB)", st.aec.erle_db());
+            if let Some(w) = wake.as_mut() {
+                w.set_strict(false);
+            }
         }
 
         let audio = resampler.process(&chunk);
@@ -522,6 +561,10 @@ fn listen(
                     ""
                 }
             );
+            if let Some(w) = wake.as_ref() {
+                let (chunks, embeds) = w.stats();
+                log::debug!("wake word: embedding dihitung {embeds} dari {chunks} potongan");
+            }
             window_start = Instant::now();
             peak = 0.0;
             segments = 0;
@@ -535,6 +578,29 @@ fn listen(
                 }
             }
         }
+    }
+}
+
+/// Peredam gema selama Jarvis bicara: filter + penyesuai rate untuk audio speaker.
+#[derive(Default)]
+struct EchoState {
+    aec: Aec,
+    reference: Option<(Resampler, u32)>,
+}
+
+impl EchoState {
+    /// Mikrofon 16 kHz → mikrofon tanpa suara Jarvis.
+    fn process(&mut self, voice: &crate::voice::Voice, mic: &[f32]) -> Vec<f32> {
+        let (played, rate) = voice.take_echo();
+        if !played.is_empty() {
+            if self.reference.as_ref().map(|(_, r)| *r) != Some(rate) {
+                self.reference = Some((Resampler::new(rate), rate));
+            }
+            if let Some((rs, _)) = self.reference.as_mut() {
+                self.aec.push_reference(&rs.process(&played));
+            }
+        }
+        self.aec.process(mic)
     }
 }
 
