@@ -1,83 +1,162 @@
-# Jarvis (GogoJarvis)
+<div align="center">
 
-Asisten suara untuk Windows yang diam di system tray. Panggil dengan "Hey Jarvis" atau pintasan `Ctrl+Space`, ucapkan perintah, lalu Jarvis menjalankannya, membalas dengan suara Piper, dan menampilkan percakapan di pulau kaca transparan di tengah layar.
+<img src="docs/assets/banner.svg" alt="Jarvis, asisten suara Windows di system tray" width="100%">
 
-Dibangun dengan Tauri 2 dan Rust; antarmukanya memakai token desain [Astryx](https://astryx.atmeta.com/). Gratis dan open source dengan lisensi [MIT](LICENSE).
+<p>
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=19e6ff&labelColor=0b0f16&label=rilis"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&color=19e6ff&labelColor=0b0f16&label=unduhan"></a>
+  <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/github/license/ajimikoo/GogoJarvis?style=flat-square&color=ff3d6e&labelColor=0b0f16&label=lisensi"></a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-eef2f6?style=flat-square&labelColor=0b0f16&logo=windows&logoColor=eef2f6">
+  <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-eef2f6?style=flat-square&labelColor=0b0f16&logo=tauri&logoColor=19e6ff">
+</p>
 
-## Apa yang bisa dilakukan
+**Bilang "Hey Jarvis", ucapkan perintah, selesai.**<br>
+Jarvis diam di system tray, membuka aplikasi, mengatur musik, mengetik untukmu, dan menjawab pertanyaan,<br>
+lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
-**Mendengar dengan ringan**
+<a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-19e6ff?style=for-the-badge&logo=windows&logoColor=07080c"></a>
 
-- Yang berjalan terus hanya deteksi wake word openWakeWord di CPU (`tract-onnx`, tanpa onnxruntime). Prefix bisa dipilih: Jarvis, Friday, Atlas, Nova, atau Wok. Bunyi "ting" pendek menandakan Jarvis siap mendengar.
-- Setelah prefix terdengar atau `Ctrl+Space` ditekan, Silero VAD memotong ucapanmu dengan tepat (kipas, ketikan, dan musik tidak dianggap suara), lalu perintahnya dikenali. Tekan `Ctrl+Space` saat Jarvis bicara untuk memotongnya.
-- Pengenalan suara bisa dipilih di Pengaturan > Prefix suara: **Otomatis** (bawaan: Groq kalau API key-nya ada, lalu Gemini, lalu lokal), **Groq**, **Gemini**, atau **Lokal** (Whisper offline, model Base sekitar 60 MB atau Small sekitar 190 MB).
+<sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 
-**Perintah Windows tanpa AI**
+<br><br>
 
-- Buka dan tutup aplikasi menu Start, folder, situs, atau tab browser; atur volume dan media; cari di Google; cek jam dan tanggal; screenshot; matikan layar, kunci, tidur, restart, dan shutdown (aksi berisiko meminta konfirmasi "ya").
-- Perintah majemuk seperti *"buka Spotify dan play music"*, plus tabel perintah buatan sendiri.
-- Putar lagu di Spotify desktop tanpa Premium (dikirim lewat Windows Media Session, tanpa Web API kontrol akun), putar video YouTube langsung, atau putar musik dari folder Music.
-- Dikte: *"ketik halo, rapat jam 3 ya?"* mengetik teks itu di aplikasi yang sedang aktif.
-- Briefing pagi: cuaca (Open-Meteo), jadwal hari ini dari alamat iCal, dan tiga berita utama. Bisa dibacakan otomatis sekali tiap pagi.
+<img src="docs/assets/preview.svg" alt="Pulau Jarvis di tepi atas layar saat mendengarkan perintah" width="100%">
 
-**Otak AI opsional**
+</div>
 
-- Sambungkan **Gemini** (bawaan `gemini-3.8-flash`) atau **Groq** (bawaan `gpt-oss-120b`) dengan API key sendiri untuk pertanyaan bebas dan perintah di luar tabel, lengkap dengan tool calling ke aksi Windows. API key disimpan di Windows Credential Manager.
-- Balasan AI diucapkan kalimat per kalimat selagi AI masih menulis, jadi cepat terdengar.
-- Clipboard dan jendela aktif hanya dibaca kalau kamu minta, misalnya *"ringkas teks yang aku copy"* atau *"jendela apa ini"*.
-- Memori kecil (maksimal 50 fakta, misalnya nama dan lagu favorit) yang tersimpan hanya di PC ini dan bisa dilihat atau dihapus di Pengaturan.
-- Kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan dijawab dengan ringkasan Wikipedia.
+<br>
 
-**Suara dan tampilan**
+## Kenapa Jarvis
 
-- Balasan suara lokal memakai Piper TTS tanpa internet, dengan suara Bahasa Indonesia (`news_tts`) dan Bahasa Inggris (`Alan`, `Lessac`). Tiap wake word bisa punya persona, suara, dan kecepatan sendiri.
-- Langsung aktif di system tray saat dibuka (klik ikon tray untuk membuka Pengaturan). Overlay "pulau" menyatu dengan tepi atas layar dan melebar sesuai status (logo J-Wave bergerak saat mendengar, memproses, dan bicara). Digambar native dengan Direct2D tanpa webview, tembus klik, tidak mencuri fokus, dan berhenti menggambar saat diam.
-- Pemutar mini: saat Jarvis diam, pulau menampilkan lagu yang sedang diputar (Spotify, YouTube, dan pemutar lain lewat Windows Media Session, digerakkan event tanpa polling), dengan tombol putar/jeda saat kursor di atasnya. Bisa dimatikan di Pengaturan. Percakapan tersimpan lokal di tab Riwayat (maksimal 300 percakapan terakhir).
+<table>
+<tr>
+<td width="33%" valign="top">
 
-## Unduh dan jalankan (tanpa build)
+### 🎙️ Ringan saat diam
+Yang menyala terus hanya deteksi wake word kecil di CPU. Pengenalan suara baru jalan setelah kamu memanggil, jadi PC tetap enteng.
 
-Installer Windows dibuat oleh GitHub Actions:
+</td>
+<td width="33%" valign="top">
 
-- Versi terbaru dari `main`: buka [Releases > Latest](https://github.com/ajimikoo/GogoJarvis/releases/latest), unduh `Jarvis_x.y.z_x64-setup.exe`, lalu jalankan. Installer berjalan di level pengguna dan tidak butuh hak admin.
-- Dari commit tertentu di `main`: buka tab *Actions*, pilih run CI, lalu unduh artifact `jarvis-windows-...` di bagian bawah halaman (perlu login GitHub, berlaku 14 hari).
+### ⚡ Cepat tanpa AI
+Buka aplikasi, atur volume, kunci layar, putar Spotify, dan puluhan perintah lain dijalankan langsung tanpa menunggu internet.
 
-Installer belum ditandatangani sertifikat Windows, jadi SmartScreen bisa menampilkan peringatan. Klik *More info* lalu *Run anyway* untuk melanjutkan. Lihat [Code signing policy](#code-signing-policy).
+</td>
+<td width="33%" valign="top">
 
-### Pemakaian awal
+### 🧠 Pintar kalau perlu
+Sambungkan Gemini atau Groq dengan API key sendiri untuk pertanyaan bebas. AI bisa langsung menjalankan aksi di Windows.
 
-Saat pertama kali dijalankan, Jarvis langsung aktif di system tray dan mengunduh komponen yang diperlukan (model wake word, Silero VAD, dan Piper). Klik ikon Jarvis di tray untuk membuka Pengaturan:
+</td>
+</tr>
+<tr>
+<td valign="top">
 
-1. **Model AI:** isi API key Gemini ([ambil di sini](https://aistudio.google.com/apikey)) atau Groq ([ambil di sini](https://console.groq.com/keys)), lalu klik *Tes koneksi*. Satu key ini juga dipakai untuk pengenalan suara mode *Otomatis*.
-2. **Prefix suara:** "Hey Jarvis" siap pakai tanpa melatih model. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* lalu unduh model Whisper Base atau Small.
-3. **Suara:** pilih suara Piper dan persona per wake word.
+### 🔊 Suara lokal
+Balasan diucapkan Piper TTS di PC kamu, dengan suara Indonesia dan Inggris. Jawaban AI mulai terdengar kalimat per kalimat.
 
-Tanpa API key apa pun, Jarvis tetap bisa menjalankan perintah Windows dan menjawab pertanyaan lewat Wikipedia.
+</td>
+<td valign="top">
 
-### Pembaruan otomatis
+### 🔒 Privasi dulu
+Wake word, suara balasan, riwayat, dan memori semuanya lokal. Mau offline penuh? Pilih Whisper lokal. [Detail privasi](PRIVACY.md)
 
-Mulai v0.6.0, Jarvis mengecek rilis baru saat mulai dan setiap 6 jam (tab *Umum* > *Pembaruan*). Jika *Perbarui otomatis* aktif, versi baru diunduh dan dipasang saat Jarvis sedang diam.
+</td>
+<td valign="top">
 
-Agar CI bisa menandatangani paket pembaruan, pemilik repo membuat pasangan kunci sekali di folder repo:
+### 🏝️ Pulau di tepi layar
+Pulau hitam menyatu dengan tepi atas layar, digambar native dengan Direct2D. Saat diam, ia jadi pemutar mini untuk lagu yang sedang diputar.
 
-```powershell
-npx tauri signer generate -w "$HOME\.tauri\jarvis.key"
-```
+</td>
+</tr>
+</table>
 
-Lalu tambahkan tiga secret di *Settings > Secrets and variables > Actions*:
+## Coba ucapkan
 
-| Secret | Isi |
+Awali dengan "Hey Jarvis" atau tekan <kbd>Ctrl</kbd> + <kbd>Space</kbd>.
+
+| Kategori | Contoh | Butuh AI? |
+| --- | --- | :---: |
+| Aplikasi dan jendela | *"buka Chrome"*, *"tutup tab YouTube"*, *"tampilkan desktop"* | Tidak |
+| Musik dan media | *"putar Hindia di Spotify"*, *"lagu berikutnya"*, *"putar musik lokal"* | Tidak |
+| Volume dan sistem | *"gedein volumenya"*, *"bisukan"*, *"kunci layar"*, *"restart laptop"* | Tidak |
+| Info cepat | *"jam berapa"*, *"tanggal berapa sekarang"*, *"briefing pagi"* | Tidak |
+| Dikte | *"ketik halo, rapat jam 3 ya?"* | Tidak |
+| Clipboard dan layar | *"bacakan clipboard"*, *"jendela apa ini"* | Tidak |
+| Memori | *"ingat bahwa band favoritku Hindia"*, *"apa yang kamu ingat tentang aku"* | Tidak |
+| Pertanyaan | *"apa itu lubang hitam"* (Wikipedia kalau AI belum diatur) | Opsional |
+| Perintah bebas | *"ringkas teks yang aku copy"*, *"tuliskan balasan sopan bahwa aku telat"* | Ya |
+| Majemuk | *"buka Spotify dan play music"* | Tidak |
+
+Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfirmasi "ya" dulu. Kamu juga bisa menambah perintah sendiri di Pengaturan.
+
+## Mulai dalam 3 langkah
+
+1. **Unduh dan pasang.** Ambil `Jarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
+2. **Biarkan Jarvis menyiapkan diri.** Saat pertama jalan, Jarvis langsung ke tray dan mengunduh model wake word, Silero VAD, dan suara Piper (sekitar 85 MB, sekali saja).
+3. **Isi satu API key (opsional).** Klik ikon tray, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
+
+Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
+
+> [!NOTE]
+> Installer belum ditandatangani sertifikat code signing, jadi SmartScreen bisa memberi peringatan. Klik *More info* lalu *Run anyway*. Lihat [Code signing policy](#code-signing-policy).
+
+## Pengaturan
+
+| Tab | Isinya |
 | --- | --- |
-| `TAURI_SIGNING_PRIVATE_KEY` | Isi file `jarvis.key` |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Kata sandi saat membuat kunci |
-| `TAURI_UPDATER_PUBKEY` | Isi file `jarvis.key.pub` |
+| **Umum** | Jalankan saat Windows menyala, tutup ke tray, pintasan, pemutar mini di pulau, briefing pagi, pembaruan otomatis |
+| **Prefix suara** | Wake word (Jarvis, Friday, Atlas, Nova, Wok) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
+| **Suara** | Suara Piper (`news_tts` Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
+| **Model AI** | Penyedia (Gemini bawaan `gemini-3.8-flash`, Groq bawaan `gpt-oss-120b`), API key di Windows Credential Manager, pilihan model, memori |
+| **Perintah & aplikasi** | Tabel perintah buatan sendiri, folder musik, dan daftar ucapan yang sering tidak dikenali |
+| **Riwayat** | 300 percakapan terakhir, tersimpan lokal |
+| **Changelog** | Catatan perubahan tiap versi |
 
-Simpan `jarvis.key` dengan aman. Jika hilang, instalasi lama tidak bisa memverifikasi pembaruan otomatis dan harus dipasang ulang manual. Tanpa ketiga secret ini, CI tetap membangun installer biasa tanpa fitur update otomatis.
+Jarvis mengecek rilis baru saat mulai dan setiap 6 jam. Kalau *Perbarui otomatis* aktif, versi baru dipasang saat Jarvis sedang diam.
+
+## Privasi
+
+Jarvis tidak punya akun, analitik, atau server sendiri.
+
+- **Selalu lokal:** deteksi wake word, suara balasan Piper, riwayat, memori, dan log.
+- **Ke cloud hanya kalau kamu atur:** potongan suara perintah dan teks percakapan ke Groq atau Gemini, memakai API key milikmu sendiri.
+- **Clipboard dan jendela aktif** hanya dibaca kalau kamu memintanya.
+- **Uninstall** menghapus entri autostart, dan centang *Delete the application data* menghapus semua data lokal.
+
+Rincian lengkapnya ada di [PRIVACY.md](PRIVACY.md).
+
+## Code signing policy
+
+> Ringkasan: installer Windows rencananya akan ditandatangani lewat program gratis SignPath Foundation. Saat ini installer **belum** ditandatangani.
+
+Windows installers of Jarvis are planned to be signed through the free code signing program of the [SignPath Foundation](https://signpath.org/). Until that is approved and set up, releases are **not yet signed**. Once it is active:
+
+- Free code signing will be provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- Only installers built by GitHub Actions from this repository's `main` branch (the *Release* step in [`ci.yml`](.github/workflows/ci.yml)) will be submitted for signing. Locally built binaries are never signed.
+- Every signing request will be approved manually by an approver listed below.
+
+### Team roles
+
+| Role | Members |
+| --- | --- |
+| Committers and reviewers | [ajimikoo](https://github.com/ajimikoo) |
+| Approvers | [ajimikoo](https://github.com/ajimikoo) |
+
+Contributions from people outside this list arrive as pull requests and are reviewed by a committer before they are merged.
+
+### Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Speech and text are sent to Groq or Google Gemini only after the user enters their own API key for that service; everything else stays on the user's computer. See [PRIVACY.md](PRIVACY.md) for the full list.
 
 ## Build sendiri
 
-### Persiapan alat (sekali saja)
+<details>
+<summary><b>Persiapan alat (sekali saja)</b></summary>
 
-`whisper.cpp` ikut dikompilasi dari C++, jadi selain Rust dan Node.js dibutuhkan tiga alat tambahan:
+<br>
+
+`whisper.cpp` ikut dikompilasi dari C++, jadi selain Rust dan Node.js dibutuhkan beberapa alat tambahan:
 
 | Alat | Kegunaan | Pasang (winget) | Pasang (scoop) |
 | --- | --- | --- | --- |
@@ -95,19 +174,45 @@ npm run cek
 
 Jika muncul error `Unable to find libclang`, jalankan `npm run cek`, tutup lalu buka ulang terminal, kemudian build kembali. WebView2 sudah tersedia bawaan di Windows 11.
 
+</details>
+
 ```powershell
 npm install
 npm run dev      # mode pengembangan
 npm run build    # installer NSIS + MSI di src-tauri/target/release/bundle
 ```
 
-Untuk build Whisper lokal dengan akselerasi GPU Vulkan (butuh [Vulkan SDK](https://vulkan.lunarg.com/)):
+Untuk Whisper lokal dengan akselerasi GPU Vulkan (butuh [Vulkan SDK](https://vulkan.lunarg.com/)): `npm run tauri build -- --features gpu-vulkan`.
+
+Installer resmi dibangun oleh GitHub Actions. Setiap push ke `main` menghasilkan rilis baru; build dari commit tertentu bisa diunduh di tab *Actions* sebagai artifact `jarvis-windows-...` (perlu login GitHub, berlaku 14 hari).
+
+<details>
+<summary><b>Untuk maintainer: kunci pembaruan otomatis</b></summary>
+
+<br>
+
+Agar CI bisa menandatangani paket pembaruan, pemilik repo membuat pasangan kunci sekali di folder repo:
 
 ```powershell
-npm run tauri build -- --features gpu-vulkan
+npx tauri signer generate -w "$HOME\.tauri\jarvis.key"
 ```
 
-## Struktur kode
+Lalu tambahkan tiga secret di *Settings > Secrets and variables > Actions*:
+
+| Secret | Isi |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | Isi file `jarvis.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Kata sandi saat membuat kunci |
+| `TAURI_UPDATER_PUBKEY` | Isi file `jarvis.key.pub` |
+
+Simpan `jarvis.key` dengan aman. Jika hilang, instalasi lama tidak bisa memverifikasi pembaruan otomatis dan harus dipasang ulang manual. Tanpa ketiga secret ini, CI tetap membangun installer biasa tanpa fitur update otomatis.
+
+</details>
+
+<details>
+<summary><b>Struktur kode</b></summary>
+
+<br>
 
 ```text
 src-tauri/
@@ -142,6 +247,7 @@ worker/              # Cloudflare Worker opsional untuk pencarian Spotify
 ui/
   settings/          # jendela pengaturan
   shared/tokens.css  # token desain Astryx
+docs/assets/         # gambar untuk README
 ```
 
 File data lokal:
@@ -149,33 +255,20 @@ File data lokal:
 - Pengaturan: `%APPDATA%\id.gogojarvis.app\config.toml`
 - Model, riwayat (`history.jsonl`), memori (`facts.json`), dan log: `%LOCALAPPDATA%\id.gogojarvis.app\`
 
-## Privasi
+</details>
 
-Jarvis tidak punya akun, analitik, atau server sendiri. Rincian apa yang tersimpan lokal dan apa yang dikirim ke Groq, Gemini, atau layanan lain ada di [PRIVACY.md](PRIVACY.md).
+## Terima kasih
 
-## Code signing policy
+Jarvis berdiri di atas proyek-proyek open source ini:
 
-> Ringkasan: installer Windows rencananya akan ditandatangani lewat program gratis SignPath Foundation. Saat ini installer **belum** ditandatangani.
-
-Windows installers of Jarvis are planned to be signed through the free code signing program of the [SignPath Foundation](https://signpath.org/). Until that is approved and set up, releases are **not yet signed**. Once it is active:
-
-- Free code signing will be provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-- Only installers built by GitHub Actions from this repository's `main` branch (the *Release* step in [`ci.yml`](.github/workflows/ci.yml)) will be submitted for signing. Locally built binaries are never signed.
-- Every signing request will be approved manually by an approver listed below.
-
-### Team roles
-
-| Role | Members |
-| --- | --- |
-| Committers and reviewers | [ajimikoo](https://github.com/ajimikoo) |
-| Approvers | [ajimikoo](https://github.com/ajimikoo) |
-
-Contributions from people outside this list arrive as pull requests and are reviewed by a committer before they are merged.
-
-### Privacy
-
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Speech and text are sent to Groq or Google Gemini only after the user enters their own API key for that service; everything else stays on the user's computer. See [PRIVACY.md](PRIVACY.md) for the full list.
+- [Tauri](https://tauri.app/) untuk aplikasi desktop dan installer
+- [openWakeWord](https://github.com/dscripka/openWakeWord) untuk deteksi "Hey Jarvis", dijalankan dengan [tract](https://github.com/sonos/tract)
+- [Silero VAD](https://github.com/snakers4/silero-vad) untuk deteksi suara
+- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) lewat [whisper-rs](https://github.com/tazz4843/whisper-rs) untuk pengenalan suara offline
+- [Piper](https://github.com/rhasspy/piper) untuk suara balasan
+- [Astryx](https://astryx.atmeta.com/) untuk token desain antarmuka
+- [Open-Meteo](https://open-meteo.com/) untuk cuaca di briefing pagi
 
 ## Lisensi
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 ajimikoo

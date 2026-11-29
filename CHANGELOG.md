@@ -4,6 +4,7 @@ Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga d
 sebagai catatan rilis di GitHub.
 
 ## 0.6.13
+- Ollama dihapus dari pilihan AI: Jarvis kini hanya memakai Gemini atau Groq. Kalau sebelumnya memakai Ollama, pilih Gemini atau Groq di Pengaturan > Model AI.
 - Overlay baru “Pulau”: menyatu dengan tepi atas layar dan melebar sesuai status Jarvis (mendengarkan, memproses, bicara). Logo J-Wave jadi penandanya: bar cyan bergerak sesuai status, titik coral menyala saat mikrofon mendengarkan. Pulau digambar langsung oleh kartu grafis (Direct2D), tanpa mesin web, dan berhenti menggambar sama sekali saat diam. Gaya kartu kaca lama dan pilihan posisinya dihapus.
 - Pemutar mini di pulau: saat Jarvis diam dan ada lagu diputar (Spotify, YouTube di browser, pemutar lain), pulau menampilkan judul dan artisnya. Arahkan kursor ke pulau untuk tombol sebelumnya, putar/jeda, berikutnya. Hilang sendiri kalau musik dijeda lebih dari 10 detik atau ada aplikasi layar penuh. Lagu tidak dicek berkala: Windows yang memberi tahu saat lagu berganti atau dijeda. Bisa dimatikan di Pengaturan > Umum.
 - Perbaikan: saat Jarvis bertanya balik (misalnya setelah membuka Spotify, “mau putar lagu apa?”), overlay tidak lagi langsung hilang. Pertanyaannya tetap tampil dengan hitung mundur 10 detik, dan kamu bisa menjawab tanpa menyebut “Jarvis” lagi. “Putar musik di Spotify” tanpa judul kini langsung melanjutkan musik, tidak bertanya dulu.

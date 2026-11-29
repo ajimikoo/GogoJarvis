@@ -1,5 +1,5 @@
-//! Satu klien HTTP untuk seluruh Jarvis. Koneksi (dan jabat tangan TLS) ke Groq/Gemini/
-//! Ollama dipakai ulang, jadi perintah berikutnya tidak menunggu sambungan baru.
+//! Satu klien HTTP untuk seluruh Jarvis. Koneksi (dan jabat tangan TLS) ke Groq/Gemini
+//! dipakai ulang, jadi perintah berikutnya tidak menunggu sambungan baru.
 
 use std::sync::OnceLock;
 use std::time::Duration;

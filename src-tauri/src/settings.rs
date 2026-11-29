@@ -139,7 +139,7 @@ pub struct Settings {
     pub chime_enabled: bool,
     /// Tabel perintah buatan pengguna, dicek sebelum perintah bawaan.
     pub commands: Vec<UserCommand>,
-    /// Penyedia AI: "none", "gemini", "groq", atau "ollama" (OpenRouter sudah dihapus: pengaturan lama jadi "none"). API key ada di Credential Manager.
+    /// Penyedia AI: "none", "gemini", atau "groq" (OpenRouter dan Ollama sudah dihapus: pengaturan lama jadi "none"). API key ada di Credential Manager.
     pub ai_provider: String,
     /// Nama model; kosong = model bawaan penyedia.
     pub ai_model: String,
@@ -230,10 +230,7 @@ impl Settings {
         if !self.voice.starts_with("voice-") {
             self.voice = Settings::default().voice;
         }
-        if !matches!(
-            self.ai_provider.as_str(),
-            "none" | "gemini" | "groq" | "ollama"
-        ) {
+        if !matches!(self.ai_provider.as_str(), "none" | "gemini" | "groq") {
             self.ai_provider = "none".into();
         }
         self.ai_model = self.ai_model.trim().to_string();
