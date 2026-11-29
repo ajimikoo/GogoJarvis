@@ -144,6 +144,11 @@ pub fn active_window() -> Option<(String, String)> {
 }
 
 /// Jalankan: cari jendela, lalu tutup. Mengembalikan nama yang ditutup.
+/// Jendela utama yang terlihat (dipakai juga untuk menyetir aplikasi Spotify).
+pub fn windows() -> Vec<Win> {
+    imp::top_windows()
+}
+
 pub fn close(target: &str) -> Result<String, String> {
     let wins = imp::top_windows();
     let Some((plan, label)) = plan(target, &wins) else {

@@ -25,40 +25,19 @@ pub fn play_when_ready(app: &str, timeout: Duration) {
     });
 }
 
-/// Setelah membuka `spotify:track:…`: tunggu sampai sesi `app` menampilkan judul `title`,
-/// lalu pastikan berputar. Kalau judul lain yang tampil, Play tidak dikirim supaya
-/// tidak malah melanjutkan lagu lama.
-pub fn play_title_when_ready(app: &str, title: &str, timeout: Duration) {
-    let (app, title) = (app.to_lowercase(), title.to_lowercase());
-    std::thread::spawn(move || {
-        if !play_title(&app, &title, timeout) {
-            log::warn!("“{title}” tidak muncul di sesi media “{app}”");
-        }
-    });
-}
-
-#[cfg(windows)]
-fn play_title(app: &str, title: &str, timeout: Duration) -> bool {
+/// Tunggu sampai sesi `app` berputar (maks `timeout`).
+pub fn wait_playing(app: &str, timeout: Duration) -> bool {
+    let app = app.to_lowercase();
     let until = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < until {
-        if let Some(session) = imp::find(app) {
-            let now = imp::title(&session).unwrap_or_default().to_lowercase();
-            if !now.is_empty() && (now.contains(title) || title.contains(&now)) {
-                if imp::is_playing(&session) {
-                    log::info!("memutar “{title}” di “{app}”");
-                    return true;
-                }
-                imp::play(&session);
-            }
+    loop {
+        if imp::find(&app).is_some_and(|s| imp::is_playing(&s)) {
+            return true;
         }
-        std::thread::sleep(POLL);
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(300));
     }
-    false
-}
-
-#[cfg(not(windows))]
-fn play_title(_app: &str, _title: &str, _timeout: Duration) -> bool {
-    false
 }
 
 /// Ada sesi media milik `app` saat ini? (mis. Spotify sudah berjalan)
@@ -124,11 +103,6 @@ mod imp {
             .unwrap_or(false)
     }
 
-    pub fn title(s: &Session) -> Option<String> {
-        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-        Some(props.Title().ok()?.to_string_lossy())
-    }
-
     pub fn play(s: &Session) -> bool {
         s.TryPlayAsync().and_then(|op| op.join()).unwrap_or(false)
     }
@@ -139,6 +113,9 @@ mod imp {
     pub struct Session;
     pub fn find(_app: &str) -> Option<Session> {
         None
+    }
+    pub fn is_playing(_s: &Session) -> bool {
+        false
     }
 }
 

@@ -27,7 +27,6 @@ mod net;
 mod overlay;
 mod settings;
 mod setup;
-mod spotify;
 mod tray;
 mod updater;
 mod voice;
@@ -91,6 +90,19 @@ pub fn run() {
             ear::start(handle.clone());
             voice::warm_up(&handle);
             hands::system::warm_start_apps();
+            brain::forget_spotify_credentials();
+            {
+                let (h1, h2) = (handle.clone(), handle.clone());
+                hands::spotify_ui::on_failure(
+                    move || h1.state::<assistant::Assistant>().generation(),
+                    move |session, msg| {
+                        // Sudah ada perintah baru: jangan potong dengan kabar lama.
+                        if h2.state::<assistant::Assistant>().is_current(session) {
+                            assistant::say(&h2, msg);
+                        }
+                    },
+                );
+            }
             updater::start(&handle);
             briefing::start(&handle);
             island::start(&handle);
@@ -112,9 +124,6 @@ pub fn run() {
             commands::test_voice,
             commands::ai_providers,
             commands::set_api_key,
-            commands::spotify_status,
-            commands::set_spotify,
-            commands::test_spotify,
             commands::test_ai,
             commands::ai_models,
             commands::open_link,

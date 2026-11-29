@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 use crate::hands::{self, intent::Intent, Outcome};
 use crate::settings::Settings;
 
-pub(crate) const KEYRING_SERVICE: &str = "id.gogojarvis.app";
+const KEYRING_SERVICE: &str = "id.gogojarvis.app";
 /// Percakapan dilupakan setelah diam selama ini.
 const MEMORY: Duration = Duration::from_secs(300);
 const MAX_HISTORY: usize = 8;
@@ -67,6 +67,20 @@ pub fn api_key(provider: &str) -> Option<String> {
         .get_password()
         .ok()
         .filter(|k| !k.trim().is_empty())
+}
+
+/// Hapus Client ID/Secret Spotify yang tersimpan dari versi lama (fitur itu sudah tidak
+/// dipakai: lagu kini dicari langsung di aplikasi Spotify). Aman dipanggil berulang.
+pub fn forget_spotify_credentials() {
+    for key in ["spotify-client-id", "spotify-client-secret"] {
+        if let Ok(e) = entry(key) {
+            match e.delete_credential() {
+                Ok(()) => log::info!("data lama “{key}” dihapus dari Credential Manager"),
+                Err(keyring::Error::NoEntry) => {}
+                Err(err) => log::warn!("“{key}” tidak bisa dihapus: {err}"),
+            }
+        }
+    }
 }
 
 /// Simpan API key; string kosong menghapusnya.
