@@ -99,7 +99,7 @@ Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfir
 Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
 
 > [!NOTE]
-> Installer belum ditandatangani sertifikat code signing, jadi SmartScreen bisa memberi peringatan. Klik *More info* lalu *Run anyway*. Lihat [Code signing policy](#code-signing-policy).
+> Installer belum ditandatangani sertifikat code signing, jadi SmartScreen bisa memberi peringatan. Klik *More info* lalu *Run anyway*. Lihat [Code signing](#code-signing).
 
 ## Pengaturan
 
@@ -126,28 +126,9 @@ Jarvis tidak punya akun, analitik, atau server sendiri.
 
 Rincian lengkapnya ada di [PRIVACY.md](PRIVACY.md).
 
-## Code signing policy
+## Code signing
 
-> Ringkasan: installer Windows rencananya akan ditandatangani lewat program gratis SignPath Foundation. Saat ini installer **belum** ditandatangani.
-
-Windows installers of Jarvis are planned to be signed through the free code signing program of the [SignPath Foundation](https://signpath.org/). Until that is approved and set up, releases are **not yet signed**. Once it is active:
-
-- Free code signing will be provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-- Only installers built by GitHub Actions from this repository's `main` branch (the *Release* step in [`ci.yml`](.github/workflows/ci.yml)) will be submitted for signing. Locally built binaries are never signed.
-- Every signing request will be approved manually by an approver listed below.
-
-### Team roles
-
-| Role | Members |
-| --- | --- |
-| Committers and reviewers | [ajimikoo](https://github.com/ajimikoo) |
-| Approvers | [ajimikoo](https://github.com/ajimikoo) |
-
-Contributions from people outside this list arrive as pull requests and are reviewed by a committer before they are merged.
-
-### Privacy
-
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Speech and text are sent to Groq or Google Gemini only after the user enters their own API key for that service; everything else stays on the user's computer. See [PRIVACY.md](PRIVACY.md) for the full list.
+Installer Jarvis **belum** ditandatangani sertifikat code signing. Installer resmi hanya yang dibangun GitHub Actions dari branch `main` dan diunggah ke [Releases](https://github.com/ajimikoo/GogoJarvis/releases); build lokal tidak pernah dirilis.
 
 ## Build sendiri
 
@@ -271,4 +252,4 @@ Jarvis berdiri di atas proyek-proyek open source ini:
 
 ## Lisensi
 
-[MIT](LICENSE) © 2026 ajimikoo
+[MIT](LICENSE) © 2026 GogoJarvis contributors
