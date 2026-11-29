@@ -692,19 +692,20 @@ async function loadChangelog() {
   const text = await invoke("changelog");
   const box = $("changelog");
   box.textContent = "";
+  let group = null;
   let list = null;
   for (const line of text.split("\n")) {
     const version = line.match(/^##\s+(.+)/);
     const item = line.match(/^[-*]\s+(.+)/);
     if (version) {
-      const group = document.createElement("div");
+      group = document.createElement("div");
       group.className = "group changelog";
       const h = document.createElement("h2");
       h.textContent = `Versi ${version[1].trim()}`;
       list = document.createElement("ul");
       group.append(h, list);
-      box.append(group);
-    } else if (item && list) {
+    } else if (item && group && item[1].trim()) {
+      if (!list.childElementCount) box.append(group);
       const li = document.createElement("li");
       li.textContent = item[1];
       list.append(li);

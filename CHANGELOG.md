@@ -3,10 +3,32 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
-## Belum dirilis
+## 0.6.23
+- Jarvis mengingat status bisu mikrofon saat aplikasi dibuka kembali.
+
+## 0.6.22
+- Dynamic Island menampilkan mata maskot yang berkedip saat siaga dan mengikuti kursor. Saat musik diputar, gelombang tetap bergerak dan panel pemutar menampilkan sampul jika tersedia.
+- Panel pemutar untuk Spotify dan YouTube menampilkan kontrol lagu serta posisi pemutaran. Saat lagu dijeda, pergeseran posisi kurang dari dua detik juga langsung terlihat.
+
+## 0.6.21
+- Pengenal perintah lokal memahami lebih banyak variasi bahasa Indonesia dan Inggris, termasuk lanjutan seperti “lagi dong” atau “yang berikutnya”.
+- Pengaturan suara menyediakan pilihan Otomatis, Windows, dan Piper. Mode otomatis memprioritaskan suara Windows untuk bahasa Indonesia.
+- Tampilan memakai palet baru dengan aksen oranye.
 - Panel tray kini dibuka dengan klik kanan. Klik kiri pada ikon tray tidak melakukan apa pun, dan menu bawaan Windows yang lama diganti panel yang sama.
 - Perintah jendela: “Hey Jarvis, minimize Chrome”, “kecilkan jendela ini”, “maximize Word”, atau “maksimalkan jendela” untuk jendela yang sedang aktif. “Minimize semua jendela” menampilkan desktop.
 - Saat mikrofon dibisukan, Jarvis benar-benar melepas mikrofon, jadi Windows tidak lagi menampilkan “Microphone used by Jarvis”. Mikrofon dibuka lagi begitu bisu dimatikan, tanpa memuat ulang model.
+
+## 0.6.20
+- Spotify diputar langsung lewat aplikasi desktop. Pengaturan Client ID dan Client Secret Spotify serta Worker dihapus.
+
+## 0.6.19
+- Palet grafit dan amber diterapkan pada logo, Dynamic Island, ikon, dan Pengaturan.
+
+## 0.6.18
+- Menambahkan pilihan wake word siap pakai “Hey Luna”.
+
+## 0.6.17
+- Versi installer Windows naik otomatis saat perubahan masuk ke branch utama. Build ulang dari commit yang sama memakai versi yang sama.
 
 ## 0.6.16
 - Perintah untuk menaikkan atau menurunkan volume mengikuti angka yang disebut, misalnya “naikkan volume 20 persen”.
