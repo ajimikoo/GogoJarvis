@@ -124,6 +124,14 @@ const MAXIMIZE_VERBS: &[&str] = &[
 const SHRINK_VERBS: &[&str] = &["kecilkan", "kecilin", "perkecil"];
 const GROW_VERBS: &[&str] = &["besarkan", "gedein", "perbesar", "penuhkan"];
 
+/// Target "semua jendela" untuk minimize: artinya tampilkan desktop.
+pub(crate) fn is_all_windows(target: &str) -> bool {
+    matches!(
+        target.trim(),
+        "semua" | "semuanya" | "semua jendela" | "all" | "all windows" | "everything"
+    )
+}
+
 /// "minimize chrome", "kecilkan jendela ini", "maximize" → (maximize?, target).
 /// Target `None` = jendela yang sedang aktif.
 fn parse_window(norm: &str, w: &[&str]) -> Option<Intent> {
@@ -163,12 +171,9 @@ fn parse_window(norm: &str, w: &[&str]) -> Option<Intent> {
         })
         .collect();
     let target = (!target.is_empty()).then(|| target.join(" "));
-    if !max
-        && matches!(
-            target.as_deref(),
-            Some("semua" | "semuanya" | "all" | "all windows" | "everything")
-        )
-    {
+    // "minimize aplikasi Everything" tetap nama aplikasi, bukan semua jendela.
+    let named_app = has_any(w, &["aplikasi", "app"]);
+    if !max && !named_app && target.as_deref().is_some_and(is_all_windows) {
         return Some(Intent::ShowDesktop);
     }
     Some(if max {
@@ -845,6 +850,10 @@ mod tests {
         assert_eq!(p("minimize semua jendela"), Intent::ShowDesktop);
         assert_eq!(p("minimize all windows"), Intent::ShowDesktop);
         assert_eq!(p("minimize everything"), Intent::ShowDesktop);
+        assert_eq!(
+            p("minimize aplikasi everything"),
+            Intent::Minimize(Some("everything".into()))
+        );
         assert_eq!(
             p("minimize chrome"),
             Intent::Minimize(Some("chrome".into()))

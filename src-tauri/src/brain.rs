@@ -295,6 +295,13 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
         "window_action" => {
             let target = (!arg("target").is_empty()).then(|| arg("target").to_lowercase());
             match arg("action") {
+                "minimize"
+                    if target
+                        .as_deref()
+                        .is_some_and(crate::hands::intent::is_all_windows) =>
+                {
+                    Some(Intent::ShowDesktop)
+                }
                 "minimize" => Some(Intent::Minimize(target)),
                 "maximize" => Some(Intent::Maximize(target)),
                 _ => None,
@@ -1252,6 +1259,14 @@ mod tests {
             None
         );
         assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 7);
+        assert_eq!(
+            tool_intent(
+                "window_action",
+                &json!({"action": "minimize", "target": "all windows"}),
+                &s
+            ),
+            Some(Intent::ShowDesktop)
+        );
         assert_eq!(
             tool_intent("type_text", &json!({"text": "Halo, Bos!"}), &s),
             Some(Intent::Type("Halo, Bos!".into()))

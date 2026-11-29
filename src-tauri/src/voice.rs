@@ -436,17 +436,26 @@ fn synth_audio(
 
 /// Unduh mesin Piper + suara yang dipilih di latar, sekali per sesi aplikasi.
 fn fetch_piper_later(app: &AppHandle, s: &Settings) {
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    log::warn!("suara Windows gagal, Piper diunduh sebagai cadangan");
-    let (app, key) = (app.clone(), s.voice.clone());
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = models::download(app, key).await {
-            log::warn!("unduh Piper cadangan: {e}");
-            STARTED.store(false, Ordering::SeqCst);
+    // Satu unduhan per suara; selesai (berhasil atau gagal) boleh dicoba lagi.
+    static IN_FLIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let key = s.voice.clone();
+    {
+        let mut busy = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.contains(&key) {
+            return;
         }
+        busy.push(key.clone());
+    }
+    log::warn!("suara Windows gagal, Piper diunduh sebagai cadangan ({key})");
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = models::download(app, key.clone()).await {
+            log::warn!("unduh Piper cadangan: {e}");
+        }
+        IN_FLIGHT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k| k != &key);
     });
 }
 
