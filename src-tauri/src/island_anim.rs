@@ -50,9 +50,9 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
 pub const MINI_WIDTH: f32 = 300.0;
 pub const PLAYER_WIDTH: f32 = 380.0;
 
-/// Campuran konten mengikuti lebar yang sedang digambar, juga saat arah hover berbalik.
-pub fn player_reveal(width: f32) -> f32 {
-    let p = ((width - MINI_WIDTH) / (PLAYER_WIDTH - MINI_WIDTH)).clamp(0.0, 1.0);
+/// Campuran konten mengikuti animasi hover, termasuk saat arahnya berbalik.
+pub fn player_reveal(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
     p * p * (3.0 - 2.0 * p)
 }
 
@@ -93,6 +93,14 @@ pub enum Mode {
 impl Mode {
     pub fn is_media(self) -> bool {
         matches!(self, Self::Mini | Self::Player)
+    }
+
+    pub fn player_target(self) -> f32 {
+        if self == Self::Player {
+            1.0
+        } else {
+            0.0
+        }
     }
 
     pub fn scene_key(self, state: AssistantState) -> (Self, Option<AssistantState>) {
@@ -157,18 +165,18 @@ mod tests {
     }
 
     #[test]
-    fn player_reveal_follows_width_when_hover_reverses() {
-        let mut width = Smooth::new(MINI_WIDTH);
-        assert_eq!(player_reveal(width.value), 0.0);
-        width.target = PLAYER_WIDTH;
-        width.step(0.048);
-        let opening = player_reveal(width.value);
+    fn player_reveal_starts_from_mode_and_follows_hover_reversal() {
+        let mut hover = Smooth::new(Mode::Mini.player_target());
+        assert_eq!(player_reveal(hover.value), 0.0);
+        hover.target = Mode::Player.player_target();
+        hover.step_to(0.048, 0.01);
+        let opening = player_reveal(hover.value);
         assert!(opening > 0.0 && opening < 1.0);
-        width.target = MINI_WIDTH;
-        assert_eq!(player_reveal(width.value), opening);
-        width.step(0.016);
-        assert!(player_reveal(width.value) < opening);
-        assert_eq!(player_reveal(PLAYER_WIDTH), 1.0);
+        hover.target = Mode::Mini.player_target();
+        assert_eq!(player_reveal(hover.value), opening);
+        hover.step_to(0.016, 0.01);
+        assert!(player_reveal(hover.value) < opening);
+        assert_eq!(player_reveal(Mode::Player.player_target()), 1.0);
     }
 
     #[test]

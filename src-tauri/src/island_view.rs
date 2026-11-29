@@ -60,6 +60,7 @@ const WIN_H: f32 = 300.0;
 const EAR: f32 = 14.0;
 const WM_MODEL: u32 = WM_APP + 1;
 const FRAME_TIMER: usize = 1;
+const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
 const CARD_WIDTH: f32 = 520.0;
 /// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
@@ -156,6 +157,7 @@ struct View {
 struct Scene {
     model: Model,
     mode: Mode,
+    player_open: Smooth,
     from_idle: bool,
     text: AssistantLayouts,
     /// Hitung mundur menunggu jawaban dimulai kapan (kunci: balasan + detik).
@@ -173,6 +175,8 @@ struct SceneFrame {
     eyes_open: f32,
     opacity: f32,
     mark_progress: f32,
+    player_reveal: f32,
+    media_position: u64,
 }
 
 struct FadingScene {
@@ -227,6 +231,7 @@ fn run() -> Result<()> {
             scene: Scene {
                 model: Model::default(),
                 mode: Mode::None,
+                player_open: Smooth::new(0.0),
                 from_idle: false,
                 text: AssistantLayouts::default(),
                 wait_key: String::new(),
@@ -337,7 +342,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 impl View {
     fn scale(&self) -> f32 {
-        self.gfx.as_ref().map(|g| g.dpi).unwrap_or(96) as f32 / 96.0
+        self.gfx
+            .as_ref()
+            .map_or_else(|| self.window_dpi(), |g| g.dpi) as f32
+            / 96.0
+    }
+
+    fn window_dpi(&self) -> u32 {
+        // SAFETY: jendela milik thread ini.
+        unsafe { GetDpiForWindow(self.hwnd) }.max(96)
     }
 
     fn update_gaze(&mut self, target: [f32; 2]) {
@@ -369,14 +382,16 @@ impl View {
         if next_key == was.scene_key(self.scene.model.assistant.state) {
             self.scene.model = model;
             self.scene.mode = mode;
+            self.scene.player_open.target = mode.player_target();
             self.scene.media_at = media_at;
         } else {
-            let frame = self.scene_frame();
+            let frame = self.scene_frame(now);
             let old = std::mem::replace(
                 &mut self.scene,
                 Scene {
                     model,
                     mode,
+                    player_open: Smooth::new(mode.player_target()),
                     from_idle: was == Mode::Idle && matches!(mode, Mode::Compact | Mode::Card),
                     text: AssistantLayouts::default(),
                     media_at,
@@ -451,7 +466,7 @@ impl View {
                 0,
                 SWP_NOSIZE | SWP_NOACTIVATE,
             );
-            let dpi = GetDpiForWindow(self.hwnd).max(96);
+            let dpi = self.window_dpi();
             let scale = dpi as f32 / 96.0;
             let (pw, ph) = ((WIN_W * scale) as i32, (WIN_H * scale) as i32);
             let x = rc.left + ((rc.right - rc.left) - pw) / 2;
@@ -554,6 +569,7 @@ impl View {
             s.step(dt);
         }
         self.opacity.step_to(dt, 0.01);
+        self.scene.player_open.step_to(dt, 0.01);
         for previous in &mut self.outgoing {
             previous.opacity.step_to(dt, 0.01);
         }
@@ -562,11 +578,6 @@ impl View {
         for axis in &mut self.gaze {
             axis.step_to(dt, 0.05);
         }
-        self.region();
-        if let Some(height) = self.draw() {
-            self.h.target = height;
-        }
-
         if mode == Mode::None && !self.y.moving() {
             // Sudah naik ke luar layar: sembunyikan dan berhenti menggambar.
             // SAFETY: jendela milik thread ini.
@@ -579,10 +590,24 @@ impl View {
             return;
         }
 
+        let frame = self.scene_frame(now);
+        match self.draw(frame) {
+            Ok(Some(height)) => self.h.target = height,
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("pulau: gagal menggambar: {e}");
+                self.drop_graphics();
+                self.hit = PlayerHit::default();
+                self.schedule(GRAPHICS_RETRY_MS);
+                return;
+            }
+        }
+
         // Berapa sering frame berikutnya diperlukan; 0 = semuanya diam.
         let busy = [self.w, self.h, self.r, self.y, self.opacity]
             .iter()
             .any(Smooth::moving)
+            || self.scene.player_open.moving()
             || self.gaze.iter().any(Smooth::moving)
             || !self.outgoing.is_empty();
         let next = if busy {
@@ -591,7 +616,7 @@ impl View {
             match mode {
                 Mode::Compact | Mode::Card => 33,
                 Mode::Idle => idle_blink(self.idle_since.elapsed()).1,
-                Mode::Player => self.scene.timeline_interval(),
+                Mode::Player => self.scene.timeline_interval(frame.media_position),
                 _ => 0,
             }
         };
@@ -667,26 +692,14 @@ impl View {
         }
     }
 
-    /// Gambar satu frame. Hasil: ukuran pulau yang diinginkan (lebar, tinggi, jari-jari).
-    fn draw(&mut self) -> Option<f32> {
+    /// Gambar satu frame. Kartu mengembalikan tinggi kontennya.
+    fn draw(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
         if self.gfx.is_none() {
-            // Perangkat grafis sempat hilang: coba buat ulang.
-            // SAFETY: jendela milik thread ini.
-            let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
-            self.gfx = Gfx::new(self.hwnd, dpi).ok();
+            self.gfx = Some(Gfx::new(self.hwnd, self.window_dpi())?);
         }
-        self.gfx.as_ref()?;
-        let result = self.draw_inner();
-        match result {
-            Ok(size) => size,
-            Err(e) => {
-                // Perangkat grafis hilang (driver diperbarui, layar penuh): buat ulang nanti.
-                log::warn!("pulau: gagal menggambar: {e}");
-                self.drop_graphics();
-                self.hit = PlayerHit::default();
-                None
-            }
-        }
+        // Samakan region dengan skala perangkat grafis sebelum menyajikan frame.
+        self.region();
+        self.draw_inner(frame)
     }
 
     fn drop_graphics(&mut self) {
@@ -697,23 +710,24 @@ impl View {
         }
     }
 
-    fn scene_frame(&self) -> SceneFrame {
+    fn scene_frame(&self, now: Instant) -> SceneFrame {
         SceneFrame {
             width: self.w.value,
-            time: self.started.elapsed().as_secs_f32(),
+            time: now.duration_since(self.started).as_secs_f32(),
             gaze: (self.gaze[0].value, self.gaze[1].value),
-            eyes_open: idle_blink(self.idle_since.elapsed()).0,
+            eyes_open: idle_blink(now.duration_since(self.idle_since)).0,
             opacity: self.opacity.value,
             mark_progress: if self.scene.from_idle {
                 self.opacity.value
             } else {
                 1.0
             },
+            player_reveal: player_reveal(self.scene.player_open.value),
+            media_position: self.scene.position_at(now),
         }
     }
 
-    fn draw_inner(&mut self) -> Result<Option<f32>> {
-        let frame = self.scene_frame();
+    fn draw_inner(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
         let g = self.gfx.as_mut().expect("gfx");
         let dc = g.dc.clone();
         let p = Painter {
@@ -789,7 +803,22 @@ impl Scene {
         }
     }
 
-    fn timeline_interval(&self) -> u32 {
+    fn position_at(&self, now: Instant) -> u64 {
+        let Some(media) = self.model.media.as_ref().filter(|m| m.duration_ms > 0) else {
+            return 0;
+        };
+        let elapsed = if media.playing {
+            now.duration_since(self.media_at).as_millis() as u64
+        } else {
+            0
+        };
+        media
+            .position_ms
+            .saturating_add(elapsed)
+            .min(media.duration_ms)
+    }
+
+    fn timeline_interval(&self, position: u64) -> u32 {
         let Some(media) = self
             .model
             .media
@@ -798,9 +827,6 @@ impl Scene {
         else {
             return 0;
         };
-        let position = media
-            .position_ms
-            .saturating_add(self.media_at.elapsed().as_millis() as u64);
         if position >= media.duration_ms {
             return 0;
         }
@@ -816,7 +842,7 @@ impl Gfx {
         frame: SceneFrame,
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
-        let reveal = player_reveal(frame.width);
+        let reveal = frame.player_reveal;
         let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
         if let Some(media) = media {
             if reveal > 0.0 {
@@ -879,7 +905,12 @@ impl Gfx {
                         opacity: frame.opacity * reveal,
                         ..p
                     };
-                    player.player(media, scene.media_at, &mut hit.buttons, &mut hit.seek_area)?;
+                    player.player(
+                        media,
+                        frame.media_position,
+                        &mut hit.buttons,
+                        &mut hit.seek_area,
+                    )?;
                     if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
                         hit.buttons.clear();
                         hit.seek_area = None;
@@ -1824,7 +1855,7 @@ impl Painter<'_> {
     fn player(
         &self,
         np: &NowPlaying,
-        at: Instant,
+        pos: u64,
         buttons: &mut Vec<(f32, f32, f32, &'static str)>,
         seek_area: &mut Option<(D2D_RECT_F, u64)>,
     ) -> Result<()> {
@@ -1939,12 +1970,6 @@ impl Painter<'_> {
         }
 
         if np.duration_ms > 0 {
-            let elapsed = if np.playing {
-                at.elapsed().as_millis() as u64
-            } else {
-                0
-            };
-            let pos = np.position_ms.saturating_add(elapsed).min(np.duration_ms);
             let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
             let a = self.text(&clock(pos), 11.0, DWRITE_FONT_WEIGHT_NORMAL, 60.0, false)?;
             let b = self.text(
@@ -2030,5 +2055,43 @@ mod text_layout_tests {
         assert!(!dimmed(0)?);
         assert!(dimmed(1)?);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn timeline_redraws_until_the_rendered_position_reaches_the_end() {
+        let now = Instant::now();
+        let mut scene = Scene {
+            model: Model {
+                media: Some(NowPlaying {
+                    playing: true,
+                    duration_ms: 180_000,
+                    position_ms: 179_999,
+                    ..NowPlaying::default()
+                }),
+                ..Model::default()
+            },
+            mode: Mode::Player,
+            player_open: Smooth::new(1.0),
+            from_idle: false,
+            text: AssistantLayouts::default(),
+            wait_key: String::new(),
+            wait_since: now,
+            media_at: now,
+        };
+        let before = scene.position_at(now);
+        let after = scene.position_at(now + Duration::from_millis(1));
+        assert_eq!(before, 179_999);
+        assert_eq!(after, 180_000);
+        assert_eq!(scene.timeline_interval(before), 600);
+        assert_eq!(scene.timeline_interval(after), 0);
+
+        scene.model.media.as_mut().unwrap().duration_ms = 0;
+        assert_eq!(scene.timeline_interval(scene.position_at(now)), 0);
     }
 }
