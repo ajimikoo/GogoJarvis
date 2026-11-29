@@ -899,6 +899,9 @@ impl View {
             }
             return;
         }
+        if pressed.is_some() {
+            return;
+        }
         if self.scene.mode != Mode::Player {
             return;
         }
