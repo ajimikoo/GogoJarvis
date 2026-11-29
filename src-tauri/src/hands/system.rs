@@ -784,8 +784,8 @@ pub fn battery_status() -> Option<BatteryStatus> {
     let charging = (s.BatteryFlag & 8) != 0;
     let on_ac = s.ACLineStatus == 1;
     let percent = (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent);
-    let remaining_secs = (s.BatteryLifeTime != u32::MAX && s.BatteryLifeTime > 0)
-        .then_some(s.BatteryLifeTime);
+    let remaining_secs =
+        (s.BatteryLifeTime != u32::MAX && s.BatteryLifeTime > 0).then_some(s.BatteryLifeTime);
     Some(BatteryStatus {
         percent,
         charging,

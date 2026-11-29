@@ -46,7 +46,9 @@ pub enum Intent {
     /// Status baterai dan pengisian daya perangkat.
     Battery,
     /// Bacakan notifikasi Windows terakhir dari memori (`summary` = ringkas maks 3).
-    ReadNotifications { summary: bool },
+    ReadNotifications {
+        summary: bool,
+    },
     /// Salin jawaban terakhir Jarvis ke clipboard.
     CopyLastReply,
     /// Salin teks tertentu ke clipboard (dipakai tool AI `copy_to_clipboard`).
@@ -886,8 +888,8 @@ fn parse_weather(w: &[&str]) -> Option<Intent> {
 
 fn parse_schedule(w: &[&str]) -> Option<Intent> {
     let has_sched = has_any(w, &["jadwal", "agenda", "schedule", "kalender", "calendar"]);
-    let has_today = has_any(w, &["hari", "ini", "today", "apa", "cek", "check", "my"])
-        || w.len() <= 3;
+    let has_today =
+        has_any(w, &["hari", "ini", "today", "apa", "cek", "check", "my"]) || w.len() <= 3;
     if has_sched && has_today && !has_any(w, &["buka", "open", "tutup", "close"]) {
         return Some(Intent::Schedule);
     }
@@ -939,8 +941,10 @@ fn parse_notifications(w: &[&str]) -> Option<Intent> {
         ],
     ) && !has_any(w, &["daftar", "semua", "list", "recent", "notifications"]);
     let summary = !wants_latest
-        || (has_any(w, &["ada", "apa", "daftar", "semua", "list", "any", "recent"])
-            && !has_any(w, &["terakhir", "barusan", "last", "latest"]));
+        || (has_any(
+            w,
+            &["ada", "apa", "daftar", "semua", "list", "any", "recent"],
+        ) && !has_any(w, &["terakhir", "barusan", "last", "latest"]));
     Some(Intent::ReadNotifications { summary })
 }
 

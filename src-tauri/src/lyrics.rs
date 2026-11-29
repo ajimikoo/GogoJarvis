@@ -265,7 +265,10 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
 fn parse_timestamp(tag: &str) -> Option<u64> {
     let (mins, secs_part) = tag.trim().split_once(':')?;
     let m: u64 = mins.parse().ok()?;
-    let (secs, frac) = match secs_part.split_once('.').or_else(|| secs_part.split_once(':')) {
+    let (secs, frac) = match secs_part
+        .split_once('.')
+        .or_else(|| secs_part.split_once(':'))
+    {
         Some((s, f)) => (s, f),
         None => (secs_part, "0"),
     };

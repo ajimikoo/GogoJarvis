@@ -901,14 +901,16 @@ impl View {
             return 0;
         }
         let next_idx = lyrics.lines.partition_point(|l| l.time_ms <= position);
-        lyrics
-            .lines
-            .get(next_idx)
-            .map_or(0, |l| l.time_ms.saturating_sub(position).clamp(33, 5000) as u32)
+        lyrics.lines.get(next_idx).map_or(0, |l| {
+            l.time_ms.saturating_sub(position).clamp(33, 5000) as u32
+        })
     }
 
     fn mini_interval(&self, clock_now: DateTime<Local>, position: u64) -> u32 {
-        match (self.clock_interval(clock_now), self.lyric_interval(position)) {
+        match (
+            self.clock_interval(clock_now),
+            self.lyric_interval(position),
+        ) {
             (0, l) => l,
             (c, 0) => c,
             (c, l) => c.min(l),
