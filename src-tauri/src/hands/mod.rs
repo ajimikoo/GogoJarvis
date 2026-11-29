@@ -128,8 +128,24 @@ pub fn handle(
                 | Intent::SendMessageConfirmed { .. }
         )
     {
+        let keep_single = matches!(
+            intent,
+            Intent::Search(_)
+                | Intent::PlaySpotify(_)
+                | Intent::PlayYouTube(_)
+                | Intent::PlayLocal(_)
+                | Intent::Remember(_)
+                | Intent::SetAlarmAt { .. }
+                | Intent::SetAlarmIn { .. }
+                | Intent::Weather(_)
+                | Intent::CopyText(_)
+        );
         match compound(text, settings) {
-            Some(steps) if steps == [Intent::Unknown] => intent = Intent::Unknown,
+            Some(steps) if steps == [Intent::Unknown] => {
+                if !keep_single {
+                    intent = Intent::Unknown;
+                }
+            }
             Some(steps) => return run_steps(steps, settings, alive),
             None => {}
         }
@@ -443,6 +459,39 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(l.t("Memori", "Memory"))
         }
         Intent::Briefing => say("briefing", &[&crate::briefing::build(settings)]).with_action("Briefing"),
+        Intent::Weather(city) => {
+            say("weather", &[&crate::briefing::weather_only(city.as_deref(), settings)])
+                .with_action(l.t("Cuaca", "Weather"))
+        }
+        Intent::Schedule => say("schedule", &[&crate::briefing::schedule_only(settings)])
+            .with_action(l.t("Jadwal", "Schedule")),
+        Intent::Battery => match system::battery_status() {
+            Some(st) => say("battery", &[&system::format_battery(st, l.0)])
+                .with_action(l.t("Baterai", "Battery")),
+            None => Outcome::say(l.t(
+                "Status baterai tidak tersedia.",
+                "Battery status is unavailable.",
+            ))
+            .with_action(l.t("Baterai", "Battery")),
+        },
+        Intent::ReadNotifications { summary } => {
+            say("read_notifications", &[&crate::notifications::format_recent(summary, l.0)])
+                .with_action(l.t("Notifikasi", "Notifications"))
+        }
+        Intent::CopyLastReply => match crate::assistant::last_reply() {
+            Some(text) => match crate::context::set_clipboard_text(&text) {
+                Ok(()) => say("copy_reply", &[]).with_action("Salin"),
+                Err(e) => Outcome::say(e),
+            },
+            None => Outcome::say(l.t(
+                "Belum ada jawaban terakhir yang bisa disalin.",
+                "There is no previous reply to copy yet.",
+            )),
+        },
+        Intent::CopyText(text) => match crate::context::set_clipboard_text(&text) {
+            Ok(()) => say("copy_reply", &[]).with_action("Salin"),
+            Err(e) => Outcome::say(e),
+        },
         Intent::SetAlarmAt {
             hour,
             minute,

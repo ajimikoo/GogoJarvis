@@ -124,16 +124,14 @@ mod imp {
 pub fn youtube_first_video(query: &str) -> Option<String> {
     let url = youtube_search_url(query);
     let html = tauri::async_runtime::block_on(async {
-        let client = reqwest::Client::builder()
+        crate::net::client()
+            .get(&url)
             .timeout(Duration::from_secs(6))
-            .user_agent(
+            .header(
+                "User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
                  (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
             )
-            .build()
-            .ok()?;
-        client
-            .get(&url)
             .header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
             .send()
             .await

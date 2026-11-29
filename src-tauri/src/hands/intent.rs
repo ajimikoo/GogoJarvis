@@ -39,6 +39,18 @@ pub enum Intent {
     Forget,
     /// Briefing: cuaca, jadwal, dan berita.
     Briefing,
+    /// Prakiraan cuaca saja (opsional nama kota dari ucapan).
+    Weather(Option<String>),
+    /// Jadwal kalender hari ini saja.
+    Schedule,
+    /// Status baterai dan pengisian daya perangkat.
+    Battery,
+    /// Bacakan notifikasi Windows terakhir dari memori (`summary` = ringkas maks 3).
+    ReadNotifications { summary: bool },
+    /// Salin jawaban terakhir Jarvis ke clipboard.
+    CopyLastReply,
+    /// Salin teks tertentu ke clipboard (dipakai tool AI `copy_to_clipboard`).
+    CopyText(String),
     /// Pasang alarm pada jam tertentu (`hour` 0..24, `minute` 0..60).
     SetAlarmAt {
         hour: u32,
@@ -831,6 +843,133 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
 }
 
 const SEARCH_VERBS: &[&str] = &["cari", "carikan", "cariin", "googling", "search", "google"];
+/// Nama layanan/aplikasi Google yang seharusnya dibuka langsung, bukan dicari di Google.
+const GOOGLE_OPEN_TARGETS: &[&str] = &[
+    "google chrome",
+    "google maps",
+    "google translate",
+    "google drive",
+    "google docs",
+    "google meet",
+    "google calendar",
+    "google sheets",
+    "google slides",
+];
+
+fn parse_weather(w: &[&str]) -> Option<Intent> {
+    let asks_weather = has_any(w, &["cuaca", "weather", "forecast", "prakiraan", "ramalan"])
+        || (has_any(w, &["hujan", "rain", "suhu", "temperature"])
+            && has_any(w, &["hari", "ini", "sekarang", "today", "now", "bakal"]));
+    if !asks_weather {
+        return None;
+    }
+    if let Some(pos) = w
+        .iter()
+        .position(|x| matches!(*x, "di" | "in" | "at" | "for"))
+    {
+        let city: Vec<&str> = w[pos + 1..]
+            .iter()
+            .copied()
+            .take_while(|x| {
+                !matches!(
+                    *x,
+                    "hari" | "ini" | "sekarang" | "gimana" | "bagaimana" | "today" | "now" | "how"
+                )
+            })
+            .collect();
+        if !city.is_empty() {
+            return Some(Intent::Weather(Some(city.join(" "))));
+        }
+    }
+    Some(Intent::Weather(None))
+}
+
+fn parse_schedule(w: &[&str]) -> Option<Intent> {
+    let has_sched = has_any(w, &["jadwal", "agenda", "schedule", "kalender", "calendar"]);
+    let has_today = has_any(w, &["hari", "ini", "today", "apa", "cek", "check", "my"])
+        || w.len() <= 3;
+    if has_sched && has_today && !has_any(w, &["buka", "open", "tutup", "close"]) {
+        return Some(Intent::Schedule);
+    }
+    if has_any(w, &["acara", "events"])
+        && has_any(w, &["hari", "today"])
+        && has_any(w, &["ada", "apa", "any", "what"])
+    {
+        return Some(Intent::Schedule);
+    }
+    None
+}
+
+fn parse_battery(w: &[&str]) -> Option<Intent> {
+    if has_any(w, &["baterai", "batre", "batere", "battery"])
+        && (w.len() <= 5
+            || has_any(
+                w,
+                &[
+                    "berapa", "tinggal", "sisa", "persen", "status", "cek", "check", "left",
+                    "level", "penuh", "charge", "charging", "cas", "ngecas", "dicas",
+                ],
+            ))
+    {
+        return Some(Intent::Battery);
+    }
+    if w.len() <= 4 && has_any(w, &["ngecas", "dicas", "charging"]) {
+        return Some(Intent::Battery);
+    }
+    None
+}
+
+fn parse_notifications(w: &[&str]) -> Option<Intent> {
+    if !has_any(w, &["notifikasi", "notif", "notification", "notifications"]) {
+        return None;
+    }
+    if !has_any(
+        w,
+        &[
+            "baca", "bacakan", "bacain", "ada", "cek", "check", "apa", "terakhir", "terbaru",
+            "barusan", "baru", "read", "latest", "last", "recent", "any", "daftar", "list",
+        ],
+    ) {
+        return None;
+    }
+    let wants_latest = has_any(
+        w,
+        &[
+            "terakhir", "barusan", "last", "latest", "bacakan", "bacain", "read",
+        ],
+    ) && !has_any(w, &["daftar", "semua", "list", "recent", "notifications"]);
+    let summary = !wants_latest
+        || (has_any(w, &["ada", "apa", "daftar", "semua", "list", "any", "recent"])
+            && !has_any(w, &["terakhir", "barusan", "last", "latest"]));
+    Some(Intent::ReadNotifications { summary })
+}
+
+fn parse_copy_last(w: &[&str]) -> Option<Intent> {
+    if has_any(w, &["salin", "salinkan", "copy", "kopas", "copas"])
+        && has_any(
+            w,
+            &[
+                "jawaban",
+                "balasan",
+                "hasil",
+                "tadi",
+                "terakhir",
+                "barusan",
+                "itu",
+                "clipboard",
+                "klipbor",
+                "reply",
+                "answer",
+                "response",
+                "last",
+                "that",
+            ],
+        )
+    {
+        return Some(Intent::CopyLastReply);
+    }
+    None
+}
 
 /// Huruf kecil, tanda baca jadi spasi, buang kata pengisi.
 pub fn normalize(text: &str) -> String {
@@ -996,6 +1135,31 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         return Intent::Briefing;
     }
 
+    // Pencarian web dicek lebih awal agar "cari cara restart router" atau "cari video ganti oli"
+    // tidak salah memicu Restart/NextTrack/Sleep/Battery.
+    if let Some(q) = strip_verb(&norm, SEARCH_VERBS) {
+        if GOOGLE_OPEN_TARGETS.contains(&norm.as_str()) {
+            return Intent::Open(norm);
+        }
+        return Intent::Search(q.to_string());
+    }
+
+    if let Some(intent) = parse_copy_last(&w) {
+        return intent;
+    }
+    if let Some(intent) = parse_notifications(&w) {
+        return intent;
+    }
+    if let Some(intent) = parse_battery(&w) {
+        return intent;
+    }
+    if let Some(intent) = parse_weather(&w) {
+        return intent;
+    }
+    if let Some(intent) = parse_schedule(&w) {
+        return intent;
+    }
+
     if has_any(&w, &["clipboard", "klipbor"])
         && has_any(&w, &["baca", "bacakan", "bacain", "isi", "read"])
         && !has_any(
@@ -1018,6 +1182,32 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         && has_any(&w, &["ini", "this", "aktif"])
     {
         return Intent::ActiveWindow;
+    }
+
+    // Musik lokal & Spotify/YouTube dicek sebelum "sleep" agar "play sleep music on spotify"
+    // tidak menidurkan komputer.
+    if has_any(&w, PLAY_VERBS) && is_local(&norm, &w) {
+        let rest: Vec<&str> = w
+            .iter()
+            .copied()
+            .filter(|x| !LOCAL_NOISE.contains(x))
+            .collect();
+        return Intent::PlayLocal(play_query(&rest));
+    }
+    if has_any(&w, PLAY_VERBS) {
+        if has_any(&w, &["spotify", "spotifai"]) {
+            return Intent::PlaySpotify(play_query(&w));
+        }
+        if has_any(&w, &["youtube", "yutub"]) {
+            return Intent::PlayYouTube(play_query(&w));
+        }
+        // "putar video pertama", "play video lofi" (tanpa judul = lanjutkan video yang dijeda).
+        if has_any(&w, &["video", "videonya"]) {
+            let q = play_query(&w);
+            if q.is_some() || has_any(&w, &["pertama", "first", "teratas"]) {
+                return Intent::PlayYouTube(q);
+            }
+        }
     }
 
     let is_pc = has_any(&w, &["komputer", "laptop", "pc", "computer", "windows"]);
@@ -1044,36 +1234,8 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     // atau diucapkan sendiri.
     if has_any(&w, &["kunci", "lock"])
         && (is_pc || has_any(&w, &["layar", "screen"]) || w.len() == 1)
-        && strip_verb(&norm, SEARCH_VERBS).is_none()
     {
         return Intent::Lock;
-    }
-
-    // Musik lokal: "putar musik lokal", "putar lagu Hindia dari folder musik".
-    if has_any(&w, PLAY_VERBS) && is_local(&norm, &w) {
-        let rest: Vec<&str> = w
-            .iter()
-            .copied()
-            .filter(|x| !LOCAL_NOISE.contains(x))
-            .collect();
-        return Intent::PlayLocal(play_query(&rest));
-    }
-
-    // Putar di Spotify / YouTube (sebelum tombol media biasa).
-    if has_any(&w, PLAY_VERBS) {
-        if has_any(&w, &["spotify", "spotifai"]) {
-            return Intent::PlaySpotify(play_query(&w));
-        }
-        if has_any(&w, &["youtube", "yutub"]) {
-            return Intent::PlayYouTube(play_query(&w));
-        }
-        // "putar video pertama", "play video lofi" (tanpa judul = lanjutkan video yang dijeda).
-        if has_any(&w, &["video", "videonya"]) {
-            let q = play_query(&w);
-            if q.is_some() || has_any(&w, &["pertama", "first", "teratas"]) {
-                return Intent::PlayYouTube(q);
-            }
-        }
     }
 
     // Volume dan media.
@@ -1197,16 +1359,9 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
             .trim_start_matches("jendela ")
             .trim_start_matches("window ")
             .trim();
-        if !target.is_empty() {
+        if !target.is_empty() && !matches!(target, "tab" | "jendela" | "window") {
             return Intent::Close(target.to_string());
         }
-    }
-    if let Some(q) = strip_verb(&norm, SEARCH_VERBS) {
-        // "Google Chrome" adalah nama aplikasi, bukan "cari chrome".
-        if norm == "google chrome" {
-            return Intent::Open(norm);
-        }
-        return Intent::Search(q.to_string());
     }
     if let Some(target) = strip_verb(&norm, OPEN_VERBS) {
         return Intent::Open(target.to_string());
@@ -1630,6 +1785,45 @@ mod tests {
         assert_eq!(p("what time is it"), Intent::Time);
         assert_eq!(p("pindahkan file ke desktop"), Intent::Unknown);
         assert_eq!(p("Google Chrome"), Intent::Open("google chrome".into()));
+        assert_eq!(p("google maps"), Intent::Open("google maps".into()));
+        assert_eq!(
+            p("google translate"),
+            Intent::Open("google translate".into())
+        );
+    }
+
+    #[test]
+    fn new_local_intents_and_precedence() {
+        assert_eq!(
+            p("cari cara restart router"),
+            Intent::Search("cara restart router".into())
+        );
+        assert_eq!(
+            p("cari video cara ganti oli"),
+            Intent::Search("video cara ganti oli".into())
+        );
+        assert_eq!(
+            p("play sleep music on spotify"),
+            Intent::PlaySpotify(Some("sleep music".into()))
+        );
+        assert_eq!(p("tutup tab"), Intent::Unknown);
+        assert_eq!(p("baterai tinggal berapa"), Intent::Battery);
+        assert_eq!(p("lagi ngecas gak"), Intent::Battery);
+        assert_eq!(p("cuaca hari ini gimana"), Intent::Weather(None));
+        assert_eq!(
+            p("cuaca di Surabaya gimana"),
+            Intent::Weather(Some("surabaya".into()))
+        );
+        assert_eq!(p("ada jadwal apa hari ini"), Intent::Schedule);
+        assert_eq!(
+            p("bacakan notifikasi terakhir"),
+            Intent::ReadNotifications { summary: false }
+        );
+        assert_eq!(
+            p("ada notif apa aja"),
+            Intent::ReadNotifications { summary: true }
+        );
+        assert_eq!(p("salin jawaban tadi"), Intent::CopyLastReply);
     }
 
     #[test]

@@ -366,6 +366,45 @@ fn greeting(en: bool) -> &'static str {
     }
 }
 
+/// Ambil prakiraan cuaca saja tanpa briefing penuh (memakai kota ucapan atau Pengaturan).
+pub fn weather_only(city: Option<&str>, s: &Settings) -> String {
+    let en = s.language == "en";
+    let target = city
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .unwrap_or(s.briefing_city.trim());
+    if target.is_empty() {
+        return if en {
+            "Mention a city or set your city in Settings under Morning briefing first.".into()
+        } else {
+            "Sebutkan nama kotanya, atau isi kota di Pengaturan bagian Briefing pagi dulu.".into()
+        };
+    }
+    match tauri::async_runtime::block_on(weather(target, en)) {
+        Some(text) => text,
+        None if en => format!("I couldn't fetch the weather for {target} right now."),
+        None => format!("Maaf, cuaca untuk {target} belum bisa diambil sekarang."),
+    }
+}
+
+/// Ambil jadwal kalender hari ini saja tanpa briefing penuh.
+pub fn schedule_only(s: &Settings) -> String {
+    let en = s.language == "en";
+    let url = s.briefing_calendar.trim();
+    if url.is_empty() {
+        return if en {
+            "Set your calendar iCal URL in Settings under Morning briefing first.".into()
+        } else {
+            "Isi alamat kalender iCal di Pengaturan bagian Briefing pagi dulu.".into()
+        };
+    }
+    match tauri::async_runtime::block_on(schedule(url, en)) {
+        Some(text) => text,
+        None if en => "I couldn't load your calendar right now.".into(),
+        None => "Maaf, kalender belum bisa dibaca sekarang.".into(),
+    }
+}
+
 /// Susun teks briefing (memanggil jaringan; jalankan di luar thread UI).
 pub fn build(s: &Settings) -> String {
     let en = s.language == "en";

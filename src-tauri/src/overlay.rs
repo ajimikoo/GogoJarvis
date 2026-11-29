@@ -13,6 +13,15 @@ use tauri::AppHandle;
 
 use crate::assistant::StatePayload;
 use crate::island::NowPlaying;
+use crate::lyrics::SyncedLyrics;
+
+/// HUD volume singkat (~1,8 detik) saat volume atau status bisu Windows berubah.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeHud {
+    pub percent: u8,
+    pub muted: bool,
+    pub until: std::time::Instant,
+}
 
 /// Notifikasi banner Windows yang ditampilkan sementara di Dynamic Island.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +42,10 @@ pub struct Model {
     pub assistant: StatePayload,
     /// Lagu untuk pemutar mini, kecuali sudah dijeda terlalu lama.
     pub media: Option<NowPlaying>,
+    /// Lirik sinkron (opsional/opt-in via LRCLIB) untuk lagu yang sedang diputar.
+    pub lyrics: Option<SyncedLyrics>,
+    /// HUD volume singkat saat volume/mute Windows berubah.
+    pub volume_hud: Option<VolumeHud>,
     /// Notifikasi Windows aktif yang sedang ditampilkan di pulau.
     pub notification: Option<NotificationBanner>,
     /// Tampilkan jam lokal (HH:MM) di pulau saat siaga & pemutar mini.
@@ -128,6 +141,54 @@ pub fn state(p: &StatePayload) {
 /// Dipanggil pembaca media setiap lagu yang tampil berubah (atau hilang).
 pub fn set_media(_app: &AppHandle, media: Option<NowPlaying>) {
     update(|m| m.media = media);
+}
+
+/// Perbarui lirik sinkron yang tampil pada mode pemutar media.
+pub fn set_lyrics(lyrics: Option<SyncedLyrics>) {
+    let same = model().lock().unwrap().lyrics == lyrics;
+    if !same {
+        update(|m| m.lyrics = lyrics);
+    }
+}
+
+/// Tampilkan HUD volume singkat (~1,8 detik) di Dynamic Island.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_volume_hud(percent: u8, muted: bool) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1800);
+    update(|m| {
+        m.volume_hud = Some(VolumeHud {
+            percent,
+            muted,
+            until,
+        });
+    });
+}
+
+/// Sembunyikan HUD volume segera (mis. saat opsi dimatikan).
+pub fn clear_volume_hud() {
+    let has = model().lock().unwrap().volume_hud.is_some();
+    if has {
+        update(|m| m.volume_hud = None);
+    }
+}
+
+/// Bersihkan HUD volume yang sudah melewati batas waktunya.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn clear_expired_volume_hud(now: std::time::Instant) -> bool {
+    let expired = model()
+        .lock()
+        .unwrap()
+        .volume_hud
+        .as_ref()
+        .is_some_and(|h| h.until <= now);
+    if expired {
+        update(|m| {
+            if m.volume_hud.as_ref().is_some_and(|h| h.until <= now) {
+                m.volume_hud = None;
+            }
+        });
+    }
+    expired
 }
 
 /// Tombol pemutar mini ditekan: ganti ikon langsung, lagu sebenarnya menyusul dari event.

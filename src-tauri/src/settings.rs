@@ -87,6 +87,16 @@ pub fn default_personas() -> Vec<Persona> {
             115,
             "Lugas dan sangat ringkas, langsung ke inti, sesekali jenaka.",
         ),
+        p(
+            "Atlas",
+            100,
+            "Tegas, terstruktur, dan tenang seperti navigator yang selalu siap membantu.",
+        ),
+        p(
+            "Wok",
+            110,
+            "Santai, akrab, dan ceplas-ceplos khas tongkrongan tapi tetap sopan dan singkat.",
+        ),
     ]
 }
 
@@ -112,6 +122,10 @@ pub struct Settings {
     pub overlay_position: OverlayPosition,
     /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
     pub island_media: bool,
+    /// Pulau: tampilkan lirik sinkron (opt-in via LRCLIB + cache lokal) saat memutar lagu.
+    pub island_lyrics: bool,
+    /// Pulau: tampilkan HUD volume singkat saat volume atau mute Windows berubah.
+    pub island_volume_hud: bool,
     /// Pulau: tampilkan jam (HH:MM) di Dynamic Island saat siaga dan pemutar mini.
     pub island_clock: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
@@ -192,6 +206,8 @@ impl Default for Settings {
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
             island_media: true,
+            island_lyrics: false,
+            island_volume_hud: true,
             island_clock: true,
             island_notifications: true,
             island_hide_windows_banner: true,

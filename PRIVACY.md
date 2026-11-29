@@ -22,7 +22,8 @@ Jarvis only talks to a third-party service when you configure it or ask for some
 | **Wikipedia** | No AI is configured or the AI fails, and you ask a question | The topic of your question. |
 | **Spotify Web API** | You entered your own Spotify Client ID/Secret and ask to play a song | The song or artist name you asked for. |
 | **YouTube** | You ask to play something on YouTube | The search words, sent as a normal YouTube search. |
-| **Open-Meteo** | Morning briefing with a city set | The city name. |
+| **Open-Meteo** | Morning briefing or weather command with a city set | The city name. |
+| **LRCLIB** (`lrclib.net`) | Optional live lyrics turned on in Settings (*Tampilkan lirik lagu*, off by default) while a song is playing | The cleaned track title, artist name, and duration. Results are cached locally on disk. |
 | **Your calendar URL** | Morning briefing with an iCal address set | A request to the address you entered. |
 | **Google News RSS** | Morning briefing with news turned on | A request for the top headlines (no personal data). |
 | **GitHub, Hugging Face** | First run, model downloads, update checks | Plain download requests for models, voices and new releases. |
@@ -43,6 +44,7 @@ Notes:
 | Conversation history (last 300) | `%LOCALAPPDATA%\id.gogojarvis.app\history.jsonl` |
 | Memory facts (max 50) | `%LOCALAPPDATA%\id.gogojarvis.app\facts.json` |
 | Logs, crash log, unrecognized commands | `%LOCALAPPDATA%\id.gogojarvis.app\logs\` |
+| Cached synced lyrics (max 200 files, opt-in) | `%LOCALAPPDATA%\id.gogojarvis.app\lyrics\` |
 | Downloaded models and voices | `%LOCALAPPDATA%\id.gogojarvis.app\` |
 
 Jarvis records unrecognized commands only while Save history is on. You can clear those entries in Settings under Commands & apps. Diagnostic logs stay on your computer and are never uploaded. Logs from older versions can contain the text of spoken commands and replies.

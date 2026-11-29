@@ -755,6 +755,107 @@ pub fn shutdown(restart: bool) -> Result<(), String> {
     }
 }
 
+/// Informasi baterai perangkat dari Win32 `GetSystemPowerStatus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatteryStatus {
+    pub percent: Option<u8>,
+    pub charging: bool,
+    pub on_ac: bool,
+    pub no_battery: bool,
+    pub remaining_secs: Option<u32>,
+}
+
+#[cfg(windows)]
+pub fn battery_status() -> Option<BatteryStatus> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS {
+        ACLineStatus: 0,
+        BatteryFlag: 0,
+        BatteryLifePercent: 255,
+        SystemStatusFlag: 0,
+        BatteryLifeTime: u32::MAX,
+        BatteryFullLifeTime: u32::MAX,
+    };
+    // SAFETY: pointer ke struct valid pada stack.
+    if unsafe { GetSystemPowerStatus(&mut s) } == 0 {
+        return None;
+    }
+    let no_battery = (s.BatteryFlag & 128) != 0;
+    let charging = (s.BatteryFlag & 8) != 0;
+    let on_ac = s.ACLineStatus == 1;
+    let percent = (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent);
+    let remaining_secs = (s.BatteryLifeTime != u32::MAX && s.BatteryLifeTime > 0)
+        .then_some(s.BatteryLifeTime);
+    Some(BatteryStatus {
+        percent,
+        charging,
+        on_ac,
+        no_battery,
+        remaining_secs,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn battery_status() -> Option<BatteryStatus> {
+    None
+}
+
+/// Rangkai kalimat alami untuk status baterai perangkat.
+pub fn format_battery(st: BatteryStatus, en: bool) -> String {
+    if st.no_battery {
+        return if en {
+            "This computer is running on direct power without a battery.".into()
+        } else {
+            "Komputer ini tersambung listrik langsung, tanpa baterai.".into()
+        };
+    }
+    let Some(pct) = st.percent else {
+        return if en {
+            "I couldn't read the battery level right now.".into()
+        } else {
+            "Status baterai belum bisa dibaca sekarang.".into()
+        };
+    };
+    if st.on_ac {
+        if pct >= 100 && !st.charging {
+            return if en {
+                "Battery is at 100 percent and fully charged.".into()
+            } else {
+                "Baterai 100 persen, sudah penuh.".into()
+            };
+        }
+        return if en {
+            format!("Battery is at {pct} percent and charging.")
+        } else {
+            format!("Baterai {pct} persen, sedang diisi daya.")
+        };
+    }
+    if let Some(secs) = st.remaining_secs {
+        let mins = secs / 60;
+        let hours = mins / 60;
+        let rem_mins = mins % 60;
+        let est = match (hours, rem_mins, en) {
+            (0, m, true) if m > 0 => format!(", about {m} minutes left"),
+            (0, m, false) if m > 0 => format!(", sekitar {m} menit lagi"),
+            (h, 0, true) if h > 0 => format!(", about {h} hours left"),
+            (h, 0, false) if h > 0 => format!(", sekitar {h} jam lagi"),
+            (h, m, true) if h > 0 => format!(", about {h} hours {m} minutes left"),
+            (h, m, false) if h > 0 => format!(", sekitar {h} jam {m} menit lagi"),
+            _ => String::new(),
+        };
+        return if en {
+            format!("Battery is at {pct} percent{est}.")
+        } else {
+            format!("Baterai {pct} persen{est}.")
+        };
+    }
+    if en {
+        format!("Battery is at {pct} percent, not charging.")
+    } else {
+        format!("Baterai {pct} persen, tidak sedang diisi daya.")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -42,6 +42,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Windows Media Session (panel media taskbar): putar Spotify tanpa deteksi layar.
 # Pulau (overlay) digambar native: Direct2D + DirectWrite + DirectComposition, tanpa webview.
 windows = { version = "0.62", features = [
+    "implement",
     "Media_Control",
     "Graphics_Imaging",
     # Suara Windows (Microsoft Andika) untuk balasan Bahasa Indonesia.
@@ -60,6 +61,8 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     # UI Automation: tekan tombol Play hasil teratas di aplikasi Spotify.
