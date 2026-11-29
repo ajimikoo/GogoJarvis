@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="Jarvis, asisten suara Windows di system tray" width="100%">
+<img src="docs/assets/banner.png" alt="Jarvis, asisten suara Windows di system tray" width="100%">
 
 <p>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=0e7490&labelColor=0b0f16&label=rilis"></a>
@@ -18,7 +18,7 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 
-<img src="docs/assets/preview.svg" alt="Pulau Jarvis di tepi atas layar saat mendengarkan perintah" width="100%">
+<img src="docs/assets/preview.png" alt="Pulau Jarvis di tepi atas layar saat mendengarkan perintah" width="100%">
 
 </div>
 
