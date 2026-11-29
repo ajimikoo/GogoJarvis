@@ -84,7 +84,7 @@ pub fn normalize_speech(audio: &[f32]) -> Vec<f32> {
     const MAX_GAIN: f32 = 12.0;
     const MIN_PEAK: f32 = 0.005;
     let peak = audio.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if peak < MIN_PEAK || peak >= TARGET_PEAK {
+    if !(MIN_PEAK..TARGET_PEAK).contains(&peak) {
         return audio.to_vec();
     }
     let gain = (TARGET_PEAK / peak).min(MAX_GAIN);
