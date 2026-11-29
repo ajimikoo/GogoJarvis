@@ -561,6 +561,11 @@ fn listen(
         let whisper_on = ear.is_armed();
         if whisper_on && vad.in_speech() {
             segment_armed = true;
+            // Pintasan ditekan di tengah kalimat: asal pintasan dipegang sampai
+            // kalimat selesai, walau jendela 7 detiknya habis lebih dulu.
+            if ear.hotkey_session() {
+                segment_hotkey = true;
+            }
         }
 
         for event in vad.push(&audio) {
