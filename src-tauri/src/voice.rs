@@ -65,6 +65,8 @@ impl Voice {
 
 /// Lama bunyi tanda siap.
 const CHIME_MS: u64 = 60;
+/// Lama bunyi notifikasi lembut (untuk notifikasi tanpa suara bawaan).
+const NOTIFY_CHIME_MS: u64 = 120;
 
 /// Bunyi "ting" pendek (dua nada naik, ~60 ms) saat wake word terdengar atau pintasan
 /// ditekan, supaya pengguna tahu Jarvis siap mendengar. Disintesis langsung, tanpa file.
@@ -87,6 +89,26 @@ pub fn chime(app: &AppHandle) {
         });
 }
 
+/// Bunyi lembut dua nada (C6 lalu G6, ~120 ms) saat notifikasi tanpa suara bawaan
+/// muncul di Dynamic Island. Tidak diputar bila Jarvis sedang bicara atau volume 0.
+pub fn notify_chime(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    if s.voice_volume == 0 || app.state::<Voice>().is_playing() {
+        return;
+    }
+    *app.state::<Voice>().chime_until.lock().unwrap() =
+        Some(Instant::now() + Duration::from_millis(NOTIFY_CHIME_MS + 140));
+    let volume = s.voice_volume as f32 / 100.0 * 0.28;
+    let _ = std::thread::Builder::new()
+        .name("jarvis-notify-chime".into())
+        .spawn(move || {
+            let (samples, rate) = notify_chime_samples();
+            if let Err(e) = play(&samples, rate, volume, &|| true) {
+                log::debug!("notify chime: {e}");
+            }
+        });
+}
+
 /// Dua nada (A5 lalu E6) dengan selubung halus supaya tidak "klik".
 fn chime_samples() -> (Vec<f32>, u32) {
     const RATE: u32 = 24_000;
@@ -104,6 +126,31 @@ fn chime_samples() -> (Vec<f32>, u32) {
             // Naik cepat 10%, lalu turun.
             let env = if x < 0.1 { x / 0.1 } else { (1.0 - x) / 0.9 };
             (2.0 * std::f32::consts::PI * freq * t).sin() * env
+        })
+        .collect();
+    (samples, RATE)
+}
+
+/// Nada lonceng lembut dua langkah (C6 → G6) untuk notifikasi tanpa suara bawaan.
+fn notify_chime_samples() -> (Vec<f32>, u32) {
+    const RATE: u32 = 24_000;
+    let n = (RATE as u64 * NOTIFY_CHIME_MS / 1000) as usize;
+    let split = (RATE as u64 * 55 / 1000) as usize;
+    let samples = (0..n)
+        .map(|i| {
+            let (freq, harm, j, len) = if i < split {
+                (1046.5_f32, 0.15_f32, i, split)
+            } else {
+                (1568.0_f32, 0.12_f32, i - split, n - split)
+            };
+            let t = j as f32 / RATE as f32;
+            let x = j as f32 / len.max(1) as f32;
+            let attack = (x / 0.12).min(1.0);
+            let decay = (-3.8 * x).exp();
+            let env = attack * decay;
+            let base = (std::f32::consts::TAU * freq * t).sin();
+            let overtone = (std::f32::consts::TAU * freq * 2.0 * t).sin() * harm;
+            ((base + overtone) / (1.0 + harm)) * env
         })
         .collect();
     (samples, RATE)

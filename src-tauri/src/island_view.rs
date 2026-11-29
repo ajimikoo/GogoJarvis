@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use chrono::{Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -49,10 +50,10 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    bar_scales, idle_blink, mode_with_display, player_reveal, wave, Mode, Smooth, ANIMATION_MS,
-    MINI_WIDTH, PLAYER_WIDTH,
+    bar_scales, idle_blink, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
+    wave, Mode, Smooth, ANIMATION_MS, MINI_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
 };
-use crate::overlay::{self, Model};
+use crate::overlay::{self, Model, NotificationBanner};
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
 const WIN_W: f32 = 600.0;
@@ -66,6 +67,8 @@ const FRAME_TIMER: usize = 1;
 const FULLSCREEN_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
+const IDLE_CLOCK_WIDTH: f32 = 134.0;
+const IDLE_CLOCK_HEIGHT: f32 = 26.0;
 const CARD_WIDTH: f32 = 520.0;
 const FULLSCREEN_LINE_WIDTH: f32 = 108.0;
 const FULLSCREEN_LINE_HEIGHT: f32 = 4.0;
@@ -436,9 +439,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let scale = view.scale();
                 let x = (lp.0 & 0xffff) as i16 as f32 / scale;
                 let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
+                let (mx, my) = if view.scene.model.clock {
+                    ((WIN_W - IDLE_CLOCK_WIDTH) / 2.0 + 28.0, 13.0)
+                } else {
+                    (WIN_W / 2.0, 11.5)
+                };
                 view.update_gaze([
-                    ((x - WIN_W / 2.0) / 9.0).clamp(-5.0, 5.0),
-                    ((y - 11.5) / 5.0).clamp(-2.0, 2.0),
+                    ((x - mx) / 9.0).clamp(-5.0, 5.0),
+                    ((y - my) / 5.0).clamp(-2.0, 2.0),
                 ]);
             } else if view.scene.mode == Mode::Mini {
                 view.hover = true;
@@ -717,10 +725,19 @@ impl View {
             Mode::FullscreenLine => {
                 self.target_size(FULLSCREEN_LINE_WIDTH, FULLSCREEN_LINE_HEIGHT, 2.0)
             }
-            Mode::Idle => self.target_size(88.0, 23.0, 10.0),
+            Mode::Idle => {
+                if self.scene.model.clock {
+                    self.target_size(IDLE_CLOCK_WIDTH, IDLE_CLOCK_HEIGHT, 13.0)
+                } else {
+                    self.target_size(88.0, 23.0, 10.0)
+                }
+            }
             Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
-            Mode::Mini => self.target_size(MINI_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(66.0, 128.0), 24.0),
+            Mode::Mini => {
+                self.target_size(mini_width(self.scene.model.clock), MINI_HEIGHT, 18.0)
+            }
             Mode::Player => {
                 let has_timeline = self
                     .scene
@@ -782,12 +799,29 @@ impl View {
         } else {
             match mode {
                 Mode::Compact | Mode::Card => 33,
-                Mode::Idle => idle_blink(self.idle_since.elapsed()).1,
+                Mode::Idle => {
+                    let blink = idle_blink(self.idle_since.elapsed()).1;
+                    let clk = self.clock_interval();
+                    if clk > 0 {
+                        blink.min(clk)
+                    } else {
+                        blink
+                    }
+                }
+                Mode::Mini | Mode::Notify => self.clock_interval(),
                 Mode::Player => self.scene.timeline_interval(frame.media_position),
                 _ => 0,
             }
         };
         self.schedule(next);
+    }
+
+    fn clock_interval(&self) -> u32 {
+        if !self.scene.model.clock {
+            return 0;
+        }
+        let now = Local::now();
+        ms_until_next_minute(now.second(), now.timestamp_subsec_millis())
     }
 
     fn target_size(&mut self, w: f32, h: f32, r: f32) {
@@ -825,11 +859,18 @@ impl View {
     }
 
     fn click(&mut self, x: f32, y: f32) {
-        if self.scene.mode != Mode::Player {
-            return;
-        }
         let y = y - self.y.value;
         if !(0.0..=self.h.value).contains(&y) {
+            return;
+        }
+        if self.scene.mode == Mode::Notify {
+            let x0 = (WIN_W - self.w.value) / 2.0;
+            if (x0..=x0 + self.w.value).contains(&x) {
+                overlay::clear_notification();
+            }
+            return;
+        }
+        if self.scene.mode != Mode::Player {
             return;
         }
         if let Some((r, duration)) = self.hit.seek_area {
@@ -1042,7 +1083,46 @@ impl Gfx {
                 WHITE,
                 0.55,
             )?,
-            Mode::Idle => p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?,
+            Mode::Idle => {
+                if scene.model.clock {
+                    let x0 = (WIN_W - IDLE_CLOCK_WIDTH) / 2.0;
+                    let x1 = x0 + IDLE_CLOCK_WIDTH;
+                    p.mascot_at(x0 + 28.0, 13.0, frame.gaze, frame.eyes_open, 1.0)?;
+                    p.fill_round(
+                        [x0 + 54.0, 7.0, x0 + 55.0, 19.0],
+                        0.5,
+                        WHITE,
+                        0.16,
+                    )?;
+                    let now_txt = Local::now().format("%H:%M").to_string();
+                    let clk = &scene
+                        .text
+                        .clock
+                        .get(
+                            self.dw,
+                            &now_txt,
+                            12.5,
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            68.0,
+                            false,
+                        )?
+                        .text;
+                    p.draw_text(
+                        clk,
+                        x1 - 16.0 - clk.w,
+                        (IDLE_CLOCK_HEIGHT - clk.h) / 2.0 - 0.5,
+                        WHITE,
+                        0.94,
+                    )?;
+                } else {
+                    p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?;
+                }
+            }
+            Mode::Notify => {
+                if let Some(notif) = scene.model.notification.clone() {
+                    return p.notify(scene, &notif).map(Some);
+                }
+            }
             Mode::Compact => {
                 let width = scene.compact_width();
                 let x = (WIN_W - frame.width.min(width)) / 2.0;
@@ -1069,14 +1149,19 @@ impl Gfx {
                 return p.card(scene, x, t).map(Some);
             }
             Mode::Mini | Mode::Player => {
-                let media = media.expect("media");
+                let media = media.expect("media").clone();
                 // Kedua layout media tetap pada posisi masing-masing saat hover berbalik.
                 if reveal < 1.0 {
                     let mini = Painter {
                         opacity: frame.opacity * (1.0 - reveal),
                         ..p
                     };
-                    mini.mini(media, self.mini_label.as_ref().expect("label"))?;
+                    mini.mini(
+                        &media,
+                        self.mini_label.as_ref().expect("label"),
+                        scene.model.clock,
+                        &mut scene.text.clock,
+                    )?;
                 }
                 if reveal > 0.0 {
                     let player = Painter {
@@ -1084,7 +1169,7 @@ impl Gfx {
                         ..p
                     };
                     player.player(
-                        media,
+                        &media,
                         frame.media_position,
                         &mut hit.buttons,
                         &mut hit.seek_area,
@@ -1262,6 +1347,11 @@ struct AssistantLayouts {
     assistant_label: LayoutSlot,
     reply: LayoutSlot,
     action: LayoutSlot,
+    clock: LayoutSlot,
+    notify_app: LayoutSlot,
+    notify_title: LayoutSlot,
+    notify_body: LayoutSlot,
+    notify_badge: LayoutSlot,
 }
 
 #[derive(Default)]
@@ -1607,7 +1697,18 @@ impl Painter<'_> {
     }
 
     fn mascot(&self, center: f32, gaze: (f32, f32), scale: f32, alpha: f32) -> Result<()> {
-        let (x, y) = (center + gaze.0, 11.5 + gaze.1);
+        self.mascot_at(center, 11.5, gaze, scale, alpha)
+    }
+
+    fn mascot_at(
+        &self,
+        center: f32,
+        cy: f32,
+        gaze: (f32, f32),
+        scale: f32,
+        alpha: f32,
+    ) -> Result<()> {
+        let (x, y) = (center + gaze.0, cy + gaze.1);
         for offset in [-6.0, 6.0] {
             let eye = x + offset;
             self.fill_round(
@@ -1974,10 +2075,17 @@ impl Painter<'_> {
         }
     }
 
-    /// Pemutar mini ringkas: titik sumber, judul · artis, dan not musik di kanan.
-    fn mini(&self, np: &NowPlaying, label: &MiniLabel) -> Result<()> {
-        let x0 = (WIN_W - MINI_WIDTH) / 2.0;
-        let x1 = x0 + MINI_WIDTH;
+    /// Pemutar mini ringkas: titik sumber, judul · artis, jam opsional, dan not musik di kanan.
+    fn mini(
+        &self,
+        np: &NowPlaying,
+        label: &MiniLabel,
+        show_clock: bool,
+        clock_slot: &mut LayoutSlot,
+    ) -> Result<()> {
+        let w = mini_width(show_clock);
+        let x0 = (WIN_W - w) / 2.0;
+        let x1 = x0 + w;
         let cy = MINI_HEIGHT / 2.0;
         let color = Self::source_color(np);
         self.circle(x0 + 20.0, cy, 6.0, color, 0.18)?;
@@ -1987,13 +2095,131 @@ impl Painter<'_> {
             unsafe { brush.SetOpacity(self.opacity) };
         }
         self.draw_text(&label.text, x0 + 34.0, cy - label.text.h / 2.0, WHITE, 1.0)?;
+        if show_clock {
+            let now_txt = Local::now().format("%H:%M").to_string();
+            let clk = &clock_slot
+                .get(
+                    self.dw,
+                    &now_txt,
+                    12.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    56.0,
+                    false,
+                )?
+                .text;
+            self.draw_text(clk, x1 - 44.0 - clk.w, cy - clk.h / 2.0, WHITE, 0.78)?;
+        }
         self.draw_text(
             &label.note,
-            x1 - 28.0 - label.note.w / 2.0,
+            x1 - 24.0 - label.note.w / 2.0,
             cy - label.note.h / 2.0,
             color,
             if np.playing { 1.0 } else { 0.55 },
         )
+    }
+
+    /// Banner notifikasi Windows di Dynamic Island: badge aplikasi, nama + jam, judul, dan isi.
+    fn notify(&self, scene: &mut Scene, notif: &NotificationBanner) -> Result<f32> {
+        let layouts = &mut scene.text;
+        let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
+        let x1 = x0 + NOTIFY_WIDTH;
+        let (pad, top) = (16.0, 12.0);
+        let tile = 36.0;
+
+        // Badge ikon aplikasi di kiri.
+        self.fill_round(
+            [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
+            11.0,
+            notif.accent,
+            0.24,
+        )?;
+        let initial = notif
+            .app
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "!".into());
+        let badge = &layouts
+            .notify_badge
+            .get(self.dw, &initial, 16.0, DWRITE_FONT_WEIGHT_BOLD, tile, false)?
+            .text;
+        self.draw_text(
+            badge,
+            x0 + pad + (tile - badge.w) / 2.0,
+            top + 2.0 + (tile - badge.h) / 2.0,
+            WHITE,
+            0.96,
+        )?;
+
+        let tx = x0 + pad + tile + 12.0;
+        let tw = (x1 - pad - tx).max(1.0);
+
+        let clock_w = if scene.model.clock {
+            let now_txt = Local::now().format("%H:%M").to_string();
+            let clk = &layouts
+                .clock
+                .get(
+                    self.dw,
+                    &now_txt,
+                    11.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    56.0,
+                    false,
+                )?
+                .text;
+            self.draw_text(clk, x1 - pad - clk.w, top + 1.0, WHITE, 0.48)?;
+            clk.w + 8.0
+        } else {
+            0.0
+        };
+
+        let app_lbl = &layouts
+            .notify_app
+            .get(
+                self.dw,
+                &notif.app,
+                11.5,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                (tw - clock_w).max(1.0),
+                false,
+            )?
+            .text;
+        self.draw_text(app_lbl, tx, top, notif.accent, 0.96)?;
+
+        let mut y = top + app_lbl.h + 2.0;
+        let title = &layouts
+            .notify_title
+            .get(
+                self.dw,
+                &notif.title,
+                13.5,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                tw,
+                false,
+            )?
+            .text;
+        self.draw_text(title, tx, y, WHITE, 1.0)?;
+        y += title.h;
+
+        if !notif.body.is_empty() {
+            y += 2.0;
+            let body_txt = truncate_preview(&notif.body, 110);
+            let body = &layouts
+                .notify_body
+                .get(
+                    self.dw,
+                    &body_txt,
+                    12.5,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    tw,
+                    true,
+                )?
+                .text;
+            self.draw_text(body, tx, y, WHITE, 0.72)?;
+            y += body.h.min(40.0);
+        }
+
+        Ok((y + 12.0).max(top + tile + 14.0).ceil())
     }
 
     fn draw_cover(&self, cover: &ID2D1Bitmap1, tile: D2D_RECT_F) -> Result<()> {
@@ -2184,6 +2410,16 @@ impl Painter<'_> {
             )?;
         }
         Ok(())
+    }
+}
+
+fn truncate_preview(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}…", head.trim_end())
+    } else {
+        head
     }
 }
 

@@ -33,6 +33,14 @@ pub fn save_settings(
     if saved.island_fullscreen_line != old.island_fullscreen_line {
         crate::overlay::set_fullscreen_line(saved.island_fullscreen_line);
     }
+    if saved.island_clock != old.island_clock {
+        crate::overlay::set_clock(saved.island_clock);
+    }
+    if saved.island_notifications != old.island_notifications
+        || saved.island_hide_windows_banner != old.island_hide_windows_banner
+    {
+        crate::notifications::wake_settings();
+    }
     crate::island::wake(crate::island::Wake::Settings);
     apply_autostart(&app, saved.launch_at_startup);
 
@@ -137,6 +145,12 @@ pub fn voice_status(app: AppHandle) -> VoiceStatus {
 #[tauri::command]
 pub fn open_speech_settings() -> Result<(), String> {
     crate::hands::system::shell_open("ms-settings:speech")
+}
+
+/// Buka Settings Windows > Sistem > Notifikasi (untuk mengatur Jangan Ganggu bila diperlukan).
+#[tauri::command]
+pub fn open_notifications_settings() -> Result<(), String> {
+    crate::hands::system::shell_open("ms-settings:notifications")
 }
 
 /// Buka halaman API key penyedia AI di browser (hanya alamat yang dikenal).

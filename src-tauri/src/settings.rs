@@ -112,6 +112,12 @@ pub struct Settings {
     pub overlay_position: OverlayPosition,
     /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
     pub island_media: bool,
+    /// Pulau: tampilkan jam (HH:MM) di Dynamic Island saat siaga dan pemutar mini.
+    pub island_clock: bool,
+    /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
+    pub island_notifications: bool,
+    /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
+    pub island_hide_windows_banner: bool,
     /// Sisakan garis yang bisa disorot saat aplikasi lain memenuhi layar.
     pub island_fullscreen_line: bool,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
@@ -183,6 +189,9 @@ impl Default for Settings {
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
             island_media: true,
+            island_clock: true,
+            island_notifications: true,
+            island_hide_windows_banner: true,
             island_fullscreen_line: true,
             glass_opacity: 40,
             hide_after_secs: 4,
