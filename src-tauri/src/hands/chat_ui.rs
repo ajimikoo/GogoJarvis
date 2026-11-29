@@ -17,8 +17,8 @@ const BROWSERS: &[&str] = &[
     "vivaldi.exe",
 ];
 
-/// Skor minimal agar elemen dianggap kotak ketik pesan yang meyakinkan pada jalur cepat.
-const COMPOSER_FAST_THRESHOLD: i32 = 200;
+/// Skor minimal agar elemen dianggap kotak ketik pesan yang meyakinkan (memerlukan bukti label).
+const COMPOSER_MIN_SCORE: i32 = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatWindow {
@@ -127,7 +127,9 @@ pub fn score_input_candidate(name: &str, is_edit: bool, bottom: i32, win_bottom:
         "message #",
         "message @",
         "type a message",
+        "type to ",
         "ketik pesan",
+        "ketik ke ",
         "kirim pesan",
         "tulis pesan",
     ];
@@ -236,7 +238,7 @@ enum ComposerReady {
 
 #[cfg(windows)]
 mod imp {
-    use super::{score_input_candidate, ComposerReady, COMPOSER_FAST_THRESHOLD};
+    use super::{score_input_candidate, ComposerReady, COMPOSER_MIN_SCORE};
     use windows::core::Interface;
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::System::Com::{
@@ -405,7 +407,7 @@ mod imp {
                     Some((b, _, _)) => score > *b,
                     None => true,
                 };
-                if score >= 0 && better {
+                if score >= COMPOSER_MIN_SCORE && better {
                     best = Some((score, name, el));
                 }
             }
@@ -468,7 +470,7 @@ mod imp {
             let win_h = win_rect.bottom - win_rect.top;
             same_pid
                 && rect_inside(r, win_rect)
-                && score_input_candidate(&name, is_edit, rel_bottom, win_h) >= 0
+                && score_input_candidate(&name, is_edit, rel_bottom, win_h) >= COMPOSER_MIN_SCORE
         }
     }
 
@@ -507,7 +509,7 @@ mod imp {
                     let win_h = win_rect.bottom - win_rect.top;
                     if rect_inside(r, win_rect)
                         && score_input_candidate(&name, is_edit, rel_bottom, win_h)
-                            >= COMPOSER_FAST_THRESHOLD
+                            >= COMPOSER_MIN_SCORE
                     {
                         if has_existing_draft(&focused, &name) {
                             return Ok(ComposerReady::HasExistingDraft);
@@ -607,13 +609,17 @@ mod tests {
     #[test]
     fn scores_composer_above_search_bars() {
         let search = score_input_candidate("Search or start new chat", true, 120, 800);
+        let nickname = score_input_candidate("Nickname", true, 500, 800);
         let composer = score_input_candidate("Type a message", true, 760, 800);
+        let wa_type_to = score_input_candidate("Type to Budi", false, 760, 800);
         let discord_msg = score_input_candidate("Message #search-help", false, 770, 800);
         let address = score_input_candidate("Address and search bar", true, 50, 800);
         assert!(search < 0);
         assert!(address < 0);
-        assert!(composer >= COMPOSER_FAST_THRESHOLD);
-        assert!(discord_msg >= COMPOSER_FAST_THRESHOLD);
+        assert!(nickname < COMPOSER_MIN_SCORE);
+        assert!(composer >= COMPOSER_MIN_SCORE);
+        assert!(wa_type_to >= COMPOSER_MIN_SCORE);
+        assert!(discord_msg >= COMPOSER_MIN_SCORE);
     }
 
     #[test]
