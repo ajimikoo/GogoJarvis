@@ -13,11 +13,6 @@ on:
   # Bisa dijalankan manual dari tab Actions.
   workflow_dispatch:
 
-# Hindari 2 run di ref yang sama menimpa aset release secara bersamaan (HTTP 404).
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
-
 env:
   # bindgen (whisper-rs-sys) butuh libclang dari LLVM bawaan runner.
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
@@ -28,6 +23,9 @@ jobs:
   cek-ringan:
     name: Cek ringan
     if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-pr-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +45,10 @@ jobs:
   installer:
     name: Build & installer (Windows)
     if: github.event_name != 'pull_request'
+    # Satu antrean bersama (main & tag v*) tanpa membatalkan upload release yang sedang berjalan.
+    concurrency:
+      group: ci-windows-installer
+      cancel-in-progress: false
     runs-on: windows-latest
     permissions:
       contents: write
