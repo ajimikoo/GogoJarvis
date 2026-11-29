@@ -534,7 +534,10 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
 fn prepare_send_message(text: &str, l: &Lang) -> Outcome {
     let clean = chat_ui::sanitize_chat_text(text);
     if clean.is_empty() {
-        return Outcome::say(l.t("Pesan apa yang mau saya kirim?", "What message should I send?"));
+        return Outcome::say(l.t(
+            "Pesan apa yang mau saya kirim?",
+            "What message should I send?",
+        ));
     }
     let Some(chat) = chat_ui::active_chat_window() else {
         return Outcome::say(l.t(
@@ -543,7 +546,10 @@ fn prepare_send_message(text: &str, l: &Lang) -> Outcome {
         ));
     };
     let prompt = if l.0 {
-        format!("Send “{clean}” to {}? Say yes to send, or cancel.", chat.app)
+        format!(
+            "Send “{clean}” to {}? Say yes to send, or cancel.",
+            chat.app
+        )
     } else {
         format!(
             "Kirim pesan “{clean}” ke {}? Jawab ya untuk kirim, atau batal.",

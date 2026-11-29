@@ -339,7 +339,10 @@ fn parse_send_message(text: &str) -> Option<String> {
     // Lewati kata pengisi di awal kalimat.
     loop {
         let (word, after) = next_word(rest);
-        if matches!(word.as_str(), "tolong" | "coba" | "please" | "oke" | "ok" | "hei") {
+        if matches!(
+            word.as_str(),
+            "tolong" | "coba" | "please" | "oke" | "ok" | "hei"
+        ) {
             rest = after;
             continue;
         }

@@ -248,10 +248,7 @@ mod imp {
                 if !rect_inside(r, win_rect) {
                     continue;
                 }
-                let name = el
-                    .CurrentName()
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
+                let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
                 let rel_bottom = r.bottom - win_rect.top;
                 let score = score_input_candidate(&name, is_edit, rel_bottom, win_h);
                 if score >= 0 && best.as_ref().is_none_or(|(b, _)| score > *b) {
@@ -300,7 +297,10 @@ mod tests {
             detect_chat_app("Discord | #chat - Microsoft Edge", "msedge.exe"),
             Some("Discord")
         );
-        assert_eq!(detect_chat_app("Google - Google Chrome", "chrome.exe"), None);
+        assert_eq!(
+            detect_chat_app("Google - Google Chrome", "chrome.exe"),
+            None
+        );
         assert_eq!(detect_chat_app("notes.txt - Notepad", "notepad.exe"), None);
     }
 
