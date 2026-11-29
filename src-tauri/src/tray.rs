@@ -12,6 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
     Mutex,
 };
+use std::time::{Duration, Instant};
 
 use crate::{assistant, assistant::AssistantState, windows};
 
@@ -109,6 +110,30 @@ const PANEL_HEIGHT: f64 = 144.0;
 
 struct MuteItem(CheckMenuItem<tauri::Wry>);
 
+#[derive(Default)]
+struct PanelClick {
+    dismissed_over_icon: Option<Instant>,
+    closes_on_release: bool,
+}
+
+impl PanelClick {
+    fn take_recent_dismissal(&mut self) -> bool {
+        self.dismissed_over_icon
+            .take()
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(400))
+    }
+
+    fn press(&mut self, visible: bool) {
+        let dismissed = self.take_recent_dismissal();
+        self.closes_on_release = visible || dismissed;
+    }
+
+    fn release(&mut self) -> bool {
+        let dismissed = self.take_recent_dismissal();
+        std::mem::take(&mut self.closes_on_release) || dismissed
+    }
+}
+
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let mute = CheckMenuItem::with_id(app, "mute", "Bisukan mikrofon", true, false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Pengaturan", true, None::<&str>)?;
@@ -116,6 +141,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&mute, &open, &separator, &quit])?;
     app.manage(MuteItem(mute.clone()));
+    app.manage(Mutex::new(PanelClick::default()));
 
     let light = light_taskbar();
     LIGHT.store(light, Ordering::Relaxed);
@@ -131,19 +157,42 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                position,
-                ..
-            } = event
-            {
-                let app = tray.app_handle().clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    if let Err(e) = toggle_panel(&app, position) {
-                        log::warn!("panel tray: {e}");
+            let app = tray.app_handle();
+            let click = app.state::<Mutex<PanelClick>>();
+            match event {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Down,
+                    ..
+                } => {
+                    let visible = app
+                        .get_webview_window(PANEL)
+                        .is_some_and(|panel| panel.is_visible().unwrap_or(false));
+                    click.lock().unwrap().press(visible);
+                }
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    position,
+                    ..
+                } => {
+                    let close = click.lock().unwrap().release();
+                    if let Some(panel) = app
+                        .get_webview_window(PANEL)
+                        .filter(|panel| panel.is_visible().unwrap_or(false))
+                    {
+                        let _ = panel.hide();
+                    } else if !close {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            if let Err(e) = show_panel(&app, position) {
+                                log::warn!("panel tray: {e}");
+                            }
+                        });
                     }
-                });
+                }
+                TrayIconEvent::Leave { .. } => *click.lock().unwrap() = PanelClick::default(),
+                _ => {}
             }
         })
         .build(app)?;
@@ -151,15 +200,12 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn toggle_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<()> {
+fn show_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<()> {
     static OPENING: Mutex<()> = Mutex::new(());
     let Ok(_guard) = OPENING.try_lock() else {
         return Ok(());
     };
     let panel = if let Some(panel) = app.get_webview_window(PANEL) {
-        if panel.is_visible()? {
-            return panel.hide();
-        }
         panel
     } else {
         WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("tray/index.html".into()))
@@ -200,9 +246,37 @@ fn toggle_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if window.label() == PANEL && matches!(event, WindowEvent::Focused(false)) {
-        let _ = window.hide();
+    if window.label() != PANEL
+        || !matches!(event, WindowEvent::Focused(false))
+        || !window.is_visible().unwrap_or(false)
+    {
+        return;
     }
+
+    let app = window.app_handle();
+    if cursor_over_icon(app) {
+        // Explorer can move focus away before it sends the corresponding tray click.
+        app.state::<Mutex<PanelClick>>()
+            .lock()
+            .unwrap()
+            .dismissed_over_icon = Some(Instant::now());
+    }
+    let _ = window.hide();
+}
+
+fn cursor_over_icon(app: &AppHandle) -> bool {
+    let (Ok(cursor), Some(rect)) = (
+        app.cursor_position(),
+        app.tray_by_id(TRAY_ID)
+            .and_then(|tray| tray.rect().ok().flatten()),
+    ) else {
+        return false;
+    };
+    // TrayIcon::rect and cursor_position both report physical screen coordinates on Windows.
+    let position = rect.position.to_physical::<f64>(1.0);
+    let size = rect.size.to_physical::<f64>(1.0);
+    (position.x..position.x + size.width).contains(&cursor.x)
+        && (position.y..position.y + size.height).contains(&cursor.y)
 }
 
 #[derive(serde::Deserialize)]
@@ -276,5 +350,39 @@ pub fn reflect_state(app: &AppHandle, state: AssistantState) {
     match state {
         AssistantState::Idle => set_icon(app, Icon::Idle, "Jarvis · siaga"),
         _ => set_icon(app, Icon::Listening, "Jarvis · aktif"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_release_does_not_reopen_panel_dismissed_before_press() {
+        let mut click = PanelClick {
+            dismissed_over_icon: Some(Instant::now()),
+            ..PanelClick::default()
+        };
+        click.press(false);
+        assert!(click.release());
+        click.press(false);
+        assert!(!click.release());
+    }
+
+    #[test]
+    fn tray_release_closes_panel_visible_when_pressed() {
+        let mut click = PanelClick::default();
+        click.press(true);
+        assert!(click.release());
+    }
+
+    #[test]
+    fn old_focus_loss_does_not_consume_new_click() {
+        let mut click = PanelClick {
+            dismissed_over_icon: Some(Instant::now() - Duration::from_secs(1)),
+            ..PanelClick::default()
+        };
+        click.press(false);
+        assert!(!click.release());
     }
 }
