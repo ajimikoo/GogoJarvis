@@ -156,6 +156,9 @@ pub fn run() {
             commands::top_misses,
             commands::clear_misses,
             commands::briefing_now,
+            commands::alarms_list,
+            commands::alarm_add,
+            commands::alarm_cancel,
             island::media_control,
             tray::tray_action,
         ])

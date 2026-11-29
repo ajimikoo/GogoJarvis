@@ -1018,7 +1018,7 @@ mod imp {
             if ntdll.is_null() {
                 return false;
             }
-            let Some(proc) = GetProcAddress(ntdll, b"NtQueryWnfStateData\0".as_ptr()) else {
+            let Some(proc) = GetProcAddress(ntdll, c"NtQueryWnfStateData".as_ptr().cast()) else {
                 return false;
             };
             let query: NtQueryWnfStateDataFn = std::mem::transmute::<

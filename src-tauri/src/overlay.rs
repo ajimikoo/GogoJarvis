@@ -38,6 +38,26 @@ pub struct Model {
     /// Tampilkan jam lokal (HH:MM) di pulau saat siaga & pemutar mini.
     pub clock: bool,
     pub fullscreen_line: bool,
+    /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
+    pub timer: Option<IslandTimer>,
+}
+
+/// Hitung mundur di pulau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IslandTimer {
+    pub label: String,
+    /// Kapan berbunyi (jam monoton, tidak terpengaruh perubahan jam sistem).
+    pub due: std::time::Instant,
+    /// Lama keseluruhan, untuk lingkar sisa waktu.
+    pub total: std::time::Duration,
+}
+
+/// Dipanggil modul alarm setiap alarm terdekat berubah (atau habis).
+pub fn set_timer(timer: Option<IslandTimer>) {
+    let same = model().lock().unwrap().timer == timer;
+    if !same {
+        update(|m| m.timer = timer);
+    }
 }
 
 static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();

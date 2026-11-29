@@ -41,6 +41,7 @@ function render(s) {
   $("mic_device").value = s.mic_device ?? "";
   $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
   $("chime_enabled").setAttribute("aria-checked", String(s.chime_enabled));
+  $("voice_barge_in").setAttribute("aria-checked", String(s.voice_barge_in));
   $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
@@ -465,13 +466,14 @@ document.querySelectorAll(".nav").forEach((n) =>
     if (n.dataset.tab === "prefix") loadMics();
     if (n.dataset.tab === "suara") loadVoiceStatus();
     if (n.dataset.tab === "riwayat") loadHistory();
+    if (n.dataset.tab === "timer") loadTimers();
     if (n.dataset.tab === "ai") loadMemory();
     if (n.dataset.tab === "perintah") loadMisses();
     if (n.dataset.tab === "changelog") loadChangelog();
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "island_media", "island_clock", "island_notifications", "island_hide_windows_banner", "island_fullscreen_line", "voice_enabled", "chime_enabled", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "island_media", "island_clock", "island_notifications", "island_hide_windows_banner", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
@@ -662,7 +664,9 @@ listen("ear://status", (e) => renderStatus(e.payload));
 window.addEventListener("focus", () => loadMics());
 listen("ear://heard", (e) => {
   const { text, for_jarvis } = e.payload;
-  $("heard").textContent = `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
+  $("heard").textContent = text.startsWith("(")
+    ? `Terakhir terdengar: ${text}`
+    : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
 });
 listen("ear://level", (e) => {
   const on = Math.round(e.payload * 10);
@@ -837,4 +841,58 @@ async function loadMisses() {
 $("miss_clear").addEventListener("click", async () => {
   await invoke("clear_misses").catch((err) => toast(String(err), true));
   await loadMisses();
+});
+
+// Timer & alarm (disimpan modul alarm, sama dengan perintah suara)
+let timerTick;
+function timerLeft(t) {
+  const secs = Math.max(0, Math.ceil((t.fire_ms - Date.now()) / 1000));
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+function renderTimers(list) {
+  clearInterval(timerTick);
+  const rows = list.map((t) =>
+    factRow(
+      t.label ? `Jam ${t.clock} · ${t.label}` : `Alarm jam ${t.clock}`,
+      () => invoke("alarm_cancel", { id: t.id }).catch((err) => toast(String(err), true)),
+      `sisa ${timerLeft(t)}`,
+    ),
+  );
+  $("timer_list").replaceChildren(...rows);
+  $("timer_note").textContent = list.length ? "Klik × untuk membatalkan." : "Belum ada timer atau alarm.";
+  // Perbarui angka sisa saja, supaya tombol × tidak dibuat ulang tiap detik.
+  if (list.length) {
+    timerTick = setInterval(() => {
+      rows.forEach((row, i) => (row.querySelector(".count").textContent = `sisa ${timerLeft(list[i])}`));
+    }, 1000);
+  }
+}
+async function loadTimers() {
+  try {
+    renderTimers(await invoke("alarms_list"));
+  } catch (err) {
+    toast(String(err), true);
+  }
+}
+listen("alarms://changed", () => loadTimers());
+$("timer_add").addEventListener("click", async () => {
+  const minutes = Math.round(Number($("timer_minutes").value));
+  if (!(minutes > 0)) return toast("Isi lama timer dalam menit", true);
+  try {
+    await invoke("alarm_add", { minutes });
+    toast("Timer dimulai");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
+$("alarm_add").addEventListener("click", async () => {
+  const [hour, minute] = ($("alarm_time").value || "").split(":").map(Number);
+  if (Number.isNaN(hour) || Number.isNaN(minute)) return toast("Pilih jam alarm", true);
+  try {
+    await invoke("alarm_add", { hour, minute });
+    toast("Alarm dipasang");
+  } catch (err) {
+    toast(String(err), true);
+  }
 });

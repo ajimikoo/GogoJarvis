@@ -16,6 +16,7 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="suara">Suara</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="ai">Model AI</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
+      <button class="nav" role="tab" aria-selected="false" data-tab="timer">Timer &amp; alarm</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="riwayat">Riwayat</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
       <div class="side-foot">
@@ -91,6 +92,11 @@
             <select class="select" id="mic_device"></select></div>
           <div class="row stack"><div class="lbl"><b>Sensitivitas</b><span>Tinggi lebih mudah mendengar suara pelan, tapi lebih sering menyala karena suara lain.</span></div>
             <div class="range"><input type="range" id="sensitivity" min="1" max="10"><output id="sensitivity_out"></output></div></div>
+        </div>
+
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Potong Jarvis dengan suara</b><span>Ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon, dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU).</span></div>
+            <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong Jarvis dengan suara"></button></div>
         </div>
 
         <div class="group">
@@ -204,11 +210,30 @@
               <li><b>ingat bahwa …</b>, <b>apa yang kamu ingat tentang aku</b>, <b>lupakan semua ingatan</b></li>
               <li><b>apa itu …</b>, <b>siapa …</b> dijawab AI, atau Wikipedia kalau AI tidak tersedia</li>
               <li><b>jam berapa</b>, <b>hari apa ini</b></li>
+              <li><b>setel timer 10 menit</b>, <b>pasang alarm jam 7 pagi</b>, <b>cek alarm</b>, <b>batalkan semua alarm</b></li>
               <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
               <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
             </ul></div>
         </div>
       </section>
+      <section class="panel" data-panel="timer" hidden>
+        <div class="p-head">
+          <div><h1>Timer &amp; alarm</h1><p class="muted">Berjalan tanpa internet dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga lewat suara: “Hey Jarvis, setel timer 10 menit”, “pasang alarm jam 7 pagi buat rapat”, “cek alarm”, “hapus alarm rapat”.</p></div>
+        </div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat Jarvis diam.</span></div>
+            <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Menit">
+            <button class="btn primary" id="timer_add">Mulai</button></div>
+          <div class="row"><div class="lbl"><b>Alarm baru</b><span>Kalau jamnya sudah lewat hari ini, alarm berbunyi besok.</span></div>
+            <input class="input num" id="alarm_time" type="time" value="06:00" aria-label="Jam alarm">
+            <button class="btn primary" id="alarm_add">Pasang</button></div>
+        </div>
+        <div class="group">
+          <div class="row"><div class="lbl"><b>Aktif</b><span id="timer_note">Belum ada timer atau alarm.</span></div></div>
+          <div id="timer_list"></div>
+        </div>
+      </section>
+
       <section class="panel" data-panel="riwayat" hidden>
         <div class="p-head">
           <div><h1>Riwayat</h1><p class="muted">Percakapan terakhir dengan Jarvis, tersimpan hanya di PC ini.</p></div>

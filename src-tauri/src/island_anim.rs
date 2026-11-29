@@ -107,6 +107,8 @@ pub enum Mode {
     Notify,
     Mini,
     Player,
+    /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
+    Timer,
 }
 
 impl Mode {
@@ -143,7 +145,7 @@ pub fn mode_with_display(
         mode
     } else if m.fullscreen_line {
         Mode::FullscreenLine
-    } else if mode == Mode::Idle || mode.is_media() {
+    } else if matches!(mode, Mode::Idle | Mode::Timer) || mode.is_media() {
         Mode::None
     } else {
         mode
@@ -167,6 +169,8 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         } else {
             Mode::Mini
         }
+    } else if m.timer.is_some() {
+        Mode::Timer
     } else {
         Mode::Idle
     }
@@ -250,6 +254,18 @@ mod tests {
         assert_eq!(mode_of(&m, true), Mode::Compact);
         m.assistant.reply = "Mau putar apa?".into();
         assert_eq!(mode_of(&m, false), Mode::Card);
+        // Hitung mundur tampil hanya saat diam dan tanpa lagu.
+        m.timer = Some(crate::overlay::IslandTimer {
+            label: "rapat".into(),
+            due: std::time::Instant::now(),
+            total: std::time::Duration::from_secs(600),
+        });
+        assert_eq!(mode_of(&m, false), Mode::Card);
+        m.active = false;
+        m.notification = None;
+        assert_eq!(mode_of(&m, false), Mode::Mini);
+        m.media = None;
+        assert_eq!(mode_of(&m, false), Mode::Timer);
     }
 
     #[test]
@@ -282,5 +298,18 @@ mod tests {
         m.active = false;
         assert_eq!(select(&m, true, true), Mode::None);
         assert_eq!(select(&m, false, false), Mode::Mini);
+
+        // Hitung mundur ikut disembunyikan di layar penuh, atau jadi garis kalau diaktifkan.
+        m.media = None;
+        m.timer = Some(crate::overlay::IslandTimer {
+            label: "teh".into(),
+            due: std::time::Instant::now(),
+            total: std::time::Duration::from_secs(60),
+        });
+        assert_eq!(select(&m, true, false), Mode::None);
+        assert_eq!(select(&m, false, false), Mode::Timer);
+        m.fullscreen_line = true;
+        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
+        assert_eq!(select(&m, true, true), Mode::Timer);
     }
 }
