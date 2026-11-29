@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="desk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2a4a"/>
+      <stop offset=".5" stop-color="#2b1f45"/>
+      <stop offset="1" stop-color="#0f1b2a"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="25%" cy="80%" r="45%">
+      <stop offset="0" stop-color="#19e6ff" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#19e6ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="80%" cy="30%" r="40%">
+      <stop offset="0" stop-color="#ff3d6e" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#ff3d6e" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sh" x="-20%" y="-50%" width="140%" height="220%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity=".45"/>
+    </filter>
+    <filter id="gl" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="screen"><rect x="40" y="40" width="1200" height="520" rx="18"/></clipPath>
+  </defs>
+
+  <rect width="1280" height="640" fill="#07080c"/>
+  <!-- desktop -->
+  <g clip-path="url(#screen)">
+    <rect x="40" y="40" width="1200" height="520" fill="url(#desk)"/>
+    <rect x="40" y="40" width="1200" height="520" fill="url(#glow1)"/>
+    <rect x="40" y="40" width="1200" height="520" fill="url(#glow2)"/>
+    <!-- taskbar -->
+    <rect x="40" y="512" width="1200" height="48" fill="#0b0f16" fill-opacity=".72"/>
+    <g fill="#ffffff" fill-opacity=".14">
+      <rect x="572" y="524" width="24" height="24" rx="6"/><rect x="608" y="524" width="24" height="24" rx="6"/>
+      <rect x="644" y="524" width="24" height="24" rx="6"/><rect x="680" y="524" width="24" height="24" rx="6"/>
+    </g>
+    <!-- tray J icon -->
+    <g transform="translate(1150 528) scale(.28) translate(-30 -28.5)" fill="none" stroke-linecap="round">
+      <path d="M50 15V42A10 10 0 0 1 30 42V39" stroke="#19e6ff" stroke-width="7"/>
+      <circle cx="50" cy="5.5" r="4" fill="#ff3d6e" stroke="none"/>
+    </g>
+
+    <!-- dynamic island, fused to the top edge -->
+    <g filter="url(#sh)">
+      <path d="M380 40 H900 a14 14 0 0 0 -14 14 V96 a30 30 0 0 1 -30 30 H424 a30 30 0 0 1 -30 -30 V54 a14 14 0 0 0 -14 -14 Z" fill="#050608"/>
+    </g>
+    <!-- mark -->
+    <g transform="translate(436 83) scale(.5) translate(-30 -28.5)">
+      <g stroke="#19e6ff" stroke-width="6" stroke-linecap="round" filter="url(#gl)">
+        <path d="M10 26V38"/><path d="M21 16V46"/><path d="M32 22V32"/>
+      </g>
+      <path d="M50 15V42A10 10 0 0 1 30 42V39" fill="none" stroke="#eef2f6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="50" cy="5.5" r="3.6" fill="#ff3d6e"/>
+    </g>
+    <g font-family="'Segoe UI Variable Text','Segoe UI',Inter,Arial,sans-serif">
+      <text x="472" y="76" font-size="13" font-weight="600" fill="#19e6ff" letter-spacing="1.2">MENDENGARKAN</text>
+      <text x="472" y="102" font-size="20" fill="#eef2f6">“putar Hindia di Spotify”</text>
+    </g>
+    <!-- live waveform -->
+    <g stroke="#19e6ff" stroke-width="4" stroke-linecap="round" filter="url(#gl)">
+      <path d="M786 76V98"/><path d="M798 68V106"/><path d="M810 80V94"/><path d="M822 64V110"/>
+      <path d="M834 74V100"/><path d="M846 82V92"/>
+    </g>
+  </g>
+  <rect x="40.5" y="40.5" width="1199" height="519" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity=".1"/>
+
+  <!-- state chips -->
+  <g font-family="'Segoe UI Variable Text','Segoe UI',Inter,Arial,sans-serif" font-size="15">
+    <g transform="translate(232 586)">
+      <rect width="230" height="38" rx="19" fill="#050608" stroke="#ffffff" stroke-opacity=".1"/>
+      <circle cx="22" cy="19" r="5" fill="#19e6ff"/>
+      <text x="38" y="24" fill="#eef2f6">Mendengarkan</text>
+    </g>
+    <g transform="translate(478 586)">
+      <rect width="230" height="38" rx="19" fill="#050608" stroke="#ffffff" stroke-opacity=".1"/>
+      <g fill="#9aa7b4"><circle cx="18" cy="19" r="3"/><circle cx="28" cy="19" r="3" fill-opacity=".7"/><circle cx="38" cy="19" r="3" fill-opacity=".4"/></g>
+      <text x="52" y="24" fill="#eef2f6">Berpikir…</text>
+    </g>
+    <g transform="translate(724 586)">
+      <rect width="324" height="38" rx="19" fill="#050608" stroke="#ffffff" stroke-opacity=".1"/>
+      <g stroke="#ff3d6e" stroke-width="3" stroke-linecap="round"><path d="M18 14V24"/><path d="M25 11V27"/><path d="M32 15V23"/></g>
+      <text x="46" y="24" fill="#eef2f6">Sedang diputar · Evaluasi — Hindia</text>
+    </g>
+  </g>
+</svg>

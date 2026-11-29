@@ -58,20 +58,17 @@ function renderAi() {
   pressed("ai_provider", settings.ai_provider);
   const p = aiProviders.find((x) => x.id === settings.ai_provider);
   $("ai_details").hidden = !p;
-  $("ai_test").disabled = !p || (p.needs_key && !p.has_key);
+  $("ai_test").disabled = !p || !p.has_key;
   if (!p) return;
-  $("ai_key_row").hidden = !p.needs_key;
-  if (p.needs_key) {
-    $("ai_key_title").textContent = `API key ${p.name}`;
-    const note = $("ai_key_note");
-    note.textContent = p.has_key ? "Tersimpan di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
-    const link = document.createElement("button");
-    link.className = "link";
-    link.textContent = "Dapatkan API key";
-    link.addEventListener("click", () => invoke("open_link", { url: p.key_url }).catch((e) => toast(String(e), true)));
-    note.append(link);
-    $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
-  }
+  $("ai_key_title").textContent = `API key ${p.name}`;
+  const note = $("ai_key_note");
+  note.textContent = p.has_key ? "Tersimpan di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
+  const link = document.createElement("button");
+  link.className = "link";
+  link.textContent = "Dapatkan API key";
+  link.addEventListener("click", () => invoke("open_link", { url: p.key_url }).catch((e) => toast(String(e), true)));
+  note.append(link);
+  $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
   renderModelList(p);
 }
 
@@ -84,7 +81,7 @@ function renderModelList(p) {
   const names = current && !list.includes(current) ? [current, ...list] : list;
   sel.replaceChildren(new Option("Otomatis (disarankan)", ""), ...names.map((m) => new Option(m, m)));
   sel.value = current;
-  if ((!p.needs_key || p.has_key) && !(p.id in modelLists)) loadModelList(p);
+  if (p.has_key && !(p.id in modelLists)) loadModelList(p);
 }
 async function loadModelList(p) {
   modelLists[p.id] = [];

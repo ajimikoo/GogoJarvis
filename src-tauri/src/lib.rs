@@ -3,7 +3,7 @@
 //! Tahap 1: tray, autostart, tutup ke tray, satu instance, overlay, pintasan global.
 //! Tahap 2: mikrofon, deteksi suara, Whisper lokal, dan prefix suara satu kata.
 //! Tahap 3: menjalankan perintah (aplikasi, situs, sistem) dan membalas dengan suara Piper.
-//! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq, Ollama) dengan tool calling.
+//! Tahap 4: pertanyaan bebas dijawab AI (Gemini, Groq) dengan tool calling.
 //! Tahap 5: riwayat, unduh model otomatis saat pertama jalan, installer dari CI.
 //! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 

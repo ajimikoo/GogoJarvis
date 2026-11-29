@@ -1,6 +1,6 @@
 //! "Otak" Jarvis: pertanyaan bebas dan perintah di luar tabel dijawab AI lewat API.
 //!
-//! Gemini, Groq, dan Ollama sama-sama punya endpoint berformat OpenAI
+//! Gemini dan Groq sama-sama punya endpoint berformat OpenAI
 //! (`/chat/completions` + tool calling), jadi cukup satu klien. API key disimpan
 //! di Windows Credential Manager, bukan di config.toml.
 
@@ -30,11 +30,9 @@ pub struct Provider {
     /// di penyedia, Jarvis memilih sendiri dari daftar model (lihat `pick_default`).
     pub default_model: &'static str,
     pub key_url: &'static str,
-    /// `false` untuk penyedia lokal seperti Ollama yang tidak butuh API key.
-    pub needs_key: bool,
 }
 
-pub const PROVIDERS: [Provider; 3] = [
+pub const PROVIDERS: [Provider; 2] = [
     Provider {
         id: "gemini",
         name: "Gemini",
@@ -42,7 +40,6 @@ pub const PROVIDERS: [Provider; 3] = [
         models_url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
         default_model: "gemini-3.8-flash",
         key_url: "https://aistudio.google.com/apikey",
-        needs_key: true,
     },
     Provider {
         id: "groq",
@@ -51,16 +48,6 @@ pub const PROVIDERS: [Provider; 3] = [
         models_url: "https://api.groq.com/openai/v1/models",
         default_model: "openai/gpt-oss-120b",
         key_url: "https://console.groq.com/keys",
-        needs_key: true,
-    },
-    Provider {
-        id: "ollama",
-        name: "Ollama",
-        url: "http://localhost:11434/v1/chat/completions",
-        models_url: "http://localhost:11434/v1/models",
-        default_model: "llama3.2",
-        key_url: "https://ollama.com/download",
-        needs_key: false,
     },
 ];
 
@@ -104,7 +91,6 @@ pub struct ProviderInfo {
     pub default_model: &'static str,
     pub key_url: &'static str,
     pub has_key: bool,
-    pub needs_key: bool,
 }
 
 pub fn providers_info() -> Vec<ProviderInfo> {
@@ -115,15 +101,14 @@ pub fn providers_info() -> Vec<ProviderInfo> {
             name: p.name,
             default_model: p.default_model,
             key_url: p.key_url,
-            has_key: !p.needs_key || api_key(p.id).is_some(),
-            needs_key: p.needs_key,
+            has_key: api_key(p.id).is_some(),
         })
         .collect()
 }
 
-/// AI siap dipakai: penyedia dipilih dan (jika butuh) API key-nya ada.
+/// AI siap dipakai: penyedia dipilih dan API key-nya ada.
 pub fn configured(s: &Settings) -> bool {
-    provider(&s.ai_provider).is_some_and(|p| !p.needs_key || api_key(p.id).is_some())
+    provider(&s.ai_provider).is_some_and(|p| api_key(p.id).is_some())
 }
 
 // ---------- Percakapan ----------
@@ -430,11 +415,7 @@ fn friendly_error(p: &Provider, status: reqwest::StatusCode, body: &str, model: 
 /// Kirim satu permintaan chat. `with_tools` = izinkan AI menjalankan aksi.
 pub async fn chat(s: &Settings, messages: Vec<Value>, with_tools: bool) -> Result<Reply, String> {
     let p = provider(&s.ai_provider).ok_or("Pilih penyedia AI di Pengaturan > Model AI.")?;
-    let key = if p.needs_key {
-        api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?
-    } else {
-        String::new()
-    };
+    let key = api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?;
     let auto = s.ai_model.trim().is_empty();
     let model = if auto {
         resolved_default(&p, &key).await
@@ -522,11 +503,6 @@ async fn send(
     let resp = req.body(body.to_string()).send().await.map_err(|e| {
         Failure::Other(if e.is_timeout() {
             format!("{} terlalu lama menjawab.", p.name)
-        } else if !p.needs_key {
-            format!(
-                "Tidak bisa terhubung ke {}. Pastikan Ollama sedang berjalan.",
-                p.name
-            )
         } else {
             format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name)
         })
@@ -730,11 +706,7 @@ pub(crate) async fn resolved_default(p: &Provider, _key: &str) -> String {
 /// Ambil daftar model chat dari penyedia (untuk pilihan di Pengaturan).
 pub async fn list_models(provider_id: &str) -> Result<Vec<String>, String> {
     let p = provider(provider_id).ok_or("Penyedia AI tidak dikenal")?;
-    let key = if p.needs_key {
-        api_key(p.id).ok_or_else(|| format!("Isi API key {} dulu.", p.name))?
-    } else {
-        String::new()
-    };
+    let key = api_key(p.id).ok_or_else(|| format!("Isi API key {} dulu.", p.name))?;
     list_models_with(&p, &key).await
 }
 
@@ -745,16 +717,10 @@ async fn list_models_with(p: &Provider, key: &str) -> Result<Vec<String>, String
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }
-    let resp = req.send().await.map_err(|_| {
-        if !p.needs_key {
-            format!(
-                "Tidak bisa terhubung ke {}. Pastikan Ollama sedang berjalan.",
-                p.name
-            )
-        } else {
-            format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name)
-        }
-    })?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|_| format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -1014,11 +980,7 @@ async fn chat_stream(
     on_text: &mut dyn FnMut(&str, bool),
 ) -> Result<Reply, String> {
     let p = provider(&s.ai_provider).ok_or("Pilih penyedia AI di Pengaturan > Model AI.")?;
-    let key = if p.needs_key {
-        api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?
-    } else {
-        String::new()
-    };
+    let key = api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?;
     let model = if s.ai_model.trim().is_empty() {
         resolved_default(&p, &key).await
     } else {
@@ -1246,7 +1208,8 @@ mod tests {
             assert!(p.url.ends_with("/chat/completions"));
             assert!(!p.default_model.is_empty());
         }
-        assert!(provider("ollama").is_some_and(|p| !p.needs_key));
+        assert!(provider("gemini").is_some());
+        assert!(provider("ollama").is_none());
         assert!(provider("tidak-ada").is_none());
     }
 
