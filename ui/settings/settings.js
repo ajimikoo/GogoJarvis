@@ -938,8 +938,12 @@ $("vm_enroll").addEventListener("click", async () => {
   await loadVoiceMatch();
 });
 $("vm_reset").addEventListener("click", async () => {
-  await invoke("voice_match_reset");
-  toast("Sidik suara dihapus");
+  try {
+    await invoke("voice_match_reset");
+    toast("Sidik suara dihapus");
+  } catch (e) {
+    toast(String(e));
+  }
   await loadVoiceMatch();
 });
 $("voice_match_strictness").addEventListener("input", (e) => ($("voice_match_strictness_out").textContent = e.target.value));

@@ -80,6 +80,11 @@ pub struct Ear {
     hotkey_armed: AtomicBool,
     /// Pendaftaran Voice Match yang sedang berjalan: rekaman yang sudah terkumpul.
     enroll: Mutex<Option<(Vec<Vec<f32>>, Instant)>>,
+    /// Naik setiap pendaftaran dimulai, dibatalkan, atau sidik suara dihapus:
+    /// penyimpanan dari pendaftaran lama tidak boleh menimpa keputusan baru.
+    enroll_epoch: AtomicU64,
+    /// Rekaman lengkap sedang dihitung dan disimpan.
+    enroll_saving: AtomicBool,
     status: Mutex<EarStatus>,
 }
 
@@ -103,15 +108,34 @@ impl Ear {
 
     /// Mulai pendaftaran Voice Match: beberapa ucapan berikutnya direkam sebagai sidik suara.
     pub fn start_enroll(&self) {
-        *self.enroll.lock().unwrap() = Some((Vec::new(), Instant::now()));
+        let mut guard = self.enroll.lock().unwrap();
+        self.enroll_epoch.fetch_add(1, Ordering::SeqCst);
+        self.enroll_saving.store(false, Ordering::SeqCst);
+        *guard = Some((Vec::new(), Instant::now()));
     }
 
+    /// Batalkan pendaftaran, termasuk penyimpanan yang belum selesai.
     pub fn cancel_enroll(&self) {
-        *self.enroll.lock().unwrap() = None;
+        let mut guard = self.enroll.lock().unwrap();
+        self.enroll_epoch.fetch_add(1, Ordering::SeqCst);
+        self.enroll_saving.store(false, Ordering::SeqCst);
+        *guard = None;
     }
 
     pub fn is_enrolling(&self) -> bool {
-        self.enroll.lock().unwrap().is_some()
+        self.enroll.lock().unwrap().is_some() || self.enroll_saving.load(Ordering::SeqCst)
+    }
+
+    /// Mikrofon dan pengenalan suara sedang berjalan.
+    pub fn is_ready(&self) -> Result<(), String> {
+        let st = self.status.lock().unwrap();
+        if st.ok {
+            Ok(())
+        } else if st.message.is_empty() {
+            Err("Mikrofon belum siap".into())
+        } else {
+            Err(st.message.clone())
+        }
     }
 
     /// Seperti `arm`, dengan masa tunggu sendiri (mis. menunggu jawaban pertanyaan balik).
@@ -344,6 +368,8 @@ fn listen(
     // dipanggil. Dipakai saat ucapan selesai, jadi kalimat panjang yang melewati batas
     // tunggu 7 detik tidak dibuang.
     let mut segment_armed = false;
+    // Segmen ini dimulai saat pendaftaran Voice Match berjalan.
+    let mut segment_enrolling = false;
     let mut last_partial = Instant::now();
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
@@ -524,11 +550,19 @@ fn listen(
                 VadEvent::SpeechStart => {
                     last_partial = Instant::now();
                     segment_armed = whisper_on;
+                    segment_enrolling = enrolling;
                 }
                 VadEvent::SpeechEnd(segment) => {
                     segments += 1;
+                    let began_enrolling = std::mem::take(&mut segment_enrolling);
                     if enrolling {
                         enroll_segment(app, &speaker_path, &segment);
+                        continue;
+                    }
+                    if began_enrolling {
+                        // Pendaftaran dibatalkan di tengah kalimat: kalimat contoh
+                        // (diawali prefix) tidak boleh dijalankan sebagai perintah.
+                        segment_armed = false;
                         continue;
                     }
                     let for_jarvis = std::mem::take(&mut segment_armed) || ear.is_armed();
@@ -558,43 +592,52 @@ fn listen(
                         &segment,
                     );
                     let (text, verdict) = std::thread::scope(|scope| {
-                        let verdict = check.map(|(model, print, audio)| {
-                            scope.spawn(move || voicematch::score(&model, &print, &audio))
+                        let verdict = check.map(|c| {
+                            c.map(|(model, print, audio)| {
+                                scope.spawn(move || voicematch::score(&model, &print, &audio))
+                            })
                         });
                         let text = match whisper.as_deref_mut() {
                             Some(w) => Ok(run_whisper(w, &normalized, &settings.language)),
                             None => cloud::transcribe(stt, &normalized, &settings),
                         };
-                        (text, verdict.map(|h| h.join()))
+                        (text, verdict.map(|c| c.map(|h| h.join())))
                     });
-                    let threshold = speaker::threshold_for(settings.voice_match_strictness);
-                    match verdict {
-                        Some(Ok(Ok(score))) if score < threshold => {
-                            log::info!(
-                                "Voice Match: suara tidak cocok (skor {score:.2} < {threshold:.2}), perintah diabaikan"
-                            );
-                            let _ = app.emit(
-                                HEARD_EVENT,
-                                Heard {
-                                    text: "(suara tidak cocok dengan Voice Match, diabaikan)"
-                                        .into(),
-                                    for_jarvis: false,
-                                },
-                            );
-                            ear.disarm();
-                            showing = false;
-                            assistant::cancel_if_listening(app);
-                            continue;
-                        }
-                        Some(Ok(Ok(score))) => log::info!("Voice Match: cocok (skor {score:.2})"),
-                        Some(Ok(Err(e))) => log::warn!("Voice Match dilewati: {e}"),
-                        Some(Err(_)) => log::warn!("Voice Match gagal dinilai"),
-                        None => {}
-                    }
+                    // Hasil untuk sesi yang sudah lewat dibuang sebelum berefek apa pun.
                     if assistant.is_muted()
                         || !assistant.is_current(session)
                         || ear.generation.load(Ordering::SeqCst) != gen
                     {
+                        continue;
+                    }
+                    let threshold = speaker::threshold_for(settings.voice_match_strictness);
+                    let rejected = match verdict {
+                        None => None,
+                        Some(Err(reason)) => Some(reason),
+                        Some(Ok(Ok(Ok(score)))) if score.is_finite() && score >= threshold => {
+                            log::info!("Voice Match: cocok (skor {score:.2})");
+                            None
+                        }
+                        Some(Ok(Ok(Ok(score)))) => Some(format!(
+                            "suara tidak cocok (skor {score:.2} < {threshold:.2})"
+                        )),
+                        Some(Ok(Ok(Err(e)))) => Some(format!("suara tidak bisa dinilai: {e}")),
+                        Some(Ok(Err(_))) => Some("penilaian suara gagal".into()),
+                    };
+                    if let Some(reason) = rejected {
+                        log::info!("Voice Match: {reason}, perintah diabaikan");
+                        let _ = app.emit(
+                            HEARD_EVENT,
+                            Heard {
+                                text: "(suara tidak cocok dengan Voice Match, diabaikan)".into(),
+                                for_jarvis: false,
+                            },
+                        );
+                        ear.disarm();
+                        showing = false;
+                        if assistant.is_current(session) {
+                            assistant::cancel_if_listening(app);
+                        }
                         continue;
                     }
                     let text = match text {
@@ -702,7 +745,8 @@ fn push_recent(recent: &mut VecDeque<f32>, audio: &[f32]) {
 type VoiceCheck = (std::sync::Arc<speaker::Speaker>, Vec<f32>, Vec<f32>);
 
 /// Siapkan penilaian Voice Match untuk satu perintah: model, sidik suara, dan audionya
-/// (rekaman wake word + perintah). `None` = tidak perlu dicek.
+/// (rekaman wake word + perintah). `None` = tidak perlu dicek (mati, sesi dari pintasan,
+/// atau suara belum didaftarkan). `Some(Err)` = harus dicek tetapi tidak bisa: perintah ditolak.
 fn voice_check(
     app: &AppHandle,
     settings: &crate::settings::Settings,
@@ -711,25 +755,29 @@ fn voice_check(
     model_path: &std::path::Path,
     wake_audio: Option<&(Vec<f32>, Instant)>,
     segment: &[f32],
-) -> Option<VoiceCheck> {
+) -> Option<Result<VoiceCheck, String>> {
     if !settings.voice_match || ear.hotkey_armed.load(Ordering::SeqCst) {
         return None;
     }
-    let Some(print) = voicematch::load_print(app) else {
+    if !voicematch::has_print(app) {
         log::warn!("Voice Match menyala tetapi suara belum didaftarkan; perintah diterima");
         return None;
+    }
+    let Some(print) = voicematch::load_print(app) else {
+        return Some(Err("sidik suara tidak bisa dibaca".into()));
     };
     if !model_path.exists() {
-        log::warn!("model Voice Match belum diunduh; perintah diterima");
-        return None;
+        return Some(Err("model Voice Match belum diunduh".into()));
     }
-    let model = matcher.model(model_path)?;
+    let Some(model) = matcher.model(model_path) else {
+        return Some(Err("model Voice Match gagal dimuat".into()));
+    };
     let mut audio = wake_audio
         .filter(|(_, at)| at.elapsed() < WAKE_AUDIO_FOR)
         .map(|(a, _)| a.clone())
         .unwrap_or_default();
     audio.extend_from_slice(segment);
-    Some((model, print, audio))
+    Some(Ok((model, print, audio)))
 }
 
 /// Satu kalimat pendaftaran Voice Match terdengar.
@@ -758,28 +806,48 @@ fn enroll_segment(app: &AppHandle, model_path: &std::path::Path, segment: &[f32]
         if step < ENROLL_PHRASES {
             return;
         }
+        // Tetap dianggap mendaftar sampai sidik suara selesai disimpan.
+        ear.enroll_saving.store(true, Ordering::SeqCst);
         guard.take().map(|(s, _)| s).unwrap_or_default()
     };
-    let app = app.clone();
+    let epoch = ear.enroll_epoch.load(Ordering::SeqCst);
+    let done = |app: &AppHandle, result: Result<(), String>| {
+        match &result {
+            Ok(()) => log::info!("Voice Match: suara terdaftar"),
+            Err(e) => log::warn!("Voice Match: pendaftaran gagal: {e}"),
+        }
+        let _ = app.emit(
+            ENROLL_EVENT,
+            EnrollProgress {
+                step: ENROLL_PHRASES,
+                total: ENROLL_PHRASES,
+                done: true,
+                error: result.err(),
+            },
+        );
+    };
+    let worker_app = app.clone();
     let model_path = model_path.to_path_buf();
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("jarvis-enroll".into())
         .spawn(move || {
-            let result = voicematch::finish_enroll(&app, &model_path, &samples);
-            match &result {
-                Ok(()) => log::info!("Voice Match: suara terdaftar"),
-                Err(e) => log::warn!("Voice Match: pendaftaran gagal: {e}"),
+            let app = worker_app;
+            let ear = app.state::<Ear>();
+            let result = voicematch::finish_enroll(&app, &model_path, &samples, || {
+                // Dicek sambil memegang kunci pendaftaran, jadi batal/hapus tidak bisa menyela.
+                let guard = ear.enroll.lock().unwrap();
+                let current = guard.is_none() && ear.enroll_epoch.load(Ordering::SeqCst) == epoch;
+                current.then_some(guard)
+            });
+            if ear.enroll_epoch.load(Ordering::SeqCst) == epoch {
+                ear.enroll_saving.store(false, Ordering::SeqCst);
+                done(&app, result);
             }
-            let _ = app.emit(
-                ENROLL_EVENT,
-                EnrollProgress {
-                    step: ENROLL_PHRASES,
-                    total: ENROLL_PHRASES,
-                    done: true,
-                    error: result.err(),
-                },
-            );
         });
+    if let Err(e) = spawned {
+        ear.enroll_saving.store(false, Ordering::SeqCst);
+        done(app, Err(format!("Pendaftaran tidak bisa diproses: {e}")));
+    }
 }
 
 /// Muat model Whisper lokal (GPU kalau diminta dan tersedia, lalu CPU).
@@ -872,7 +940,12 @@ fn on_final(
         }
         // Hanya prefix ("Jarvis"): tunggu perintahnya.
         Some(cmd) if cmd.trim().is_empty() => {
-            ear.arm_by_voice();
+            // Sesi yang dibuka dengan pintasan tetap dianggap dari pintasan.
+            if ear.hotkey_armed.load(Ordering::SeqCst) && ear.is_armed() {
+                ear.arm_for(ARM_SECS);
+            } else {
+                ear.arm_by_voice();
+            }
             assistant::listening(app, text);
         }
         Some(cmd) => {

@@ -42,6 +42,11 @@ fn print_path(app: &AppHandle) -> PathBuf {
         .join("voiceprint.json")
 }
 
+/// Ada berkas sidik suara (meski mungkin rusak).
+pub fn has_print(app: &AppHandle) -> bool {
+    print_path(app).exists()
+}
+
 /// Sidik suara yang sudah didaftarkan, kalau ada.
 pub fn load_print(app: &AppHandle) -> Option<Vec<f32>> {
     let text = std::fs::read_to_string(print_path(app)).ok()?;
@@ -59,11 +64,22 @@ fn save_print(app: &AppHandle, embedding: Vec<f32>) -> Result<(), String> {
         embedding,
     })
     .map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("Sidik suara tidak bisa disimpan: {e}"))
+    // Tulis ke berkas sementara dulu, supaya sidik lama tetap utuh kalau penyimpanan gagal.
+    let tmp = path.with_extension("json.tmp");
+    let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path));
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Sidik suara tidak bisa disimpan: {e}"));
+    }
+    Ok(())
 }
 
-pub fn delete_print(app: &AppHandle) {
-    let _ = std::fs::remove_file(print_path(app));
+pub fn delete_print(app: &AppHandle) -> Result<(), String> {
+    match std::fs::remove_file(print_path(app)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Sidik suara tidak bisa dihapus: {e}")),
+    }
 }
 
 /// Rata-rata beberapa sidik suara (sudah dinormalisasi) jadi satu.
@@ -77,8 +93,15 @@ pub fn average(prints: &[Vec<f32>]) -> Option<Vec<f32>> {
     Some(sum)
 }
 
-/// Hitung dan simpan sidik suara dari rekaman pendaftaran.
-pub fn finish_enroll(app: &AppHandle, model: &Path, samples: &[Vec<f32>]) -> Result<(), String> {
+/// Hitung dan simpan sidik suara dari rekaman pendaftaran. `commit` dipanggil tepat sebelum
+/// menyimpan; `None` berarti pendaftaran sudah dibatalkan dan tidak boleh disimpan. Nilai
+/// yang dikembalikan (mis. kunci) dipegang selama menyimpan.
+pub fn finish_enroll<G>(
+    app: &AppHandle,
+    model: &Path,
+    samples: &[Vec<f32>],
+    commit: impl FnOnce() -> Option<G>,
+) -> Result<(), String> {
     let spk = Speaker::load(model)?;
     let prints = samples
         .iter()
@@ -96,6 +119,7 @@ pub fn finish_enroll(app: &AppHandle, model: &Path, samples: &[Vec<f32>]) -> Res
         }
     }
     let avg = average(&prints).ok_or("Belum ada rekaman")?;
+    let _held = commit().ok_or("Pendaftaran dibatalkan")?;
     save_print(app, avg)
 }
 
@@ -146,6 +170,13 @@ impl Matcher {
 
     /// Lepas model dari RAM kalau sudah lama tidak dipakai.
     pub fn idle(&mut self) {
+        // Pemuatan yang sudah selesai (wake word tanpa perintah) dibereskan dulu,
+        // supaya modelnya bisa dilepas.
+        if self.loading.as_ref().is_some_and(|h| h.is_finished()) {
+            if let Some(h) = self.loading.take() {
+                let _ = h.join();
+            }
+        }
         let stale = self.last_used.is_some_and(|t| t.elapsed() >= UNLOAD_AFTER);
         if stale && self.loading.is_none() && self.model.lock().unwrap().take().is_some() {
             log::info!("Voice Match dilepas dari memori (tidak dipakai)");

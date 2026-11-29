@@ -297,7 +297,9 @@ pub fn start(app: &AppHandle) {
             if due.is_empty() {
                 // Alarm jauh baru masuk jendela satu jam: tampilkan di pulau (sekali per menit cukup).
                 if Local::now().second() == 0 {
-                    crate::overlay::set_timer(island_timer(&list(), Local::now().timestamp()));
+                    // Dipegang kuncinya supaya tidak menimpa hasil batal/tambah yang bersamaan.
+                    let s = store().lock().unwrap_or_else(|e| e.into_inner());
+                    crate::overlay::set_timer(island_timer(&s.alarms, Local::now().timestamp()));
                 }
                 std::thread::sleep(Duration::from_secs(1));
                 continue;

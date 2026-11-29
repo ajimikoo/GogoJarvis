@@ -631,15 +631,19 @@ fn play(
         });
     }
     // Acuan gema dilepas lagi apa pun hasilnya (selesai, dipotong, atau speaker error).
-    struct ClearEcho<'a>(Option<&'a Mutex<Option<EchoSource>>>);
+    struct ClearEcho<'a>(Option<(&'a Mutex<Option<EchoSource>>, Arc<AtomicUsize>)>);
     impl Drop for ClearEcho<'_> {
         fn drop(&mut self) {
-            if let Some(echo) = self.0 {
-                *echo.lock().unwrap() = None;
+            if let Some((echo, pos)) = &self.0 {
+                let mut guard = echo.lock().unwrap();
+                // Hapus hanya acuan milik putaran ini; putaran lain mungkin sudah menggantinya.
+                if guard.as_ref().is_some_and(|src| Arc::ptr_eq(&src.pos, pos)) {
+                    *guard = None;
+                }
             }
         }
     }
-    let _clear = ClearEcho(echo);
+    let _clear = ClearEcho(echo.map(|e| (e, pos.clone())));
     stream
         .play()
         .map_err(|e| format!("Speaker gagal memutar: {e}"))?;

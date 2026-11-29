@@ -321,7 +321,9 @@ pub fn voice_enroll_start(app: AppHandle) -> Result<(), String> {
     if app.state::<crate::assistant::Assistant>().is_muted() {
         return Err("Mikrofon sedang dibisukan".into());
     }
-    app.state::<Ear>().start_enroll();
+    let ear = app.state::<Ear>();
+    ear.is_ready()?;
+    ear.start_enroll();
     Ok(())
 }
 
@@ -332,9 +334,14 @@ pub fn voice_enroll_cancel(app: AppHandle) {
 
 /// Hapus sidik suara yang tersimpan.
 #[tauri::command]
-pub fn voice_match_reset(app: AppHandle) {
-    voicematch::delete_print(&app);
+pub fn voice_match_reset(app: AppHandle) -> Result<(), String> {
+    // Pendaftaran yang belum selesai disimpan ikut dibatalkan.
+    app.state::<Ear>().cancel_enroll();
+    voicematch::delete_print(&app)
 }
+
+/// Batas lama timer dari Pengaturan (sama dengan batas kolom isian).
+const MAX_TIMER_MINUTES: u64 = 1440;
 
 #[derive(Serialize)]
 pub struct AlarmItem {
@@ -369,8 +376,11 @@ pub fn alarm_add(
 ) -> Result<(), String> {
     let label = label.unwrap_or_default();
     let spec = match (minutes, hour, minute) {
+        (Some(m), _, _) if !(1..=MAX_TIMER_MINUTES).contains(&m) => {
+            return Err(format!("Lama timer 1 sampai {MAX_TIMER_MINUTES} menit"));
+        }
         (Some(m), _, _) => crate::alarm::AlarmSpec::In {
-            seconds: m.saturating_mul(60),
+            seconds: m * 60,
             label,
         },
         (None, Some(hour), Some(minute)) => crate::alarm::AlarmSpec::At {
