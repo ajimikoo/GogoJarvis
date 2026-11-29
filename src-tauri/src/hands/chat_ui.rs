@@ -287,6 +287,7 @@ pub fn open_whatsapp_contact(
         Some(w) => w,
         None => {
             let opened = system::find_start_app("whatsapp")
+                .filter(|app| app.name.trim().eq_ignore_ascii_case("whatsapp"))
                 .is_some_and(|app| system::open_start_app(&app).is_ok());
             if !opened {
                 let _ = system::shell_open("whatsapp:");
