@@ -886,7 +886,8 @@ mod imp {
 
             if let Ok(toasts) = poll_new_toasts(&mut last_id) {
                 let win_dnd = is_windows_dnd_active();
-                let jarvis_alarms_only = win_dnd && is_jarvis_induced_alarms_only();
+                let jarvis_induced_alarms_only = is_jarvis_induced_alarms_only();
+                let jarvis_alarms_only = win_dnd && jarvis_induced_alarms_only;
                 let en = s.language == "en";
                 for raw in toasts {
                     let app_name = friendly_app_name(&raw.primary_id, &raw.display_name);
