@@ -100,7 +100,7 @@ pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     None,
-    FullscreenLine,
+    CollapsedLine,
     Idle,
     Compact,
     Card,
@@ -133,19 +133,33 @@ impl Mode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMode {
+    Normal,
+    Maximized,
+    Fullscreen,
+}
+
+impl WindowMode {
+    pub fn shows_line(self, enabled: bool) -> bool {
+        enabled && self != Self::Normal
+    }
+}
+
 pub fn mode_with_display(
     m: &Model,
     media_hover: bool,
-    fullscreen: bool,
-    fullscreen_hover: bool,
+    window: WindowMode,
+    line_hover: bool,
 ) -> Mode {
-    let reveal = fullscreen && m.fullscreen_line && fullscreen_hover;
-    let mode = mode_of(m, media_hover || reveal);
-    if !fullscreen || reveal {
-        mode
-    } else if m.fullscreen_line {
-        Mode::FullscreenLine
-    } else if matches!(mode, Mode::Idle | Mode::Timer) || mode.is_media() {
+    let line = window.shows_line(m.fullscreen_line);
+    let mode = mode_of(m, media_hover || (line && line_hover));
+    if line && !line_hover {
+        Mode::CollapsedLine
+    } else if window == WindowMode::Fullscreen
+        && !line
+        && (matches!(mode, Mode::Idle | Mode::Timer) || mode.is_media())
+    {
         Mode::None
     } else {
         mode
@@ -281,23 +295,28 @@ mod tests {
             fullscreen_line: true,
             ..Model::default()
         };
-        let select = |m: &Model, full, hovered| mode_with_display(m, false, full, hovered);
-        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
-        assert_eq!(select(&m, true, true), Mode::Idle);
+        use WindowMode::{Fullscreen, Maximized, Normal};
+        let select = |m: &Model, window, hovered| mode_with_display(m, false, window, hovered);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+        assert_eq!(select(&m, Fullscreen, true), Mode::Idle);
+        assert_eq!(select(&m, Maximized, false), Mode::CollapsedLine);
+        assert_eq!(select(&m, Maximized, true), Mode::Idle);
         m.media = Some(NowPlaying::default());
-        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
-        assert_eq!(select(&m, true, true), Mode::Player);
-        assert_eq!(select(&m, false, false), Mode::Mini);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+        assert_eq!(select(&m, Fullscreen, true), Mode::Player);
+        assert_eq!(select(&m, Maximized, true), Mode::Player);
+        assert_eq!(select(&m, Normal, false), Mode::Mini);
         m.active = true;
         m.assistant.state = AssistantState::Listening;
-        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
-        assert_eq!(select(&m, true, true), Mode::Compact);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+        assert_eq!(select(&m, Fullscreen, true), Mode::Compact);
 
         m.fullscreen_line = false;
-        assert_eq!(select(&m, true, false), Mode::Compact);
+        assert_eq!(select(&m, Fullscreen, false), Mode::Compact);
         m.active = false;
-        assert_eq!(select(&m, true, true), Mode::None);
-        assert_eq!(select(&m, false, false), Mode::Mini);
+        assert_eq!(select(&m, Fullscreen, true), Mode::None);
+        assert_eq!(select(&m, Maximized, false), Mode::Mini);
+        assert_eq!(select(&m, Normal, false), Mode::Mini);
 
         // Hitung mundur ikut disembunyikan di layar penuh, atau jadi garis kalau diaktifkan.
         m.media = None;
@@ -306,10 +325,13 @@ mod tests {
             due: std::time::Instant::now(),
             total: std::time::Duration::from_secs(60),
         });
-        assert_eq!(select(&m, true, false), Mode::None);
-        assert_eq!(select(&m, false, false), Mode::Timer);
+        assert_eq!(select(&m, Fullscreen, false), Mode::None);
+        assert_eq!(select(&m, Maximized, false), Mode::Timer);
+        assert_eq!(select(&m, Normal, false), Mode::Timer);
         m.fullscreen_line = true;
-        assert_eq!(select(&m, true, false), Mode::FullscreenLine);
-        assert_eq!(select(&m, true, true), Mode::Timer);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+        assert_eq!(select(&m, Maximized, false), Mode::CollapsedLine);
+        assert_eq!(select(&m, Fullscreen, true), Mode::Timer);
+        assert_eq!(select(&m, Maximized, true), Mode::Timer);
     }
 }

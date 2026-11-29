@@ -118,7 +118,7 @@ pub struct Settings {
     pub island_notifications: bool,
     /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
     pub island_hide_windows_banner: bool,
-    /// Sisakan garis yang bisa disorot saat aplikasi lain memenuhi layar.
+    /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
     pub island_fullscreen_line: bool,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
     pub glass_opacity: u8,
