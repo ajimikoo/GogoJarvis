@@ -41,7 +41,12 @@
   </g>
 
   <g font-family="'Segoe UI Variable Display','Segoe UI',Inter,'Helvetica Neue',Arial,sans-serif">
-    <text x="500" y="196" font-size="84" font-weight="700" fill="#eef2f6" letter-spacing="-1.5">Jarvis</text>
-    <text x="502" y="244" font-size="26" fill="#9aa7b4">Asisten suara Windows di system tray</text>
+    <text x="500" y="186" font-size="84" font-weight="700" fill="#eef2f6" letter-spacing="-1.5">Jarvis</text>
+    <text x="502" y="232" font-size="26" fill="#9aa7b4">Asisten suara Windows di system tray</text>
+    <g font-size="17" font-weight="600" letter-spacing="1.5">
+      <text x="502" y="270" fill="#19e6ff">HEY JARVIS</text>
+      <circle cx="625" cy="264" r="3" fill="#ff3d6e"/>
+      <text x="640" y="270" fill="#5d6b78">RUST · TAURI 2 · OPEN SOURCE</text>
+    </g>
   </g>
 </svg>
