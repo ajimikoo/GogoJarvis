@@ -286,7 +286,11 @@ pub fn open_whatsapp_contact(
     let win = match find_whatsapp_window() {
         Some(w) => w,
         None => {
-            let _ = system::open_app("WhatsApp").or_else(|_| system::shell_open("whatsapp:"));
+            let opened = system::find_start_app("whatsapp")
+                .is_some_and(|app| system::open_start_app(&app).is_ok());
+            if !opened {
+                let _ = system::shell_open("whatsapp:");
+            }
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let mut found = None;
             while std::time::Instant::now() < deadline {
