@@ -1,13 +1,13 @@
-/* Token Astryx yang dipakai Jarvis, diwarnai palet Grafit + Amber.
+/* Token Astryx yang dipakai Jarvis, diwarnai palet Putih kertas + Oranye sinyal.
    Struktur token: https://astryx.atmeta.com/docs/tokens */
 :root {
   --font: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Code", "SF Mono", Consolas, monospace;
 
-  --bg-body: #f1efeb; --bg-surface: #ffffff; --bg-muted: #f1efeb; --bg-card: #ffffff;
-  --text-1: #121110; --text-2: #4a453e; --text-3: #8f877b;
-  --border: #1211100f; --border-strong: #d6d1c8;
-  --accent: #a35f00; --on-accent: #ffffff;
+  --bg-body: #f4f5f6; --bg-surface: #ffffff; --bg-muted: #eceef0; --bg-card: #ffffff;
+  --text-1: #111317; --text-2: #5b6068; --text-3: #8b9098;
+  --border: #11131714; --border-strong: #d9dde1;
+  --accent: #d6430f; --on-accent: #ffffff;
   --hover: #0000000d; --shadow: #0000001a;
   --success: #198100; --error: #c9303a; --info: #0074e2;
 
@@ -16,10 +16,10 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg-body: #121110; --bg-surface: #1f1d1a; --bg-muted: #121110; --bg-card: #171614;
-    --text-1: #ede7db; --text-2: #9b9385; --text-3: #625c53;
-    --border: #ede7db1a; --border-strong: #4a453e;
-    --accent: #f0a030; --on-accent: #121110;
+    --bg-body: #111317; --bg-surface: #1b1e23; --bg-muted: #111317; --bg-card: #15171b;
+    --text-1: #f4f5f6; --text-2: #9aa0a8; --text-3: #5b6068;
+    --border: #f4f5f61a; --border-strong: #3a3f46;
+    --accent: #ff6a33; --on-accent: #111317;
     --hover: #ffffff0d; --shadow: #0000004d;
     --success: #64af4c; --error: #ff705d; --info: #6d9cfe;
     color-scheme: dark;
