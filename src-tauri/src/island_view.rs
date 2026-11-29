@@ -4,7 +4,7 @@
 //!   `wake()` mengirim pesan ke thread ini.
 //! - Frame hanya digambar saat ukuran berubah, logo Jarvis bergerak, maskot berkedip,
 //!   atau posisi lagu pada panel pemutar berubah.
-//! - Saat siaga, padamkan frame di antara kedipan. Layar penuh bisa menyisakan garis statis.
+//! - Saat siaga, padamkan frame di antara kedipan. Jendela yang diperbesar bisa menyisakan garis statis.
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
 
@@ -52,7 +52,8 @@ use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
     bar_scales, idle_blink, idle_dimensions, mini_width, mode_with_display, ms_until_next_minute,
-    player_reveal, wave, Mode, Smooth, ANIMATION_MS, MINI_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    player_reveal, wave, Mode, Smooth, WindowMode, ANIMATION_MS, MINI_WIDTH, NOTIFY_WIDTH,
+    PLAYER_WIDTH,
 };
 use crate::overlay::{self, Model, NotificationBanner};
 
@@ -63,16 +64,16 @@ const WIN_H: f32 = 300.0;
 const EAR: f32 = 14.0;
 const WM_MODEL: u32 = WM_APP + 1;
 const WM_REPOSITION: u32 = WM_APP + 2;
-const WM_FULLSCREEN: u32 = WM_APP + 3;
+const WM_WINDOW_MODE: u32 = WM_APP + 3;
 const FRAME_TIMER: usize = 1;
-const FULLSCREEN_FALLBACK_TIMER: usize = 2;
+const WINDOW_MODE_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
 const BATTERY_REFRESH_MS: u32 = 15_000;
 const TIMER_WIDTH: f32 = 250.0;
 const CARD_WIDTH: f32 = 520.0;
-const FULLSCREEN_LINE_WIDTH: f32 = 108.0;
-const FULLSCREEN_LINE_HEIGHT: f32 = 4.0;
+const COLLAPSED_LINE_WIDTH: f32 = 108.0;
+const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 /// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
 const MOUSE_LEAVE: u32 = 0x02A3;
 
@@ -153,8 +154,8 @@ struct View {
     y: Smooth,
     shown: bool,
     hover: bool,
-    fullscreen: bool,
-    fullscreen_hover: bool,
+    window_mode: WindowMode,
+    line_hover: bool,
     tracking: bool,
     started: Instant,
     last_frame: Instant,
@@ -288,8 +289,8 @@ fn run() -> Result<()> {
             y: Smooth::new(-60.0),
             shown: false,
             hover: false,
-            fullscreen: fullscreen_on_primary(),
-            fullscreen_hover: false,
+            window_mode: window_mode_on_primary(),
+            line_hover: false,
             tracking: false,
             started: now,
             last_frame: now,
@@ -310,10 +311,14 @@ fn run() -> Result<()> {
         // Model mungkin sudah berubah sebelum jendela siap.
         let _ = PostMessageW(Some(hwnd), WM_MODEL, WPARAM(0), LPARAM(0));
 
-        let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_LOCATIONCHANGE].map(|event| {
+        let hooks = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+        ]
+        .map(|(first, last)| {
             SetWinEventHook(
-                event,
-                event,
+                first,
+                last,
                 None,
                 Some(on_window_event),
                 0,
@@ -322,10 +327,10 @@ fn run() -> Result<()> {
             )
         });
         if hooks.iter().any(|hook| hook.is_invalid()) {
-            log::warn!("pulau: sebagian notifikasi layar penuh tidak dapat dipasang");
-            SetTimer(Some(hwnd), FULLSCREEN_FALLBACK_TIMER, 2000, None);
+            log::warn!("pulau: sebagian notifikasi keadaan jendela tidak dapat dipasang");
+            SetTimer(Some(hwnd), WINDOW_MODE_FALLBACK_TIMER, 2000, None);
         }
-        let _ = PostMessageW(Some(hwnd), WM_FULLSCREEN, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(hwnd), WM_WINDOW_MODE, WPARAM(0), LPARAM(0));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -348,7 +353,7 @@ unsafe extern "system" fn on_window_event(
     _thread: u32,
     _time: u32,
 ) {
-    if event == EVENT_OBJECT_LOCATIONCHANGE
+    if event != EVENT_SYSTEM_FOREGROUND
         && (object != OBJID_WINDOW.0 || child != 0 || hwnd != unsafe { GetForegroundWindow() })
     {
         return;
@@ -357,12 +362,12 @@ unsafe extern "system" fn on_window_event(
     if raw != 0 {
         // SAFETY: callback berada di thread pesan pulau; hanya meminta pengecekan ulang.
         unsafe {
-            let _ = PostMessageW(Some(HWND(raw as _)), WM_FULLSCREEN, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(HWND(raw as _)), WM_WINDOW_MODE, WPARAM(0), LPARAM(0));
         }
     }
 }
 
-fn fullscreen_on_primary() -> bool {
+fn window_mode_on_primary() -> WindowMode {
     // SAFETY: hanya membaca jendela foreground dan geometri monitor Windows.
     unsafe {
         let foreground = GetForegroundWindow();
@@ -373,31 +378,40 @@ fn fullscreen_on_primary() -> bool {
             || IsIconic(foreground).as_bool()
             || MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) != monitor
         {
-            return false;
+            return WindowMode::Normal;
         }
         if island::fullscreen_busy() {
-            return true;
+            return WindowMode::Fullscreen;
         }
-        let style = GetWindowLongPtrW(foreground, GWL_STYLE);
-        if IsZoomed(foreground).as_bool() && style & WS_CAPTION.0 as isize == WS_CAPTION.0 as isize
+        let maximized = IsZoomed(foreground).as_bool();
+        if maximized
+            && GetWindowLongPtrW(foreground, GWL_STYLE) & WS_CAPTION.0 as isize
+                == WS_CAPTION.0 as isize
         {
-            return false;
+            return WindowMode::Maximized;
         }
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
         let mut bounds = RECT::default();
-        if !GetMonitorInfoW(monitor, &mut info).as_bool()
-            || GetWindowRect(foreground, &mut bounds).is_err()
+        if GetMonitorInfoW(monitor, &mut info).as_bool()
+            && GetWindowRect(foreground, &mut bounds).is_ok()
         {
-            return false;
+            let screen = info.rcMonitor;
+            if bounds.left <= screen.left
+                && bounds.top <= screen.top
+                && bounds.right >= screen.right
+                && bounds.bottom >= screen.bottom
+            {
+                return WindowMode::Fullscreen;
+            }
         }
-        let screen = info.rcMonitor;
-        bounds.left <= screen.left
-            && bounds.top <= screen.top
-            && bounds.right >= screen.right
-            && bounds.bottom >= screen.bottom
+        if maximized {
+            WindowMode::Maximized
+        } else {
+            WindowMode::Normal
+        }
     }
 }
 
@@ -413,7 +427,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         msg,
         WM_MODEL
             | WM_REPOSITION
-            | WM_FULLSCREEN
+            | WM_WINDOW_MODE
             | WM_TIMER
             | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
@@ -439,19 +453,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 view.position_on_primary();
                 view.schedule(ANIMATION_MS);
             }
-            view.refresh_fullscreen();
+            view.refresh_window_mode();
             LRESULT(0)
         }
-        WM_FULLSCREEN => {
-            view.refresh_fullscreen();
+        WM_WINDOW_MODE => {
+            view.refresh_window_mode();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == FRAME_TIMER => {
             view.frame();
             LRESULT(0)
         }
-        WM_TIMER if wp.0 == FULLSCREEN_FALLBACK_TIMER => {
-            view.refresh_fullscreen();
+        WM_TIMER if wp.0 == WINDOW_MODE_FALLBACK_TIMER => {
+            view.refresh_window_mode();
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
@@ -471,8 +485,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 // SAFETY: struktur lengkap untuk jendela ini.
                 view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
             }
-            if view.scene.mode == Mode::FullscreenLine {
-                view.fullscreen_hover = true;
+            if view.scene.mode == Mode::CollapsedLine {
+                view.line_hover = true;
                 view.on_model();
             } else if view.scene.mode == Mode::Idle {
                 let scale = view.scale();
@@ -501,9 +515,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::Idle {
                 view.update_gaze([0.0; 2]);
             }
-            if view.hover || view.fullscreen_hover {
+            if view.hover || view.line_hover {
                 view.hover = false;
-                view.fullscreen_hover = false;
+                view.line_hover = false;
                 view.on_model();
             }
             LRESULT(0)
@@ -548,12 +562,14 @@ impl View {
         }
     }
 
-    fn refresh_fullscreen(&mut self) {
-        let fullscreen = fullscreen_on_primary();
-        if self.fullscreen != fullscreen {
-            self.fullscreen = fullscreen;
-            self.fullscreen_hover = false;
-            self.hover = false;
+    fn refresh_window_mode(&mut self) {
+        let mode = window_mode_on_primary();
+        if self.window_mode != mode {
+            if self.window_mode == WindowMode::Normal || mode == WindowMode::Normal {
+                self.line_hover = false;
+                self.hover = false;
+            }
+            self.window_mode = mode;
             self.on_model();
         }
     }
@@ -562,11 +578,11 @@ impl View {
         let now = Instant::now();
         let model = overlay::snapshot();
         let was = self.scene.mode;
-        let can_reveal = self.fullscreen && model.fullscreen_line;
+        let can_reveal = self.window_mode.shows_line(model.fullscreen_line);
         if !can_reveal {
-            self.fullscreen_hover = false;
+            self.line_hover = false;
         }
-        let mode = mode_with_display(&model, self.hover, self.fullscreen, self.fullscreen_hover);
+        let mode = mode_with_display(&model, self.hover, self.window_mode, self.line_hover);
         if !mode.is_media() {
             self.hover = false;
         }
@@ -581,7 +597,7 @@ impl View {
             self.scene.mode = mode;
             self.scene.player_open.target = mode.player_target();
             self.scene.media_at = media_at;
-            if mode == Mode::FullscreenLine {
+            if mode == Mode::CollapsedLine {
                 return;
             }
         } else {
@@ -641,8 +657,8 @@ impl View {
         } else {
             if !self.shown {
                 self.appear();
-            } else if mode == Mode::FullscreenLine && was != Mode::FullscreenLine {
-                // SAFETY: pertahankan garis di atas jendela fullscreen tanpa mengambil fokus.
+            } else if mode == Mode::CollapsedLine && was != Mode::CollapsedLine {
+                // SAFETY: pertahankan garis di atas jendela aktif tanpa mengambil fokus.
                 unsafe {
                     let _ = SetWindowPos(
                         self.hwnd,
@@ -657,9 +673,9 @@ impl View {
             }
             self.y.target = 0.0;
         }
-        let assistant_click_through =
-            matches!(mode, Mode::Compact | Mode::Card) && !(can_reveal && self.fullscreen_hover);
-        self.set_click_through(matches!(mode, Mode::None | Mode::Timer) || assistant_click_through);
+        let click_through = matches!(mode, Mode::Compact | Mode::Card | Mode::Timer)
+            && !(can_reveal && self.line_hover);
+        self.set_click_through(mode == Mode::None || click_through);
         self.schedule(ANIMATION_MS);
     }
 
@@ -783,8 +799,8 @@ impl View {
         let show_battery = battery.is_some();
 
         match mode {
-            Mode::FullscreenLine => {
-                self.target_size(FULLSCREEN_LINE_WIDTH, FULLSCREEN_LINE_HEIGHT, 2.0)
+            Mode::CollapsedLine => {
+                self.target_size(COLLAPSED_LINE_WIDTH, COLLAPSED_LINE_HEIGHT, 2.0)
             }
             Mode::Idle => {
                 let (w, h, r) = idle_dimensions(self.scene.model.clock, show_battery);
@@ -861,7 +877,7 @@ impl View {
         let next = if busy {
             ANIMATION_MS
         } else {
-            let status_refresh = self.status_interval(clock_now, show_battery);
+            let status_refresh = self.status_interval(clock_now);
             match mode {
                 Mode::Compact | Mode::Card => 33,
                 Mode::Idle => {
@@ -890,9 +906,9 @@ impl View {
         ms_until_next_minute(now.second(), now.timestamp_subsec_millis())
     }
 
-    fn status_interval(&self, now: DateTime<Local>, show_battery: bool) -> u32 {
+    fn status_interval(&self, now: DateTime<Local>) -> u32 {
         let clk = self.clock_interval(now);
-        let batt = if show_battery { BATTERY_REFRESH_MS } else { 0 };
+        let batt = if self.scene.model.battery { BATTERY_REFRESH_MS } else { 0 };
         match (clk, batt) {
             (0, b) => b,
             (c, 0) => c,
@@ -1176,11 +1192,11 @@ impl Gfx {
             origin + (dest - origin) * frame.mark_progress
         };
         match scene.mode {
-            Mode::FullscreenLine => p.fill_round(
+            Mode::CollapsedLine => p.fill_round(
                 [
-                    (WIN_W - FULLSCREEN_LINE_WIDTH) / 2.0 + 8.0,
+                    (WIN_W - COLLAPSED_LINE_WIDTH) / 2.0 + 8.0,
                     1.0,
-                    (WIN_W + FULLSCREEN_LINE_WIDTH) / 2.0 - 8.0,
+                    (WIN_W + COLLAPSED_LINE_WIDTH) / 2.0 - 8.0,
                     3.0,
                 ],
                 1.0,

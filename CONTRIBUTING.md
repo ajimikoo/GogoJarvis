@@ -1,0 +1,49 @@
+# Berkontribusi ke Jarvis
+
+Perbaikan bug, perintah suara baru, dan laporan yang jelas sama-sama membantu.
+
+## Sebelum mulai
+
+- Cari dulu di [issue](https://github.com/ajimikoo/GogoJarvis/issues) dan branch `main`. Bisa jadi sudah ada yang mengerjakan.
+- Untuk perubahan besar (fitur baru, ganti dependensi, ubah alur suara), buka issue dulu supaya arahnya disepakati sebelum kamu menulis banyak kode.
+
+## Menyiapkan build
+
+Jarvis hanya berjalan di Windows 10/11. Alat yang dibutuhkan (Build Tools C++, CMake, LLVM, Rust, Node.js) ada di bagian [Build sendiri](README.md#build-sendiri) README. Setelah terpasang:
+
+```powershell
+npm run cek      # cek alat dan isi LIBCLANG_PATH
+npm install
+npm run dev
+```
+
+Peta folder kode ada di bagian *Struktur kode* di README yang sama.
+
+## Sebelum membuka PR
+
+Jalankan dari folder `src-tauri`:
+
+```powershell
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+CI di PR hanya menjalankan `cargo fmt --check`, cek sintaks JavaScript/JSON, dan tes penomoran versi. Build Windows, clippy, dan tes Rust baru jalan setelah merge ke `main`, jadi tolong jalankan sendiri di Windows sebelum minta review.
+
+Beberapa aturan lain:
+
+- **Jangan ubah nomor versi** di `package.json`, `tauri.conf.json`, atau `Cargo.toml`. CI menentukan versi setiap kali build di `main`.
+- **Changelog:** kalau perubahanmu terasa oleh pengguna, tambahkan satu baris di `CHANGELOG.md` bagian *Belum dirilis*. Tulis dari sudut pandang pengguna, dalam Bahasa Indonesia. Baris ini menjadi catatan rilis.
+- **Satu PR, satu topik.** PR kecil lebih cepat direview.
+- **Privasi:** fitur yang mengirim data ke luar PC harus bisa dimatikan dan dicatat di [PRIVACY.md](PRIVACY.md).
+- **Tetap ringan saat diam.** Jarvis menyala terus di latar belakang, jadi hindari kerja berat yang berjalan tanpa dipanggil.
+
+Pesan commit dan deskripsi PR boleh Bahasa Indonesia atau Inggris.
+
+## Melapor
+
+- Bug dan usul fitur: pakai [template issue](https://github.com/ajimikoo/GogoJarvis/issues/new/choose).
+- Celah keamanan: lapor secara privat, lihat [SECURITY.md](SECURITY.md).
+
+Dengan berkontribusi, kamu setuju karyamu dirilis di bawah [lisensi MIT](LICENSE) dan mengikuti [Kode Etik](CODE_OF_CONDUCT.md).

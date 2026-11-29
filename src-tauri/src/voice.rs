@@ -300,7 +300,8 @@ pub fn play_alarm_ringtone(
     } else {
         ALARM_PREVIEW_GEN.load(Ordering::SeqCst)
     };
-    let deadline = Instant::now() + Duration::from_secs(max_secs.clamp(1, 15));
+    let clamped_secs = max_secs.clamp(1, 15);
+    let deadline = Instant::now() + Duration::from_secs(clamped_secs);
     let alive = || {
         Instant::now() < deadline && (!preview || ALARM_PREVIEW_GEN.load(Ordering::SeqCst) == gen)
     };
@@ -315,7 +316,7 @@ pub fn play_alarm_ringtone(
         .map(|t| Path::new(&t.path))
         .filter(|p| p.is_file())
     {
-        played_custom = play_custom_audio_file(path, volume, s.voice_volume, &alive);
+        played_custom = play_custom_audio_file(path, volume, s.voice_volume, clamped_secs, &alive);
     }
     if !played_custom {
         let (samples, rate) = alarm_ringtone_samples(ringtone_id);
@@ -325,21 +326,35 @@ pub fn play_alarm_ringtone(
     }
 }
 
+fn bound_custom_wav(mut samples: Vec<f32>, rate: u32, max_secs: u64) -> Option<(Vec<f32>, u32)> {
+    if !(8_000..=192_000).contains(&rate) || samples.is_empty() {
+        return None;
+    }
+    let limit = (rate as usize).saturating_mul(max_secs.clamp(1, 15) as usize);
+    samples.truncate(limit);
+    Some((samples, rate))
+}
+
 fn play_custom_audio_file(
     path: &Path,
     volume: f32,
     volume_pct: u8,
+    max_secs: u64,
     alive: &impl Fn() -> bool,
 ) -> bool {
+    const MAX_WAV_BYTES: u64 = 32 * 1024 * 1024;
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     if let Some((samples, rate)) = (ext == "wav")
-        .then(|| std::fs::read(path).ok())
+        .then(|| std::fs::metadata(path).ok())
         .flatten()
+        .filter(|m| m.len() <= MAX_WAV_BYTES)
+        .and_then(|_| std::fs::read(path).ok())
         .and_then(|bytes| parse_wav(&bytes).ok())
+        .and_then(|(samples, rate)| bound_custom_wav(samples, rate, max_secs))
     {
         return play(&samples, rate, volume, alive, None).is_ok();
     }
@@ -1099,5 +1114,15 @@ mod tests {
             assert!(samples.len() > 24_000, "ringtone {id} terlalu pendek");
             assert!(samples.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
         }
+    }
+
+    #[test]
+    fn bounds_custom_wav_rate_and_duration() {
+        assert!(bound_custom_wav(vec![0.1; 100], 1, 5).is_none());
+        assert!(bound_custom_wav(vec![0.1; 100], 500_000, 5).is_none());
+        assert!(bound_custom_wav(vec![], 44_100, 5).is_none());
+        let (clipped, rate) = bound_custom_wav(vec![0.25; 48_000 * 10], 48_000, 3).unwrap();
+        assert_eq!(rate, 48_000);
+        assert_eq!(clipped.len(), 48_000 * 3);
     }
 }
