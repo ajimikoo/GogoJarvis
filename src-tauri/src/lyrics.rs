@@ -70,6 +70,7 @@ pub fn on_track(media: Option<&NowPlaying>, enabled: bool) {
 
     let (artist, title) = split_track_query(&np.title, &np.artist);
     if title.is_empty() {
+        *current_key().lock().unwrap_or_else(|e| e.into_inner()) = None;
         crate::overlay::set_lyrics(None);
         return;
     }

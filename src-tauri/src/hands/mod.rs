@@ -137,18 +137,19 @@ pub fn handle(
                 | Intent::SendMessageConfirmed { .. }
         )
     {
-        let keep_single = matches!(
-            intent,
+        let keep_single = match &intent {
             Intent::Search(_)
-                | Intent::PlaySpotify(_)
-                | Intent::PlayYouTube(_)
-                | Intent::PlayLocal(_)
-                | Intent::Remember(_)
-                | Intent::SetAlarmAt { .. }
-                | Intent::SetAlarmIn { .. }
-                | Intent::Weather(_)
-                | Intent::CopyText(_)
-        );
+            | Intent::PlaySpotify(_)
+            | Intent::PlayYouTube(_)
+            | Intent::PlayLocal(_)
+            | Intent::Remember(_)
+            | Intent::Weather(_)
+            | Intent::CopyText(_) => !has_sequence_joiner(text),
+            Intent::SetAlarmAt { label, .. } | Intent::SetAlarmIn { label, .. } => {
+                !label.is_empty() && !has_sequence_joiner(text)
+            }
+            _ => false,
+        };
         match compound(text, settings) {
             Some(steps) if steps == [Intent::Unknown] => {
                 if !keep_single {
@@ -215,6 +216,21 @@ fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
         key,
         slots,
     )
+}
+
+/// Kata penyambung berurutan eksplisit ("lalu", "kemudian", "then"): menandakan dua aksi terpisah.
+fn has_sequence_joiner(text: &str) -> bool {
+    let padded = format!(" {} ", text.to_lowercase());
+    [
+        " lalu ",
+        " terus ",
+        " kemudian ",
+        " habis itu ",
+        " setelah itu ",
+        " then ",
+    ]
+    .iter()
+    .any(|j| padded.contains(j))
 }
 
 /// Kata penyambung antar langkah.
@@ -324,7 +340,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
     }
     let mut total = Outcome::default();
     let (mut said, mut actions) = (Vec::new(), Vec::new());
-    let mut all_skip_remember = true;
+    let mut any_skip_remember = false;
     let mut opened: Option<String> = None;
     for intent in fuse(steps) {
         if !alive() {
@@ -343,7 +359,11 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
         if let Intent::Open(t) = &intent {
             opened = Some(t.clone());
         }
-        all_skip_remember &= o.skip_remember;
+        if o.skip_remember {
+            any_skip_remember = true;
+        } else if !o.reply.trim().is_empty() {
+            crate::assistant::remember_reply(&o.reply);
+        }
         said.push(o.reply);
         actions.extend(o.action);
         total.after = total.after.or(o.after);
@@ -353,7 +373,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
             break;
         }
     }
-    total.skip_remember = all_skip_remember && !said.is_empty();
+    total.skip_remember = any_skip_remember;
     total.reply = said.join(" ");
     total.action = (!actions.is_empty()).then(|| actions.join(" · "));
     total

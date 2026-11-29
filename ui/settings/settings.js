@@ -319,16 +319,23 @@ function save(patch) {
   return saveQueue;
 }
 
+function mergeIncompleteCommands(savedCommands, currentCommands) {
+  const drafts = (currentCommands ?? []).filter((c) => !c.phrase || !c.target);
+  if (!drafts.length) return savedCommands;
+  const same = (a, b) => a.phrase === b.phrase && a.kind === b.kind && a.target === b.target;
+  const extra = drafts.filter((d) => !savedCommands.some((s) => same(s, d)));
+  return extra.length ? [...savedCommands, ...extra] : savedCommands;
+}
+
 async function persistSettings(patch) {
-  // Pertahankan baris perintah buatan sendiri yang belum selesai diisi agar tidak hilang
-  // atau terduplikasi ketika pengaturan lain disimpan.
-  const pendingCommands =
-    !("commands" in patch) && settings?.commands?.some((c) => !c.phrase || !c.target)
-      ? settings.commands
-      : null;
   try {
     const saved = await invoke("save_settings", { patch });
-    settings = pendingCommands ? { ...saved, commands: pendingCommands } : saved;
+    // Baca baris belum lengkap dari state terbaru setelah simpan selesai agar edit atau
+    // baris dari tombol "+" yang terjadi selama request berlangsung tidak ikut hilang.
+    settings =
+      !("commands" in patch) && settings?.commands
+        ? { ...saved, commands: mergeIncompleteCommands(saved.commands ?? [], settings.commands) }
+        : saved;
     render(settings);
     toast("Tersimpan");
     return true;
@@ -973,6 +980,7 @@ $("cmd_import_file").addEventListener("change", async (e) => {
   try {
     const parsed = JSON.parse(await file.text());
     if (!Array.isArray(parsed)) throw new Error("Format file harus berupa daftar JSON.");
+    const drafts = (settings.commands ?? []).filter((c) => !c.phrase || !c.target);
     const existing = (settings.commands ?? []).filter((c) => c.phrase && c.target);
     const seen = new Set(existing.map((c) => c.phrase.trim().toLowerCase()));
     const added = [];
@@ -997,6 +1005,10 @@ $("cmd_import_file").addEventListener("change", async (e) => {
     }
     const ok = await saveCommands([...existing, ...added]);
     if (ok) {
+      if (drafts.length) {
+        settings = { ...settings, commands: mergeIncompleteCommands(settings.commands ?? [], drafts) };
+        renderCommands();
+      }
       toast(skipped ? `${added.length} perintah diimpor (${skipped} sudah ada)` : `${added.length} perintah diimpor`);
     }
   } catch (err) {

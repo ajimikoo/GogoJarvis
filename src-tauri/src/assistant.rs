@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 static LAST_REPLY: OnceLock<Mutex<String>> = OnceLock::new();
 
-fn remember_reply(text: &str) {
+pub(crate) fn remember_reply(text: &str) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return;

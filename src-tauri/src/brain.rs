@@ -439,14 +439,10 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
                 .unwrap_or(false);
             Some(Intent::ReadNotifications { summary })
         }
-        "copy_to_clipboard" => {
-            let text = arg("text");
-            if text.is_empty() {
-                Some(Intent::CopyLastReply)
-            } else {
-                Some(Intent::CopyText(text.to_string()))
-            }
-        }
+        "copy_to_clipboard" => match args.get("text").and_then(Value::as_str) {
+            Some(text) if !text.trim().is_empty() => Some(Intent::CopyText(text.to_string())),
+            _ => Some(Intent::CopyLastReply),
+        },
         "system_action" => {
             let raw_amount = args.get("amount").and_then(|v| {
                 v.as_u64()

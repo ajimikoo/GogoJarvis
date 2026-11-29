@@ -1202,8 +1202,15 @@ const UNSUPPORTED_DATES: &[&str] = &[
     "month",
 ];
 
+fn is_open_or_close(w: &[&str]) -> bool {
+    w.iter()
+        .copied()
+        .find(|x| !FILLERS.contains(x))
+        .is_some_and(|first| OPEN_VERBS.contains(&first) || CLOSE_VERBS.contains(&first))
+}
+
 fn parse_weather(w: &[&str]) -> Option<Intent> {
-    if has_any(w, UNSUPPORTED_DATES) {
+    if is_open_or_close(w) || has_any(w, UNSUPPORTED_DATES) {
         return None;
     }
     let asks_weather = has_any(w, &["cuaca", "weather", "forecast", "prakiraan", "ramalan"])
@@ -1267,6 +1274,9 @@ fn parse_schedule(w: &[&str]) -> Option<Intent> {
 }
 
 fn parse_battery(w: &[&str]) -> Option<Intent> {
+    if is_open_or_close(w) {
+        return None;
+    }
     if has_any(w, &["baterai", "batre", "batere", "battery"])
         && (w.len() <= 5
             || has_any(
@@ -2241,6 +2251,10 @@ mod tests {
         );
         assert_eq!(p("cuaca besok gimana"), Intent::Unknown);
         assert_eq!(p("weather tomorrow"), Intent::Unknown);
+        assert_eq!(p("open weather"), Intent::Open("weather".into()));
+        assert_eq!(p("close weather"), Intent::Close("weather".into()));
+        assert_eq!(p("open battery"), Intent::Open("battery".into()));
+        assert_eq!(p("close battery"), Intent::Close("battery".into()));
         assert_eq!(p("ada jadwal apa hari ini"), Intent::Schedule);
         assert_eq!(p("jadwal besok apa aja"), Intent::Unknown);
         assert_eq!(p("schedule next week"), Intent::Unknown);
