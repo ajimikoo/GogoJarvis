@@ -494,8 +494,7 @@ fn listen(
                     log::info!("wake word terdengar (skor {:.2})", w.last_score());
                     crate::voice::chime(app);
                     ear.arm();
-                    last_arm_seq = ear.arm_seq();
-                    min_chunk_at = ear.armed_at();
+                    (last_arm_seq, min_chunk_at) = ear.arm_snapshot();
                     // Kosongkan buffer VAD agar suara sebelum wake word tidak ikut masuk
                     // ke perintah, sementara chunk yang direkam setelah aktivasi tetap disimpan.
                     vad.reset();

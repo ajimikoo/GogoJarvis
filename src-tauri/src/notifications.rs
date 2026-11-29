@@ -753,11 +753,24 @@ mod imp {
             || profile.eq_ignore_ascii_case(PROFILE_PRIORITY_ONLY)
     }
 
-    /// True bila `AlarmsOnly` saat ini aktif semata-mata karena Jarvis menekan banner
-    /// (pengguna sebelumnya tidak sedang mengaktifkan Jangan Ganggu).
+    /// True bila `AlarmsOnly` saat ini masih aktif semata-mata karena Jarvis menekan banner
+    /// (pengguna sebelumnya tidak sedang mengaktifkan Jangan Ganggu dan belum menggantinya).
     fn is_jarvis_induced_alarms_only() -> bool {
-        let st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        matches!(st.original_profile.as_deref(), Some(prev) if !profile_is_dnd(prev))
+        let mut st = SUPPRESSION_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(prev) = st.original_profile.clone() else {
+            return false;
+        };
+        match quiet_hours::get_profile() {
+            Some(cur) if cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) => !profile_is_dnd(&prev),
+            Some(_) => {
+                st.original_profile = None;
+                if !remove_backup_file() {
+                    let _ = write_backup_file(&prev, true);
+                }
+                false
+            }
+            None => false,
+        }
     }
 
     static SUPPRESS_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1371,6 +1384,18 @@ mod imp {
         let Some(prev) = st.original_profile.clone() else {
             return false;
         };
+        if let Some(cur) = quiet_hours::get_profile() {
+            if !cur.eq_ignore_ascii_case(PROFILE_ALARMS_ONLY) {
+                st.original_profile = None;
+                if !remove_backup_file() {
+                    let _ = write_backup_file(&prev, true);
+                }
+                log::info!(
+                    "notifikasi: profil QuietHours sudah diubah pengguna ({cur}); tidak ditimpa"
+                );
+                return true;
+            }
+        }
         if quiet_hours::set_profile(&prev) {
             st.original_profile = None;
             if !remove_backup_file() {
