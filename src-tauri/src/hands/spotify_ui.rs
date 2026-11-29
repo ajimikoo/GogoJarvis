@@ -8,13 +8,26 @@ use std::time::{Duration, Instant};
 
 use super::{close, media, system};
 
-type Notify = Box<dyn Fn(&str) + Send + Sync>;
-static ON_FAIL: OnceLock<Notify> = OnceLock::new();
+/// Pengabar kegagalan: `session()` dicatat saat perintah dimulai, `notify(sesi, pesan)`
+/// dipanggil kalau gagal. Pemanggil yang memutuskan pesan basi (sudah ada perintah baru)
+/// dibuang, supaya kabar lama tidak memotong perintah yang lebih baru.
+type SessionFn = Box<dyn Fn() -> u64 + Send + Sync>;
+type NotifyFn = Box<dyn Fn(u64, &str) + Send + Sync>;
+struct Notifier {
+    session: SessionFn,
+    notify: NotifyFn,
+}
+static ON_FAIL: OnceLock<Notifier> = OnceLock::new();
 
-/// Cara mengabari pengguna kalau pemutaran di latar gagal (diisi saat Jarvis mulai,
-/// biasanya: ucapkan lewat overlay).
-pub fn on_failure(f: impl Fn(&str) + Send + Sync + 'static) {
-    let _ = ON_FAIL.set(Box::new(f));
+/// Diisi saat Jarvis mulai (biasanya: ucapkan lewat overlay kalau sesinya masih sama).
+pub fn on_failure(
+    session: impl Fn() -> u64 + Send + Sync + 'static,
+    notify: impl Fn(u64, &str) + Send + Sync + 'static,
+) {
+    let _ = ON_FAIL.set(Notifier {
+        session: Box::new(session),
+        notify: Box::new(notify),
+    });
 }
 
 /// Buka pencarian lalu putar hasil teratas di latar belakang. `Ok` hanya berarti
@@ -22,13 +35,12 @@ pub fn on_failure(f: impl Fn(&str) + Send + Sync + 'static) {
 pub fn play_search(query: &str, fail_msg: String) -> Result<(), String> {
     system::shell_open(&format!("spotify:search:{}", super::url_encode(query)))?;
     let query = query.to_string();
+    let session = ON_FAIL.get().map(|n| (n.session)());
     std::thread::spawn(move || {
         let ok = click_until(&query, Duration::from_secs(15));
         log::info!("spotify: putar “{query}” → {ok}");
-        if !ok {
-            if let Some(notify) = ON_FAIL.get() {
-                notify(&fail_msg);
-            }
+        if let (false, Some(n), Some(session)) = (ok, ON_FAIL.get(), session) {
+            (n.notify)(session, &fail_msg);
         }
     });
     Ok(())
@@ -75,11 +87,12 @@ const PLAY_PREFIXES: &[&str] = &["play ", "putar ", "mainkan "];
 /// Pilih tombol "Play <judul>" pertama yang cocok dengan pencarian. Tombol Play/Pause
 /// di bar pemutar (tanpa judul) dilewati.
 pub fn pick(names: &[String], query: &str) -> Option<usize> {
-    let q = query.to_lowercase();
-    let words: Vec<&str> = q.split_whitespace().filter(|w| w.len() >= 2).collect();
-    if words.is_empty() {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
         return None;
     }
+    // Kata pendek hanya dibuang untuk pencocokan per kata; judul "7" tetap dicocokkan utuh.
+    let words: Vec<&str> = q.split_whitespace().filter(|w| w.len() >= 2).collect();
     let rests: Vec<Option<String>> = names
         .iter()
         .map(|n| {
@@ -95,6 +108,7 @@ pub fn pick(names: &[String], query: &str) -> Option<usize> {
         .iter()
         .position(|r| r.as_deref().is_some_and(|r| r.contains(&q)))
         .or_else(|| {
+            (!words.is_empty()).then_some(())?;
             rests.iter().position(|r| {
                 r.as_deref()
                     .is_some_and(|r| words.iter().all(|w| r.contains(w)))
@@ -204,5 +218,7 @@ mod tests {
         assert_eq!(pick(&v(&["Putar", "Putar Hindia"]), "Hindia"), Some(1));
         assert_eq!(pick(&names, "tulus"), None);
         assert_eq!(pick(&v(&["Play"]), "play"), None);
+        assert_eq!(pick(&v(&["Play", "Play 7"]), "7"), Some(1));
+        assert_eq!(pick(&names, "  "), None);
     }
 }

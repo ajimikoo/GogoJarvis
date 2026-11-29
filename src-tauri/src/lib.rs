@@ -92,8 +92,16 @@ pub fn run() {
             hands::system::warm_start_apps();
             brain::forget_spotify_credentials();
             {
-                let h = handle.clone();
-                hands::spotify_ui::on_failure(move |msg| assistant::say(&h, msg));
+                let (h1, h2) = (handle.clone(), handle.clone());
+                hands::spotify_ui::on_failure(
+                    move || h1.state::<assistant::Assistant>().generation(),
+                    move |session, msg| {
+                        // Sudah ada perintah baru: jangan potong dengan kabar lama.
+                        if h2.state::<assistant::Assistant>().is_current(session) {
+                            assistant::say(&h2, msg);
+                        }
+                    },
+                );
             }
             updater::start(&handle);
             briefing::start(&handle);
