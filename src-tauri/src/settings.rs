@@ -100,8 +100,6 @@ pub struct UserCommand {
 pub struct Settings {
     /// Jalankan Jarvis saat Windows menyala (langsung ke tray).
     pub launch_at_startup: bool,
-    /// Tombol tutup menyembunyikan jendela ke tray, bukan keluar.
-    pub close_to_tray: bool,
     /// Pintasan global untuk bicara, format plugin global-shortcut, mis. "Ctrl+Space".
     pub hotkey: String,
     /// Tidak dipakai lagi sejak overlay jadi pulau native di tepi atas layar; disimpan
@@ -171,7 +169,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             launch_at_startup: true,
-            close_to_tray: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
             island_media: true,

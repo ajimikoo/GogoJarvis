@@ -121,7 +121,7 @@ fn emit(app: &AppHandle, payload: &StatePayload) {
     tray::reflect_state(app, payload.state);
 }
 
-/// Ctrl+Space atau "Bicara sekarang" di tray: ucapan berikutnya langsung jadi perintah.
+/// Pintasan global: ucapan berikutnya langsung jadi perintah.
 /// Kalau Jarvis sedang berpikir atau bicara, sesi itu langsung dipotong (barge-in):
 /// sesi baru membuat `alive()` sesi lama jadi false, jadi suaranya berhenti dalam ~30 ms.
 pub fn talk_now(app: &AppHandle) {

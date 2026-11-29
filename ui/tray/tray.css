@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg-card); color: var(--text-1); font: 14px/1.43 var(--font); }
+main {
+  display: grid;
+  align-content: center;
+  min-height: 100%;
+  padding: 6px;
+}
+button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+button:hover, #mute[aria-pressed="true"] { background: var(--hover); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+hr { margin: 4px 5px; border: 0; border-top: 1px solid var(--border); }
+.icon { position: relative; font: 16px "Segoe Fluent Icons", "Segoe MDL2 Assets"; color: var(--text-2); }
+#mute[aria-pressed="false"] .microphone::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1px solid currentColor;
+  transform: rotate(-45deg);
+}

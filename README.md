@@ -92,7 +92,7 @@ Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfir
 
 1. **Unduh dan pasang.** Ambil `Jarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
 2. **Biarkan Jarvis menyiapkan diri.** Saat pertama jalan, Jarvis langsung ke tray dan mengunduh model wake word, Silero VAD, dan suara Piper (sekitar 85 MB, sekali saja).
-3. **Isi satu API key (opsional).** Klik ikon tray, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
+3. **Isi satu API key (opsional).** Klik ikon tray, pilih *Pengaturan*, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
 
 Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
 
@@ -103,7 +103,7 @@ Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab le
 
 | Tab | Isinya |
 | --- | --- |
-| **Umum** | Jalankan saat Windows menyala, tutup ke tray, pintasan, pemutar mini di pulau, briefing pagi, pembaruan otomatis |
+| **Umum** | Jalankan saat Windows menyala, pintasan, pemutar mini di pulau, briefing pagi, pembaruan otomatis |
 | **Prefix suara** | Wake word (Jarvis, Friday, Atlas, Nova, Wok) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
 | **Suara** | Suara Piper (`news_tts` Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
 | **Model AI** | Penyedia (Gemini bawaan `gemini-3.8-flash`, Groq bawaan `gpt-oss-120b`), API key di Windows Credential Manager, pilihan model, memori |
@@ -202,7 +202,7 @@ src-tauri/
   src/island_anim.rs # animasi pulau dan pilihan tampilan (bisa dites di semua OS)
   src/island.rs      # lagu yang sedang diputar dari event Windows Media Session
   src/tray.rs        # ikon dan menu system tray
-  src/windows.rs     # jendela pengaturan dan perilaku tutup ke tray
+  src/windows.rs     # jendela pengaturan yang dapat dibuka dari tray
   src/hotkey.rs      # pintasan global (bawaan Ctrl+Space)
   src/settings.rs    # penyimpanan pengaturan di config.toml
   src/commands.rs    # command yang dipanggil UI lewat invoke
