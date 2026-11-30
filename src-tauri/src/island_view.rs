@@ -437,18 +437,11 @@ fn hover_for(paths: &[PathBuf]) -> Hover {
             (
                 crate::filedrop::Ready {
                     ai: crate::brain::configured(&s),
-                    images: s.ai_provider == "gemini",
                 },
                 s.language == "en",
             )
         }
-        None => (
-            crate::filedrop::Ready {
-                ai: false,
-                images: false,
-            },
-            false,
-        ),
+        None => (crate::filedrop::Ready { ai: false }, false),
     };
     crate::filedrop::hover(paths, ready, en)
 }

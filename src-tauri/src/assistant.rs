@@ -328,7 +328,6 @@ pub fn drop_files(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
     let en = settings.language == "en";
     let ready = crate::filedrop::Ready {
         ai: brain::configured(&settings),
-        images: settings.ai_provider == "gemini",
     };
     let hover = crate::filedrop::hover(&paths, ready, en);
     let assistant = app.state::<Assistant>();
