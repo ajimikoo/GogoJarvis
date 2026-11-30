@@ -137,15 +137,30 @@ if [[ "$latest" == true ]]; then
 fi
 
 # Rotasi otomatis "## Belum dirilis" -> "## <versi>" di main agar catatan tidak menumpuk di PR berikutnya.
+# Jika main bergerak selama build/upload, ambil ulang HEAD main terbaru (maks 3 kali) tanpa force-push.
 if [[ "$GITHUB_REF" == "refs/heads/main" && "$latest" == true && -n "${GH_TOKEN:-}" ]]; then
-  node scripts/build-version.js --rotate-changelog "$version"
-  if ! git diff --quiet -- CHANGELOG.md; then
-    git config user.name "github-actions[bot]"
-    git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+  git config user.name "github-actions[bot]"
+  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+  rotated=false
+  for attempt in 1 2 3; do
+    if ! git fetch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main; then
+      break
+    fi
+    git checkout -B rotate-changelog FETCH_HEAD >/dev/null 2>&1
+    node scripts/build-version.js --rotate-changelog "$version"
+    if git diff --quiet -- CHANGELOG.md; then
+      rotated=true
+      break
+    fi
     git add CHANGELOG.md
     git commit -m "chore(changelog): catat rilis v$version [skip ci]"
-    if ! git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main; then
-      echo "::notice::Rotasi otomatis CHANGELOG.md dilewati (branch main mungkin dilindungi)."
+    if git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main; then
+      rotated=true
+      break
     fi
+    sleep "$attempt"
+  done
+  if [[ "$rotated" != true ]]; then
+    echo "::notice::Rotasi otomatis CHANGELOG.md dilewati (konflik push atau branch main dilindungi)."
   fi
 fi

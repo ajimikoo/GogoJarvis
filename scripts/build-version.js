@@ -99,13 +99,20 @@ function commitTitle(commit) {
 
 // Penanda [major] / [minor] / [patch] di judul PR menentukan bagian versi yang naik.
 // Penanda [skip release] / [no release] / [skip ci] tidak menaikkan versi.
-// Tanpa penanda dianggap patch. Penanda dibuang dari catatan changelog.
+// Mendukung juga Conventional Commits (feat!: -> major, feat: -> minor, fix:/lainnya -> patch)
+// supaya kontributor tidak perlu menghafal penanda khusus.
 const bumpMarker = /\[(major|minor|patch)\]/i;
 const skipReleaseMarker = /\[(skip release|no release|skip ci)\]/i;
+const breakingCc = /^[a-z]+(?:\([^)]+\))?!:/i;
+const featCc = /^feat(?:\([^)]+\))?:/i;
 
 function bumpKind(title) {
   if (skipReleaseMarker.test(title)) return "none";
-  return title.match(bumpMarker)?.[1].toLowerCase() ?? "patch";
+  const explicit = title.match(bumpMarker)?.[1].toLowerCase();
+  if (explicit) return explicit;
+  if (breakingCc.test(title)) return "major";
+  if (featCc.test(title)) return "minor";
+  return "patch";
 }
 
 function cleanTitle(title) {
@@ -177,11 +184,12 @@ function buildVersion(ref, manifestVersion) {
         ).split(/\r?\n/).filter(Boolean);
         commits = advanceCommits(base.version, laterCommits);
         version = commits.length ? commits.at(-1).version : base.version;
+        release = commits.length > 0;
       } else {
         commits = numberFromFirstCommit(commit);
         version = commits.at(-1).version;
+        release = commits.at(-1)?.commit === commit;
       }
-      release = commits.at(-1)?.commit === commit;
     }
   }
 

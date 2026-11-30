@@ -199,6 +199,14 @@ test("bagian Belum dirilis dipindahkan ke heading versi terbaru saat build rilis
   });
   assert.equal(tagNotes, "");
 
+  // Heading versi yang sengaja kosong tidak boleh jatuh ke Belum dirilis.
+  write("CHANGELOG.md", "# Changelog\n\n## Belum dirilis\n- Catatan lain.\n\n## 0.7.0\n\n## 0.6.17\n- Versi awal.\n");
+  const emptyVersionNotes = execFileSync(process.execPath, ["scripts/changelog-notes.js", "0.7.0", "--unreleased"], {
+    cwd: repo, encoding: "utf8",
+  });
+  assert.equal(emptyVersionNotes, "");
+  write("CHANGELOG.md", "# Changelog\n\n## Belum dirilis\n- Catatan manual fitur baru.\n\n## 0.6.17\n- Versi awal.\n");
+
   // Saat build rilis di main, Belum dirilis diganti jadi ## 0.7.0 tanpa duplikasi judul commit.
   assert.equal(build("refs/heads/main"), "version=0.7.0");
   const promoted = read("CHANGELOG.md").replace(/\r\n/g, "\n");
@@ -281,11 +289,33 @@ test("versi berjangkar pada tag rilis terakhir dan menghormati [skip release]", 
   git("commit", "-m", "Perbaiki setelah beta");
   assert.equal(build(), "version=0.8.1");
 
-  // [skip release] sesudah commit yang menaikkan versi juga tidak boleh menerbitkan ulang.
+  // [skip release] sesudah commit yang menaikkan versi (saat rilis baru belum bertag) tetap merilis versi gabungan.
   write("app.txt", "rapikan lagi\n");
   git("add", "app.txt");
   git("commit", "-m", "Rapikan lagi [skip release]");
+  assert.equal(build(), "version=0.8.1");
+
+  // Setelah v0.8.1 bertag, commit [skip release] atau Conventional Commits bekerja sesuai standar.
+  git("tag", "v0.8.1");
+  write("app.txt", "skip setelah rilis\n");
+  git("add", "app.txt");
+  git("commit", "-m", "Rapikan lagi [skip release]");
   assert.equal(build(), "version=0.8.1\nrelease=false");
+
+  write("app.txt", "fix whatsapp\n");
+  git("add", "app.txt");
+  git("commit", "-m", "fix(whatsapp): perbaikan fokus WebView2");
+  assert.equal(build(), "version=0.8.2");
+
+  write("app.txt", "fitur baru tanpa tag [minor]\n");
+  git("add", "app.txt");
+  git("commit", "-m", "feat(voice): dukungan wake word baru");
+  assert.equal(build(), "version=0.9.0");
+
+  write("app.txt", "breaking change\n");
+  git("add", "app.txt");
+  git("commit", "-m", "feat!: ubah format config");
+  assert.equal(build(), "version=1.0.0");
 });
 
 test("daftar pengecualian build-version.js sinkron dengan paths-ignore di ci.yml", () => {
