@@ -34,7 +34,7 @@ CI di PR hanya menjalankan `cargo fmt --check`, cek sintaks JavaScript/JSON, dan
 Beberapa aturan lain:
 
 - **Jangan ubah nomor versi** di `package.json`, `tauri.conf.json`, atau `Cargo.toml`. CI menentukan versi setiap kali build di `main`.
-- **Jenis versi di judul PR.** Awali judul PR dengan `[minor]` untuk fitur baru atau `[major]` untuk perubahan besar. Tanpa penanda, PR dianggap patch. Contoh: `[minor] Tambah fitur alarm` menaikkan 0.6.40 menjadi 0.7.0. CI membaca judul ini dari merge commit, jadi pastikan judulnya sudah benar sebelum merge. Penandanya tidak ikut masuk catatan rilis.
+- **Penentuan versi oleh maintainer saat merge.** Gunakan judul PR yang jelas (format Conventional Commits seperti `fix:`, `feat:`, atau `feat!:` didukung otomatis; judul biasa dianggap patch). Maintainer dapat menyesuaikan penanda `[minor]`, `[major]`, atau `[skip release]` saat merge. Penandanya tidak ikut masuk catatan rilis.
 - **Changelog:** kalau perubahanmu terasa oleh pengguna, tambahkan satu baris di `CHANGELOG.md` bagian *Belum dirilis*. Tulis dari sudut pandang pengguna, dalam Bahasa Indonesia. Baris ini menjadi catatan rilis.
 - **Satu PR, satu topik.** PR kecil lebih cepat direview.
 - **Privasi:** fitur yang mengirim data ke luar PC harus bisa dimatikan dan dicatat di [PRIVACY.md](PRIVACY.md).
