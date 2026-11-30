@@ -2956,15 +2956,27 @@ impl Painter<'_> {
             if a <= 0.01 {
                 return Ok(());
             }
-            let listen = pose.mouth == Mouth::O;
-            let w = if listen { 6.4 } else { 6.0 } * u;
-            let mut h = 10.0 * u * (1.0 - pose.blink).max(0.0);
-            if listen {
-                h += pose.open * 2.4 * u;
-            }
-            if pose.mouth == Mouth::Flat {
-                h *= 0.7;
-            }
+            // Ukuran mata untuk satu jenis mulut; saat mulut berganti, ukurannya ikut
+            // di-crossfade supaya mata tidak meloncat (mis. Dengar -> Mikir).
+            let dims = |mouth: Mouth| -> (f32, f32) {
+                let listen = mouth == Mouth::O;
+                let w = if listen { 6.4 } else { 6.0 } * u;
+                let mut h = 10.0 * u * (1.0 - pose.blink).max(0.0);
+                if listen {
+                    h += pose.open * 2.4 * u;
+                }
+                if mouth == Mouth::Flat {
+                    h *= 0.7;
+                }
+                (w, h)
+            };
+            let (w, h) = match pose.mouth_from {
+                Some(old) if old != pose.mouth => {
+                    let ((w0, h0), (w1, h1)) = (dims(old), dims(pose.mouth));
+                    (w0 + (w1 - w0) * mix, h0 + (h1 - h0) * mix)
+                }
+                _ => dims(pose.mouth),
+            };
             let h = h.max(2.2 * u);
             let r = w.min(h) / 2.0;
             let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
