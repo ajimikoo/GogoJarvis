@@ -50,17 +50,17 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
 pub const MINI_WIDTH: f32 = 300.0;
 pub const MINI_CLOCK_EXTRA: f32 = 48.0;
 pub const MINI_BATTERY_EXTRA: f32 = 28.0;
-pub const PLAYER_WIDTH: f32 = 380.0;
+pub const PLAYER_WIDTH: f32 = 400.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
 
 /// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
 pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
     match (show_clock, show_battery) {
-        (true, true) => (166.0, 26.0, 13.0),
-        (true, false) => (134.0, 26.0, 13.0),
-        (false, true) => (114.0, 26.0, 13.0),
-        (false, false) => (88.0, 23.0, 10.0),
+        (true, true) => (168.0, 28.0, 14.0),
+        (true, false) => (136.0, 28.0, 14.0),
+        (false, true) => (116.0, 28.0, 14.0),
+        (false, false) => (88.0, 28.0, 14.0),
     }
 }
 
@@ -312,10 +312,10 @@ mod tests {
 
     #[test]
     fn idle_and_mini_sizes_adapt_to_clock_and_battery() {
-        assert_eq!(idle_dimensions(false, false), (88.0, 23.0, 10.0));
-        assert_eq!(idle_dimensions(true, false), (134.0, 26.0, 13.0));
-        assert_eq!(idle_dimensions(false, true), (114.0, 26.0, 13.0));
-        assert_eq!(idle_dimensions(true, true), (166.0, 26.0, 13.0));
+        assert_eq!(idle_dimensions(false, false), (88.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(true, false), (136.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(false, true), (116.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(true, true), (168.0, 28.0, 14.0));
         assert_eq!(mini_width(false, false), MINI_WIDTH);
         assert_eq!(
             mini_width(true, true),
