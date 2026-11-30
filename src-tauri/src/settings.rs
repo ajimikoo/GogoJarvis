@@ -245,7 +245,7 @@ impl Default for Settings {
             island_lyrics: false,
             island_volume_hud: true,
             island_clock: true,
-            island_battery: true,
+            island_battery: false,
             island_notifications: true,
             island_hide_windows_banner: true,
             read_incoming_messages: false,
@@ -502,7 +502,7 @@ mod tests {
         );
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
-        assert!(def.island_battery);
+        assert!(!def.island_battery);
         assert!(!def.read_incoming_messages);
         assert_eq!(def.alarm_ringtone, "classic");
     }
