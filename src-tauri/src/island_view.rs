@@ -399,6 +399,7 @@ struct View {
     pressed_notify_id: Option<u64>,
     /// Tombol mouse ditekan di atas kartu "Update tersedia".
     pressed_update: bool,
+    pressed_choice: Option<&'static str>,
     transparent: bool,
     cursor_watch: CursorWatch,
 }
@@ -469,7 +470,12 @@ struct PlayerHit {
     seek_area: Option<(D2D_RECT_F, u64)>,
     /// Tombol kartu "Update tersedia" (kotak, aksi) dalam DIP.
     update: Vec<(D2D_RECT_F, &'static str)>,
+    /// Pilihan cepat di kartu asisten (mis. "Ringkas" untuk file), dalam DIP.
+    choices: Vec<(D2D_RECT_F, &'static str)>,
 }
+
+/// Kunci hover/klik pilihan cepat kartu, sesuai urutan `StatePayload::choices`.
+const CHOICE_KEYS: [&str; 3] = ["choice0", "choice1", "choice2"];
 
 fn run() -> Result<()> {
     // SAFETY: semua panggilan Win32 di bawah memakai jendela milik thread ini.
@@ -544,6 +550,7 @@ fn run() -> Result<()> {
             painted_notify_id: None,
             pressed_notify_id: None,
             pressed_update: false,
+            pressed_choice: None,
             transparent: true,
             cursor_watch: CursorWatch::start(hwnd),
         });
@@ -1152,7 +1159,8 @@ impl View {
                 | Mode::Timer
                 | Mode::HudPeek
                 | Mode::UpdateLine
-        ) && !(can_reveal && self.line_hover);
+        ) && !(can_reveal && self.line_hover)
+            && !(mode == Mode::Card && !self.scene.model.assistant.choices.is_empty());
         self.set_click_through(mode == Mode::None || click_through);
         if mode != Mode::None {
             self.region();
@@ -1753,6 +1761,15 @@ impl View {
         }
     }
 
+    /// Pilihan cepat kartu asisten di (x, y) dalam DIP.
+    fn choice_at(&self, x: f32, y: f32) -> Option<&'static str> {
+        self.hit
+            .choices
+            .iter()
+            .find(|(r, _)| (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y))
+            .map(|b| b.1)
+    }
+
     /// Tombol kartu "Update tersedia" di (x, y) dalam DIP.
     fn update_button_at(&self, x: f32, y: f32) -> Option<&'static str> {
         self.hit
@@ -1776,6 +1793,7 @@ impl View {
         let btn = match self.scene.mode {
             Mode::Player => self.button_at(x, y - self.y.value),
             Mode::UpdateCard => self.update_button_at(x, y - self.y.value),
+            Mode::Card => self.choice_at(x, y - self.y.value),
             _ => None,
         };
         let idle = self.scene.mode == Mode::Idle;
@@ -1796,13 +1814,31 @@ impl View {
             None
         };
         self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
+        self.pressed_choice = if self.scene.mode == Mode::Card {
+            self.choice_at(x, y)
+        } else {
+            None
+        };
     }
 
     fn click(&mut self, x: f32, y: f32) {
         let pressed = self.pressed_notify_id.take();
         let pressed_update = std::mem::take(&mut self.pressed_update);
+        let pressed_choice = self.pressed_choice.take();
         let y = y - self.y.value;
         if !(0.0..=self.h.value).contains(&y) {
+            return;
+        }
+        if self.scene.mode == Mode::Card {
+            if let Some(key) = pressed_choice.filter(|&k| self.choice_at(x, y) == Some(k)) {
+                if let (Some(index), Some(app)) =
+                    (CHOICE_KEYS.iter().position(|&k| k == key), APP.get())
+                {
+                    // Di luar thread pulau: alur asisten mengirim model baru ke jendela ini.
+                    let app = app.clone();
+                    std::thread::spawn(move || crate::assistant::file_choice(&app, index));
+                }
+            }
             return;
         }
         if self.scene.mode == Mode::UpdateCard {
@@ -2003,6 +2039,7 @@ impl View {
         self.hit.buttons.clear();
         self.hit.seek_area = None;
         self.hit.update.clear();
+        self.hit.choices.clear();
         let draw = (|| -> Result<Option<f32>> {
             let mut ignored = PlayerHit::default();
             for previous in &mut self.outgoing {
@@ -2208,7 +2245,9 @@ impl Gfx {
             }
             Mode::Card => {
                 let x = (WIN_W - frame.width.min(CARD_WIDTH)) / 2.0;
-                return p.card(scene, x, t).map(Some);
+                return p
+                    .card(scene, x, t, frame.hover_btn, &mut hit.choices)
+                    .map(Some);
             }
             Mode::Greet => {
                 if let Some(g) = scene.model.greeting.as_ref() {
@@ -3118,8 +3157,17 @@ impl Painter<'_> {
 
     /// Kartu: memproses, bicara, atau menunggu jawaban (dengan hitung mundur). Ucapanmu
     /// satu baris kecil di kepala, jawaban Jarvis memakai seluruh lebar.
-    fn card(&self, scene: &mut Scene, x0: f32, t: f32) -> Result<f32> {
+    fn card(
+        &self,
+        scene: &mut Scene,
+        x0: f32,
+        t: f32,
+        hover: Option<&'static str>,
+        hits: &mut Vec<(D2D_RECT_F, &'static str)>,
+    ) -> Result<f32> {
         let a = &scene.model.assistant;
+        // Kartu dengan pilihan cepat (file yang dijatuhkan): kepala = nama file.
+        let file_label = a.action.as_deref().filter(|_| !a.choices.is_empty());
         let layouts = &mut scene.text;
         let x1 = x0 + CARD_WIDTH;
         let asking = a.state == AssistantState::Listening;
@@ -3147,12 +3195,12 @@ impl Painter<'_> {
         }
         let head_w = (text_w - lead - if countdown.is_some() { 30.0 } else { 0.0 }).max(1.0);
         if partial.is_empty() {
-            if asking {
+            if asking || file_label.is_some() {
                 let st = &layouts
                     .status
                     .get(
                         self.dw,
-                        "Giliranmu",
+                        file_label.unwrap_or("Giliranmu"),
                         12.5,
                         DWRITE_FONT_WEIGHT_NORMAL,
                         head_w,
@@ -3213,7 +3261,34 @@ impl Painter<'_> {
             y += reply.text.h;
         }
 
-        if let Some(action) = a
+        if !a.choices.is_empty() && a.state != AssistantState::Thinking {
+            // Pilihan cepat: pil abu yang bisa diklik.
+            y += 12.0;
+            let mut bx = x0 + pad;
+            for (i, label) in a.choices.iter().take(CHOICE_KEYS.len()).enumerate() {
+                let key = CHOICE_KEYS[i];
+                let t = self.text(label, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 140.0, false)?;
+                let (bw, bh) = (t.w + 22.0, 26.0);
+                if bx + bw > x1 - pad {
+                    break;
+                }
+                let rect = [bx, y, bx + bw, y + bh];
+                let hovered = hover == Some(key);
+                self.fill_round(rect, bh / 2.0, WHITE, if hovered { 0.18 } else { 0.1 })?;
+                self.draw_text(&t, bx + 11.0, y + (bh - t.h) / 2.0, WHITE, 0.9)?;
+                hits.push((
+                    D2D_RECT_F {
+                        left: rect[0],
+                        top: rect[1],
+                        right: rect[2],
+                        bottom: rect[3],
+                    },
+                    key,
+                ));
+                bx += bw + 6.0;
+            }
+            y += 26.0;
+        } else if let Some(action) = a
             .action
             .as_deref()
             .filter(|_| a.state == AssistantState::Speaking)

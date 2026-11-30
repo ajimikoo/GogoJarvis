@@ -1232,7 +1232,7 @@ pub fn clean_dictation(text: &str, s: &Settings) -> Option<String> {
     }
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
+pub fn encode_base64(bytes: &[u8]) -> String {
     const LUT: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -1256,140 +1256,59 @@ fn encode_base64(bytes: &[u8]) -> String {
     out
 }
 
-const DROP_TEXT_LIMIT: usize = 24 * 1024;
-const DROP_IMAGE_LIMIT: u64 = 4 * 1024 * 1024;
-
-pub fn prepare_dropped_content(
-    paths: &[std::path::PathBuf],
-    allow_images: bool,
-) -> Result<(String, Value), String> {
-    if paths.is_empty() {
-        return Err("Tidak ada file yang dijatuhkan.".into());
-    }
-    let mut names = Vec::new();
-    let mut text_blocks = Vec::new();
-    let mut parts: Vec<Value> = Vec::new();
-    for path in paths.iter().take(3) {
-        let meta = std::fs::metadata(path)
-            .map_err(|_| format!("File “{}” tidak bisa dibaca.", path.display()))?;
-        if !meta.is_file() {
-            return Err("Untuk sementara, jatuhkan file (bukan folder) ke Dynamic Island.".into());
-        }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string();
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let image_mime = match ext.as_str() {
-            "png" => Some("image/png"),
-            "jpg" | "jpeg" => Some("image/jpeg"),
-            "webp" => Some("image/webp"),
-            _ => None,
-        };
-        if let Some(mime) = image_mime {
-            if !allow_images {
-                return Err(format!(
-                    "Analisis gambar (“{name}”) saat ini membutuhkan penyedia AI Gemini."
-                ));
-            }
-            if meta.len() > DROP_IMAGE_LIMIT {
-                return Err(format!("Gambar “{name}” lebih besar dari batas 4 MB."));
-            }
-            let bytes = std::fs::read(path).map_err(|e| format!("Gagal membaca “{name}”: {e}"))?;
-            let b64 = encode_base64(&bytes);
-            parts.push(json!({
-                "type": "image_url",
-                "image_url": { "url": format!("data:{mime};base64,{b64}") }
-            }));
-            names.push(name);
-            continue;
-        }
-        let raw = std::fs::read(path).map_err(|e| format!("Gagal membaca “{name}”: {e}"))?;
-        if raw.iter().take(512).any(|&b| b == 0) {
-            return Err(format!(
-                "File biner “{name}” belum bisa dibaca langsung. Jatuhkan file teks, kode, atau gambar."
-            ));
-        }
-        let truncated = raw.len() > DROP_TEXT_LIMIT;
-        let slice = &raw[..raw.len().min(DROP_TEXT_LIMIT)];
-        let content = String::from_utf8_lossy(slice);
-        let note = if truncated {
-            "\n…(terpotong di 24 KB)"
-        } else {
-            ""
-        };
-        text_blocks.push(format!("[File: {name}]\n{content}{note}"));
-        names.push(name);
-    }
-    let summary_label = names.join(", ");
-    let intro = if parts.is_empty() {
-        format!(
-            "Pengguna menjatuhkan file ({summary_label}) ke Dynamic Island. Ringkas inti dan hal pentingnya dengan singkat dalam bahasa yang sesuai:\n\n{}",
-            text_blocks.join("\n\n")
-        )
+/// Isi pesan pengguna untuk file yang dijatuhkan ke Dynamic Island plus instruksinya.
+pub fn file_message(file: &crate::filedrop::Loaded, instruction: &str, en: bool) -> Value {
+    use crate::filedrop::Body;
+    let label = file.label(en);
+    let note = if file.truncated {
+        "\n(Isi file terlalu panjang; yang dikirim hanya bagian awalnya. Sebutkan itu kalau relevan.)"
     } else {
-        let extra = if text_blocks.is_empty() {
-            String::new()
-        } else {
-            format!("\n\n{}", text_blocks.join("\n\n"))
-        };
-        format!(
-            "Pengguna menjatuhkan file ({summary_label}) ke Dynamic Island. Jelaskan atau ringkas isinya dengan jelas dan singkat.{extra}"
-        )
+        ""
     };
-    let user_content = if parts.is_empty() {
-        Value::String(intro)
-    } else {
-        let mut all = vec![json!({"type": "text", "text": intro})];
-        all.extend(parts);
-        Value::Array(all)
-    };
-    Ok((summary_label, user_content))
+    let intro = format!(
+        "Pengguna menjatuhkan file \"{label}\" ke Dynamic Island dan meminta: \"{instruction}\".\n\
+         Jawab permintaan itu berdasarkan isi file, singkat dan jelas, dalam bahasa yang sesuai \
+         dengan permintaannya (kecuali diminta menerjemahkan).{note}"
+    );
+    match &file.body {
+        Body::Text(text) => Value::String(format!("{intro}\n\n[Isi {}]\n{text}", file.name)),
+        Body::Image { mime, base64 } => json!([
+            {"type": "text", "text": intro},
+            {"type": "image_url", "image_url": {"url": format!("data:{mime};base64,{base64}")}}
+        ]),
+    }
 }
 
-/// Ringkas atau jelaskan file yang dijatuhkan ke Dynamic Island lewat AI.
-pub fn ask_with_files(
+/// Jalankan instruksi pengguna atas file yang dijatuhkan ke Dynamic Island.
+pub fn ask_about_file(
     app: &AppHandle,
-    paths: &[std::path::PathBuf],
+    file: &crate::filedrop::Loaded,
+    instruction: &str,
     s: &Settings,
     on_sentence: &dyn Fn(&str),
     alive: &dyn Fn() -> bool,
 ) -> Outcome {
+    let en = s.language == "en";
     if !configured(s) {
-        let msg = if s.language == "en" {
-            "Set up an AI provider and API key in Settings > AI Model to inspect dropped files."
+        let msg = if en {
+            "Add an AI provider and API key in Settings > AI Model to read files."
         } else {
-            "Isi penyedia AI dan API key di Pengaturan > Model AI untuk menganalisis file."
+            "Isi penyedia AI dan API key di Pengaturan > Model AI untuk membaca file."
         };
         return Outcome {
             reply: msg.into(),
-            action: Some("File".into()),
+            action: Some(file.name.clone()),
+            skip_remember: true,
             ..Default::default()
         };
     }
-    let allow_images = s.ai_provider == "gemini";
-    let (label, content) = match prepare_dropped_content(paths, allow_images) {
-        Ok(v) => v,
-        Err(err) => {
-            return Outcome {
-                reply: err,
-                action: Some("File".into()),
-                ..Default::default()
-            };
-        }
-    };
     let messages = vec![
         json!({"role": "system", "content": system_prompt(s)}),
-        json!({"role": "user", "content": content}),
+        json!({"role": "user", "content": file_message(file, instruction, en)}),
     ];
     let mut out = ask_messages(
         app,
-        &format!("File: {label}"),
+        &format!("{instruction} ({})", file.name),
         messages,
         s,
         false,
@@ -1398,7 +1317,7 @@ pub fn ask_with_files(
         alive,
     );
     if out.action.is_none() {
-        out.action = Some(format!("File · {label}"));
+        out.action = Some(file.label(en));
     }
     out
 }
@@ -1744,42 +1663,34 @@ mod tests {
     }
 
     #[test]
-    fn prepare_dropped_content_handles_text_image_and_binary() {
-        let dir = std::env::temp_dir().join(format!("gogojarvis-drop-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn file_message_carries_instruction_and_text() {
+        let file = crate::filedrop::Loaded {
+            name: "Laporan.pdf".into(),
+            kind: crate::filedrop::Kind::Pdf,
+            body: crate::filedrop::Body::Text("Pendapatan naik 18%".into()),
+            parts: Some(2),
+            truncated: true,
+        };
+        let msg = file_message(&file, "terjemahin ke inggris", false);
+        let s = msg.as_str().unwrap();
+        assert!(s.contains("Laporan.pdf · 2 halaman"));
+        assert!(s.contains("terjemahin ke inggris"));
+        assert!(s.contains("Pendapatan naik 18%"));
+        assert!(s.contains("terlalu panjang"));
 
-        let txt = dir.join("catatan.txt");
-        std::fs::write(&txt, "Baris satu\nBaris dua").unwrap();
-        let (label, content) = prepare_dropped_content(std::slice::from_ref(&txt), false).unwrap();
-        assert_eq!(label, "catatan.txt");
-        let s = content.as_str().expect("string payload");
-        assert!(s.contains("[File: catatan.txt]"));
-        assert!(s.contains("Baris dua"));
-
-        let big = dir.join("besar.log");
-        std::fs::write(&big, vec![b'a'; DROP_TEXT_LIMIT + 128]).unwrap();
-        let (_, big_content) = prepare_dropped_content(&[big], false).unwrap();
-        assert!(big_content.as_str().unwrap().contains("terpotong di 24 KB"));
-
-        let png = dir.join("foto.png");
-        std::fs::write(&png, b"\x89PNG\r\n\x1a\n").unwrap();
-        let err = prepare_dropped_content(std::slice::from_ref(&png), false).unwrap_err();
-        assert!(err.contains("Gemini"));
-        let (_, img_content) = prepare_dropped_content(&[png], true).unwrap();
-        let parts = img_content.as_array().expect("multimodal array");
+        let img = crate::filedrop::Loaded {
+            name: "error.png".into(),
+            kind: crate::filedrop::Kind::Image("image/png"),
+            body: crate::filedrop::Body::Image {
+                mime: "image/png",
+                base64: "AAAA".into(),
+            },
+            parts: None,
+            truncated: false,
+        };
+        let parts = file_message(&img, "jelasin error ini", false);
+        let parts = parts.as_array().unwrap();
         assert_eq!(parts.len(), 2);
-        assert!(parts[1]["image_url"]["url"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
-
-        let bin = dir.join("data.bin");
-        std::fs::write(&bin, [0u8, 1, 2, 3]).unwrap();
-        assert!(prepare_dropped_content(&[bin], true).is_err());
-        assert!(prepare_dropped_content(std::slice::from_ref(&dir), true).is_err());
-        assert!(prepare_dropped_content(&[], true).is_err());
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
     }
 }

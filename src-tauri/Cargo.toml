@@ -37,6 +37,8 @@ rustfft = "6"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 keyring = { version = "3", features = ["windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+calamine = { version = "0.32", default-features = false }
+pdf-extract = "0.12.1"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Media Session (panel media taskbar): putar Spotify tanpa deteksi layar.

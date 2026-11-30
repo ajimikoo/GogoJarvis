@@ -54,6 +54,8 @@ pub struct StatePayload {
     pub latency_ms: Option<u32>,
     /// Jarvis menunggu jawaban atas pertanyaannya selama sekian detik (hitung mundur di pulau).
     pub wait_secs: Option<u8>,
+    /// Pilihan cepat yang bisa diklik di kartu (mis. "Ringkas" untuk file yang dijatuhkan).
+    pub choices: Vec<String>,
 }
 
 /// Lama menunggu jawaban atas pertanyaan balik atau konfirmasi "ya".
@@ -70,7 +72,19 @@ pub struct Assistant {
     pending: Mutex<Option<(Intent, Instant)>>,
     /// AI baru saja bertanya balik: jawaban berikutnya langsung diteruskan ke AI.
     followup: Mutex<Option<Instant>>,
+    /// File yang dijatuhkan ke Dynamic Island: diingat selama kartunya masih tampil.
+    file: Mutex<Option<FileSession>>,
 }
+
+/// File yang sedang dibahas. `waiting` = Gogo baru bertanya "Mau diapain?".
+struct FileSession {
+    file: std::sync::Arc<crate::filedrop::Loaded>,
+    waiting: bool,
+    at: Instant,
+}
+
+/// File dilupakan kalau tidak disinggung lagi selama ini.
+const FILE_KEEP: Duration = Duration::from_secs(180);
 
 impl Assistant {
     pub fn is_muted(&self) -> bool {
@@ -95,6 +109,47 @@ impl Assistant {
 
     fn set_pending(&self, intent: Intent) {
         *self.pending.lock().unwrap() = Some((intent, Instant::now()));
+    }
+
+    fn set_file(&self, file: std::sync::Arc<crate::filedrop::Loaded>, waiting: bool) {
+        *self.file.lock().unwrap() = Some(FileSession {
+            file,
+            waiting,
+            at: Instant::now(),
+        });
+    }
+
+    fn clear_file(&self) {
+        *self.file.lock().unwrap() = None;
+    }
+
+    /// File yang masih dibahas, plus apakah Gogo sedang menunggu instruksinya. Status
+    /// menunggu diambil (hanya satu pemanggil yang menjalankan instruksi bawaan).
+    fn take_file(&self) -> Option<(std::sync::Arc<crate::filedrop::Loaded>, bool)> {
+        let mut guard = self.file.lock().unwrap();
+        let session = guard.as_mut()?;
+        if session.at.elapsed() > FILE_KEEP {
+            *guard = None;
+            return None;
+        }
+        let waiting = std::mem::take(&mut session.waiting);
+        session.at = Instant::now();
+        Some((session.file.clone(), waiting))
+    }
+
+    fn set_file_waiting(&self) {
+        if let Some(session) = self.file.lock().unwrap().as_mut() {
+            session.waiting = true;
+            session.at = Instant::now();
+        }
+    }
+
+    fn file_waiting(&self) -> bool {
+        self.file
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.waiting)
     }
 
     fn set_followup(&self) {
@@ -244,32 +299,209 @@ pub fn finish_dictation_done(app: &AppHandle, pasted_text: &str) {
     });
 }
 
-/// Analisis file yang dijatuhkan pengguna ke Dynamic Island.
+/// Pilihan cepat di kartu "Mau diapain filenya?" (urutan = indeks tombol di pulau).
+const FILE_CHOICES: [(&str, &str, &str, &str); 3] = [
+    (
+        "Ringkas",
+        "Summarize",
+        "Ringkas inti dan hal pentingnya.",
+        "Summarize the key points.",
+    ),
+    (
+        "Poin penting",
+        "Key points",
+        "Buat daftar poin penting, termasuk tanggal, angka, dan tenggat kalau ada.",
+        "List the key points, including dates, numbers, and deadlines if any.",
+    ),
+    (
+        "Terjemahkan",
+        "Translate",
+        "Terjemahkan ke bahasa Inggris (atau ke bahasa Indonesia kalau isinya sudah bahasa Inggris).",
+        "Translate it to Indonesian (or to English if it's already in Indonesian).",
+    ),
+];
+
+/// File dijatuhkan ke Dynamic Island: baca isinya di PC, lalu tanya mau diapakan.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn drop_files(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
+    let settings = app.state::<SettingsStore>().get();
+    let en = settings.language == "en";
+    let ready = crate::filedrop::Ready {
+        ai: brain::configured(&settings),
+        images: settings.ai_provider == "gemini",
+    };
+    let hover = crate::filedrop::hover(&paths, ready, en);
     let assistant = app.state::<Assistant>();
     assistant.dictating.store(false, Ordering::SeqCst);
-    let gen = assistant.next_generation();
-    let names = paths
-        .iter()
-        .take(3)
-        .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let label = if names.is_empty() {
-        "File dijatuhkan".to_string()
-    } else {
-        names
+    assistant.clear_file();
+    app.state::<Ear>().disarm();
+    if !hover.ok {
+        // Langsung jelaskan kenapa file tidak bisa dibaca; tidak ada status "berpikir".
+        let reply = match hover.title.as_str() {
+            "Isi API key dulu" => {
+                "Isi API key AI dulu di Pengaturan, Model AI, supaya aku bisa membaca file.".into()
+            }
+            "Add an API key first" => {
+                "Add an AI API key in Settings, AI Model, so I can read files.".into()
+            }
+            _ if en => {
+                format!("{} {}", hover.title, hover.detail)
+                    .trim()
+                    .to_string()
+                    + "."
+            }
+            _ => format!(
+                "{}. Seret PDF, Word, Excel, PowerPoint, teks, atau gambar.",
+                hover.title
+            ),
+        };
+        say(app, &reply);
+        return;
+    }
+    let Some(path) = paths.into_iter().next() else {
+        return;
     };
-    spawn_response(app, label, gen, move |app, settings, on_sentence, alive| {
-        (
-            brain::ask_with_files(app, &paths, settings, on_sentence, alive),
-            false,
-        )
+    let gen = assistant.next_generation();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Thinking,
+            partial: if en {
+                format!("Reading {name}")
+            } else {
+                format!("Membaca {name}")
+            },
+            ..Default::default()
+        },
+    );
+    overlay::show(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Sesi file sengaja tidak ikut status mikrofon bisu: menjatuhkan file adalah aksi
+        // langsung pengguna, dan menunggu mikrofon membuat pulau macet di "berpikir".
+        let alive = || app.state::<Assistant>().is_current(gen);
+        let loaded = match crate::filedrop::load(&path, en) {
+            Ok(f) => std::sync::Arc::new(f),
+            Err(e) => {
+                if alive() {
+                    finish_say_gen(&app, gen, &e);
+                }
+                return;
+            }
+        };
+        if !alive() {
+            return;
+        }
+        let label = loaded.label(en);
+        let question = if en {
+            "What should I do with it?"
+        } else {
+            "Mau diapain filenya?"
+        };
+        let choices: Vec<String> = FILE_CHOICES
+            .iter()
+            .map(|c| if en { c.1 } else { c.0 }.to_string())
+            .collect();
+        let mut p = StatePayload {
+            state: AssistantState::Speaking,
+            reply: question.into(),
+            reply_shown: question.chars().count(),
+            action: Some(label),
+            choices,
+            ..Default::default()
+        };
+        app.state::<Assistant>().set_file(loaded, false);
+        emit(&app, &p);
+        if let Err(e) = voice::speak(&app, question, alive) {
+            log::warn!("suara: {e}");
+        }
+        if !alive() {
+            return;
+        }
+        // Tunggu instruksi lewat suara (atau klik pilihan). Diam = ringkas.
+        app.state::<Assistant>().set_file_waiting();
+        if !app.state::<Assistant>().is_muted() {
+            app.state::<Ear>().arm_for(FOLLOWUP_SECS);
+        }
+        p.state = AssistantState::Listening;
+        p.wait_secs = Some(FOLLOWUP_SECS as u8);
+        emit(&app, &p);
+        // Cadangan kalau telinga tidak aktif (mikrofon bisu/terputus): habis waktu = ringkas.
+        std::thread::sleep(Duration::from_secs(FOLLOWUP_SECS) + Duration::from_millis(600));
+        if alive() {
+            file_timeout(&app);
+        }
     });
+}
+
+/// Pilihan cepat diklik di kartu file.
+pub fn file_choice(app: &AppHandle, index: usize) {
+    run_file_choice(app, index, false);
+}
+
+/// Waktu tunggu "Mau diapain filenya?" habis tanpa jawaban: ringkas.
+fn file_timeout(app: &AppHandle) {
+    run_file_choice(app, 0, true);
+}
+
+fn run_file_choice(app: &AppHandle, index: usize, only_if_waiting: bool) {
+    let Some(choice) = FILE_CHOICES.get(index) else {
+        return;
+    };
+    let en = app.state::<SettingsStore>().get().language == "en";
+    let assistant = app.state::<Assistant>();
+    let Some((file, waiting)) = assistant.take_file() else {
+        return;
+    };
+    if only_if_waiting && !waiting {
+        return;
+    }
+    assistant.dictating.store(false, Ordering::SeqCst);
+    app.state::<Ear>().disarm();
+    let gen = assistant.next_generation();
+    let label = if en { choice.1 } else { choice.0 };
+    let instruction = if en { choice.3 } else { choice.2 };
+    spawn_file_response(app, label.to_string(), instruction.to_string(), file, gen);
+}
+
+fn spawn_file_response(
+    app: &AppHandle,
+    heard: String,
+    instruction: String,
+    file: std::sync::Arc<crate::filedrop::Loaded>,
+    gen: u64,
+) {
+    spawn_response(
+        app,
+        heard,
+        gen,
+        false,
+        move |app, settings, on_sentence, alive| {
+            (
+                brain::ask_about_file(app, &file, &instruction, settings, on_sentence, alive),
+                true,
+            )
+        },
+    );
+}
+
+/// Ganti isi pulau sesi `gen` dengan pesan singkat, ucapkan, lalu tutup.
+fn finish_say_gen(app: &AppHandle, gen: u64, message: &str) {
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Speaking,
+            reply: message.to_string(),
+            reply_shown: message.chars().count(),
+            ..Default::default()
+        },
+    );
+    finish_say(app, gen, message);
 }
 
 /// Perintah lengkap sudah terdengar: jalankan, tampilkan balasan, lalu ucapkan dengan Piper.
@@ -291,13 +523,14 @@ pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
         app,
         heard.to_string(),
         gen,
+        true,
         move |app, settings, on_sentence, alive| {
             decide(app, &command, settings, on_sentence, alive)
         },
     );
 }
 
-fn spawn_response<F>(app: &AppHandle, heard: String, gen: u64, work: F)
+fn spawn_response<F>(app: &AppHandle, heard: String, gen: u64, respect_mute: bool, work: F)
 where
     F: FnOnce(
             &AppHandle,
@@ -321,7 +554,7 @@ where
     std::thread::spawn(move || {
         let alive = || {
             let assistant = app.state::<Assistant>();
-            assistant.is_current(gen) && !assistant.is_muted()
+            assistant.is_current(gen) && !(respect_mute && assistant.is_muted())
         };
         let settings = app.state::<SettingsStore>().get();
         let voice_settings = voice::effective(&app, settings.clone());
@@ -456,6 +689,12 @@ fn decide(
 ) -> (Outcome, bool) {
     if !alive() {
         return (Outcome::default(), false);
+    }
+    // File yang dijatuhkan ke pulau masih dibahas: perintah ini instruksi untuk file itu.
+    if let Some((file, _)) = app.state::<Assistant>().take_file() {
+        app.state::<Assistant>().take_followup();
+        let out = brain::ask_about_file(app, &file, command, settings, on_sentence, alive);
+        return (out, true);
     }
     let pending = app.state::<Assistant>().take_pending();
     let followup = app.state::<Assistant>().take_followup();
@@ -635,6 +874,7 @@ pub fn cancel(app: &AppHandle) {
     assistant.next_generation();
     assistant.take_pending();
     assistant.take_followup();
+    assistant.clear_file();
     app.state::<Ear>().cancel_dictation();
     app.state::<Ear>().disarm();
     finish(app);
@@ -643,11 +883,17 @@ pub fn cancel(app: &AppHandle) {
 /// Tutup overlay hanya kalau Jarvis masih menunggu perintah (bukan sedang menjawab).
 pub fn cancel_if_listening(app: &AppHandle) {
     if app.state::<Assistant>().state() == AssistantState::Listening {
+        if app.state::<Assistant>().file_waiting() {
+            // Tidak ada jawaban untuk "Mau diapain filenya?": ringkas saja.
+            file_timeout(app);
+            return;
+        }
         cancel(app);
     }
 }
 
 fn finish(app: &AppHandle) {
+    app.state::<Assistant>().clear_file();
     // Sembunyikan dulu (atau kembali ke pemutar mini), baru kosongkan isinya,
     // agar tidak ada kedipan.
     overlay::rest(app);
