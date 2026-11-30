@@ -28,6 +28,15 @@ pub struct ChatWindow {
     pub app: &'static str,
     /// Identitas ruang chat (judul tanpa badge angka belum dibaca + label kotak pesan).
     pub identity: String,
+    /// True bila kotak ketik pesan ditemukan di dalam jendela chat ini.
+    pub has_composer: bool,
+}
+
+impl ChatWindow {
+    /// True bila jendela chat target memiliki kotak ketik pesan yang terbuka (bukan daftar chat).
+    pub fn has_open_composer(&self) -> bool {
+        self.has_composer
+    }
 }
 
 /// Kenali aplikasi chat desktop berdasarkan nama proses OS (tidak bisa dipalsukan halaman web).
@@ -86,7 +95,14 @@ pub fn normalize_chat_title(title: &str) -> String {
     s.to_string()
 }
 
-fn identify_chat_window(win: &close::Win) -> Option<(&'static str, String)> {
+fn build_chat_identity(title: &str, composer: Option<&str>) -> (String, bool) {
+    let has_composer = composer.is_some();
+    let composer_label = composer.unwrap_or_default().trim();
+    let identity = format!("{}|{}", normalize_chat_title(title), composer_label);
+    (identity, has_composer)
+}
+
+fn identify_chat_window(win: &close::Win) -> Option<(&'static str, String, bool)> {
     let app = if let Some(desktop) = detect_desktop_chat_app(&win.exe) {
         desktop
     } else if BROWSERS.contains(&win.exe.trim().to_ascii_lowercase().as_str()) {
@@ -96,29 +112,21 @@ fn identify_chat_window(win: &close::Win) -> Option<(&'static str, String)> {
     } else {
         return None;
     };
-    let composer_label = imp::composer_name(win.id).unwrap_or_default();
-    let identity = format!(
-        "{}|{}",
-        normalize_chat_title(&win.title),
-        composer_label.trim()
-    );
-    Some((app, identity))
+    let composer = imp::composer_name(win.id);
+    let (identity, has_composer) = build_chat_identity(&win.title, composer.as_deref());
+    Some((app, identity, has_composer))
 }
 
 /// Jendela WhatsApp atau Discord yang sedang aktif di layar saat ini.
 pub fn active_chat_window() -> Option<ChatWindow> {
     let win = close::active_win()?;
-    let (app, identity) = identify_chat_window(&win)?;
+    let (app, identity, has_composer) = identify_chat_window(&win)?;
     Some(ChatWindow {
         hwnd: win.id,
         app,
         identity,
+        has_composer,
     })
-}
-
-/// True bila jendela chat target memiliki kotak ketik pesan yang terbuka (bukan halaman daftar chat).
-pub fn has_open_composer(hwnd: isize) -> bool {
-    imp::composer_name(hwnd).is_some()
 }
 
 fn word_spans(s: &str) -> Vec<(usize, usize)> {
@@ -356,23 +364,24 @@ fn wait_for_whatsapp_contact_chat(
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     while std::time::Instant::now() < deadline {
         let ready = find_whatsapp_window().and_then(|win| {
-            let (app, identity) = identify_chat_window(&win)?;
-            if app != "WhatsApp" || identity.ends_with('|') {
+            let (app, identity, has_composer) = identify_chat_window(&win)?;
+            if app != "WhatsApp" || !has_composer {
                 return None;
             }
             let verified = identity_matches_contact(&identity, hints)
-                || imp::chat_header_matches(win.id, hints)
-                || prev_identity.is_some_and(|prev| prev != identity);
+                || prev_identity.is_some_and(|prev| prev != identity)
+                || imp::chat_header_matches(win.id, hints);
             verified.then_some(ChatWindow {
                 hwnd: win.id,
                 app,
                 identity,
+                has_composer,
             })
         });
         if ready.is_some() {
             return ready;
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(120));
     }
     None
 }
@@ -390,7 +399,7 @@ pub fn open_whatsapp_contact(
     }
     let prev_identity = find_whatsapp_window()
         .and_then(|w| identify_chat_window(&w))
-        .map(|(_, id)| id);
+        .map(|(_, id, _)| id);
 
     // Jalur 1: alias kontak tersimpan di Pengaturan (akurasi 100%).
     if let Some(alias) = match_contact_alias(&clean_name, contacts) {
@@ -525,27 +534,6 @@ pub fn is_composer_placeholder(text: &str, placeholder_name: &str) -> bool {
         || lower.starts_with("message #")
 }
 
-fn verify_target_active(
-    hwnd: isize,
-    expected_app: &str,
-    expected_identity: &str,
-) -> Result<(), String> {
-    let Some(active) = close::active_win().filter(|w| w.id == hwnd) else {
-        return Err("Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into());
-    };
-    let Some((app, identity)) = identify_chat_window(&active) else {
-        return Err(format!(
-            "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
-        ));
-    };
-    if app != expected_app || identity != expected_identity {
-        return Err(format!(
-            "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
-        ));
-    }
-    Ok(())
-}
-
 /// Fokuskan jendela chat target, verifikasi identitas ruang chat dan tidak ada draf tersisa,
 /// ketik teks, verifikasi fokus ulang, lalu tekan Enter.
 pub fn send_to_window(
@@ -559,44 +547,15 @@ pub fn send_to_window(
         return Err("Isi pesan kosong.".into());
     }
     close::focus_window(hwnd)?;
-    verify_target_active(hwnd, expected_app, expected_identity)?;
-    match imp::focus_clean_composer(hwnd)? {
-        ComposerReady::Ready => {}
-        ComposerReady::NotFound => {
-            return Err(format!(
-                "Kotak ketik pesan di {expected_app} tidak ditemukan. Pastikan ruang chat sudah terbuka."
-            ));
-        }
-        ComposerReady::HasExistingDraft => {
-            return Err(format!(
-                "Kotak pesan di {expected_app} sudah berisi draf teks. Kosongkan dulu supaya tidak tercampur."
-            ));
-        }
-    }
-    // Verifikasi ulang identitas ruang chat sebelum mengetik dan sebelum menekan Enter
-    // agar keystroke tidak pernah jatuh ke ruang chat/jendela lain.
-    verify_target_active(hwnd, expected_app, expected_identity)?;
-    system::type_text(&clean)?;
-    std::thread::sleep(std::time::Duration::from_millis(80));
-    verify_target_active(hwnd, expected_app, expected_identity)?;
-    if !imp::is_composer_focused(hwnd) {
-        return Err("Fokus berpindah dari kotak pesan sebelum dikirim.".into());
-    }
-    system::press_enter()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ComposerReady {
-    Ready,
-    NotFound,
-    HasExistingDraft,
+    imp::send_verified_to_window(hwnd, expected_app, expected_identity, &clean)
 }
 
 #[cfg(windows)]
 mod imp {
     use super::{
-        identity_matches_contact, is_composer_placeholder, score_input_candidate,
-        score_search_candidate, system, ComposerReady, COMPOSER_MIN_SCORE,
+        close, detect_desktop_chat_app, identity_matches_contact, is_composer_placeholder,
+        normalize_chat_title, score_input_candidate, score_search_candidate, system,
+        verify_browser_chat_url, BROWSERS, COMPOSER_MIN_SCORE,
     };
     use strsim::jaro_winkler;
     use windows::core::Interface;
@@ -614,8 +573,8 @@ mod imp {
         UIA_TextControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GA_ROOT,
-        GA_ROOTOWNER,
+        GetAncestor, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+        GA_ROOT, GA_ROOTOWNER,
     };
 
     fn hwnd_belongs_to_root(child: HWND, root: HWND) -> bool {
@@ -818,17 +777,15 @@ mod imp {
         !is_composer_placeholder(&val, placeholder_name)
     }
 
-    /// Baca URL address bar browser lewat UI Automation (tidak dapat dipalsukan judul tab).
-    pub fn browser_address_url(hwnd: isize) -> Option<String> {
-        let raw_hwnd = HWND(hwnd as *mut _);
+    fn find_browser_address_bar(
+        uia: &IUIAutomation,
+        raw_hwnd: HWND,
+    ) -> Option<(IUIAutomationElement, String)> {
         // SAFETY: membaca kontrol address bar browser melalui UI Automation.
         unsafe {
             let mut win_rect = RECT::default();
             GetWindowRect(raw_hwnd, &mut win_rect).ok()?;
             let win_h = win_rect.bottom - win_rect.top;
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let uia: IUIAutomation =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
             let root = uia.ElementFromHandle(raw_hwnd).ok()?;
             let cond = uia
                 .CreatePropertyCondition(
@@ -863,11 +820,65 @@ mod imp {
                     .flatten()
                     .filter(|u| !u.trim().is_empty())
                 {
-                    return Some(url);
+                    return Some((el, url));
                 }
             }
             None
         }
+    }
+
+    /// Baca URL address bar browser lewat UI Automation (tidak dapat dipalsukan judul tab).
+    pub fn browser_address_url(hwnd: isize) -> Option<String> {
+        let raw_hwnd = HWND(hwnd as *mut _);
+        // SAFETY: inisialisasi COM & UI Automation baca-saja.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let uia: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            find_browser_address_bar(&uia, raw_hwnd).map(|(_, url)| url)
+        }
+    }
+
+    fn verify_window_app(
+        uia: &IUIAutomation,
+        active: &close::Win,
+        expected_app: &str,
+        cached_addr_bar: &mut Option<IUIAutomationElement>,
+    ) -> Result<(), String> {
+        let app = if let Some(desktop) = detect_desktop_chat_app(&active.exe) {
+            desktop
+        } else if BROWSERS.contains(&active.exe.trim().to_ascii_lowercase().as_str()) {
+            let live_url = cached_addr_bar
+                .as_ref()
+                .and_then(element_value)
+                .filter(|u| !u.trim().is_empty());
+            let url = if let Some(u) = live_url {
+                u
+            } else {
+                let raw = HWND(active.id as *mut _);
+                let Some((el, u)) = find_browser_address_bar(uia, raw) else {
+                    *cached_addr_bar = None;
+                    return Err(format!(
+                        "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
+                    ));
+                };
+                *cached_addr_bar = Some(el);
+                u
+            };
+            verify_browser_chat_url(&url).ok_or_else(|| {
+                format!("Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan.")
+            })?
+        } else {
+            return Err(format!(
+                "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
+            ));
+        };
+        if app != expected_app {
+            return Err(format!(
+                "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
+            ));
+        }
+        Ok(())
     }
 
     fn find_best_composer(
@@ -968,11 +979,24 @@ mod imp {
         let raw_hwnd = HWND(hwnd as *mut _);
         // SAFETY: baca-saja via UI Automation.
         unsafe {
+            if IsIconic(raw_hwnd).as_bool() {
+                return None;
+            }
             let mut win_rect = RECT::default();
             GetWindowRect(raw_hwnd, &mut win_rect).ok()?;
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let uia: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            // Jalur cepat O(1): bila fokus sudah di kotak pesan, hindari pemindaian seluruh DOM.
+            if hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                let mut target_pid: u32 = 0;
+                GetWindowThreadProcessId(raw_hwnd, Some(&mut target_pid));
+                if let Some((name, _)) =
+                    focused_composer_element(&uia, raw_hwnd, win_rect, target_pid)
+                {
+                    return Some(name);
+                }
+            }
             find_best_composer(&uia, raw_hwnd, win_rect)
                 .ok()
                 .flatten()
@@ -1047,44 +1071,22 @@ mod imp {
         }
     }
 
-    /// Cek apakah fokus keyboard saat ini berada pada kotak ketik pesan di dalam `hwnd`.
-    pub fn is_composer_focused(hwnd: isize) -> bool {
+    /// Jalankan seluruh alur verifikasi, fokus kotak ketik, pengetikan, dan tekan Enter dalam
+    /// satu sesi UI Automation agar tidak memindai pohon WebView2 berulang-ulang.
+    pub fn send_verified_to_window(
+        hwnd: isize,
+        expected_app: &str,
+        expected_identity: &str,
+        clean_text: &str,
+    ) -> Result<(), String> {
         let raw_hwnd = HWND(hwnd as *mut _);
-        // SAFETY: baca-saja pada elemen fokus saat ini.
+        // SAFETY: panggilan Win32 & COM UI Automation standar pada jendela target yang aktif.
         unsafe {
-            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
-                return false;
-            }
-            let mut win_rect = RECT::default();
-            if GetWindowRect(raw_hwnd, &mut win_rect).is_err() {
-                return false;
-            }
-            let mut target_pid: u32 = 0;
-            GetWindowThreadProcessId(raw_hwnd, Some(&mut target_pid));
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let Ok(uia): windows::core::Result<IUIAutomation> =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-            else {
-                return false;
+            let Some(active) = close::active_win().filter(|w| w.id == hwnd) else {
+                return Err(
+                    "Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into(),
+                );
             };
-            if focused_composer_element(&uia, raw_hwnd, win_rect, target_pid).is_some() {
-                return true;
-            }
-            if let Some((_, el, _)) = find_best_composer(&uia, raw_hwnd, win_rect).ok().flatten() {
-                if el.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) {
-                    return true;
-                }
-            }
-            log_focus_mismatch(&uia, raw_hwnd, target_pid);
-            false
-        }
-    }
-
-    /// Pastikan fokus keyboard berada di kotak ketik pesan yang kosong dalam `hwnd`.
-    pub fn focus_clean_composer(hwnd: isize) -> Result<ComposerReady, String> {
-        let raw_hwnd = HWND(hwnd as *mut _);
-        // SAFETY: panggilan Win32 & COM UI Automation standar pada jendela target.
-        unsafe {
             let mut win_rect = RECT::default();
             if GetWindowRect(raw_hwnd, &mut win_rect).is_err() {
                 return Err("Gagal membaca posisi jendela chat.".into());
@@ -1095,47 +1097,116 @@ mod imp {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
                 .map_err(|e| format!("UI Automation tidak tersedia: {e}"))?;
+            let mut cached_addr_bar: Option<IUIAutomationElement> = None;
+            verify_window_app(&uia, &active, expected_app, &mut cached_addr_bar)?;
 
-            // 1. Jalur cepat: terima langsung bila fokus sudah berada di dalam kotak pesan target.
-            if hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
-                if let Some((name, focused)) =
-                    focused_composer_element(&uia, raw_hwnd, win_rect, target_pid)
-                {
-                    if has_existing_draft(&focused, &name) {
-                        return Ok(ComposerReady::HasExistingDraft);
-                    }
-                    return Ok(ComposerReady::Ready);
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return Err(
+                    "Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into(),
+                );
+            }
+
+            // 1. Jalur cepat O(1) bila kotak pesan sudah fokus; cadangan pindai sekali saja.
+            let focused = focused_composer_element(&uia, raw_hwnd, win_rect, target_pid);
+            let (name, target, target_rect, already_focused) = if let Some((n, el)) = focused {
+                let r = el.CurrentBoundingRectangle().unwrap_or(win_rect);
+                (n, el, r, true)
+            } else {
+                let Some((n, el, r)) = find_best_composer(&uia, raw_hwnd, win_rect)? else {
+                    return Err(format!(
+                        "Kotak ketik pesan di {expected_app} tidak ditemukan. Pastikan ruang chat sudah terbuka."
+                    ));
+                };
+                (n, el, r, false)
+            };
+
+            let initial_identity =
+                format!("{}|{}", normalize_chat_title(&active.title), name.trim());
+            if initial_identity != expected_identity {
+                return Err(format!(
+                    "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
+                ));
+            }
+            if has_existing_draft(&target, &name) {
+                return Err(format!(
+                    "Kotak pesan di {expected_app} sudah berisi draf teks. Kosongkan dulu supaya tidak tercampur."
+                ));
+            }
+
+            if !already_focused {
+                let has_focus = || {
+                    hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd)
+                        && (focused_composer_element(&uia, raw_hwnd, win_rect, target_pid)
+                            .is_some()
+                            || target.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()))
+                };
+                if !has_focus() {
+                    let _ = target.SetFocus();
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
+                if !has_focus() {
+                    click_composer_safe(raw_hwnd, target_rect);
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
+                if !has_focus() {
+                    log_focus_mismatch(&uia, raw_hwnd, target_pid);
+                    return Err(
+                        "Kotak pesan tidak bisa difokuskan otomatis. Klik kotak ketik lalu coba ulangi."
+                            .into(),
+                    );
                 }
             }
 
-            // 2. Cari kotak ketik pesan di dalam jendela chat, cek draf, lalu fokuskan.
-            let Some((name, target, rect)) = find_best_composer(&uia, raw_hwnd, win_rect)? else {
-                return Ok(ComposerReady::NotFound);
-            };
-            if has_existing_draft(&target, &name) {
-                return Ok(ComposerReady::HasExistingDraft);
-            }
-            let has_focus = || {
-                hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd)
-                    && (focused_composer_element(&uia, raw_hwnd, win_rect, target_pid).is_some()
-                        || target.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()))
-            };
-            if !has_focus() {
-                let _ = target.SetFocus();
-                std::thread::sleep(std::time::Duration::from_millis(80));
-            }
-            if !has_focus() {
-                click_composer_safe(raw_hwnd, rect);
-                std::thread::sleep(std::time::Duration::from_millis(80));
-            }
-            if !has_focus() {
-                log_focus_mismatch(&uia, raw_hwnd, target_pid);
-                return Err(
-                    "Kotak pesan tidak bisa difokuskan otomatis. Klik kotak ketik lalu coba ulangi."
-                        .into(),
+            // Verifikasi ulang jendela, aplikasi/URL, identitas ruang chat, dan fokus secara O(1)
+            // tepat sebelum mengetik dan tepat sebelum menekan Enter tanpa `FindAll` ulang.
+            let mut check_active_focused = |composer: &IUIAutomationElement| -> Result<(), String> {
+                let Some(cur_active) = close::active_win().filter(|w| w.id == hwnd) else {
+                    return Err(
+                        "Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into(),
+                    );
+                };
+                verify_window_app(&uia, &cur_active, expected_app, &mut cached_addr_bar)?;
+                let mut live_rect = RECT::default();
+                if GetWindowRect(raw_hwnd, &mut live_rect).is_err() {
+                    return Err("Gagal membaca posisi jendela chat.".into());
+                }
+                let live_label = if let Some((focused_name, _)) =
+                    focused_composer_element(&uia, raw_hwnd, live_rect, target_pid)
+                {
+                    focused_name
+                } else if hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd)
+                    && composer
+                        .CurrentHasKeyboardFocus()
+                        .is_ok_and(|b| b.as_bool())
+                {
+                    element_label(composer)
+                } else {
+                    log_focus_mismatch(&uia, raw_hwnd, target_pid);
+                    return Err("Fokus berpindah dari kotak pesan sebelum dikirim.".into());
+                };
+                if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                    return Err(
+                        "Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into(),
+                    );
+                }
+                let live_identity = format!(
+                    "{}|{}",
+                    normalize_chat_title(&cur_active.title),
+                    live_label.trim()
                 );
-            }
-            Ok(ComposerReady::Ready)
+                if live_identity != expected_identity {
+                    return Err(format!(
+                        "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
+                    ));
+                }
+                Ok(())
+            };
+
+            check_active_focused(&target)?;
+            system::type_text(clean_text)?;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            check_active_focused(&target)?;
+            system::press_enter()
         }
     }
 
@@ -1395,7 +1466,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::ComposerReady;
+    use super::{close, identify_chat_window, system};
 
     pub fn browser_address_url(_hwnd: isize) -> Option<String> {
         None
@@ -1405,12 +1476,27 @@ mod imp {
         None
     }
 
-    pub fn is_composer_focused(_hwnd: isize) -> bool {
-        true
-    }
-
-    pub fn focus_clean_composer(_hwnd: isize) -> Result<ComposerReady, String> {
-        Ok(ComposerReady::Ready)
+    pub fn send_verified_to_window(
+        hwnd: isize,
+        expected_app: &str,
+        expected_identity: &str,
+        clean_text: &str,
+    ) -> Result<(), String> {
+        let Some(active) = close::active_win().filter(|w| w.id == hwnd) else {
+            return Err("Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into());
+        };
+        let Some((app, identity, _)) = identify_chat_window(&active) else {
+            return Err(format!(
+                "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
+            ));
+        };
+        if app != expected_app || identity != expected_identity {
+            return Err(format!(
+                "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
+            ));
+        }
+        system::type_text(clean_text)?;
+        system::press_enter()
     }
 
     pub fn search_and_open_whatsapp_contact(_hwnd: isize, query: &str) -> Result<String, String> {
@@ -1570,5 +1656,32 @@ mod tests {
             "halo draft lama",
             "Type to Alvin Ti"
         ));
+
+        let (open_id, open_has) = build_chat_identity("WhatsApp", Some("Type to Alvin Ti"));
+        let (pipe_id, pipe_has) = build_chat_identity("WhatsApp", Some("Type to Alice |"));
+        let (list_id, list_has) = build_chat_identity("WhatsApp", None);
+        let open = ChatWindow {
+            hwnd: 1,
+            app: "WhatsApp",
+            identity: open_id,
+            has_composer: open_has,
+        };
+        let trailing_pipe = ChatWindow {
+            hwnd: 1,
+            app: "WhatsApp",
+            identity: pipe_id,
+            has_composer: pipe_has,
+        };
+        let list_only = ChatWindow {
+            hwnd: 1,
+            app: "WhatsApp",
+            identity: list_id,
+            has_composer: list_has,
+        };
+        assert!(open.has_open_composer());
+        assert_eq!(trailing_pipe.identity, "WhatsApp|Type to Alice |");
+        assert!(trailing_pipe.has_open_composer());
+        assert_eq!(list_only.identity, "WhatsApp|");
+        assert!(!list_only.has_open_composer());
     }
 }

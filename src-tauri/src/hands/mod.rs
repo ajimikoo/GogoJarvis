@@ -707,7 +707,7 @@ fn prepare_send_message(
                 "Open a WhatsApp or Discord chat on screen first, or specify a WhatsApp contact name.",
             ));
         };
-        if !chat_ui::has_open_composer(c.hwnd) {
+        if !c.has_open_composer() {
             return Outcome::say(if l.0 {
                 format!(
                     "Open a chat conversation in {} first, or mention the WhatsApp contact name.",
