@@ -44,39 +44,19 @@
       "shutdown": ["Mematikan komputer. Sampai jumpa, Bos."],
       "cancelled": ["Baik, Bos. Dibatalkan."]
     },
-    "friday": {
-      "volume_up": ["Siap, aku gedein!", "Oke, lebih kenceng nih."],
-      "volume_down": ["Siap, aku kecilin.", "Oke, pelan-pelan aja."],
-      "play_pause": ["Siap!", "Beres!"],
-      "next_track": ["Ganti lagu!", "Skip! Lagu berikutnya."],
-      "prev_track": ["Balik ke lagu tadi!"],
-      "time": ["Udah jam %s nih."],
-      "cancelled": ["Oke, nggak jadi."]
-    },
     "luna": {
       "volume_up": ["Sudah aku keraskan, ya.", "Volume aku naikkan."],
       "volume_down": ["Sudah aku pelankan, ya.", "Volume aku turunkan."],
       "play_pause": ["Baik.", "Sudah, ya."],
       "time": ["Sekarang jam %s, ya."]
     },
-    "nova": {
-      "volume_up": ["Naik.", "Lebih keras."],
-      "volume_down": ["Turun.", "Lebih pelan."],
-      "play_pause": ["Oke."],
-      "next_track": ["Berikutnya."],
-      "time": ["Jam %s."]
-    },
-    "atlas": {
-      "volume_up": ["Volume dinaikkan.", "Siap, suara dikeraskan."],
-      "volume_down": ["Volume diturunkan.", "Suara dipelankan."],
-      "play_pause": ["Dijalankan.", "Siap."],
-      "copy_reply": ["Tersalin ke clipboard."]
-    },
-    "wok": {
-      "volume_up": ["Gas, udah digedein!", "Sip, makin kenceng."],
-      "volume_down": ["Oke, udah dikecilin.", "Sip, pelanan dikit."],
-      "play_pause": ["Beres!", "Gas!"],
-      "copy_reply": ["Udah kecopy, gas tinggal paste."]
+    "alexa": {
+      "volume_up": ["Volume sudah dinaikkan.", "Baik, volume lebih keras."],
+      "volume_down": ["Volume sudah diturunkan.", "Baik, volume lebih pelan."],
+      "play_pause": ["Siap, dijalankan.", "Baik, selesai."],
+      "next_track": ["Memutar lagu berikutnya.", "Lanjut ke lagu berikutnya."],
+      "time": ["Sekarang pukul %s."],
+      "cancelled": ["Baik, perintah dibatalkan."]
     }
   },
   "en": {
@@ -120,18 +100,19 @@
       "time": ["It's %s, sir."],
       "cancelled": ["Very well, sir. Cancelled."]
     },
-    "friday": {
-      "volume_up": ["Cranking it up!", "Louder it is!"],
-      "volume_down": ["Bringing it down.", "Quieter it is."],
-      "play_pause": ["Got it!", "You got it!"],
-      "next_track": ["Skipping this one!"],
+    "luna": {
+      "volume_up": ["Turned the volume up for you.", "Making it a bit louder."],
+      "volume_down": ["Turned the volume down for you.", "Making it a bit softer."],
+      "play_pause": ["Sure, done.", "Got it."],
       "time": ["It's %s right now."]
     },
-    "nova": {
-      "volume_up": ["Up."],
-      "volume_down": ["Down."],
-      "play_pause": ["Okay."],
-      "next_track": ["Next."]
+    "alexa": {
+      "volume_up": ["Turning the volume up.", "Volume increased."],
+      "volume_down": ["Turning the volume down.", "Volume decreased."],
+      "play_pause": ["Sure thing.", "All set."],
+      "next_track": ["Playing the next track.", "Skipping ahead."],
+      "time": ["It is %s."],
+      "cancelled": ["Okay, cancelled."]
     }
   }
 }
