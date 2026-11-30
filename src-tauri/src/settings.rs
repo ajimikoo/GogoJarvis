@@ -384,25 +384,34 @@ impl Settings {
                 None => String::new(),
             };
         }
-        self.personas.retain(|p| !p.word.trim().is_empty());
-        // Lengkapi persona bawaan yang belum ada (mis. wake word baru) tanpa menyentuh yang diubah pengguna.
-        for preset in default_personas() {
-            if !self
-                .personas
+        let existing = std::mem::take(&mut self.personas);
+        // Pertahankan hanya persona wake word aktif sesuai urutan & casing default_personas(),
+        // hapus entri usang/yatim maupun duplikat, sambil menjaga kustomisasi pengguna.
+        let mut clean_personas = Vec::new();
+        for mut preset in default_personas() {
+            if let Some(mut custom) = existing
                 .iter()
-                .any(|p| p.word.trim().eq_ignore_ascii_case(&preset.word))
+                .find(|p| p.word.trim().eq_ignore_ascii_case(&preset.word))
+                .cloned()
             {
-                self.personas.push(preset);
+                custom.word = preset.word;
+                custom.speed = custom.speed.clamp(50, 200);
+                custom.style = custom.style.trim().chars().take(400).collect();
+                custom.voice = custom.voice.trim().to_string();
+                if !custom.voice.is_empty()
+                    && !crate::ear::models::VOICES
+                        .iter()
+                        .any(|v| v.key == custom.voice)
+                {
+                    custom.voice.clear();
+                }
+                clean_personas.push(custom);
+            } else {
+                preset.speed = preset.speed.clamp(50, 200);
+                clean_personas.push(preset);
             }
         }
-        for p in &mut self.personas {
-            p.word = p.word.trim().to_string();
-            p.speed = p.speed.clamp(50, 200);
-            p.style = p.style.trim().chars().take(400).collect();
-            if !p.voice.is_empty() && !p.voice.starts_with("voice-") {
-                p.voice.clear();
-            }
-        }
+        self.personas = clean_personas;
         let mut seen_tone_ids = std::collections::HashSet::new();
         self.alarm_custom_tones.retain_mut(|t| {
             t.id = t.id.trim().to_string();
@@ -560,5 +569,95 @@ mod tests {
             .unwrap()
             .sanitized();
         assert_eq!(fallback.dictation_hotkey, "RightCtrl");
+    }
+
+    #[test]
+    fn personas_drop_legacy_dedupe_order_and_validate_voice() {
+        let legacy = Settings {
+            personas: vec![
+                Persona {
+                    word: "Friday".into(),
+                    voice: "voice-en-us".into(),
+                    speed: 110,
+                    style: "Ceria".into(),
+                },
+                Persona {
+                    word: "Nova".into(),
+                    voice: String::new(),
+                    speed: 115,
+                    style: "Lugas".into(),
+                },
+                Persona {
+                    word: "Atlas".into(),
+                    voice: String::new(),
+                    speed: 100,
+                    style: "Tegas".into(),
+                },
+                Persona {
+                    word: "Wok".into(),
+                    voice: String::new(),
+                    speed: 110,
+                    style: "Santai".into(),
+                },
+                Persona {
+                    word: "Hey Mycroft".into(),
+                    voice: String::new(),
+                    speed: 100,
+                    style: "Analitis".into(),
+                },
+                Persona {
+                    word: "Rhasspy".into(),
+                    voice: String::new(),
+                    speed: 100,
+                    style: "Praktis".into(),
+                },
+                Persona {
+                    word: "  alexa ".into(),
+                    voice: "voice-tidak-ada".into(),
+                    speed: 120,
+                    style: "  Singkat dan ramah  ".into(),
+                },
+                Persona {
+                    word: "jarvis".into(),
+                    voice: "voice-en-gb".into(),
+                    speed: 95,
+                    style: "Formal elegan".into(),
+                },
+                Persona {
+                    word: "JARVIS".into(),
+                    voice: "voice-id".into(),
+                    speed: 150,
+                    style: "Duplikat harus diabaikan".into(),
+                },
+                Persona {
+                    word: "Luna".into(),
+                    voice: "voice-id".into(),
+                    speed: 250,
+                    style: "Lembut".into(),
+                },
+            ],
+            ..Settings::default()
+        };
+
+        let clean = legacy.sanitized();
+        let words: Vec<&str> = clean.personas.iter().map(|p| p.word.as_str()).collect();
+        assert_eq!(words, vec!["Jarvis", "Luna", "Alexa"]);
+
+        assert_eq!(clean.personas[0].voice, "voice-en-gb");
+        assert_eq!(clean.personas[0].speed, 95);
+        assert_eq!(clean.personas[0].style, "Formal elegan");
+
+        assert_eq!(clean.personas[1].voice, "voice-id");
+        assert_eq!(clean.personas[1].speed, 200);
+        assert_eq!(clean.personas[1].style, "Lembut");
+
+        assert_eq!(clean.personas[2].voice, "");
+        assert_eq!(clean.personas[2].speed, 120);
+        assert_eq!(clean.personas[2].style, "Singkat dan ramah");
+
+        let reset = clean
+            .with_patch(serde_json::from_value(serde_json::json!({"personas": []})).unwrap())
+            .unwrap();
+        assert_eq!(reset.personas, default_personas());
     }
 }
