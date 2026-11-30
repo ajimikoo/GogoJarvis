@@ -229,7 +229,7 @@ pub fn extract_in_background(text: &str, settings: &Settings) {
                 "Tugasmu mengambil fakta pribadi yang layak diingat jangka panjang dari ucapan \
                  pengguna: nama, panggilan, kota, pekerjaan, hobi, lagu/artis/makanan favorit, \
                  ulang tahun, alergi, nama keluarga/hewan. Abaikan permintaan sesaat dan pertanyaan. \
-                 Tulis tiap fakta sebagai kalimat pendek orang ketiga, mis. 'Nama pengguna Miko'. \
+                 Tulis tiap fakta sebagai kalimat pendek orang ketiga, mis. 'Nama pengguna Andi'. \
                  Jawab HANYA JSON array string, atau [] kalau tidak ada fakta baru."}),
             json!({"role": "user", "content": format!(
                 "Fakta yang sudah diketahui: {}\nUcapan pengguna: {text}",
@@ -302,9 +302,9 @@ mod tests {
     #[test]
     fn dedupes_and_caps() {
         let mut f = Vec::new();
-        assert!(add_to(&mut f, "Nama pengguna Miko."));
-        assert!(!add_to(&mut f, "Nama pengguna Miko"));
-        assert!(add_to(&mut f, "nama pengguna miko!"));
+        assert!(add_to(&mut f, "Nama pengguna Andi."));
+        assert!(!add_to(&mut f, "Nama pengguna Andi"));
+        assert!(add_to(&mut f, "nama pengguna andi!"));
         assert_eq!(f.len(), 1);
         assert!(!add_to(&mut f, "ok"));
         for i in 0..60 {
@@ -319,8 +319,8 @@ mod tests {
     #[test]
     fn parses_model_reply() {
         assert_eq!(
-            parse_facts("```json\n[\"Nama pengguna Miko\", \"Suka Hindia\"]\n```"),
-            vec!["Nama pengguna Miko", "Suka Hindia"]
+            parse_facts("```json\n[\"Nama pengguna Andi\", \"Suka Hindia\"]\n```"),
+            vec!["Nama pengguna Andi", "Suka Hindia"]
         );
         assert!(parse_facts("[]").is_empty());
         assert!(parse_facts("tidak ada").is_empty());
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn cues() {
-        assert!(worth_extracting("Nama saya Miko, ingat ya"));
+        assert!(worth_extracting("Nama saya Andi, ingat ya"));
         assert!(worth_extracting("lagu favoritku Evaluasi"));
         assert!(!worth_extracting("berapa jarak bumi ke bulan"));
     }

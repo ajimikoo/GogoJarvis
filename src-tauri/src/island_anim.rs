@@ -164,7 +164,7 @@ pub enum Mode {
     UpdateCard,
     /// Satu baris kabar pembaruan: mengunduh, memasang, selesai, gagal.
     UpdateLine,
-    /// Sapaan singkat maskot saat aplikasi dibuka ("Siang, Miko!").
+    /// Sapaan singkat maskot saat aplikasi dibuka ("Siang, Kak!").
     Greet,
 }
 

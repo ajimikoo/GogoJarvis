@@ -152,7 +152,7 @@ pub struct Settings {
     pub mascot_fps: u8,
     /// Maskot ekspresif: kedip acak, melirik kursor, goyang saat diklik, ikut jam, ngantuk.
     pub mascot_expressive: bool,
-    /// Nama panggilan untuk sapaan maskot ("Siang, Miko!"); kosong = tanpa nama.
+    /// Nama panggilan untuk sapaan maskot ("Siang, Kak!"); kosong = tanpa nama.
     pub nickname: String,
     /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
     pub island_hide_windows_banner: bool,

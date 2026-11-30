@@ -349,7 +349,7 @@ pub async fn pick_alarm_audio(app: AppHandle) -> Result<Option<Settings>, String
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $d = New-Object System.Windows.Forms.OpenFileDialog
-$d.Title = 'Pilih audio alarm untuk Jarvis'
+$d.Title = 'Pilih audio alarm untuk GogoJarvis'
 $d.Filter = 'Audio (*.wav;*.mp3;*.m4a;*.wma)|*.wav;*.mp3;*.m4a;*.wma'
 $d.CheckFileExists = $true
 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {

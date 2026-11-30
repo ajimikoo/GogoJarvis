@@ -1,4 +1,4 @@
-# Cek alat build Jarvis di Windows, lalu set LIBCLANG_PATH kalau LLVM ketemu.
+# Cek alat build GogoJarvis di Windows, lalu set LIBCLANG_PATH kalau LLVM ketemu.
 # Jalankan: npm run cek   (atau: powershell -ExecutionPolicy Bypass -File scripts\cek-build.ps1)
 
 $kurang = @()
@@ -12,7 +12,7 @@ function Tulis($ok, $nama, $info) {
 }
 
 Write-Host ""
-Write-Host "Cek alat build Jarvis" -ForegroundColor Cyan
+Write-Host "Cek alat build GogoJarvis" -ForegroundColor Cyan
 Write-Host ""
 
 # 1. Rust dengan toolchain MSVC

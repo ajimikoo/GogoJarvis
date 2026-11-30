@@ -128,7 +128,7 @@ else
     assets+=(dist/latest.json)
   fi
   gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
-    --title "Jarvis $tag" --notes-file "$notes_file" --latest="$latest"
+    --title "GogoJarvis $tag" --notes-file "$notes_file" --latest="$latest"
 fi
 
 # Pra-rilis lama "terbaru" diganti rilis bernomor versi.

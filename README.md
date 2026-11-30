@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="Jarvis, asisten suara Windows di system tray" width="100%">
+<img src="docs/assets/banner.png" alt="GogoJarvis, asisten suara Windows di system tray" width="100%">
 
 <p>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=a35f00&labelColor=111317&label=rilis"></a>
@@ -11,20 +11,20 @@
 </p>
 
 **Bilang "Hey Jarvis", ucapkan perintah, selesai.**<br>
-Jarvis diam di system tray, membuka aplikasi, mengatur musik, mengetik untukmu, dan menjawab pertanyaan,<br>
+GogoJarvis diam di system tray, membuka aplikasi, mengatur musik, mengetik untukmu, dan menjawab pertanyaan,<br>
 lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-0078d4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoMTEuNHYxMS40SDB6TTEyLjYgMEgyNHYxMS40SDEyLjZ6TTAgMTIuNmgxMS40VjI0SDB6TTEyLjYgMTIuNkgyNFYyNEgxMi42eiIvPjwvc3ZnPg%3D%3D"></a>
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 
-<img src="docs/assets/preview-desktop.png" alt="Dynamic Island Jarvis: kartu jawaban di tepi atas layar, plus mode diam, mendengarkan, menunggu jawaban, notifikasi, volume, timer, musik ringkas, dan pemutar" width="100%">
+<img src="docs/assets/preview-desktop.png" alt="Dynamic Island GogoJarvis: kartu jawaban di tepi atas layar, plus mode diam, mendengarkan, menunggu jawaban, notifikasi, volume, timer, musik ringkas, dan pemutar" width="100%">
 
 </div>
 
 <br>
 
-## Kenapa Jarvis
+## Kenapa GogoJarvis
 
 <table>
 <tr>
@@ -91,11 +91,11 @@ Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfir
 
 ## Mulai dalam 3 langkah
 
-1. **Unduh dan pasang.** Ambil `Jarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
-2. **Biarkan Jarvis menyiapkan diri.** Saat pertama jalan, Jarvis langsung ke tray dan mengunduh model wake word dan Silero VAD. Suara Piper (sekitar 85 MB, sekali saja) hanya diunduh kalau suara Windows untuk bahasamu belum terpasang.
+1. **Unduh dan pasang.** Ambil `GogoJarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
+2. **Biarkan GogoJarvis menyiapkan diri.** Saat pertama jalan, GogoJarvis langsung ke tray dan mengunduh model wake word dan Silero VAD. Suara Piper (sekitar 85 MB, sekali saja) hanya diunduh kalau suara Windows untuk bahasamu belum terpasang.
 3. **Isi satu API key (opsional).** Klik ikon tray, pilih *Pengaturan*, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
 
-Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
+Tanpa API key pun GogoJarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
 
 > [!NOTE]
 > Installer belum ditandatangani sertifikat code signing, jadi SmartScreen bisa memberi peringatan. Klik *More info* lalu *Run anyway*. Lihat [Code signing](#code-signing).
@@ -113,11 +113,11 @@ Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab le
 | **Riwayat** | 300 percakapan terakhir, tersimpan lokal |
 | **Changelog** | Catatan perubahan tiap versi |
 
-Jarvis mengecek rilis baru saat mulai dan setiap 6 jam. Kalau *Perbarui otomatis* aktif, versi baru dipasang saat Jarvis sedang diam.
+GogoJarvis mengecek rilis baru saat mulai dan setiap 6 jam. Kalau *Perbarui otomatis* aktif, versi baru dipasang saat GogoJarvis sedang diam.
 
 ## Privasi
 
-Jarvis tidak punya akun, analitik, atau server sendiri.
+GogoJarvis tidak punya akun, analitik, atau server sendiri.
 
 - **Selalu lokal:** deteksi wake word, suara balasan (Windows atau Piper), riwayat, memori, dan log.
 - **Ke cloud hanya kalau kamu atur:** potongan suara perintah dan teks percakapan ke Groq atau Gemini, memakai API key milikmu sendiri.
@@ -129,7 +129,7 @@ Rincian lengkapnya ada di [PRIVACY.md](PRIVACY.md).
 
 ## Code signing
 
-Installer Jarvis **belum** ditandatangani sertifikat code signing. Installer resmi hanya yang dibangun GitHub Actions dari branch `main` dan diunggah ke [Releases](https://github.com/ajimikoo/GogoJarvis/releases); build lokal tidak pernah dirilis.
+Installer GogoJarvis **belum** ditandatangani sertifikat code signing. Installer resmi hanya yang dibangun GitHub Actions dari branch `main` dan diunggah ke [Releases](https://github.com/ajimikoo/GogoJarvis/releases); build lokal tidak pernah dirilis.
 
 ## Build sendiri
 
@@ -257,7 +257,7 @@ Semua kontributor diharapkan mengikuti [Kode Etik](CODE_OF_CONDUCT.md). Catatan 
 
 ## Terima kasih
 
-Jarvis berdiri di atas proyek-proyek open source ini:
+GogoJarvis berdiri di atas proyek-proyek open source ini:
 
 - [Tauri](https://tauri.app/) untuk aplikasi desktop dan installer
 - [openWakeWord](https://github.com/dscripka/openWakeWord) untuk deteksi "Hey Jarvis", dijalankan dengan [tract](https://github.com/sonos/tract)
