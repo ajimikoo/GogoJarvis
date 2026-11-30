@@ -73,6 +73,8 @@ pub struct Outcome {
     pub asks: bool,
     /// Tebakan model lokal untuk kalimat ini (diterima atau tidak), untuk dicatat.
     pub guess: Option<guess::Prediction>,
+    /// Jangan simpan balasan ini sebagai "jawaban terakhir" (mis. perintah salin).
+    pub skip_remember: bool,
 }
 
 impl Outcome {
@@ -90,6 +92,11 @@ impl Outcome {
 
     fn then(mut self, after: Deferred) -> Self {
         self.after = Some(after);
+        self
+    }
+
+    fn no_remember(mut self) -> Self {
+        self.skip_remember = true;
         self
     }
 }
@@ -130,15 +137,25 @@ pub fn handle(
                 | Intent::SendMessageConfirmed { .. }
         )
     {
+        let keep_single = match &intent {
+            Intent::Search(_)
+            | Intent::PlaySpotify(_)
+            | Intent::PlayYouTube(_)
+            | Intent::PlayLocal(_)
+            | Intent::Remember(_)
+            | Intent::Weather(_)
+            | Intent::CopyText(_)
+            | Intent::BrightnessUp(_)
+            | Intent::BrightnessDown(_)
+            | Intent::BrightnessSet(_) => !has_sequence_joiner(text),
+            Intent::SetAlarmAt { label, .. } | Intent::SetAlarmIn { label, .. } => {
+                !label.is_empty() && !has_sequence_joiner(text)
+            }
+            _ => false,
+        };
         match compound(text, settings) {
             Some(steps) if steps == [Intent::Unknown] => {
-                // Pertahankan hanya untuk perbaikan salah dengar kecerahan lokal
-                // (mis. Whisper memecah "naikkan kecerahan 10" menjadi "naik dan kecerahan 10").
-                let brightness_repair = matches!(
-                    intent,
-                    Intent::BrightnessUp(_) | Intent::BrightnessDown(_) | Intent::BrightnessSet(_)
-                );
-                if !brightness_repair {
+                if !keep_single {
                     intent = Intent::Unknown;
                 }
             }
@@ -202,6 +219,21 @@ fn reply(settings: &Settings, key: &str, slots: &[&str]) -> String {
         key,
         slots,
     )
+}
+
+/// Kata penyambung berurutan eksplisit ("lalu", "kemudian", "then"): menandakan dua aksi terpisah.
+fn has_sequence_joiner(text: &str) -> bool {
+    let padded = format!(" {} ", text.to_lowercase());
+    [
+        " lalu ",
+        " terus ",
+        " kemudian ",
+        " habis itu ",
+        " setelah itu ",
+        " then ",
+    ]
+    .iter()
+    .any(|j| padded.contains(j))
 }
 
 /// Kata penyambung antar langkah.
@@ -311,6 +343,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
     }
     let mut total = Outcome::default();
     let (mut said, mut actions) = (Vec::new(), Vec::new());
+    let mut any_skip_remember = false;
     let mut opened: Option<String> = None;
     for intent in fuse(steps) {
         if !alive() {
@@ -329,6 +362,11 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
         if let Intent::Open(t) = &intent {
             opened = Some(t.clone());
         }
+        if o.skip_remember {
+            any_skip_remember = true;
+        } else if !o.reply.trim().is_empty() {
+            crate::assistant::remember_reply(&o.reply);
+        }
         said.push(o.reply);
         actions.extend(o.action);
         total.after = total.after.or(o.after);
@@ -338,6 +376,7 @@ pub fn run_steps(steps: Vec<Intent>, settings: &Settings, alive: &dyn Fn() -> bo
             break;
         }
     }
+    total.skip_remember = any_skip_remember;
     total.reply = said.join(" ");
     total.action = (!actions.is_empty()).then(|| actions.join(" · "));
     total
@@ -452,6 +491,40 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
                 .with_action(l.t("Memori", "Memory"))
         }
         Intent::Briefing => say("briefing", &[&crate::briefing::build(settings)]).with_action("Briefing"),
+        Intent::Weather(city) => {
+            say("weather", &[&crate::briefing::weather_only(city.as_deref(), settings)])
+                .with_action(l.t("Cuaca", "Weather"))
+        }
+        Intent::Schedule => say("schedule", &[&crate::briefing::schedule_only(settings)])
+            .with_action(l.t("Jadwal", "Schedule")),
+        Intent::Battery => match system::battery_status() {
+            Some(st) => say("battery", &[&system::format_battery(st, l.0)])
+                .with_action(l.t("Baterai", "Battery")),
+            None => Outcome::say(l.t(
+                "Status baterai tidak tersedia.",
+                "Battery status is unavailable.",
+            ))
+            .with_action(l.t("Baterai", "Battery")),
+        },
+        Intent::ReadNotifications { summary } => {
+            say("read_notifications", &[&crate::notifications::format_recent(summary, l.0)])
+                .with_action(l.t("Notifikasi", "Notifications"))
+        }
+        Intent::CopyLastReply => match crate::assistant::last_reply() {
+            Some(text) => match crate::context::set_clipboard_text(&text) {
+                Ok(()) => say("copy_reply", &[]).with_action("Salin").no_remember(),
+                Err(e) => Outcome::say(e).no_remember(),
+            },
+            None => Outcome::say(l.t(
+                "Belum ada jawaban terakhir yang bisa disalin.",
+                "There is no previous reply to copy yet.",
+            ))
+            .no_remember(),
+        },
+        Intent::CopyText(text) => match crate::context::set_clipboard_text(&text) {
+            Ok(()) => say("copy_reply", &[]).with_action("Salin").no_remember(),
+            Err(e) => Outcome::say(e).no_remember(),
+        },
         Intent::SetAlarmAt {
             hour,
             minute,
@@ -874,6 +947,12 @@ const SITES: &[(&[&str], &str)] = &[
         &["google translate", "translate", "terjemahan"],
         "https://translate.google.com",
     ),
+    (&["google drive", "gdrive"], "https://drive.google.com"),
+    (&["google docs", "gdocs"], "https://docs.google.com"),
+    (&["google meet", "gmeet"], "https://meet.google.com"),
+    (&["google calendar"], "https://calendar.google.com"),
+    (&["google sheets", "gsheets"], "https://sheets.google.com"),
+    (&["google slides", "gslides"], "https://slides.google.com"),
     (&["github"], "https://github.com"),
     (
         &["whatsapp", "whatsapp web", "wa"],

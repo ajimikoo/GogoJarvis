@@ -46,6 +46,10 @@
         <div class="group">
           <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat Jarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
             <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
+          <div class="row"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar (1 baris di pemutar mini, 3 baris saat kursor diarahkan) dan menyimpannya di cache lokal.</span></div>
+            <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
+          <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Otomatis senyap saat layar penuh.</span></div>
+            <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Tampilkan jam di Dynamic Island</b><span>Menampilkan jam saat ini (HH:MM) di pulau ketika siaga maupun saat pemutar mini tampil.</span></div>
             <button class="switch" role="switch" id="island_clock" aria-checked="false" aria-label="Tampilkan jam di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Tampilkan ikon baterai di Dynamic Island</b><span>Menampilkan ikon baterai melingkar (dengan ikon petir di tengah saat charger tercolok) di pulau saat siaga dan pemutar mini.</span></div>
@@ -55,6 +59,8 @@
             <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
           <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama Jarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau Jarvis keluar.</span></div>
             <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
+          <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
+            <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
             <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
           <div class="row"><div class="lbl"><b>Ringkas Dynamic Island saat jendela diperbesar</b><span>Pulau menjadi garis saat jendela di-maximize atau masuk layar penuh. Arahkan kursor ke garis untuk membukanya. Saat opsi mati, pulau tersembunyi ketika siaga dalam mode layar penuh.</span></div>
@@ -82,8 +88,8 @@
         <p class="muted heard" id="heard">Terakhir terdengar: belum ada. Coba ucapkan “Hey Jarvis” lalu lihat apa yang ditangkap di sini.</p>
 
         <div class="group">
-          <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>“Hey Jarvis” dan “Hey Luna” langsung punya model wake word siap pakai, jadi paling ringan dan paling akurat. Prefix lain perlu model yang dilatih sendiri.</span></div>
-            <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Jarvis">Jarvis</button><button data-value="Friday">Friday</button><button data-value="Atlas">Atlas</button><button data-value="Nova">Nova</button><button data-value="Wok">Wok</button></div></div>
+          <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Tiap prefix punya model wake word siap pakai yang diunduh sekali dari sini. “Hey Jarvis” adalah bawaan dan paling teruji.</span></div>
+            <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Alexa">Alexa</button></div></div>
           <div class="row"><div class="lbl"><b id="wake_title">Model wake word</b><span id="wake_note"></span></div>
             <button class="btn primary" id="wake_download">Unduh</button></div>
           <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>
@@ -191,7 +197,12 @@
       <section class="panel" data-panel="perintah" hidden>
         <div class="p-head">
           <div><h1>Perintah &amp; aplikasi</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI. Tabel ini dicek lebih dulu.</p></div>
-          <button class="btn primary" id="cmd_add">Tambah perintah</button>
+          <div class="actions">
+            <button class="btn" id="cmd_export" title="Simpan perintah buatan sendiri ke file JSON">Ekspor</button>
+            <button class="btn" id="cmd_import" title="Gabungkan perintah dari file JSON">Impor</button>
+            <button class="btn primary" id="cmd_add">Tambah perintah</button>
+            <input type="file" id="cmd_import_file" accept=".json,application/json" hidden>
+          </div>
         </div>
         <div class="group" id="cmd_list"></div>
         <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
@@ -263,8 +274,10 @@
         </div>
         <div class="group">
           <div class="row"><div class="lbl"><b>Simpan riwayat</b><span>Maksimal 300 percakapan terakhir.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Simpan riwayat"></button></div>
+          <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Cari ucapan, balasan, atau aksi…" aria-label="Cari riwayat"></div>
         </div>
         <div class="group" id="history_list"></div>
+        <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Muat lebih banyak</button></div>
         <p class="muted small" id="history_empty">Belum ada percakapan.</p>
       </section>
       <section class="panel" data-panel="changelog" hidden>

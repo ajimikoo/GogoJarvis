@@ -3,7 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::assistant::AssistantState;
-use crate::overlay::Model;
+use crate::overlay::{Model, UpdateNotice};
 
 pub const ANIMATION_MS: u32 = 16;
 
@@ -50,16 +50,26 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
 pub const MINI_WIDTH: f32 = 300.0;
 pub const MINI_CLOCK_EXTRA: f32 = 48.0;
 pub const MINI_BATTERY_EXTRA: f32 = 28.0;
-pub const PLAYER_WIDTH: f32 = 380.0;
+pub const PLAYER_WIDTH: f32 = 400.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
+pub const HUD_WIDTH: f32 = 228.0;
+
+/// Lebar baris kabar pembaruan (36 px, satu baris).
+pub fn update_line_width(n: &UpdateNotice) -> f32 {
+    match n {
+        UpdateNotice::Done { .. } => 250.0,
+        UpdateNotice::Failed => 310.0,
+        _ => 300.0,
+    }
+}
 
 /// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
 pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
     match (show_clock, show_battery) {
-        (true, true) => (166.0, 26.0, 13.0),
-        (true, false) => (134.0, 26.0, 13.0),
-        (false, true) => (114.0, 26.0, 13.0),
-        (false, false) => (88.0, 23.0, 10.0),
+        (true, true) => (168.0, 28.0, 14.0),
+        (true, false) => (136.0, 28.0, 14.0),
+        (false, true) => (116.0, 28.0, 14.0),
+        (false, false) => (88.0, 28.0, 14.0),
     }
 }
 
@@ -118,10 +128,15 @@ pub enum Mode {
     Compact,
     Card,
     Notify,
+    HudPeek,
     Mini,
     Player,
     /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
     Timer,
+    /// Kartu "Update tersedia" dengan tombol Pasang / Nanti.
+    UpdateCard,
+    /// Satu baris kabar pembaruan: mengunduh, memasang, selesai, gagal.
+    UpdateLine,
 }
 
 impl Mode {
@@ -171,7 +186,10 @@ pub fn mode_with_display(
         Mode::CollapsedLine
     } else if window == WindowMode::Fullscreen
         && !line
-        && (matches!(mode, Mode::Idle | Mode::Timer) || mode.is_media())
+        && (matches!(
+            mode,
+            Mode::Idle | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
+        ) || mode.is_media())
     {
         Mode::None
     } else {
@@ -190,6 +208,18 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         }
     } else if m.notification.is_some() {
         Mode::Notify
+    } else if m
+        .volume_hud
+        .as_ref()
+        .is_some_and(|h| h.until > std::time::Instant::now())
+    {
+        Mode::HudPeek
+    } else if let Some(update) = &m.update {
+        if update.is_card() {
+            Mode::UpdateCard
+        } else {
+            Mode::UpdateLine
+        }
     } else if m.media.is_some() {
         if hover {
             Mode::Player
@@ -274,6 +304,7 @@ mod tests {
             title: "Pesan baru".into(),
             body: "Halo".into(),
             accent: 0x5865f2,
+            icon: None,
         });
         assert_eq!(mode_of(&m, false), Mode::Notify);
         m.active = true;
@@ -296,6 +327,34 @@ mod tests {
     }
 
     #[test]
+    fn update_notice_sits_between_notifications_and_music() {
+        let mut m = Model {
+            update: Some(UpdateNotice::Available {
+                version: "0.6.31".into(),
+                current: "0.6.24".into(),
+            }),
+            media: Some(NowPlaying::default()),
+            ..Default::default()
+        };
+        assert_eq!(mode_of(&m, false), Mode::UpdateCard);
+        m.update = Some(UpdateNotice::Downloading {
+            version: "0.6.31".into(),
+            percent: Some(40),
+        });
+        assert_eq!(mode_of(&m, false), Mode::UpdateLine);
+        // Asisten yang aktif selalu menang.
+        m.active = true;
+        m.assistant.state = AssistantState::Thinking;
+        assert_eq!(mode_of(&m, false), Mode::Card);
+        // Baris kabar disembunyikan saat layar penuh tanpa garis, seperti mode diam.
+        m.active = false;
+        assert_eq!(
+            mode_with_display(&m, false, WindowMode::Fullscreen, false),
+            Mode::None
+        );
+    }
+
+    #[test]
     fn clock_interval_waits_for_next_minute() {
         assert_eq!(ms_until_next_minute(0, 0), 60_000);
         assert_eq!(ms_until_next_minute(30, 500), 29_500);
@@ -304,10 +363,10 @@ mod tests {
 
     #[test]
     fn idle_and_mini_sizes_adapt_to_clock_and_battery() {
-        assert_eq!(idle_dimensions(false, false), (88.0, 23.0, 10.0));
-        assert_eq!(idle_dimensions(true, false), (134.0, 26.0, 13.0));
-        assert_eq!(idle_dimensions(false, true), (114.0, 26.0, 13.0));
-        assert_eq!(idle_dimensions(true, true), (166.0, 26.0, 13.0));
+        assert_eq!(idle_dimensions(false, false), (88.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(true, false), (136.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(false, true), (116.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(true, true), (168.0, 28.0, 14.0));
         assert_eq!(mini_width(false, false), MINI_WIDTH);
         assert_eq!(
             mini_width(true, true),

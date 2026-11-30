@@ -34,7 +34,7 @@ pub enum CommandKind {
     Shell,
 }
 
-/// Gaya bicara dan suara untuk satu wake word (Jarvis, Friday, Nova, …).
+/// Gaya bicara dan suara untuk satu wake word (Jarvis, Luna, …).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Persona {
@@ -78,14 +78,9 @@ pub fn default_personas() -> Vec<Persona> {
             "Ramah, lembut, dan membantu dengan bahasa santai tapi tetap ringkas.",
         ),
         p(
-            "Friday",
-            110,
-            "Ceria, santai, dan akrab seperti teman dekat. Hangat tapi tetap singkat.",
-        ),
-        p(
-            "Nova",
-            115,
-            "Lugas dan sangat ringkas, langsung ke inti, sesekali jenaka.",
+            "Alexa",
+            100,
+            "Sopan, jelas, dan to the point seperti asisten rumah yang efisien.",
         ),
     ]
 }
@@ -142,6 +137,10 @@ pub struct Settings {
     pub overlay_position: OverlayPosition,
     /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
     pub island_media: bool,
+    /// Pulau: tampilkan lirik sinkron (opt-in via LRCLIB + cache lokal) saat memutar lagu.
+    pub island_lyrics: bool,
+    /// Pulau: tampilkan HUD volume singkat saat volume atau mute Windows berubah.
+    pub island_volume_hud: bool,
     /// Pulau: tampilkan jam (HH:MM) di Dynamic Island saat siaga dan pemutar mini.
     pub island_clock: bool,
     /// Pulau: tampilkan ikon baterai melingkar (dengan petir saat cas) di Dynamic Island.
@@ -150,6 +149,8 @@ pub struct Settings {
     pub island_notifications: bool,
     /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
     pub island_hide_windows_banner: bool,
+    /// Pulau: kabari saat versi baru tersedia, sedang dipasang, dan selesai.
+    pub island_update_notif: bool,
     /// Bacakan pesan chat yang masuk (WhatsApp, Discord, dll.) beserta nama pengirimnya.
     pub read_incoming_messages: bool,
     /// Nada dering alarm aktif: bawaan ("classic", "radar", "gentle", "digital", "morning")
@@ -165,7 +166,7 @@ pub struct Settings {
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
     pub hide_after_secs: u8,
-    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Friday").
+    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Alexa").
     pub prefix: String,
     /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
     pub mic_device: Option<String>,
@@ -233,10 +234,13 @@ impl Default for Settings {
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
             island_media: true,
+            island_lyrics: false,
+            island_volume_hud: true,
             island_clock: true,
-            island_battery: true,
+            island_battery: false,
             island_notifications: true,
             island_hide_windows_banner: true,
+            island_update_notif: true,
             read_incoming_messages: false,
             alarm_ringtone: "classic".into(),
             alarm_custom_tones: Vec::new(),
@@ -339,6 +343,16 @@ impl Settings {
             };
         }
         self.personas.retain(|p| !p.word.trim().is_empty());
+        // Lengkapi persona bawaan yang belum ada (mis. wake word baru) tanpa menyentuh yang diubah pengguna.
+        for preset in default_personas() {
+            if !self
+                .personas
+                .iter()
+                .any(|p| p.word.trim().eq_ignore_ascii_case(&preset.word))
+            {
+                self.personas.push(preset);
+            }
+        }
         for p in &mut self.personas {
             p.word = p.word.trim().to_string();
             p.speed = p.speed.clamp(50, 200);
@@ -481,8 +495,9 @@ mod tests {
         );
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
-        assert!(def.island_battery);
+        assert!(!def.island_battery);
         assert!(!def.read_incoming_messages);
+        assert!(def.island_update_notif);
         assert_eq!(def.alarm_ringtone, "classic");
     }
 }

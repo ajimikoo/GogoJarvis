@@ -13,6 +13,15 @@ use tauri::AppHandle;
 
 use crate::assistant::StatePayload;
 use crate::island::NowPlaying;
+use crate::lyrics::SyncedLyrics;
+
+/// HUD volume singkat (~1,8 detik) saat volume atau status bisu Windows berubah.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeHud {
+    pub percent: u8,
+    pub muted: bool,
+    pub until: std::time::Instant,
+}
 
 /// Notifikasi banner Windows yang ditampilkan sementara di Dynamic Island.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +32,33 @@ pub struct NotificationBanner {
     pub body: String,
     /// Warna aksen RGB 24-bit untuk badge notifikasi.
     pub accent: u32,
+    /// Ikon aplikasi dari Windows; tanpa ini pulau memakai huruf awal nama aplikasi.
+    pub icon: Option<std::sync::Arc<crate::island::Artwork>>,
+}
+
+/// Kabar pembaruan Jarvis di pulau (opsi "Notif update di pulau").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateNotice {
+    /// Versi baru tersedia; kartu dengan tombol Pasang dan Nanti.
+    Available { version: String, current: String },
+    /// Satu baris saat mengunduh, dengan persen kalau ukurannya diketahui.
+    Downloading {
+        version: String,
+        percent: Option<u8>,
+    },
+    /// Tepat sebelum installer menutup Jarvis.
+    Installing { version: String },
+    /// Sekali setelah Jarvis terbuka dengan versi baru.
+    Done { version: String },
+    /// Unduh atau pasang gagal.
+    Failed,
+}
+
+impl UpdateNotice {
+    /// Kartu yang bisa diklik (bukan baris tembus klik).
+    pub fn is_card(&self) -> bool {
+        matches!(self, Self::Available { .. })
+    }
 }
 
 /// Apa yang harus digambar pulau.
@@ -33,6 +69,10 @@ pub struct Model {
     pub assistant: StatePayload,
     /// Lagu untuk pemutar mini, kecuali sudah dijeda terlalu lama.
     pub media: Option<NowPlaying>,
+    /// Lirik sinkron (opsional/opt-in via LRCLIB) untuk lagu yang sedang diputar.
+    pub lyrics: Option<SyncedLyrics>,
+    /// HUD volume singkat saat volume/mute Windows berubah.
+    pub volume_hud: Option<VolumeHud>,
     /// Notifikasi Windows aktif yang sedang ditampilkan di pulau.
     pub notification: Option<NotificationBanner>,
     /// Tampilkan jam lokal (HH:MM) di pulau saat siaga & pemutar mini.
@@ -42,6 +82,8 @@ pub struct Model {
     pub fullscreen_line: bool,
     /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
     pub timer: Option<IslandTimer>,
+    /// Kabar pembaruan yang sedang tampil.
+    pub update: Option<UpdateNotice>,
 }
 
 /// Hitung mundur di pulau.
@@ -103,6 +145,40 @@ pub fn set_battery(enabled: bool) {
     update(|m| m.battery = enabled);
 }
 
+/// Tampilkan (atau hilangkan bila `None`) kabar pembaruan di pulau.
+pub fn set_update(notice: Option<UpdateNotice>) {
+    let same = model().lock().unwrap().update == notice;
+    if !same {
+        update(|m| m.update = notice);
+    }
+}
+
+/// Hapus kabar pembaruan hanya bila masih cocok. Pengecekan dan penghapusan berjalan
+/// dalam satu kunci, jadi kabar baru yang terbit di sela-selanya tidak ikut terhapus.
+/// `still` harus murni: jangan memanggil fungsi `overlay` di dalamnya.
+pub fn clear_update_if(still: impl Fn(&UpdateNotice) -> bool) {
+    let cleared = {
+        let mut m = model().lock().unwrap();
+        if m.update.as_ref().is_some_and(still) {
+            m.update = None;
+            true
+        } else {
+            false
+        }
+    };
+    #[cfg(windows)]
+    if cleared {
+        crate::island_view::wake();
+    }
+    #[cfg(not(windows))]
+    let _ = cleared;
+}
+
+/// Kabar pembaruan yang sedang tampil.
+pub fn current_update() -> Option<UpdateNotice> {
+    model().lock().unwrap().update.clone()
+}
+
 /// Tampilkan (atau hilangkan bila `None`) banner notifikasi di pulau.
 pub fn set_notification(banner: Option<NotificationBanner>) {
     update(|m| m.notification = banner);
@@ -135,6 +211,54 @@ pub fn state(p: &StatePayload) {
 /// Dipanggil pembaca media setiap lagu yang tampil berubah (atau hilang).
 pub fn set_media(_app: &AppHandle, media: Option<NowPlaying>) {
     update(|m| m.media = media);
+}
+
+/// Perbarui lirik sinkron yang tampil pada mode pemutar media.
+pub fn set_lyrics(lyrics: Option<SyncedLyrics>) {
+    let same = model().lock().unwrap().lyrics == lyrics;
+    if !same {
+        update(|m| m.lyrics = lyrics);
+    }
+}
+
+/// Tampilkan HUD volume singkat (~1,8 detik) di Dynamic Island.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_volume_hud(percent: u8, muted: bool) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1800);
+    update(|m| {
+        m.volume_hud = Some(VolumeHud {
+            percent,
+            muted,
+            until,
+        });
+    });
+}
+
+/// Sembunyikan HUD volume segera (mis. saat opsi dimatikan).
+pub fn clear_volume_hud() {
+    let has = model().lock().unwrap().volume_hud.is_some();
+    if has {
+        update(|m| m.volume_hud = None);
+    }
+}
+
+/// Bersihkan HUD volume yang sudah melewati batas waktunya.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn clear_expired_volume_hud(now: std::time::Instant) -> bool {
+    let expired = model()
+        .lock()
+        .unwrap()
+        .volume_hud
+        .as_ref()
+        .is_some_and(|h| h.until <= now);
+    if expired {
+        update(|m| {
+            if m.volume_hud.as_ref().is_some_and(|h| h.until <= now) {
+                m.volume_hud = None;
+            }
+        });
+    }
+    expired
 }
 
 /// Tombol pemutar mini ditekan: ganti ikon langsung, lagu sebenarnya menyusul dari event.

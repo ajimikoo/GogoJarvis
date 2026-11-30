@@ -8,6 +8,7 @@
 //! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 
 mod alarm;
+mod app_icon;
 mod assistant;
 mod brain;
 mod briefing;
@@ -19,10 +20,12 @@ mod guesses;
 mod hands;
 mod history;
 mod hotkey;
+mod hud;
 mod island;
 mod island_anim;
 #[cfg(windows)]
 mod island_view;
+mod lyrics;
 mod memory;
 mod mic_mute;
 mod misses;
@@ -60,6 +63,7 @@ pub fn run() {
     crashlog::init(log_dir());
     memory::init(data_dir());
     alarm::init(data_dir());
+    lyrics::init(data_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
@@ -123,6 +127,7 @@ pub fn run() {
             alarm::start(&handle);
             island::start(&handle);
             notifications::start(&handle);
+            hud::start(current.island_volume_hud);
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())

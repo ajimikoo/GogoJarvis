@@ -102,33 +102,52 @@ async fn send_gemini(
         "id" => "Bahasa Indonesia",
         _ => "bahasa yang diucapkan",
     };
-    let body = serde_json::json!({
-        "contents": [{"parts": [
-            {"text": format!(
-                "Transkripsikan ucapan dalam audio ini kata per kata dalam {lang}. \
-                 Ini perintah suara untuk asisten komputer. Tulis HANYA transkripnya, tanpa \
-                 komentar, tanpa tanda kutip. Kalau tidak ada ucapan yang jelas, jawab kosong."
-            )},
-            {"inline_data": {"mime_type": "audio/wav", "data": base64(&wav(audio))}}
-        ]}],
-        "generationConfig": {"temperature": 0, "maxOutputTokens": 1024}
-    });
+    let make_body = |with_thinking: bool| {
+        let mut cfg = serde_json::json!({"temperature": 0, "maxOutputTokens": 1024});
+        if with_thinking {
+            cfg["thinkingConfig"] = serde_json::json!({"thinkingBudget": 0});
+        }
+        serde_json::json!({
+            "contents": [{"parts": [
+                {"text": format!(
+                    "Transkripsikan ucapan dalam audio ini kata per kata dalam {lang}. \
+                     Ini perintah suara untuk asisten komputer. Tulis HANYA transkripnya, tanpa \
+                     komentar, tanpa tanda kutip. Kalau tidak ada ucapan yang jelas, jawab kosong."
+                )},
+                {"inline_data": {"mime_type": "audio/wav", "data": base64(&wav(audio))}}
+            ]}],
+            "generationConfig": cfg
+        })
+    };
     let url =
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
-    let res = crate::net::client()
-        .post(url)
-        .timeout(Duration::from_secs(15))
-        .header("x-goog-api-key", key)
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .map_err(|e| {
-            log::warn!("gemini stt: {e}");
-            "Tidak bisa menghubungi Gemini. Periksa koneksi internet.".to_string()
-        })?;
-    let status = res.status();
-    let text = res.text().await.map_err(|e| e.to_string())?;
+    let send = |with_thinking: bool| {
+        let url = url.clone();
+        let body = make_body(with_thinking).to_string();
+        async move {
+            crate::net::client()
+                .post(url)
+                .timeout(Duration::from_secs(15))
+                .header("x-goog-api-key", key)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| {
+                    log::warn!("gemini stt: {e}");
+                    "Tidak bisa menghubungi Gemini. Periksa koneksi internet.".to_string()
+                })
+        }
+    };
+    let mut res = send(true).await?;
+    let mut status = res.status();
+    let mut text = res.text().await.map_err(|e| e.to_string())?;
+    if status.as_u16() == 400 && text.to_lowercase().contains("thinking") {
+        // Model Gemini lama belum mendukung thinkingConfig: ulang sekali tanpa field itu.
+        res = send(false).await?;
+        status = res.status();
+        text = res.text().await.map_err(|e| e.to_string())?;
+    }
     if !status.is_success() {
         log::warn!("gemini stt {status} ({model})");
         return Err(match status.as_u16() {

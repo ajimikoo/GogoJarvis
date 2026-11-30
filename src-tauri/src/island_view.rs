@@ -52,10 +52,10 @@ use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
     bar_scales, idle_blink, idle_dimensions, mini_width, mode_with_display, ms_until_next_minute,
-    player_reveal, wave, Mode, Smooth, WindowMode, ANIMATION_MS, MINI_WIDTH, NOTIFY_WIDTH,
-    PLAYER_WIDTH,
+    player_reveal, update_line_width, wave, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH,
+    MINI_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
 };
-use crate::overlay::{self, Model, NotificationBanner};
+use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
 const WIN_W: f32 = 600.0;
@@ -71,8 +71,8 @@ const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
 const BATTERY_REFRESH_MS: u32 = 15_000;
 const TIMER_WIDTH: f32 = 250.0;
-const CARD_WIDTH: f32 = 520.0;
-const COLLAPSED_LINE_WIDTH: f32 = 108.0;
+const CARD_WIDTH: f32 = 480.0;
+const COLLAPSED_LINE_WIDTH: f32 = 80.0;
 const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 /// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
 const MOUSE_LEAVE: u32 = 0x02A3;
@@ -117,9 +117,6 @@ const WHITE: u32 = 0xffffff;
 const AMBER: u32 = 0xf0a030;
 const SIGNAL_RED: u32 = 0xe5483b;
 const J_BONE: u32 = 0xede7db;
-const SPOTIFY: u32 = 0x1ed760;
-const YOUTUBE: u32 = 0xff5555;
-const BROWSER: u32 = 0xd6dde8;
 
 // ---------------------------------------------------------------- tampilan
 
@@ -132,6 +129,8 @@ struct Gfx {
     dw: IDWriteFactory,
     dpi: u32,
     cover: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
+    /// Ikon aplikasi untuk banner notifikasi yang sedang tampil.
+    notify_icon: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
     mini_label: Option<MiniLabel>,
     shape: Option<IslandShape>,
 }
@@ -156,6 +155,8 @@ struct View {
     hover: bool,
     window_mode: WindowMode,
     line_hover: bool,
+    idle_hover: bool,
+    hover_btn: Option<&'static str>,
     tracking: bool,
     started: Instant,
     last_frame: Instant,
@@ -166,6 +167,8 @@ struct View {
     hit: PlayerHit,
     painted_notify_id: Option<u64>,
     pressed_notify_id: Option<u64>,
+    /// Tombol mouse ditekan di atas kartu "Update tersedia".
+    pressed_update: bool,
     transparent: bool,
 }
 
@@ -220,6 +223,10 @@ struct SceneFrame {
     media_position: u64,
     clock_now: DateTime<Local>,
     battery: Option<BatteryInfo>,
+    /// Kursor di atas pulau saat siaga: baterai menampilkan persennya.
+    idle_hover: bool,
+    /// Tombol pemutar yang sedang di bawah kursor.
+    hover_btn: Option<&'static str>,
 }
 
 struct FadingScene {
@@ -233,6 +240,8 @@ struct PlayerHit {
     /// Tombol pemutar (x, y, ukuran, aksi) dalam DIP, dari frame terakhir.
     buttons: Vec<(f32, f32, f32, &'static str)>,
     seek_area: Option<(D2D_RECT_F, u64)>,
+    /// Tombol kartu "Update tersedia" (kotak, aksi) dalam DIP.
+    update: Vec<(D2D_RECT_F, &'static str)>,
 }
 
 fn run() -> Result<()> {
@@ -291,6 +300,8 @@ fn run() -> Result<()> {
             hover: false,
             window_mode: window_mode_on_primary(),
             line_hover: false,
+            idle_hover: false,
+            hover_btn: None,
             tracking: false,
             started: now,
             last_frame: now,
@@ -301,6 +312,7 @@ fn run() -> Result<()> {
             hit: PlayerHit::default(),
             painted_notify_id: None,
             pressed_notify_id: None,
+            pressed_update: false,
             transparent: true,
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
@@ -432,6 +444,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
             | WM_MOUSEMOVE
+            | WM_SETCURSOR
             | MOUSE_LEAVE
             | WM_LBUTTONDOWN
             | WM_LBUTTONUP
@@ -485,6 +498,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 // SAFETY: struktur lengkap untuk jendela ini.
                 view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
             }
+            {
+                let scale = view.scale();
+                let x = (lp.0 & 0xffff) as i16 as f32 / scale;
+                let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
+                view.pointer_moved(x, y);
+            }
             if view.scene.mode == Mode::CollapsedLine {
                 view.line_hover = true;
                 view.on_model();
@@ -497,7 +516,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let (mx, my) = if view.scene.model.clock || show_batt {
                     ((WIN_W - w) / 2.0 + 28.0, h / 2.0)
                 } else {
-                    (WIN_W / 2.0, 11.5)
+                    (WIN_W / 2.0, 14.0)
                 };
                 view.update_gaze([
                     ((x - mx) / 9.0).clamp(-5.0, 5.0),
@@ -512,6 +531,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         MOUSE_LEAVE => {
             view.tracking = false;
             view.pressed_notify_id = None;
+            view.pressed_update = false;
             if view.scene.mode == Mode::Idle {
                 view.update_gaze([0.0; 2]);
             }
@@ -520,7 +540,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 view.line_hover = false;
                 view.on_model();
             }
+            if view.hover_btn.is_some() || view.idle_hover {
+                view.hover_btn = None;
+                view.idle_hover = false;
+                view.schedule(ANIMATION_MS);
+            }
             LRESULT(0)
+        }
+        // Kursor tangan saat di atas tombol pemutar.
+        WM_SETCURSOR => {
+            if view.hover_btn.is_some() && (lp.0 & 0xffff) == 1 {
+                // SAFETY: kursor sistem bawaan, tidak perlu dilepas.
+                unsafe {
+                    if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(Some(cursor));
+                    }
+                }
+                return LRESULT(1);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_LBUTTONDOWN => {
             let scale = view.scale();
@@ -673,8 +711,10 @@ impl View {
             }
             self.y.target = 0.0;
         }
-        let click_through = matches!(mode, Mode::Compact | Mode::Card | Mode::Timer)
-            && !(can_reveal && self.line_hover);
+        let click_through = matches!(
+            mode,
+            Mode::Compact | Mode::Card | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
+        ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         self.schedule(ANIMATION_MS);
     }
@@ -788,6 +828,18 @@ impl View {
             return;
         }
         let now = Instant::now();
+        if mode == Mode::HudPeek
+            && self
+                .scene
+                .model
+                .volume_hud
+                .as_ref()
+                .map_or(true, |h| h.until <= now)
+        {
+            overlay::clear_expired_volume_hud(now);
+            self.on_model();
+            return;
+        }
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
@@ -806,10 +858,22 @@ impl View {
                 let (w, h, r) = idle_dimensions(self.scene.model.clock, show_battery);
                 self.target_size(w, h, r)
             }
-            Mode::Compact => self.target_size(self.scene.compact_width(), 44.0, 22.0),
+            Mode::Compact => self.target_size(self.scene.compact_width(), MINI_HEIGHT, 18.0),
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
-            Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0),
+            Mode::HudPeek => self.target_size(HUD_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Notify | Mode::UpdateCard => {
+                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0)
+            }
+            Mode::UpdateLine => {
+                let width = self
+                    .scene
+                    .model
+                    .update
+                    .as_ref()
+                    .map_or(300.0, update_line_width);
+                self.target_size(width, MINI_HEIGHT, 18.0)
+            }
             Mode::Mini => self.target_size(
                 mini_width(self.scene.model.clock, show_battery),
                 MINI_HEIGHT,
@@ -822,7 +886,16 @@ impl View {
                     .media
                     .as_ref()
                     .is_some_and(|m| m.duration_ms > 0);
-                self.target_size(PLAYER_WIDTH, if has_timeline { 86.0 } else { 64.0 }, 26.0);
+                let extra_lyrics = if self.scene.model.lyrics.is_some() {
+                    54.0
+                } else {
+                    0.0
+                };
+                self.target_size(
+                    PLAYER_WIDTH,
+                    if has_timeline { 104.0 } else { 76.0 } + extra_lyrics,
+                    28.0,
+                );
             }
             _ => {}
         }
@@ -888,11 +961,18 @@ impl View {
                         blink
                     }
                 }
-                Mode::Mini => status_refresh,
                 Mode::Notify => self.clock_interval(clock_now),
+                Mode::Mini => self.mini_interval(status_refresh, frame.media_position),
+                Mode::HudPeek => self.scene.model.volume_hud.as_ref().map_or(0, |h| {
+                    h.until
+                        .saturating_duration_since(now)
+                        .as_millis()
+                        .clamp(16, 2000) as u32
+                }),
                 // Hitung mundur: cukup sekali per detik.
                 Mode::Timer => 1000,
-                Mode::Player => self.scene.timeline_interval(frame.media_position),
+                Mode::UpdateCard => self.clock_interval(clock_now),
+                Mode::Player => self.player_interval(frame.media_position),
                 _ => 0,
             }
         };
@@ -917,6 +997,41 @@ impl View {
             (0, b) => b,
             (c, 0) => c,
             (c, b) => c.min(b),
+        }
+    }
+
+    fn lyric_interval(&self, position: u64) -> u32 {
+        let Some(media) = self.scene.model.media.as_ref().filter(|m| m.playing) else {
+            return 0;
+        };
+        let Some(lyrics) = self.scene.model.lyrics.as_ref() else {
+            return 0;
+        };
+        if media.duration_ms > 0 && position >= media.duration_ms {
+            return 0;
+        }
+        let next_idx = lyrics.lines.partition_point(|l| l.time_ms <= position);
+        lyrics.lines.get(next_idx).map_or(0, |l| {
+            l.time_ms.saturating_sub(position).clamp(33, 5000) as u32
+        })
+    }
+
+    fn mini_interval(&self, status_refresh: u32, position: u64) -> u32 {
+        match (status_refresh, self.lyric_interval(position)) {
+            (0, l) => l,
+            (s, 0) => s,
+            (s, l) => s.min(l),
+        }
+    }
+
+    fn player_interval(&self, position: u64) -> u32 {
+        match (
+            self.scene.timeline_interval(position),
+            self.lyric_interval(position),
+        ) {
+            (0, l) => l,
+            (t, 0) => t,
+            (t, l) => t.min(l),
         }
     }
 
@@ -954,6 +1069,39 @@ impl View {
         }
     }
 
+    /// Tombol kartu "Update tersedia" di (x, y) dalam DIP.
+    fn update_button_at(&self, x: f32, y: f32) -> Option<&'static str> {
+        self.hit
+            .update
+            .iter()
+            .find(|(r, _)| (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y))
+            .map(|b| b.1)
+    }
+
+    /// Tombol pemutar di (x, y) dalam DIP; area klik 34 px per tombol.
+    fn button_at(&self, x: f32, y: f32) -> Option<&'static str> {
+        self.hit
+            .buttons
+            .iter()
+            .find(|(bx, by, s, _)| x >= *bx && x <= bx + s && y >= *by && y <= by + s)
+            .map(|b| b.3)
+    }
+
+    /// Perbarui status hover; gambar ulang hanya bila berubah.
+    fn pointer_moved(&mut self, x: f32, y: f32) {
+        let btn = match self.scene.mode {
+            Mode::Player => self.button_at(x, y - self.y.value),
+            Mode::UpdateCard => self.update_button_at(x, y - self.y.value),
+            _ => None,
+        };
+        let idle = self.scene.mode == Mode::Idle;
+        if btn != self.hover_btn || idle != self.idle_hover {
+            self.hover_btn = btn;
+            self.idle_hover = idle;
+            self.schedule(ANIMATION_MS);
+        }
+    }
+
     fn press(&mut self, x: f32, y: f32) {
         let y = y - self.y.value;
         let x0 = (WIN_W - self.w.value) / 2.0;
@@ -963,12 +1111,22 @@ impl View {
         } else {
             None
         };
+        self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
     }
 
     fn click(&mut self, x: f32, y: f32) {
         let pressed = self.pressed_notify_id.take();
+        let pressed_update = std::mem::take(&mut self.pressed_update);
         let y = y - self.y.value;
         if !(0.0..=self.h.value).contains(&y) {
+            return;
+        }
+        if self.scene.mode == Mode::UpdateCard {
+            let x0 = (WIN_W - self.w.value) / 2.0;
+            if pressed_update && (x0..=x0 + self.w.value).contains(&x) {
+                let action = self.update_button_at(x, y).unwrap_or("close");
+                crate::updater::island_action(action);
+            }
             return;
         }
         if self.scene.mode == Mode::Notify {
@@ -981,7 +1139,8 @@ impl View {
             }
             return;
         }
-        if pressed.is_some() {
+        if pressed.is_some() || pressed_update {
+            // Tekan dimulai di kartu/banner yang sudah hilang: jangan jatuh ke kontrol pemutar.
             return;
         }
         if self.scene.mode != Mode::Player {
@@ -999,12 +1158,7 @@ impl View {
                 return;
             }
         }
-        let hit = self
-            .hit
-            .buttons
-            .iter()
-            .find(|(bx, by, s, _)| x >= *bx && x <= bx + s && y >= *by && y <= by + s)
-            .map(|b| b.3);
+        let hit = self.button_at(x, y);
         if let Some(action) = hit {
             match island::media_control(action.to_string()) {
                 Ok(()) if action == "toggle" => overlay::toggled_locally(),
@@ -1053,6 +1207,8 @@ impl View {
             media_position: self.scene.position_at(now),
             clock_now,
             battery,
+            idle_hover: self.idle_hover,
+            hover_btn: self.hover_btn,
         }
     }
 
@@ -1063,6 +1219,7 @@ impl View {
             dc: &dc,
             dw: &g.dw,
             cover: None,
+            icon: None,
             opacity: 1.0,
         };
         let (w, h, r) = (self.w.value, self.h.value, self.r.value);
@@ -1082,6 +1239,16 @@ impl View {
             dc.BeginDraw();
             dc.Clear(Some(&rgba(0, 0.0)));
             dc.SetTransform(&Matrix3x2::translation(0.0, self.y.value));
+        }
+        if h > 12.0 {
+            // Bayangan lembut di bawah pulau (tanpa glow berwarna), muat di dalam region jendela.
+            for i in 1..=4 {
+                let d = i as f32 * 2.0;
+                p.fill_round([x0 + 3.0, h - 8.0, x1 - 3.0, h + d], r + d * 0.5, 0, 0.09)?;
+            }
+        }
+        // SAFETY: menggambar ke target milik swap chain jendela ini.
+        unsafe {
             dc.FillGeometry(shape, &backdrop, None);
             dc.PushAxisAlignedClip(
                 &D2D_RECT_F {
@@ -1095,6 +1262,7 @@ impl View {
         }
         self.hit.buttons.clear();
         self.hit.seek_area = None;
+        self.hit.update.clear();
         let draw = (|| {
             let mut ignored = PlayerHit::default();
             for previous in &mut self.outgoing {
@@ -1121,6 +1289,9 @@ impl View {
                 g.cover = None;
                 g.mini_label = None;
             }
+            if self.scene.model.notification.is_none() && self.outgoing.is_empty() {
+                g.notify_icon = None;
+            }
             Ok(want)
         }
     }
@@ -1129,9 +1300,9 @@ impl View {
 impl Scene {
     fn compact_width(&self) -> f32 {
         if self.model.assistant.partial.trim().is_empty() {
-            240.0
+            220.0
         } else {
-            460.0
+            400.0
         }
     }
 
@@ -1175,11 +1346,17 @@ impl Gfx {
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
         let reveal = frame.player_reveal;
+        let notify_icon = scene
+            .model
+            .notification
+            .as_ref()
+            .and_then(|n| n.icon.clone())
+            .filter(|_| scene.mode == Mode::Notify);
+        self.load_notify_icon(notify_icon.as_ref());
         let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
         if let Some(media) = media {
-            if reveal > 0.0 {
-                self.load_cover(media.artwork.as_ref());
-            }
+            // Cover dipakai juga oleh mode ringkas (22 px).
+            self.load_cover(media.artwork.as_ref());
             if reveal < 1.0 {
                 self.load_mini_label(media)?;
             }
@@ -1188,6 +1365,7 @@ impl Gfx {
             dc: &self.dc,
             dw: &self.dw,
             cover: self.cover.as_ref().map(|(_, bitmap)| bitmap),
+            icon: self.notify_icon.as_ref().map(|(_, bitmap)| bitmap),
             opacity: frame.opacity,
         };
         let t = frame.time;
@@ -1205,7 +1383,7 @@ impl Gfx {
                 ],
                 1.0,
                 WHITE,
-                0.55,
+                0.28,
             )?,
             Mode::Idle => {
                 let show_clock = scene.model.clock;
@@ -1217,7 +1395,6 @@ impl Gfx {
                     let x1 = x0 + w;
                     let cy = h / 2.0;
                     p.mascot_at(x0 + 28.0, cy, frame.gaze, frame.eyes_open, 1.0)?;
-                    p.fill_round([x0 + 54.0, 7.0, x0 + 55.0, 19.0], 0.5, WHITE, 0.16)?;
                     if show_clock {
                         let now_txt = frame.clock_now.format("%H:%M").to_string();
                         let clk = &scene
@@ -1243,7 +1420,14 @@ impl Gfx {
                     }
                     if let Some(info) = batt {
                         let bx = if show_clock { x1 - 19.0 } else { x1 - 24.0 };
-                        p.battery_ring(bx, cy, 8.5, info, &mut scene.text.battery_pct)?;
+                        p.battery_ring(
+                            bx,
+                            cy,
+                            8.5,
+                            info,
+                            &mut scene.text.battery_pct,
+                            frame.idle_hover,
+                        )?;
                     }
                 } else {
                     p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?;
@@ -1257,30 +1441,30 @@ impl Gfx {
             Mode::Compact => {
                 let width = scene.compact_width();
                 let x = (WIN_W - frame.width.min(width)) / 2.0;
-                p.logo(
-                    mark_x(x + 12.0, 26.0),
-                    9.0,
-                    26.0,
-                    AssistantState::Listening,
-                    t,
-                    1.0,
-                )?;
-                p.compact(scene, x, width)?;
+                p.compact(scene, x, width, t)?;
             }
             Mode::Card => {
                 let x = (WIN_W - frame.width.min(CARD_WIDTH)) / 2.0;
-                p.logo(
-                    mark_x(x + 22.0, 24.0),
-                    10.0,
-                    24.0,
-                    scene.model.assistant.state,
-                    t,
-                    1.0,
-                )?;
+                if scene.model.assistant.state != AssistantState::Listening {
+                    p.logo(
+                        mark_x(x + 18.0, 20.0),
+                        12.0,
+                        20.0,
+                        scene.model.assistant.state,
+                        t,
+                        1.0,
+                    )?;
+                }
                 return p.card(scene, x, t).map(Some);
             }
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
+                let has_lyrics = scene.model.lyrics.is_some();
+                let lyric_win = scene
+                    .model
+                    .lyrics
+                    .as_ref()
+                    .and_then(|l| crate::lyrics::active_window(&l.lines, frame.media_position));
                 // Kedua layout media tetap pada posisi masing-masing saat hover berbalik.
                 if reveal < 1.0 {
                     let mini = Painter {
@@ -1290,6 +1474,7 @@ impl Gfx {
                     mini.mini(
                         &media,
                         self.mini_label.as_ref().expect("label"),
+                        lyric_win.map(|(_, cur, _)| cur),
                         scene.model.clock,
                         frame.clock_now,
                         &mut scene.text.clock,
@@ -1305,8 +1490,11 @@ impl Gfx {
                     player.player(
                         &media,
                         frame.media_position,
+                        has_lyrics,
+                        lyric_win,
                         &mut hit.buttons,
                         &mut hit.seek_area,
+                        frame.hover_btn,
                     )?;
                     if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
                         hit.buttons.clear();
@@ -1314,9 +1502,27 @@ impl Gfx {
                     }
                 }
             }
+            Mode::HudPeek => {
+                if let Some(hud) = scene.model.volume_hud.as_ref() {
+                    p.volume_hud(hud)?;
+                }
+            }
             Mode::Timer => {
                 if let Some(timer) = scene.model.timer.as_ref() {
                     p.timer(timer)?;
+                }
+            }
+            Mode::UpdateCard => {
+                if let Some(notice) = scene.model.update.clone() {
+                    let clock = scene.model.clock.then_some(frame.clock_now);
+                    return p
+                        .update_card(&notice, clock, frame.hover_btn, &mut hit.update)
+                        .map(Some);
+                }
+            }
+            Mode::UpdateLine => {
+                if let Some(notice) = scene.model.update.as_ref() {
+                    p.update_line(notice)?;
                 }
             }
             Mode::None => {}
@@ -1336,6 +1542,7 @@ impl Gfx {
             dc: &self.dc,
             dw: &self.dw,
             cover: None,
+            icon: None,
             opacity: 1.0,
         };
         self.mini_label = Some(MiniLabel::new(media, &p)?);
@@ -1343,16 +1550,25 @@ impl Gfx {
     }
 
     fn load_cover(&mut self, artwork: Option<&Arc<Artwork>>) {
-        let Some(artwork) = artwork else {
-            self.cover = None;
-            return;
-        };
-        if self
-            .cover
+        self.cover = Self::reuse_or_upload(&self.dc, self.cover.take(), artwork);
+    }
+
+    fn load_notify_icon(&mut self, artwork: Option<&Arc<Artwork>>) {
+        self.notify_icon = Self::reuse_or_upload(&self.dc, self.notify_icon.take(), artwork);
+    }
+
+    /// Pakai bitmap yang sudah dimuat bila gambarnya sama, kalau tidak unggah yang baru.
+    fn reuse_or_upload(
+        dc: &ID2D1DeviceContext,
+        current: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
+        artwork: Option<&Arc<Artwork>>,
+    ) -> Option<(Arc<Artwork>, ID2D1Bitmap1)> {
+        let artwork = artwork?;
+        if current
             .as_ref()
             .is_some_and(|(loaded, _)| Arc::ptr_eq(artwork, loaded))
         {
-            return;
+            return current;
         }
         let properties = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
@@ -1364,8 +1580,8 @@ impl Gfx {
             ..Default::default()
         };
         // SAFETY: BGRA penuh dari decoder. Direct2D menyalin buffer dengan pitch 4 byte per piksel.
-        self.cover = unsafe {
-            self.dc.CreateBitmap(
+        unsafe {
+            dc.CreateBitmap(
                 D2D_SIZE_U {
                     width: artwork.side,
                     height: artwork.side,
@@ -1376,7 +1592,7 @@ impl Gfx {
             )
         }
         .ok()
-        .map(|bitmap| (artwork.clone(), bitmap));
+        .map(|bitmap| (artwork.clone(), bitmap))
     }
 
     fn new(hwnd: HWND, dpi: u32) -> Result<Self> {
@@ -1453,6 +1669,7 @@ impl Gfx {
                 dw,
                 dpi,
                 cover: None,
+                notify_icon: None,
                 mini_label: None,
                 shape: None,
             })
@@ -1466,6 +1683,8 @@ struct Painter<'a> {
     dc: &'a ID2D1DeviceContext,
     dw: &'a IDWriteFactory,
     cover: Option<&'a ID2D1Bitmap1>,
+    /// Ikon aplikasi banner notifikasi.
+    icon: Option<&'a ID2D1Bitmap1>,
     opacity: f32,
 }
 
@@ -1480,10 +1699,7 @@ struct Text {
 #[derive(Default)]
 struct AssistantLayouts {
     status: LayoutSlot,
-    latency: LayoutSlot,
-    user_label: LayoutSlot,
     heard: LayoutSlot,
-    assistant_label: LayoutSlot,
     reply: LayoutSlot,
     action: LayoutSlot,
     clock: LayoutSlot,
@@ -1622,7 +1838,7 @@ impl MiniLabel {
             MINI_WIDTH - 84.0,
             false,
         )?;
-        let note = p.text("♪", 19.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 24.0, false)?;
+        let note = p.text("♪", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
         let artist_brush = if media.artist.is_empty() {
             None
         } else {
@@ -1837,7 +2053,7 @@ impl Painter<'_> {
     }
 
     fn mascot(&self, center: f32, gaze: (f32, f32), scale: f32, alpha: f32) -> Result<()> {
-        self.mascot_at(center, 11.5, gaze, scale, alpha)
+        self.mascot_at(center, 14.0, gaze, scale, alpha)
     }
 
     fn mascot_at(
@@ -1958,25 +2174,31 @@ impl Painter<'_> {
         }
     }
 
-    /// Mendengarkan (satu baris): logo, label, lalu ucapanmu yang sedang terdengar.
-    fn compact(&self, scene: &mut Scene, x0: f32, width: f32) -> Result<()> {
-        let h = 44.0;
-        let label = &scene
-            .text
-            .status
-            .get(
-                self.dw,
-                "Mendengarkan…",
-                13.0,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                200.0,
-                false,
-            )?
-            .text;
-        self.draw_text(label, x0 + 44.0, (h - label.h) / 2.0, WHITE, 1.0)?;
+    /// Mendengarkan (satu baris): titik mikrofon, bar level Amber, lalu ucapanmu langsung
+    /// tampil penuh (label "Mendengarkan…" hanya muncul selagi belum ada ucapan).
+    fn compact(&self, scene: &mut Scene, x0: f32, width: f32, t: f32) -> Result<()> {
+        let h = MINI_HEIGHT;
+        let cy = h / 2.0;
+        let pulse = 0.55 + 0.45 * wave(t, 1.6, 0.0);
+        self.circle(x0 + 16.0, cy, 3.5, SIGNAL_RED, pulse)?;
+        self.eq_bars(x0 + 36.0, cy, true, t)?;
+        let tx = x0 + 54.0;
         let partial = scene.model.assistant.partial.trim();
-        if !partial.is_empty() {
-            let offset = 44.0 + label.w + 10.0;
+        if partial.is_empty() {
+            let label = &scene
+                .text
+                .status
+                .get(
+                    self.dw,
+                    "Mendengarkan…",
+                    13.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    200.0,
+                    false,
+                )?
+                .text;
+            self.draw_text(label, tx, (h - label.h) / 2.0, WHITE, 0.6)?;
+        } else {
             let heard = &scene
                 .text
                 .heard
@@ -1985,129 +2207,110 @@ impl Painter<'_> {
                     partial,
                     14.0,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (width - 18.0 - offset).max(1.0),
+                    (width - 16.0 - 54.0).max(1.0),
                     false,
                 )?
                 .text;
-            self.draw_text(heard, x0 + offset, (h - heard.h) / 2.0, WHITE, 0.62)?;
+            self.draw_text(heard, tx, (h - heard.h) / 2.0, WHITE, 1.0)?;
         }
         Ok(())
     }
 
-    /// Kartu: memproses, bicara, atau menunggu jawaban (dengan hitung mundur).
+    /// Kartu: memproses, bicara, atau menunggu jawaban (dengan hitung mundur). Ucapanmu
+    /// satu baris kecil di kepala, jawaban Jarvis memakai seluruh lebar.
     fn card(&self, scene: &mut Scene, x0: f32, t: f32) -> Result<f32> {
         let a = &scene.model.assistant;
         let layouts = &mut scene.text;
         let x1 = x0 + CARD_WIDTH;
         let asking = a.state == AssistantState::Listening;
-        let (pad, top) = (22.0, 10.0);
-        let status = match a.state {
-            _ if asking => "Menunggu jawabanmu…",
-            AssistantState::Thinking => "Memproses",
-            _ => "Berbicara",
-        };
-        let st = &layouts
-            .status
-            .get(
-                self.dw,
-                status,
-                12.0,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                300.0,
-                false,
-            )?
-            .text;
-        self.draw_text(st, x0 + pad + 32.0, top + (24.0 - st.h) / 2.0, WHITE, 1.0)?;
+        let (pad, top) = (18.0, 12.0);
+        let text_w = CARD_WIDTH - 2.0 * pad;
+        let partial = a.partial.trim();
 
-        // Kanan atas: lama respons, atau cincin hitung mundur saat menunggu jawaban.
-        match (asking, a.wait_secs) {
-            (true, Some(secs)) if a.partial.is_empty() => {
-                let key = format!("{}|{secs}", a.reply);
-                if scene.wait_key != key {
-                    scene.wait_key = key;
-                    scene.wait_since = Instant::now();
-                }
-                let left = 1.0 - scene.wait_since.elapsed().as_secs_f32() / secs.max(1) as f32;
-                self.ring(x1 - pad - 9.0, top + 12.0, left.clamp(0.0, 1.0))?;
+        // Kepala: logo digambar pemanggil; saat menunggu jawaban ada titik mikrofon.
+        let lead = if asking {
+            self.circle(
+                x0 + pad + 5.0,
+                top + 12.0,
+                3.5,
+                SIGNAL_RED,
+                0.55 + 0.45 * wave(t, 1.6, 0.0),
+            )?;
+            20.0
+        } else {
+            30.0
+        };
+        let countdown = match (asking, a.wait_secs) {
+            (true, Some(secs)) if partial.is_empty() => Some(secs),
+            _ => None,
+        };
+        if let Some(secs) = countdown {
+            let key = format!("{}|{secs}", a.reply);
+            if scene.wait_key != key {
+                scene.wait_key = key;
+                scene.wait_since = Instant::now();
             }
-            _ => {
-                scene.wait_key.clear();
-                if let Some(ms) = a.latency_ms.filter(|_| !asking) {
-                    let txt = format!("{:.1} dtk", ms as f32 / 1000.0).replace('.', ",");
-                    let meta = &layouts
-                        .latency
-                        .get(self.dw, &txt, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?
-                        .text;
-                    self.draw_text(
-                        meta,
-                        x1 - pad - meta.w,
-                        top + (24.0 - meta.h) / 2.0,
-                        WHITE,
-                        0.62,
-                    )?;
-                }
+            let left = 1.0 - scene.wait_since.elapsed().as_secs_f32() / secs.max(1) as f32;
+            self.ring(x1 - pad - 9.0, top + 12.0, left.clamp(0.0, 1.0))?;
+        } else {
+            scene.wait_key.clear();
+        }
+        let head_w = (text_w - lead - if countdown.is_some() { 30.0 } else { 0.0 }).max(1.0);
+        if partial.is_empty() {
+            if asking {
+                let st = &layouts
+                    .status
+                    .get(
+                        self.dw,
+                        "Giliranmu",
+                        12.5,
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        head_w,
+                        false,
+                    )?
+                    .text;
+                self.draw_text(st, x0 + pad + lead, top + (24.0 - st.h) / 2.0, WHITE, 0.55)?;
             }
+        } else {
+            let heard = &layouts
+                .heard
+                .get(
+                    self.dw,
+                    partial,
+                    13.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    head_w,
+                    false,
+                )?
+                .text;
+            let alpha = if asking { 1.0 } else { 0.55 };
+            self.draw_text(
+                heard,
+                x0 + pad + lead,
+                top + (24.0 - heard.h) / 2.0,
+                WHITE,
+                alpha,
+            )?;
         }
 
-        let label_w = 60.0;
-        let text_x = x0 + pad + label_w;
-        let text_w = CARD_WIDTH - 2.0 * pad - label_w;
-        let mut y = top + 24.0 + 10.0;
-        let mut you = |y: f32| -> Result<f32> {
-            let lbl = &layouts
-                .user_label
-                .get(
-                    self.dw,
-                    "KAMU",
-                    11.0,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    label_w,
-                    false,
-                )?
-                .text;
-            let body = if a.partial.is_empty() {
-                " "
-            } else {
-                a.partial.as_str()
-            };
-            let txt = &layouts
-                .heard
-                .get(self.dw, body, 15.0, DWRITE_FONT_WEIGHT_NORMAL, text_w, true)?
-                .text;
-            self.draw_text(lbl, x0 + pad, y + 3.0, WHITE, 0.4)?;
-            self.draw_text(txt, text_x, y, WHITE, 0.62)?;
-            Ok(txt.h)
-        };
-        let mut jarvis = |y: f32| -> Result<f32> {
-            let lbl = &layouts
-                .assistant_label
-                .get(
-                    self.dw,
-                    "JARVIS",
-                    11.0,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    label_w,
-                    false,
-                )?
-                .text;
-            self.draw_text(lbl, x0 + pad, y + 5.0, WHITE, 0.4)?;
-            if a.state == AssistantState::Thinking {
-                for i in 0..3 {
-                    let alpha = 0.25 + 0.75 * wave(t, 1.2, i as f32 * 0.12);
-                    self.circle(
-                        text_x + 3.0 + i as f32 * 9.0,
-                        y + 12.0,
-                        2.5,
-                        WHITE,
-                        alpha * 0.62,
-                    )?;
-                }
-                return Ok(24.0);
+        let mut y = top + 24.0 + 8.0;
+        if a.state == AssistantState::Thinking {
+            for i in 0..3 {
+                let alpha = 0.25 + 0.75 * wave(t, 1.2, i as f32 * 0.12);
+                self.circle(
+                    x0 + pad + 3.0 + i as f32 * 11.0,
+                    y + 11.0,
+                    2.5,
+                    WHITE,
+                    alpha * 0.62,
+                )?;
             }
+            y += 22.0;
+        } else {
             let reply = layouts.reply.get(
                 self.dw,
                 &a.reply,
-                17.0,
+                16.5,
                 DWRITE_FONT_WEIGHT_MEDIUM,
                 text_w,
                 true,
@@ -2116,15 +2319,8 @@ impl Painter<'_> {
                 // Bagian yang belum diucapkan lebih redup.
                 reply.dim_unspoken(self, a.reply_shown)?;
             }
-            self.draw_text(&reply.text, text_x, y, WHITE, 1.0)?;
-            Ok(reply.text.h)
-        };
-        if asking {
-            y += jarvis(y)? + 8.0;
-            y += you(y)?;
-        } else {
-            y += you(y)? + 8.0;
-            y += jarvis(y)?;
+            self.draw_text(&reply.text, x0 + pad, y, WHITE, 1.0)?;
+            y += reply.text.h;
         }
 
         if let Some(action) = a
@@ -2140,16 +2336,15 @@ impl Painter<'_> {
                     action,
                     12.0,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    text_w,
+                    text_w - 14.0,
                     false,
                 )?
                 .text;
-            let (cw, ch) = (chip.w + 20.0, chip.h + 6.0);
-            self.fill_round([x0 + pad, y, x0 + pad + cw, y + ch], ch / 2.0, WHITE, 0.1)?;
-            self.draw_text(chip, x0 + pad + 10.0, y + 3.0, WHITE, 1.0)?;
-            y += ch;
+            self.circle(x0 + pad + 3.0, y + chip.h / 2.0, 2.5, AMBER, 1.0)?;
+            self.draw_text(chip, x0 + pad + 14.0, y, WHITE, 0.7)?;
+            y += chip.h;
         }
-        Ok((y + 18.0).ceil())
+        Ok((y + 16.0).ceil())
     }
 
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
@@ -2205,16 +2400,6 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn source_color(np: &NowPlaying) -> u32 {
-        if np.spotify {
-            SPOTIFY
-        } else if matches!(np.source.as_str(), "YouTube" | "YouTube Music") {
-            YOUTUBE
-        } else {
-            BROWSER
-        }
-    }
-
     /// Ikon baterai melingkar: busur progres sesuai persentase, dan ikon petir di tengah
     /// saat terhubung ke pengisi daya (tanpa teks "plug in").
     fn battery_ring(
@@ -2224,20 +2409,28 @@ impl Painter<'_> {
         r: f32,
         info: BatteryInfo,
         pct_slot: &mut LayoutSlot,
+        show_pct: bool,
     ) -> Result<()> {
+        // Garis lebih tebal; radius dikurangi separuh selisihnya agar tepi luar tetap.
+        // Cincin kecil (mode ringkas) memakai ukuran dan garis yang sama dengan cincin
+        // "Menunggu jawaban" (jari-jari 8, garis 2,4); cincin besar tetap lebih tebal.
+        let small = r < 8.5;
+        let ring_w: f32 = if small { 2.4 } else { 2.6 };
+        let r = if small { r } else { r - (ring_w - 2.0) / 2.0 };
         let pct = info.percent.map(|p| p.min(100));
-        let color = if info.plugged_in {
-            0x34d399
+        // Putih netral; merah hanya saat kritis, Amber saat rendah.
+        let (color, alpha) = if info.plugged_in {
+            (WHITE, 0.85)
         } else {
             match pct {
-                Some(p) if p <= 10 => 0xf87171,
-                Some(p) if p <= 20 => 0xfbbf24,
-                Some(_) => 0x4ade80,
-                None => 0x94a3b8,
+                Some(p) if p <= 10 => (SIGNAL_RED, 1.0),
+                Some(p) if p <= 20 => (AMBER, 1.0),
+                Some(_) => (WHITE, 0.85),
+                None => (WHITE, 0.4),
             }
         };
         let bg = self.brush(WHITE, 0.16)?;
-        let fg = self.brush(color, 0.96)?;
+        let fg = self.brush(color, alpha)?;
         let stroke = self.stroke()?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe {
@@ -2248,7 +2441,7 @@ impl Painter<'_> {
                     radiusY: r,
                 },
                 &bg,
-                2.0,
+                ring_w,
                 &stroke,
             );
         }
@@ -2262,7 +2455,7 @@ impl Painter<'_> {
                         radiusY: r,
                     },
                     &fg,
-                    2.0,
+                    ring_w,
                     &stroke,
                 );
             }
@@ -2295,7 +2488,7 @@ impl Painter<'_> {
                 }
             })?;
             // SAFETY: menggambar busur progres baterai.
-            unsafe { self.dc.DrawGeometry(&arc, &fg, 2.0, &stroke) };
+            unsafe { self.dc.DrawGeometry(&arc, &fg, ring_w, &stroke) };
         }
         if info.plugged_in {
             // Gambar petir vektor di tengah lingkaran saat charger tercolok.
@@ -2322,7 +2515,7 @@ impl Painter<'_> {
             let bolt_brush = self.brush(WHITE, 0.96)?;
             // SAFETY: mengisi ikon petir di tengah cincin baterai.
             unsafe { self.dc.FillGeometry(&bolt, &bolt_brush, None) };
-        } else {
+        } else if show_pct {
             let (txt, font_size, alpha) = match pct {
                 Some(val) => (format!("{val}"), if val >= 100 { 6.2 } else { 7.4 }, 0.92),
                 None => ("?".to_string(), 7.4, 0.72),
@@ -2363,7 +2556,23 @@ impl Painter<'_> {
         // Lingkar penuh di awal, habis saat berbunyi.
         let frac = (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 0.999);
         let (cx, cy, r) = (x0 + 20.0, h / 2.0, 7.0);
-        self.circle(cx, cy, r, WHITE, 0.14)?;
+        {
+            let track = self.brush(WHITE, 0.16)?;
+            let stroke = self.stroke()?;
+            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+            unsafe {
+                self.dc.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy },
+                        radiusX: r,
+                        radiusY: r,
+                    },
+                    &track,
+                    2.0,
+                    &stroke,
+                );
+            }
+        }
         if frac > 0.0 {
             let end = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
             let arc = self.path(|s| {
@@ -2393,28 +2602,157 @@ impl Painter<'_> {
             let accent = self.brush(AMBER, 1.0)?;
             let stroke = self.stroke()?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe { self.dc.DrawGeometry(&arc, &accent, 2.2, &stroke) };
+            unsafe { self.dc.DrawGeometry(&arc, &accent, 2.0, &stroke) };
         }
-        let avail = x1 - 18.0 - (x0 + 36.0);
-        let num = self.text(&clock, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, avail, false)?;
-        self.draw_text(&num, x0 + 36.0, (h - num.h) / 2.0, WHITE, 1.0)?;
-        let name_x = x0 + 36.0 + num.w + 8.0;
+        // Nama di kiri (redup), sisa waktu di kanan; 10 detik terakhir berdenyut tiap detik.
+        let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 80.0, false)?;
+        let num_alpha = if secs <= 10 && secs % 2 == 0 {
+            0.55
+        } else {
+            1.0
+        };
+        self.draw_text(&num, x1 - 18.0 - num.w, (h - num.h) / 2.0, WHITE, num_alpha)?;
         let name = self.text(
             &tv.label,
             13.0,
             DWRITE_FONT_WEIGHT_NORMAL,
-            (x1 - 18.0 - name_x).max(1.0),
+            (x1 - 18.0 - num.w - 10.0 - (x0 + 36.0)).max(1.0),
             false,
         )?;
-        self.draw_text(&name, name_x, (h - name.h) / 2.0, WHITE, 0.62)
+        self.draw_text(&name, x0 + 36.0, (h - name.h) / 2.0, WHITE, 0.6)
     }
 
-    /// Pemutar mini ringkas: titik sumber, judul · artis, jam & baterai opsional, dan not musik di kanan.
+    /// HUD volume singkat (~1,8 detik): ikon speaker (gelombang sesuai level), bilah Amber,
+    /// dan angka. Saat dibisukan ikon merah dicoret dan tulisannya "Mute".
+    fn volume_hud(&self, hud: &VolumeHud) -> Result<()> {
+        let x0 = (WIN_W - HUD_WIDTH) / 2.0;
+        let x1 = x0 + HUD_WIDTH;
+        let cy = MINI_HEIGHT / 2.0;
+        let silent = hud.muted || hud.percent == 0;
+        let (ink, ink_alpha) = if silent {
+            (SIGNAL_RED, 0.95)
+        } else {
+            (WHITE, 0.92)
+        };
+
+        let sx = x0 + 18.0;
+        let speaker = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                s.BeginFigure(Vector2 { X: sx, Y: cy - 3.0 }, D2D1_FIGURE_BEGIN_FILLED);
+                Self::line(s, sx + 4.0, cy - 3.0);
+                Self::line(s, sx + 8.5, cy - 6.5);
+                Self::line(s, sx + 8.5, cy + 6.5);
+                Self::line(s, sx + 4.0, cy + 3.0);
+                Self::line(s, sx, cy + 3.0);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        let icon_brush = self.brush(ink, ink_alpha)?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe { self.dc.FillGeometry(&speaker, &icon_brush, None) };
+        let stroke = self.stroke()?;
+        if silent {
+            let cross = self.path(|s| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.BeginFigure(
+                        Vector2 {
+                            X: sx + 11.5,
+                            Y: cy - 4.0,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(s, sx + 17.0, cy + 4.0);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    s.BeginFigure(
+                        Vector2 {
+                            X: sx + 17.0,
+                            Y: cy - 4.0,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(s, sx + 11.5, cy + 4.0);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+            unsafe { self.dc.DrawGeometry(&cross, &icon_brush, 1.6, &stroke) };
+        } else {
+            // Satu gelombang mulai level > 0, dua gelombang mulai 50%.
+            let waves: &[f32] = if hud.percent >= 50 {
+                &[3.5, 6.5]
+            } else {
+                &[3.5]
+            };
+            for &rad in waves {
+                let (c, sn) = (
+                    std::f32::consts::FRAC_PI_4.cos(),
+                    std::f32::consts::FRAC_PI_4.sin(),
+                );
+                let wave_path = self.path(|s| {
+                    // SAFETY: sink terbuka.
+                    unsafe {
+                        s.BeginFigure(
+                            Vector2 {
+                                X: sx + 10.0 + rad * c,
+                                Y: cy - rad * sn,
+                            },
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        s.AddArc(&D2D1_ARC_SEGMENT {
+                            point: Vector2 {
+                                X: sx + 10.0 + rad * c,
+                                Y: cy + rad * sn,
+                            },
+                            size: D2D_SIZE_F {
+                                width: rad,
+                                height: rad,
+                            },
+                            rotationAngle: 0.0,
+                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            arcSize: D2D1_ARC_SIZE_SMALL,
+                        });
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                })?;
+                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                unsafe { self.dc.DrawGeometry(&wave_path, &icon_brush, 1.5, &stroke) };
+            }
+        }
+
+        let (label_txt, label_alpha) = if hud.muted {
+            ("Mute".to_string(), 0.6)
+        } else {
+            (format!("{}", hud.percent), 0.92)
+        };
+        let num = self.text(&label_txt, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
+        let num_x = x1 - 16.0 - num.w;
+        self.draw_text(&num, num_x, cy - num.h / 2.0, WHITE, label_alpha)?;
+
+        let bar_l = x0 + 44.0;
+        let bar_r = (num_x - 10.0).max(bar_l + 20.0);
+        self.fill_round([bar_l, cy - 2.5, bar_r, cy + 2.5], 2.5, WHITE, 0.14)?;
+        let frac = if hud.muted {
+            0.0
+        } else {
+            f32::from(hud.percent.min(100)) / 100.0
+        };
+        if frac > 0.0 {
+            let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 5.0, bar_r);
+            self.fill_round([bar_l, cy - 2.5, fill_r, cy + 2.5], 2.5, AMBER, 1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Pemutar mini ringkas: cover kecil, judul · artis (atau 1 baris lirik aktif), jam & baterai
+    /// opsional, dan tiga titik abu statis di kanan saat dijeda. Tanpa animasi, tanpa warna merek.
     #[allow(clippy::too_many_arguments)]
     fn mini(
         &self,
         np: &NowPlaying,
         label: &MiniLabel,
+        active_lyric: Option<&str>,
         show_clock: bool,
         clock_now: DateTime<Local>,
         clock_slot: &mut LayoutSlot,
@@ -2426,14 +2764,49 @@ impl Painter<'_> {
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let cy = MINI_HEIGHT / 2.0;
-        let color = Self::source_color(np);
-        self.circle(x0 + 20.0, cy, 6.0, color, 0.18)?;
-        self.circle(x0 + 20.0, cy, 4.0, color, 1.0)?;
-        if let Some(brush) = &label.artist_brush {
-            // SAFETY: brush milik device context ini, masih dipakai oleh layout.
-            unsafe { brush.SetOpacity(self.opacity) };
+        let tile = D2D_RECT_F {
+            left: x0 + 8.0,
+            top: cy - 11.0,
+            right: x0 + 30.0,
+            bottom: cy + 11.0,
+        };
+        if let Some(cover) = self.cover {
+            self.draw_cover(cover, tile, 6.0)?;
+        } else {
+            self.fill_round(
+                [tile.left, tile.top, tile.right, tile.bottom],
+                6.0,
+                WHITE,
+                0.12,
+            )?;
+            self.draw_text(
+                &label.note,
+                tile.left + (22.0 - label.note.w) / 2.0,
+                cy - label.note.h / 2.0,
+                WHITE,
+                0.7,
+            )?;
         }
-        self.draw_text(&label.text, x0 + 34.0, cy - label.text.h / 2.0, WHITE, 1.0)?;
+        let tx = x0 + 40.0;
+        if let Some(line) = active_lyric {
+            let mut right_reserve = 38.0;
+            if show_clock {
+                right_reserve += 48.0;
+            }
+            if has_batt {
+                right_reserve += 28.0;
+            }
+            let max_w = (x1 - right_reserve - tx).max(24.0);
+            let lyric = self.text(line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?;
+            self.draw_text(&lyric, tx, cy - lyric.h / 2.0, WHITE, 0.94)?;
+        } else {
+            if let Some(brush) = &label.artist_brush {
+                // SAFETY: brush milik device context ini, masih dipakai oleh layout.
+                unsafe { brush.SetOpacity(self.opacity) };
+            }
+            let a = if np.playing { 1.0 } else { 0.7 };
+            self.draw_text(&label.text, tx, cy - label.text.h / 2.0, WHITE, a)?;
+        }
         if show_clock {
             let now_txt = clock_now.format("%H:%M").to_string();
             let clk = &clock_slot
@@ -2447,24 +2820,47 @@ impl Painter<'_> {
                 )?
                 .text;
             let right_offset = if has_batt { 66.0 } else { 44.0 };
-            self.draw_text(
-                clk,
-                x1 - right_offset - clk.w,
-                cy - clk.h / 2.0,
-                WHITE,
-                0.78,
-            )?;
+            self.draw_text(clk, x1 - right_offset - clk.w, cy - clk.h / 2.0, WHITE, 0.7)?;
         }
         if let Some(info) = battery {
-            self.battery_ring(x1 - 46.0, cy, 9.0, info, battery_slot)?;
+            self.battery_ring(x1 - 46.0, cy, 8.0, info, battery_slot, false)?;
         }
-        self.draw_text(
-            &label.note,
-            x1 - 24.0 - label.note.w / 2.0,
-            cy - label.note.h / 2.0,
-            color,
-            if np.playing { 1.0 } else { 0.55 },
-        )
+        if !np.playing {
+            self.paused_dots(x1 - 24.0, cy)?;
+        }
+        Ok(())
+    }
+
+    /// Tiga bar equalizer yang naik-turun dari garis tengah (mode Mendengarkan).
+    fn eq_bars(&self, cx: f32, cy: f32, playing: bool, t: f32) -> Result<()> {
+        for (i, (period, delay)) in [(0.9, 0.0), (0.7, 0.2), (1.1, 0.45)]
+            .into_iter()
+            .enumerate()
+        {
+            let x = cx + (i as f32 - 1.0) * 6.0;
+            let (h, color, alpha) = if playing {
+                (4.0 + 10.0 * wave(t, period, delay), AMBER, 1.0)
+            } else {
+                (3.0, WHITE, 0.35)
+            };
+            self.fill_round(
+                [x - 1.5, cy - h / 2.0, x + 1.5, cy + h / 2.0],
+                1.5,
+                color,
+                alpha,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Penanda statis saat lagu dijeda: tiga titik pendek abu. Saat diputar tidak ada
+    /// animasi sama sekali (cover sudah menandai), jadi island tidak perlu digambar ulang.
+    fn paused_dots(&self, cx: f32, cy: f32) -> Result<()> {
+        for i in 0..3 {
+            let x = cx + (i as f32 - 1.0) * 6.0;
+            self.fill_round([x - 1.5, cy - 1.5, x + 1.5, cy + 1.5], 1.5, WHITE, 0.35)?;
+        }
+        Ok(())
     }
 
     /// Banner notifikasi Windows di Dynamic Island: badge aplikasi, nama + jam, judul, dan isi.
@@ -2480,37 +2876,51 @@ impl Painter<'_> {
         let (pad, top) = (16.0, 12.0);
         let tile = 36.0;
 
-        // Badge ikon aplikasi di kiri.
+        // Badge ikon aplikasi di kiri: ikon asli dari Windows, atau huruf awal bila tidak ada.
         self.fill_round(
             [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
             11.0,
-            notif.accent,
-            0.24,
-        )?;
-        let initial = notif
-            .app
-            .chars()
-            .find(|c| c.is_alphanumeric())
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "!".into());
-        let badge = &layouts
-            .notify_badge
-            .get(
-                self.dw,
-                &initial,
-                16.0,
-                DWRITE_FONT_WEIGHT_BOLD,
-                tile,
-                false,
-            )?
-            .text;
-        self.draw_text(
-            badge,
-            x0 + pad + (tile - badge.w) / 2.0,
-            top + 2.0 + (tile - badge.h) / 2.0,
             WHITE,
-            0.96,
+            0.1,
         )?;
+        if let Some(icon) = self.icon {
+            let inset = 4.0;
+            self.draw_cover(
+                icon,
+                D2D_RECT_F {
+                    left: x0 + pad + inset,
+                    top: top + 2.0 + inset,
+                    right: x0 + pad + tile - inset,
+                    bottom: top + 2.0 + tile - inset,
+                },
+                6.0,
+            )?;
+        } else {
+            let initial = notif
+                .app
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "!".into());
+            let badge = &layouts
+                .notify_badge
+                .get(
+                    self.dw,
+                    &initial,
+                    16.0,
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    tile,
+                    false,
+                )?
+                .text;
+            self.draw_text(
+                badge,
+                x0 + pad + (tile - badge.w) / 2.0,
+                top + 2.0 + (tile - badge.h) / 2.0,
+                WHITE,
+                0.85,
+            )?;
+        }
 
         let tx = x0 + pad + tile + 12.0;
         let tw = (x1 - pad - tx).max(1.0);
@@ -2545,7 +2955,7 @@ impl Painter<'_> {
                 false,
             )?
             .text;
-        self.draw_text(app_lbl, tx, top, notif.accent, 0.96)?;
+        self.draw_text(app_lbl, tx, top, WHITE, 0.6)?;
 
         let mut y = top + app_lbl.h + 2.0;
         let title = &layouts
@@ -2583,7 +2993,240 @@ impl Painter<'_> {
         Ok((y + 12.0).max(top + tile + 14.0).ceil())
     }
 
-    fn draw_cover(&self, cover: &ID2D1Bitmap1, tile: D2D_RECT_F) -> Result<()> {
+    /// Kartu "Update tersedia": logo Jarvis, versi baru, lalu tombol Pasang (Amber) dan Nanti.
+    fn update_card(
+        &self,
+        notice: &UpdateNotice,
+        clock_now: Option<DateTime<Local>>,
+        hover: Option<&'static str>,
+        hits: &mut Vec<(D2D_RECT_F, &'static str)>,
+    ) -> Result<f32> {
+        let UpdateNotice::Available { version, current } = notice else {
+            return Ok(62.0);
+        };
+        let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
+        let x1 = x0 + NOTIFY_WIDTH;
+        let (pad, top, tile) = (16.0, 12.0, 36.0);
+
+        // Badge: kotak abu netral dengan logo J-Wave diam di tengah.
+        self.fill_round(
+            [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
+            10.0,
+            WHITE,
+            0.08,
+        )?;
+        let logo_h = 22.0;
+        let logo_w = logo_h * 50.0 / 56.0;
+        self.logo(
+            x0 + pad + (tile - logo_w) / 2.0,
+            top + 2.0 + (tile - logo_h) / 2.0,
+            logo_h,
+            AssistantState::Idle,
+            0.0,
+            1.0,
+        )?;
+
+        let tx = x0 + pad + tile + 12.0;
+        let tw = (x1 - pad - tx).max(1.0);
+        let clock_w = if let Some(now) = clock_now {
+            let clk = self.text(
+                &now.format("%H:%M").to_string(),
+                11.0,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                56.0,
+                false,
+            )?;
+            self.draw_text(&clk, x1 - pad - clk.w, top + 1.0, WHITE, 0.45)?;
+            clk.w + 8.0
+        } else {
+            0.0
+        };
+        let app = self.text(
+            "Jarvis",
+            11.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            (tw - clock_w).max(1.0),
+            false,
+        )?;
+        self.draw_text(&app, tx, top, WHITE, 0.6)?;
+        let mut y = top + app.h + 1.0;
+        let title = self.text(
+            &format!("Update v{version} tersedia"),
+            13.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            tw,
+            false,
+        )?;
+        self.draw_text(&title, tx, y, WHITE, 1.0)?;
+        y += title.h + 1.0;
+        let body = self.text(
+            &format!("Kamu pakai v{current}. Jarvis tutup sebentar lalu terbuka lagi."),
+            12.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            tw,
+            true,
+        )?;
+        self.draw_text(&body, tx, y, WHITE, 0.6)?;
+        y += body.h.min(40.0) + 10.0;
+
+        // Tombol pil: Pasang (Amber, teks gelap) lalu Nanti (abu).
+        let mut bx = tx;
+        for (label, action, primary) in [("Pasang", "install", true), ("Nanti", "later", false)] {
+            let t = self.text(label, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
+            let (bw, bh) = (t.w + 28.0, 26.0);
+            let rect = [bx, y, bx + bw, y + bh];
+            let hovered = hover == Some(action);
+            if primary {
+                self.fill_round(rect, bh / 2.0, AMBER, if hovered { 0.88 } else { 1.0 })?;
+                self.draw_text(&t, bx + 14.0, y + (bh - t.h) / 2.0, 0x1a1205, 1.0)?;
+            } else {
+                self.fill_round(rect, bh / 2.0, WHITE, if hovered { 0.16 } else { 0.1 })?;
+                self.draw_text(&t, bx + 14.0, y + (bh - t.h) / 2.0, WHITE, 0.92)?;
+            }
+            hits.push((
+                D2D_RECT_F {
+                    left: rect[0],
+                    top: rect[1],
+                    right: rect[2],
+                    bottom: rect[3],
+                },
+                action,
+            ));
+            bx += bw + 8.0;
+        }
+        y += 26.0;
+        Ok((y + 14.0).max(top + tile + 14.0).ceil())
+    }
+
+    /// Satu baris kabar pembaruan (36 px): ikon cincin, teks, dan bilah unduh Amber.
+    fn update_line(&self, notice: &UpdateNotice) -> Result<()> {
+        let w = update_line_width(notice);
+        let x0 = (WIN_W - w) / 2.0;
+        let x1 = x0 + w;
+        let cy = MINI_HEIGHT / 2.0;
+        let (label, done, failed) = match notice {
+            UpdateNotice::Downloading { version, .. } => {
+                (format!("Mengunduh v{version}"), false, false)
+            }
+            UpdateNotice::Installing { .. } => {
+                ("Memasang, Jarvis dibuka lagi…".to_string(), false, false)
+            }
+            UpdateNotice::Done { version } => (format!("Diperbarui ke v{version}"), true, false),
+            UpdateNotice::Failed => (
+                "Update gagal, coba dari Pengaturan".to_string(),
+                false,
+                true,
+            ),
+            UpdateNotice::Available { version, .. } => {
+                (format!("Update v{version} tersedia"), false, false)
+            }
+        };
+        self.update_icon(x0 + 21.0, cy, done, failed)?;
+
+        let mut right = x1 - 16.0;
+        if let UpdateNotice::Downloading {
+            percent: Some(pct), ..
+        } = notice
+        {
+            let pct = (*pct).min(100);
+            let num = self.text(
+                &pct.to_string(),
+                12.5,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                30.0,
+                false,
+            )?;
+            self.draw_text(&num, right - num.w, cy - num.h / 2.0, WHITE, 0.6)?;
+            right -= 30.0 + 8.0;
+            let bar_l = right - 64.0;
+            self.fill_round([bar_l, cy - 2.0, right, cy + 2.0], 2.0, WHITE, 0.16)?;
+            if pct > 0 {
+                let fill = bar_l + 64.0 * f32::from(pct) / 100.0;
+                self.fill_round(
+                    [bar_l, cy - 2.0, fill.max(bar_l + 4.0), cy + 2.0],
+                    2.0,
+                    AMBER,
+                    1.0,
+                )?;
+            }
+            right = bar_l - 10.0;
+        }
+        let tx = x0 + 38.0;
+        let text = self.text(
+            &label,
+            13.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            (right - tx).max(1.0),
+            false,
+        )?;
+        self.draw_text(
+            &text,
+            tx,
+            cy - text.h / 2.0,
+            WHITE,
+            if failed { 0.6 } else { 1.0 },
+        )
+    }
+
+    /// Cincin kecil Amber dengan panah naik (atau centang saat selesai); abu saat gagal.
+    fn update_icon(&self, cx: f32, cy: f32, done: bool, failed: bool) -> Result<()> {
+        let r = 7.6;
+        let stroke = self.stroke()?;
+        let ring = if failed {
+            self.brush(WHITE, 0.35)?
+        } else {
+            self.brush(AMBER, 1.0)?
+        };
+        let ink = self.brush(WHITE, if failed { 0.6 } else { 1.0 })?;
+        let glyph = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                if done {
+                    s.BeginFigure(
+                        Vector2 {
+                            X: cx - 3.2,
+                            Y: cy + 0.2,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(s, cx - 1.0, cy + 2.4);
+                    Self::line(s, cx + 3.2, cy - 2.2);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                } else {
+                    s.BeginFigure(Vector2 { X: cx, Y: cy + 3.6 }, D2D1_FIGURE_BEGIN_HOLLOW);
+                    Self::line(s, cx, cy - 3.4);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    s.BeginFigure(
+                        Vector2 {
+                            X: cx - 3.0,
+                            Y: cy - 0.6,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(s, cx, cy - 3.6);
+                    Self::line(s, cx + 3.0, cy - 0.6);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            }
+        })?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &ring,
+                1.8,
+                &stroke,
+            );
+            self.dc.DrawGeometry(&glyph, &ink, 1.8, &stroke);
+        }
+        Ok(())
+    }
+
+    fn draw_cover(&self, cover: &ID2D1Bitmap1, tile: D2D_RECT_F, radius: f32) -> Result<()> {
         // SAFETY: bitmap dan geometri hidup hingga layer dilepas di dalam BeginDraw/EndDraw.
         unsafe {
             let round =
@@ -2591,8 +3234,8 @@ impl Painter<'_> {
                     .GetFactory()?
                     .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
                         rect: tile,
-                        radiusX: 10.0,
-                        radiusY: 10.0,
+                        radiusX: radius,
+                        radiusY: radius,
                     })?;
             let mut layer = D2D1_LAYER_PARAMETERS1 {
                 contentBounds: tile,
@@ -2617,67 +3260,104 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Pemutar saat kursor di atas pulau: sampul, judul, artis · sumber, tombol, progres.
+    /// Pemutar saat kursor di atas pulau: sampul, judul, artis · sumber, tombol (dengan efek
+    /// hover), progres Amber, dan lirik opsional.
+    #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
         np: &NowPlaying,
         pos: u64,
+        has_lyrics: bool,
+        lyric_win: Option<(Option<&str>, &str, Option<&str>)>,
         buttons: &mut Vec<(f32, f32, f32, &'static str)>,
         seek_area: &mut Option<(D2D_RECT_F, u64)>,
+        hover_btn: Option<&'static str>,
     ) -> Result<()> {
         let x0 = (WIN_W - PLAYER_WIDTH) / 2.0;
         let x1 = x0 + PLAYER_WIDTH;
-        let (pad, top) = (18.0, 10.0);
-        let color = Self::source_color(np);
+        let (pad, top) = (16.0, 14.0);
         let tile = D2D_RECT_F {
             left: x0 + pad,
             top,
-            right: x0 + pad + 40.0,
-            bottom: top + 40.0,
+            right: x0 + pad + 48.0,
+            bottom: top + 48.0,
         };
         if let Some(cover) = self.cover {
-            self.draw_cover(cover, tile)?;
+            self.draw_cover(cover, tile, 10.0)?;
         } else {
             self.fill_round(
                 [tile.left, tile.top, tile.right, tile.bottom],
                 10.0,
-                color,
-                0.28,
+                WHITE,
+                0.12,
             )?;
-            let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 40.0, false)?;
+            let note = self.text("♪", 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
             self.draw_text(
                 &note,
-                tile.left + (40.0 - note.w) / 2.0,
-                tile.top + (40.0 - note.h) / 2.0,
+                tile.left + (48.0 - note.w) / 2.0,
+                tile.top + (48.0 - note.h) / 2.0,
                 WHITE,
-                0.95,
+                0.7,
             )?;
         }
 
-        let ctrl_w = 3.0 * 32.0 + 4.0;
-        let tx = x0 + pad + 52.0;
+        let ctrl_w = 3.0 * 34.0;
+        let tx = x0 + pad + 60.0;
         let tw = x1 - pad - ctrl_w - 8.0 - tx;
-        let title = self.text(&np.title, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
-        let sub_line = [np.artist.as_str(), np.source.as_str()]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let sub = self.text(&sub_line, 12.0, DWRITE_FONT_WEIGHT_NORMAL, tw, false)?;
+        let title = self.text(&np.title, 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
+        let sub = self.text(
+            if np.artist.is_empty() {
+                &np.source
+            } else {
+                &np.artist
+            },
+            12.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            tw,
+            false,
+        )?;
         let block = title.h + sub.h;
-        self.draw_text(&title, tx, top + (40.0 - block) / 2.0, WHITE, 1.0)?;
-        self.draw_text(&sub, tx, top + (40.0 - block) / 2.0 + title.h, WHITE, 0.62)?;
-
-        // Tombol: sebelumnya, putar/jeda, berikutnya.
-        let white = self.brush(WHITE, 1.0)?;
-        let mut bx = x1 - pad - ctrl_w;
-        let by = top + 4.0;
-        for action in ["prev", "toggle", "next"] {
-            let (cx, cy) = (bx + 16.0, by + 16.0);
-            if action == "toggle" {
-                self.circle(cx, cy, 16.0, WHITE, 0.12)?;
+        let ty = top + (48.0 - block) / 2.0;
+        self.draw_text(&title, tx, ty, WHITE, 1.0)?;
+        self.draw_text(&sub, tx, ty + title.h, WHITE, 0.58)?;
+        if !np.artist.is_empty() && !np.source.is_empty() {
+            // Nama sumber tetap ada sebagai teks kecil redup, tanpa logo atau warna merek.
+            let src = self.text(
+                &format!(" · {}", np.source),
+                11.0,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                (tw - sub.w).max(1.0),
+                false,
+            )?;
+            if sub.w + src.w <= tw {
+                self.draw_text(
+                    &src,
+                    tx + sub.w,
+                    ty + title.h + (sub.h - src.h) / 2.0,
+                    WHITE,
+                    0.42,
+                )?;
             }
+        }
+
+        // Tombol: sebelumnya, putar/jeda (putih solid), berikutnya.
+        let mut bx = x1 - pad - ctrl_w;
+        let cy = top + 24.0;
+        for action in ["prev", "toggle", "next"] {
+            let cx = bx + 17.0;
+            let hovered = hover_btn == Some(action);
+            let main = action == "toggle";
+            if main {
+                // Radius tetap di dalam area klik (17 px), hover hanya mengubah kecerahan.
+                self.circle(cx, cy, 17.0, WHITE, if hovered { 1.0 } else { 0.9 })?;
+            } else if hovered {
+                self.circle(cx, cy, 17.0, WHITE, 0.14)?;
+            }
+            let ink = if main {
+                self.brush(ISL, 1.0)?
+            } else {
+                self.brush(WHITE, if hovered { 1.0 } else { 0.88 })?
+            };
             let icon = self.path(|s| {
                 let tri = |s: &ID2D1GeometrySink, pts: [(f32, f32); 3]| {
                     // SAFETY: sink terbuka.
@@ -2730,8 +3410,8 @@ impl Painter<'_> {
                 }
             })?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe { self.dc.FillGeometry(&icon, &white, None) };
-            buttons.push((bx, by, 32.0, action));
+            unsafe { self.dc.FillGeometry(&icon, &ink, None) };
+            buttons.push((bx, cy - 17.0, 34.0, action));
             bx += 34.0;
         }
 
@@ -2745,10 +3425,10 @@ impl Painter<'_> {
                 60.0,
                 false,
             )?;
-            let y = top + 40.0 + 10.0;
-            self.draw_text(&a, x0 + pad, y, WHITE, 0.4)?;
-            self.draw_text(&b, x1 - pad - b.w, y, WHITE, 0.4)?;
-            let (l, r) = (x0 + pad + a.w + 8.0, x1 - pad - b.w - 8.0);
+            let y = top + 48.0 + 12.0;
+            self.draw_text(&a, x0 + pad, y, WHITE, 0.55)?;
+            self.draw_text(&b, x1 - pad - b.w, y, WHITE, 0.55)?;
+            let (l, r) = (x0 + pad + a.w + 10.0, x1 - pad - b.w - 10.0);
             let mid = y + a.h / 2.0;
             if np.can_seek && r > l {
                 *seek_area = Some((
@@ -2761,14 +3441,55 @@ impl Painter<'_> {
                     np.duration_ms,
                 ));
             }
-            self.fill_round([l, mid - 1.5, r, mid + 1.5], 1.5, WHITE, 0.12)?;
-            let frac = pos as f32 / np.duration_ms as f32;
+            self.fill_round([l, mid - 2.0, r, mid + 2.0], 2.0, WHITE, 0.16)?;
+            let frac = (pos as f32 / np.duration_ms as f32).clamp(0.0, 1.0);
             self.fill_round(
-                [l, mid - 1.5, l + (r - l) * frac, mid + 1.5],
-                1.5,
-                WHITE,
+                [l, mid - 2.0, l + (r - l) * frac, mid + 2.0],
+                2.0,
+                AMBER,
                 1.0,
             )?;
+        }
+        if has_lyrics {
+            let ly = if np.duration_ms > 0 {
+                top + 48.0 + 31.0
+            } else {
+                top + 48.0 + 12.0
+            };
+            let lw = (x1 - x0 - pad * 2.0).max(40.0);
+            if let Some((prev, cur, next)) = lyric_win {
+                if let Some(p_txt) = prev {
+                    let pt = self.text(p_txt, 10.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                    self.draw_text(&pt, x0 + (PLAYER_WIDTH - pt.w) / 2.0, ly, WHITE, 0.36)?;
+                }
+                let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                self.draw_text(
+                    &ct,
+                    x0 + (PLAYER_WIDTH - ct.w) / 2.0,
+                    ly + 14.0,
+                    AMBER,
+                    0.98,
+                )?;
+                if let Some(n_txt) = next {
+                    let nt = self.text(n_txt, 10.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                    self.draw_text(
+                        &nt,
+                        x0 + (PLAYER_WIDTH - nt.w) / 2.0,
+                        ly + 31.0,
+                        WHITE,
+                        0.36,
+                    )?;
+                }
+            } else {
+                let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                self.draw_text(
+                    &idle,
+                    x0 + (PLAYER_WIDTH - idle.w) / 2.0,
+                    ly + 14.0,
+                    WHITE,
+                    0.4,
+                )?;
+            }
         }
         Ok(())
     }

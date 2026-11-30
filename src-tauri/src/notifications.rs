@@ -28,6 +28,86 @@ const DEFAULT_ACCENT: u32 = 0xff6a33;
 const MIN_QUEUE_SHOW: Duration = Duration::from_millis(2200);
 /// Batas antrean notifikasi agar tidak menumpuk bila terjadi banjir pesan.
 const MAX_QUEUED: usize = 8;
+/// Jumlah notifikasi terakhir yang disimpan di RAM (untuk perintah "bacakan notifikasi terakhir").
+const MAX_RECENT: usize = 5;
+
+static RECENT: OnceLock<Mutex<VecDeque<NotificationBanner>>> = OnceLock::new();
+
+fn recent_store() -> &'static Mutex<VecDeque<NotificationBanner>> {
+    RECENT.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_RECENT)))
+}
+
+fn push_recent(banner: &NotificationBanner) {
+    let mut guard = recent_store().lock().unwrap_or_else(|e| e.into_inner());
+    if guard.front().is_some_and(|b| b.id == banner.id) {
+        return;
+    }
+    if guard.len() >= MAX_RECENT {
+        guard.pop_back();
+    }
+    guard.push_front(banner.clone());
+}
+
+/// Ambil daftar notifikasi terakhir (paling baru di depan) dari memori.
+pub fn recent(limit: usize) -> Vec<NotificationBanner> {
+    let guard = recent_store().lock().unwrap_or_else(|e| e.into_inner());
+    guard.iter().take(limit).cloned().collect()
+}
+
+/// Susun teks balasan untuk perintah suara "bacakan notifikasi terakhir" atau "ada notif apa aja".
+pub fn format_recent(summary: bool, en: bool) -> String {
+    let list = recent(if summary { 3 } else { 1 });
+    if list.is_empty() {
+        return if en {
+            "No notifications have arrived since Jarvis started.".into()
+        } else {
+            "Belum ada notifikasi yang masuk sejak Jarvis berjalan.".into()
+        };
+    }
+    if summary && list.len() > 1 {
+        let items: Vec<String> = list
+            .iter()
+            .map(|n| {
+                let title = n.title.trim();
+                if title.is_empty() {
+                    n.app.clone()
+                } else {
+                    format!("{} ({title})", n.app)
+                }
+            })
+            .collect();
+        return if en {
+            format!("Recent notifications: {}.", items.join(", "))
+        } else {
+            format!("Notifikasi terakhir: {}.", items.join(", "))
+        };
+    }
+    let n = &list[0];
+    let title = n.title.trim();
+    let body = n.body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short_body: String = body.chars().take(160).collect();
+    if short_body.chars().count() < body.chars().count() {
+        short_body.push('…');
+    }
+    let detail = match (title.is_empty(), short_body.is_empty()) {
+        (false, false) => format!("{title}: {short_body}"),
+        (false, true) => title.to_string(),
+        (true, false) => short_body,
+        (true, true) => String::new(),
+    };
+    if detail.is_empty() {
+        return if en {
+            format!("Latest notification from {}.", n.app)
+        } else {
+            format!("Notifikasi terakhir dari {}.", n.app)
+        };
+    }
+    if en {
+        format!("From {}: {detail}.", n.app)
+    } else {
+        format!("Dari {}: {detail}.", n.app)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedToast {
@@ -182,6 +262,7 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
         let Some(event) = event else { continue };
         match event {
             QueueEvent::Push(item) => {
+                push_recent(&item.banner);
                 if showing.is_none() {
                     show_banner(&app, item, &mut showing);
                 } else {
@@ -922,6 +1003,7 @@ mod imp {
                         title: parsed.title,
                         body: parsed.body,
                         accent,
+                        icon: crate::app_icon::icon_for(&raw.primary_id),
                     };
                     let _ = queue_tx.send(QueueEvent::Push(QueuedBanner { banner, play_sound }));
                 }

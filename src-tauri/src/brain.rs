@@ -286,6 +286,37 @@ fn tools(s: &Settings) -> Value {
                 "label": {"type": "string", "description": "Keterangan alarm opsional, mis. 'rapat' atau 'bangun'"}
             }, "required": ["action"]}
         }}),
+        json!({"type": "function", "function": {
+            "name": "get_weather",
+            "description": "Ambil prakiraan cuaca hari ini. Kosongkan city untuk memakai kota di Pengaturan.",
+            "parameters": {"type": "object", "properties": {
+                "city": {"type": "string", "description": "Nama kota opsional, mis. 'Surabaya'"}
+            }}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "get_schedule",
+            "description": "Ambil daftar jadwal kalender hari ini dari pengaturan kalender pengguna.",
+            "parameters": {"type": "object", "properties": {}}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "get_battery",
+            "description": "Cek persentase baterai dan status pengisian daya perangkat Windows.",
+            "parameters": {"type": "object", "properties": {}}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "read_notifications",
+            "description": "Bacakan notifikasi Windows terbaru yang masuk ke Dynamic Island.",
+            "parameters": {"type": "object", "properties": {
+                "summary": {"type": "boolean", "description": "true untuk ringkasan maks 3 notifikasi, false untuk 1 notifikasi terakhir lengkap"}
+            }}
+        }}),
+        json!({"type": "function", "function": {
+            "name": "copy_to_clipboard",
+            "description": "Salin teks ke clipboard Windows (mis. hasil terjemahan, ringkasan, atau jawaban terakhir).",
+            "parameters": {"type": "object", "properties": {
+                "text": {"type": "string", "description": "Teks yang disalin; kosongkan untuk menyalin jawaban terakhir Jarvis"}
+            }}
+        }}),
     ];
     let phrases: Vec<&str> = s.commands.iter().map(|c| c.phrase.trim()).collect();
     if !phrases.is_empty() {
@@ -395,6 +426,23 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
                 _ => None,
             }
         }
+        "get_weather" => {
+            let city = (!arg("city").is_empty()).then(|| arg("city").to_string());
+            Some(Intent::Weather(city))
+        }
+        "get_schedule" => Some(Intent::Schedule),
+        "get_battery" => Some(Intent::Battery),
+        "read_notifications" => {
+            let summary = args
+                .get("summary")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(Intent::ReadNotifications { summary })
+        }
+        "copy_to_clipboard" => match args.get("text").and_then(Value::as_str) {
+            Some(text) if !text.trim().is_empty() => Some(Intent::CopyText(text.to_string())),
+            _ => Some(Intent::CopyLastReply),
+        },
         "system_action" => {
             let raw_amount = args.get("amount").and_then(|v| {
                 v.as_u64()
@@ -1333,7 +1381,7 @@ mod tests {
             target: "start slack".into(),
         });
         let t = tools(&s);
-        assert_eq!(t.as_array().unwrap().len(), 10);
+        assert_eq!(t.as_array().unwrap().len(), 15);
         assert_eq!(
             tool_intent("play_media", &json!({"service": "spotify"}), &s),
             Some(Intent::PlaySpotify(None))
@@ -1354,7 +1402,7 @@ mod tests {
             tool_intent("system_action", &json!({"action": "explode"}), &s),
             None
         );
-        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 9);
+        assert_eq!(tools(&Settings::default()).as_array().unwrap().len(), 14);
         assert_eq!(
             tool_intent(
                 "window_action",

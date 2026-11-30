@@ -1,0 +1,16 @@
+# Cek status baterai perangkat
+baterai tinggal berapa
+baterai berapa persen
+cek baterai
+sisa baterai berapa
+batre tinggal berapa
+status baterai
+lagi ngecas gak
+apakah sedang dicas
+baterai penuh belum
+berapa persen baterai laptop
+how much battery is left
+check battery
+battery percentage
+battery status
+is it charging

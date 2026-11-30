@@ -60,6 +60,8 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Variant",
@@ -67,8 +69,11 @@ windows = { version = "0.62", features = [
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    # Ikon aplikasi untuk banner notifikasi (IShellItemImageFactory).
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-core = "0.62"
 windows-numerics = "0.3"
 rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 windows-sys = { version = "0.59", features = [

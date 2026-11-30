@@ -32,17 +32,51 @@ function buildVersion(ref, manifestVersion) {
       "rev-list", "--first-parent", "--reverse", firstCommit + ".." + commit, "--", ".",
       ":(exclude)README.md", ":(exclude)PRIVACY.md", ":(exclude)LICENSE", ":(exclude,glob)docs/**",
     );
-    commits = [firstCommit, ...laterCommits.split(/\r?\n/).filter(Boolean)];
-    const [major, minor, basePatch] = firstRelease.split(".").map(Number);
-    const patch = basePatch + commits.length - 1;
-    if (patch > 65535) throw new Error("Nomor patch melebihi batas versi MSI Windows.");
-    version = [major, minor, patch].join(".");
+    commits = numberCommits([firstCommit, ...laterCommits.split(/\r?\n/).filter(Boolean)]);
+    version = commits.at(-1).version;
   }
 
   if (isTag && ref !== tagPrefix + version) {
     throw new Error("Tag " + ref.slice("refs/tags/".length) + " harus cocok dengan versi installer v" + version + ".");
   }
   return { version, commits };
+}
+
+// Judul PR tersimpan di baris pertama body merge commit ("Merge pull request #N from ...").
+// Untuk squash merge atau push langsung, judulnya adalah subject commit.
+function commitTitle(commit) {
+  const [subject, firstBodyLine] = git("show", "-s", "--format=%s%n%b", commit).split(/\r?\n/, 2);
+  return /^Merge pull request #\d+ from /.test(subject) && firstBodyLine?.trim()
+    ? firstBodyLine.trim()
+    : subject;
+}
+
+// Penanda [major] / [minor] / [patch] di judul PR menentukan bagian versi yang naik.
+// Tanpa penanda dianggap patch. Penanda dibuang dari catatan changelog.
+const bumpMarker = /\[(major|minor|patch)\]/i;
+
+function bumpKind(title) {
+  return title.match(bumpMarker)?.[1].toLowerCase() ?? "patch";
+}
+
+function cleanTitle(title) {
+  return title.replace(bumpMarker, " ").replace(/\s+/g, " ").trim();
+}
+
+// Versi dihitung ulang dari riwayat git saja: commit pertama = firstRelease,
+// lalu tiap commit berikutnya menaikkan versi sesuai penanda di judulnya.
+function numberCommits(commits) {
+  let [major, minor, patch] = firstRelease.split(".").map(Number);
+  return commits.map((commit, index) => {
+    const title = commitTitle(commit);
+    if (index > 0) {
+      const kind = bumpKind(title);
+      if (kind === "major") [major, minor, patch] = [major + 1, 0, 0];
+      else if (kind === "minor") [minor, patch] = [minor + 1, 0];
+      else patch += 1;
+    }
+    return { commit, title: cleanTitle(title), version: [major, minor, patch].join(".") };
+  });
 }
 
 // Use the same commits that determine the installer version. Handwritten notes win.
@@ -53,19 +87,9 @@ function fillChangelog(commits) {
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
   const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
   const existing = new Set([...text.matchAll(heading)].map((match) => match[1]));
-  const [major, minor, basePatch] = firstRelease.split(".").map(Number);
-  const missing = commits.map((commit, index) => ({
-    commit, version: [major, minor, basePatch + index].join("."),
-  })).filter(({ version }) => !existing.has(version));
+  const missing = commits.filter(({ version }) => !existing.has(version))
+    .map(({ version, title }) => ({ version, notes: ["## " + version, "- " + title, "", ""].join(newline) }));
   if (!missing.length) return;
-
-  for (const release of missing) {
-    const [subject, firstBodyLine] = git("show", "-s", "--format=%s%n%b", release.commit).split(/\r?\n/, 2);
-    const title = /^Merge pull request #\d+ from /.test(subject) && firstBodyLine?.trim()
-      ? firstBodyLine.trim()
-      : subject;
-    release.notes = ["## " + release.version, "- " + title, "", ""].join(newline);
-  }
   const updated = text.replace(heading, (line, version) => {
     let notes = "";
     while (missing.at(-1)?.version.localeCompare(version, "en", { numeric: true }) > 0) {

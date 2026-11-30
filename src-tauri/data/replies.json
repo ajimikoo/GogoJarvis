@@ -13,6 +13,11 @@
       "time": ["Sekarang jam %s.", "Jam %s."],
       "date": ["%s"],
       "briefing": ["%s"],
+      "weather": ["%s"],
+      "schedule": ["%s"],
+      "battery": ["%s"],
+      "read_notifications": ["%s"],
+      "copy_reply": ["Sudah saya salin ke clipboard.", "Tersalin ke clipboard."],
       "read_clipboard": ["%s"],
       "active_window": ["Jendela yang aktif: %s."],
       "recall": ["%s"],
@@ -60,6 +65,18 @@
       "play_pause": ["Oke."],
       "next_track": ["Berikutnya."],
       "time": ["Jam %s."]
+    },
+    "atlas": {
+      "volume_up": ["Volume dinaikkan.", "Siap, suara dikeraskan."],
+      "volume_down": ["Volume diturunkan.", "Suara dipelankan."],
+      "play_pause": ["Dijalankan.", "Siap."],
+      "copy_reply": ["Tersalin ke clipboard."]
+    },
+    "wok": {
+      "volume_up": ["Gas, udah digedein!", "Sip, makin kenceng."],
+      "volume_down": ["Oke, udah dikecilin.", "Sip, pelanan dikit."],
+      "play_pause": ["Beres!", "Gas!"],
+      "copy_reply": ["Udah kecopy, gas tinggal paste."]
     }
   },
   "en": {
@@ -75,6 +92,11 @@
       "time": ["It's %s.", "The time is %s."],
       "date": ["%s"],
       "briefing": ["%s"],
+      "weather": ["%s"],
+      "schedule": ["%s"],
+      "battery": ["%s"],
+      "read_notifications": ["%s"],
+      "copy_reply": ["Copied to clipboard."],
       "read_clipboard": ["%s"],
       "active_window": ["The active window is %s."],
       "recall": ["%s"],
