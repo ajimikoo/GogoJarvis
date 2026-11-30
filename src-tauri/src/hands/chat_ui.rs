@@ -185,7 +185,13 @@ pub fn resolve_contact_in_message(
     if first_word.eq_ignore_ascii_case("ke") || first_word.eq_ignore_ascii_case("to") {
         let after = trimmed[spans[0].1..].trim_start();
         let after_spans = word_spans(after);
-        let max_words = after_spans.len().min(3);
+        let max_alias_words = contacts
+            .iter()
+            .map(|c| c.name.split_whitespace().count())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let max_words = after_spans.len().min(max_alias_words);
         // Pilih kecocokan alias terpanjang pada batas kata, lalu simpan sisa teks sebagai pesan.
         for count in (1..=max_words).rev() {
             let end = after_spans[count - 1].1;
@@ -1225,8 +1231,18 @@ mod imp {
             std::thread::sleep(std::time::Duration::from_millis(80));
             click_composer_safe(raw_hwnd, search_rect);
             std::thread::sleep(std::time::Duration::from_millis(60));
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return Err(
+                    "Jendela WhatsApp tidak lagi di depan. Pencarian kontak dibatalkan.".into(),
+                );
+            }
             clear_focused_input();
             std::thread::sleep(std::time::Duration::from_millis(50));
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return Err(
+                    "Jendela WhatsApp tidak lagi di depan. Pencarian kontak dibatalkan.".into(),
+                );
+            }
             system::type_text(query)?;
             std::thread::sleep(std::time::Duration::from_millis(650));
 
