@@ -3,14 +3,14 @@
 <head>
   <link rel="icon" href="data:,">
   <meta charset="utf-8">
-  <title>Jarvis</title>
+  <title>GogoJarvis</title>
   <link rel="stylesheet" href="../shared/tokens.css">
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
   <div class="app">
     <nav class="side" role="tablist" aria-label="Bagian pengaturan">
-      <div class="brand"><img class="logo" src="../shared/logo.svg" alt="" width="24" height="24"><b>Jarvis</b></div>
+      <div class="brand"><img class="logo" src="../shared/logo.svg" alt="" width="24" height="24"><b>GogoJarvis</b></div>
       <button class="nav" role="tab" aria-selected="true" data-tab="umum">Umum</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="prefix">Prefix suara</button>
       <button class="nav" role="tab" aria-selected="false" data-tab="suara">Suara</button>
@@ -21,7 +21,7 @@
       <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
       <div class="side-foot">
         <b><span class="dot"></span>Aktif di tray</b>
-        <span id="version">Jarvis</span>
+        <span id="version">GogoJarvis</span>
       </div>
     </nav>
 
@@ -32,21 +32,21 @@
           <button class="btn primary" id="try">Coba bicara</button>
         </div>
         <div class="setup" id="setup" hidden>
-          <div class="lbl"><b id="setup_title">Siapkan Jarvis</b><span id="setup_note"></span>
+          <div class="lbl"><b id="setup_title">Siapkan GogoJarvis</b><span id="setup_note"></span>
             <div class="progress" id="setup_progress" hidden><i id="setup_bar"></i></div></div>
           <button class="btn primary" id="setup_start">Unduh semua</button>
         </div>
         <div class="group">
-          <div class="row"><div class="lbl"><b>Jalankan saat Windows menyala</b><span>Jarvis langsung masuk ke system tray tanpa membuka jendela.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Jalankan saat Windows menyala"></button></div>
-          <div class="row"><div class="lbl"><b>Perbarui otomatis</b><span>Versi baru dari GitHub diunduh dan dipasang sendiri saat Jarvis sedang diam.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Perbarui otomatis"></button></div>
+          <div class="row"><div class="lbl"><b>Jalankan saat Windows menyala</b><span>GogoJarvis langsung masuk ke system tray tanpa membuka jendela.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Jalankan saat Windows menyala"></button></div>
+          <div class="row"><div class="lbl"><b>Perbarui otomatis</b><span>Versi baru dari GitHub diunduh dan dipasang sendiri saat GogoJarvis sedang diam.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Perbarui otomatis"></button></div>
           <div class="row"><div class="lbl"><b id="update_title">Pembaruan</b><span id="update_note">Belum dicek.</span></div><button class="btn" id="update_btn">Cek pembaruan</button></div>
-          <div class="row"><div class="lbl"><b>Log dan laporan crash</b><span>Kalau Jarvis tertutup sendiri, kirim file crash.log dan jarvis.log dari folder ini.</span></div><button class="btn" id="open_logs">Buka folder log</button></div>
+          <div class="row"><div class="lbl"><b>Log dan laporan crash</b><span>Kalau GogoJarvis tertutup sendiri, kirim file crash.log dan jarvis.log dari folder ini.</span></div><button class="btn" id="open_logs">Buka folder log</button></div>
           <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
         </div>
         <div class="group">
           <div class="row"><div class="lbl"><b>Bentuk Dynamic Island</b><span>Pilih antara menempel ke tepi atas layar (Notch) atau pil melayang terpisah (Capsule).</span></div>
             <div class="seg" id="island_style" role="group" aria-label="Bentuk Dynamic Island"><button data-value="notch">Notch</button><button data-value="capsule">Capsule</button></div></div>
-          <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat Jarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
+          <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat GogoJarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
             <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
           <div class="row"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar (1 baris di pemutar mini, 3 baris saat kursor diarahkan) dan menyimpannya di cache lokal.</span></div>
             <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
@@ -59,13 +59,13 @@
           <div class="row"><div class="lbl"><b>Maskot ekspresif</b><span>Maskot berkedip acak, melirik kursor, goyang saat pulau diklik, sayu saat larut malam, dan tertidur kalau lama tidak dipakai. Diam total saat siaga, tetap senyap saat layar penuh.</span></div>
             <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Maskot ekspresif"></button></div>
           <div class="row"><div class="lbl"><b>Kehalusan animasi</b><span>Berlaku saat maskot mendengar, bicara, dan berganti mode. Saat siaga maskot tidak digambar ulang apa pun pilihannya.</span></div>
-            <select class="select" id="mascot_fps"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
-          <div class="row"><div class="lbl"><b>Nama panggilan</b><span>Dipakai maskot untuk menyapa saat Jarvis dibuka, mis. “Siang, Miko!”. Kosongkan kalau tidak perlu.</span></div>
-            <input class="input" id="nickname" spellcheck="false" maxlength="24" placeholder="Nama panggilan"></div>
+            <select class="select" id="mascot_fps" aria-label="Kehalusan animasi"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
+          <div class="row"><div class="lbl"><b>Nama panggilan</b><span>Dipakai maskot untuk menyapa saat GogoJarvis dibuka, mis. “Siang, Kak!”. Kosongkan kalau tidak perlu.</span></div>
+            <input class="input" id="nickname" aria-label="Nama panggilan" spellcheck="false" maxlength="24" placeholder="Nama panggilan"></div>
           <div class="row"><div class="lbl"><b>Notifikasi Windows di Dynamic Island</b><span>Menampilkan banner notifikasi Windows langsung di Dynamic Island (klik untuk menutup) dan memutar nada lembut untuk notifikasi yang tidak punya suara bawaan.</span></div>
             <button class="btn" id="open_notifications">Notifikasi Windows</button>
             <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
-          <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama Jarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau Jarvis keluar.</span></div>
+          <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama GogoJarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau GogoJarvis keluar.</span></div>
             <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
           <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
             <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
@@ -77,7 +77,7 @@
             <select class="select" id="hide_after_secs"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
         </div>
         <div class="group">
-          <div class="row"><div class="lbl"><b>Briefing pagi</b><span>Sekali sehari antara jam 5 dan 11 pagi, Jarvis membacakan cuaca, jadwal, dan berita. Bisa juga diminta kapan saja: “Hey Jarvis, briefing”.</span></div>
+          <div class="row"><div class="lbl"><b>Briefing pagi</b><span>Sekali sehari antara jam 5 dan 11 pagi, GogoJarvis membacakan cuaca, jadwal, dan berita. Bisa juga diminta kapan saja: “Hey Jarvis, briefing”.</span></div>
             <button class="btn" id="briefing_now">Coba briefing</button>
             <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Briefing pagi otomatis"></button></div>
           <div class="row"><div class="lbl"><b>Kota untuk cuaca</b><span>Contoh: Bandung. Kosongkan kalau tidak perlu cuaca.</span></div>
@@ -115,8 +115,8 @@
         </div>
 
         <div class="group">
-          <div class="row"><div class="lbl"><b>Potong Jarvis dengan suara</b><span>Ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon, dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU).</span></div>
-            <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong Jarvis dengan suara"></button></div>
+          <div class="row"><div class="lbl"><b>Potong GogoJarvis dengan suara</b><span>Ucapkan wake word saat GogoJarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara GogoJarvis sendiri dari mikrofon, dan hanya berjalan selama GogoJarvis bicara (sekitar 0,1% CPU).</span></div>
+            <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong GogoJarvis dengan suara"></button></div>
         </div>
 
         <div class="group">
@@ -154,8 +154,8 @@
           <button class="btn primary" id="test_voice">Tes suara</button>
         </div>
         <div class="group">
-          <div class="row"><div class="lbl"><b>Jarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
-          <div class="row"><div class="lbl"><b>Bunyi tanda siap</b><span>“Ting” pendek saat wake word terdengar atau pintasan ditekan. Tekan pintasan saat Jarvis bicara untuk memotongnya.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Bunyi tanda siap"></button></div>
+          <div class="row"><div class="lbl"><b>GogoJarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
+          <div class="row"><div class="lbl"><b>Bunyi tanda siap</b><span>“Ting” pendek saat wake word terdengar atau pintasan ditekan. Tekan pintasan saat GogoJarvis bicara untuk memotongnya.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Bunyi tanda siap"></button></div>
           <div class="row"><div class="lbl"><b>Mesin suara</b><span id="tts_note"></span></div>
             <div class="seg" id="tts" role="group" aria-label="Mesin suara"><button data-value="auto">Otomatis</button><button data-value="windows">Windows</button><button data-value="piper">Piper</button></div></div>
           <div class="row" id="winvoice_row" hidden><div class="lbl"><b>Suara Windows belum terpasang</b><span id="winvoice_note"></span></div>
@@ -212,7 +212,7 @@
         <div class="group">
           <div class="row"><div class="lbl"><b>Cadangan Wikipedia</b><span>Kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan seperti “apa itu lubang hitam” dijawab dari Wikipedia.</span></div>
             <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Cadangan Wikipedia"></button></div>
-          <div class="row"><div class="lbl"><b>Memori</b><span id="memory_note">Jarvis mengingat fakta kecil tentangmu (nama, lagu favorit) dan memakainya saat menjawab. Tersimpan hanya di PC ini.</span></div>
+          <div class="row"><div class="lbl"><b>Memori</b><span id="memory_note">GogoJarvis mengingat fakta kecil tentangmu (nama, lagu favorit) dan memakainya saat menjawab. Tersimpan hanya di PC ini.</span></div>
             <button class="btn" id="memory_clear">Hapus semua</button>
             <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memori"></button></div>
           <div id="memory_list"></div>
@@ -270,7 +270,7 @@
               <li><b>jam berapa</b>, <b>hari apa ini</b></li>
               <li><b>setel timer 10 menit</b>, <b>pasang alarm jam 7 pagi</b>, <b>cek alarm</b>, <b>batalkan semua alarm</b></li>
               <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
-              <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (Jarvis minta konfirmasi “ya” dulu)</li>
+              <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (GogoJarvis minta konfirmasi “ya” dulu)</li>
             </ul></div>
         </div>
       </section>
@@ -279,7 +279,7 @@
           <div><h1>Timer &amp; alarm</h1><p class="muted">Berjalan tanpa internet dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga lewat suara: “Hey Jarvis, setel timer 10 menit”, “pasang alarm jam 7 pagi buat rapat”, “cek alarm”, “hapus alarm rapat”.</p></div>
         </div>
         <div class="group">
-          <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat Jarvis diam.</span></div>
+          <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat GogoJarvis diam.</span></div>
             <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Menit">
             <button class="btn primary" id="timer_add">Mulai</button></div>
           <div class="row"><div class="lbl"><b>Alarm baru</b><span>Kalau jamnya sudah lewat hari ini, alarm berbunyi besok.</span></div>
@@ -294,7 +294,7 @@
 
       <section class="panel" data-panel="riwayat" hidden>
         <div class="p-head">
-          <div><h1>Riwayat</h1><p class="muted">Percakapan terakhir dengan Jarvis, tersimpan hanya di PC ini.</p></div>
+          <div><h1>Riwayat</h1><p class="muted">Percakapan terakhir dengan GogoJarvis, tersimpan hanya di PC ini.</p></div>
           <button class="btn" id="history_clear">Hapus riwayat</button>
         </div>
         <div class="group">
@@ -307,7 +307,7 @@
       </section>
       <section class="panel" data-panel="changelog" hidden>
         <div class="p-head">
-          <div><h1>Changelog</h1><p class="muted" id="changelog_current">Perubahan di tiap versi Jarvis, terbaru di atas.</p></div>
+          <div><h1>Changelog</h1><p class="muted" id="changelog_current">Perubahan di tiap versi GogoJarvis, terbaru di atas.</p></div>
         </div>
         <div id="changelog"></div>
       </section>

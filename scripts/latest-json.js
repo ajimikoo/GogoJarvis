@@ -32,7 +32,7 @@ console.log(
   JSON.stringify(
     {
       version,
-      notes: `Jarvis v${version}`,
+      notes: `GogoJarvis v${version}`,
       pub_date: new Date().toISOString(),
       platforms,
     },

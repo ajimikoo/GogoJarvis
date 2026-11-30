@@ -1,4 +1,4 @@
-# Salin jawaban terakhir Jarvis ke clipboard
+# Salin jawaban terakhir GogoJarvis ke clipboard
 salin jawaban tadi
 salin balasan terakhir
 copy jawaban tadi

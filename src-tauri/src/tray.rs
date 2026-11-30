@@ -244,7 +244,7 @@ fn show_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
         panel
     } else {
         WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("tray/index.html".into()))
-            .title("Menu Jarvis")
+            .title("Menu GogoJarvis")
             .decorations(false)
             .resizable(false)
             .skip_taskbar(true)
@@ -385,7 +385,7 @@ fn toggle_mute(app: &AppHandle) -> Result<(), String> {
         Ok(()) => format_tooltip(muted, false, crate::updater::available_version().as_deref()),
         Err(e) => {
             log::warn!("Status bisu mikrofon gagal disimpan: {e}");
-            "Jarvis · mikrofon dibisukan sementara (gagal menyimpan)".to_string()
+            "GogoJarvis · mikrofon dibisukan sementara (gagal menyimpan)".to_string()
         }
     };
     set_icon(app, if muted { Icon::Muted } else { Icon::Idle }, &tooltip);
@@ -394,13 +394,13 @@ fn toggle_mute(app: &AppHandle) -> Result<(), String> {
 
 fn format_tooltip(muted: bool, active: bool, update_version: Option<&str>) -> String {
     if muted {
-        "Jarvis · mikrofon dibisukan".to_string()
+        "GogoJarvis · mikrofon dibisukan".to_string()
     } else if active {
-        "Jarvis · aktif".to_string()
+        "GogoJarvis · aktif".to_string()
     } else if let Some(v) = update_version {
-        format!("Jarvis · update v{v} tersedia")
+        format!("GogoJarvis · update v{v} tersedia")
     } else {
-        "Jarvis · siaga".to_string()
+        "GogoJarvis · siaga".to_string()
     }
 }
 
@@ -481,13 +481,16 @@ mod tests {
     fn tooltip_preserves_update_when_idle_and_unmuted() {
         assert_eq!(
             format_tooltip(false, false, Some("1.2.0")),
-            "Jarvis · update v1.2.0 tersedia"
+            "GogoJarvis · update v1.2.0 tersedia"
         );
         assert_eq!(
             format_tooltip(true, false, Some("1.2.0")),
-            "Jarvis · mikrofon dibisukan"
+            "GogoJarvis · mikrofon dibisukan"
         );
-        assert_eq!(format_tooltip(false, true, Some("1.2.0")), "Jarvis · aktif");
-        assert_eq!(format_tooltip(false, false, None), "Jarvis · siaga");
+        assert_eq!(
+            format_tooltip(false, true, Some("1.2.0")),
+            "GogoJarvis · aktif"
+        );
+        assert_eq!(format_tooltip(false, false, None), "GogoJarvis · siaga");
     }
 }

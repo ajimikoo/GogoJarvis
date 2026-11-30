@@ -1,11 +1,11 @@
 name: Usul fitur
-description: Ide perintah baru atau perubahan perilaku Jarvis
+description: Ide perintah baru atau perubahan perilaku GogoJarvis
 labels: ["enhancement"]
 body:
   - type: textarea
     id: masalah
     attributes:
-      label: Kamu ingin Jarvis melakukan apa?
+      label: Kamu ingin GogoJarvis melakukan apa?
       description: Ceritakan situasinya. Contoh ucapan sangat membantu, misalnya "Hey Jarvis, putar playlist kerja".
     validations:
       required: true

@@ -24,7 +24,7 @@ body:
   - type: input
     id: versi
     attributes:
-      label: Versi Jarvis
+      label: Versi GogoJarvis
       description: Tertulis di pojok kiri bawah jendela Pengaturan.
       placeholder: "0.6.23"
     validations:

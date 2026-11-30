@@ -59,9 +59,9 @@ pub fn format_recent(summary: bool, en: bool) -> String {
     let list = recent(if summary { 3 } else { 1 });
     if list.is_empty() {
         return if en {
-            "No notifications have arrived since Jarvis started.".into()
+            "No notifications have arrived since GogoJarvis started.".into()
         } else {
-            "Belum ada notifikasi yang masuk sejak Jarvis berjalan.".into()
+            "Belum ada notifikasi yang masuk sejak GogoJarvis berjalan.".into()
         };
     }
     if summary && list.len() > 1 {

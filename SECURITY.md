@@ -4,7 +4,7 @@
 
 ## Versi yang didukung
 
-Hanya rilis terbaru di [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest) yang menerima perbaikan. Jarvis memperbarui diri otomatis, jadi perbaikan keamanan dikirim sebagai rilis baru, bukan patch untuk versi lama.
+Hanya rilis terbaru di [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest) yang menerima perbaikan. GogoJarvis memperbarui diri otomatis, jadi perbaikan keamanan dikirim sebagai rilis baru, bukan patch untuk versi lama.
 
 ## Cara melapor
 
@@ -12,11 +12,11 @@ Laporkan secara privat lewat [Security > Report a vulnerability](https://github.
 
 Sertakan:
 
-- versi Jarvis dan Windows,
+- versi GogoJarvis dan Windows,
 - langkah untuk mengulang, atau contoh ucapan/berkas yang memicunya,
 - dampaknya menurutmu (misalnya perintah dijalankan tanpa wake word, API key bocor ke log).
 
-Jarvis dikelola sukarela, jadi tidak ada tenggat balasan yang dijanjikan. Balasan dan diskusi perbaikannya ada di advisory yang sama.
+GogoJarvis dikelola sukarela, jadi tidak ada tenggat balasan yang dijanjikan. Balasan dan diskusi perbaikannya ada di advisory yang sama.
 
 ## Yang termasuk
 

@@ -275,7 +275,7 @@ function renderWake() {
   $("wake_title").textContent = `Model wake word “${settings.prefix}”`;
   $("wake_note").textContent = m?.installed
     ? "Terpasang. Pengenalan suara hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
-    : "Belum terpasang. Tanpa model ini Jarvis hanya bisa dipanggil dengan pintasan keyboard.";
+    : "Belum terpasang. Tanpa model ini GogoJarvis hanya bisa dipanggil dengan pintasan keyboard.";
   // Semua prefix di daftar bisa dipilih; modelnya diunduh dari sini kalau belum terpasang.
   for (const b of $("prefix").children) {
     const k = wakeKey(b.dataset.value);
@@ -457,7 +457,7 @@ function histRow(e) {
     copy.className = "btn copy-btn";
     copy.type = "button";
     copy.textContent = "Salin";
-    copy.title = "Salin jawaban Jarvis";
+    copy.title = "Salin jawaban GogoJarvis";
     copy.addEventListener("click", () => copyText(e.reply));
     meta.append(copy);
   }
@@ -530,8 +530,8 @@ async function loadSetup() {
   box.hidden = required.length === 0 && !st.running;
   if (box.hidden) return;
   const mb = st.items.reduce((n, i) => n + i.approx_mb, 0);
-  $("setup_title").textContent = st.running ? "Menyiapkan Jarvis…" : "Siapkan Jarvis";
-  if (!st.running) $("setup_note").textContent = `Jarvis perlu mengunduh ${st.items.map((i) => i.label).join(", ")} (sekitar ${mb} MB), sekali saja.`;
+  $("setup_title").textContent = st.running ? "Menyiapkan GogoJarvis…" : "Siapkan GogoJarvis";
+  if (!st.running) $("setup_note").textContent = `GogoJarvis perlu mengunduh ${st.items.map((i) => i.label).join(", ")} (sekitar ${mb} MB), sekali saja.`;
   $("setup_start").hidden = st.running;
   $("setup_progress").hidden = !st.running;
 }
@@ -554,14 +554,14 @@ listen("setup://progress", async (e) => {
       $("setup_start").hidden = false;
       $("setup_start").textContent = "Coba lagi";
     } else {
-      toast("Jarvis siap dipakai");
+      toast("GogoJarvis siap dipakai");
     }
     return;
   }
   $("setup").hidden = false;
   $("setup_start").hidden = true;
   $("setup_progress").hidden = false;
-  $("setup_title").textContent = `Menyiapkan Jarvis (${p.step} dari ${p.total})`;
+  $("setup_title").textContent = `Menyiapkan GogoJarvis (${p.step} dari ${p.total})`;
   $("setup_note").textContent = `Mengunduh ${p.label}…`;
   setupStep = p;
   setSetupBar(0);
@@ -639,11 +639,11 @@ function renderUpdate(u) {
   btn.hidden = false;
   if (u.installing) {
     $("update_title").textContent = `Memasang versi ${u.available}`;
-    $("update_note").textContent = u.percent == null ? "Mengunduh…" : `Mengunduh… ${u.percent}%. Jarvis akan tertutup lalu terbuka lagi.`;
+    $("update_note").textContent = u.percent == null ? "Mengunduh…" : `Mengunduh… ${u.percent}%. GogoJarvis akan tertutup lalu terbuka lagi.`;
     btn.disabled = true;
   } else if (u.available) {
     $("update_title").textContent = `Versi ${u.available} tersedia`;
-    $("update_note").textContent = `Sekarang versi ${u.current}. Jarvis akan tertutup sebentar lalu terbuka lagi.`;
+    $("update_note").textContent = `Sekarang versi ${u.current}. GogoJarvis akan tertutup sebentar lalu terbuka lagi.`;
     btn.textContent = `Pasang versi ${u.available}`;
   } else if (u.error) {
     $("update_title").textContent = "Gagal cek pembaruan";
@@ -793,7 +793,7 @@ listen("ear://heard", (e) => {
   const { text, for_jarvis } = e.payload;
   $("heard").textContent = text.startsWith("(")
     ? `Terakhir terdengar: ${text}`
-    : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk Jarvis" : "✗ bukan untuk Jarvis (prefix tidak cocok)"}`;
+    : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk GogoJarvis" : "✗ bukan untuk GogoJarvis (prefix tidak cocok)"}`;
 });
 listen("ear://level", (e) => {
   if (activeTab !== "prefix") return;

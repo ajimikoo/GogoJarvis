@@ -1,7 +1,10 @@
 # Changelog
 
-Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
+Catatan perubahan GogoJarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
+
+## Belum dirilis
+- Mengganti nama aplikasi menjadi **GogoJarvis** (berikut migrasi installer lama dan shortcut saat auto-update) dengan maskot **Gogo-Sprout** bernuansa **Cobalt** (`#3B82F6` / `#2563EB` terang, `#60A5FA` gelap) di ikon aplikasi, tray, Pengaturan, dan Dynamic Island, serta memperbaiki jadwal fps maskot, sapaan layar penuh, bangun siaga segar, dan pergeseran baterai di Dynamic Island.
 
 ## 0.10.0
 - Dua bentuk fisik Dynamic Island di Pengaturan > Umum (`Notch` yang menempel di tepi atas layar atau `Capsule` yang melayang terpisah), garis layar penuh yang tembus klik sampai disentuh kursor, tatapan Mochi yang mengikuti kursor di zona 360 px saat siaga dan parkir saat tidur, serta seret-lepas file teks, kode, atau gambar ke Dynamic Island untuk diringkas AI.

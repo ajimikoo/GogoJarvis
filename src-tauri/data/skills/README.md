@@ -17,7 +17,7 @@ kali isinya berubah. Hasilnya (sekitar 30 KB) tertanam di aplikasi.
 
 ## Menambah contoh dari pemakaian sehari-hari
 
-Jarvis mencatat setiap tebakan di
+GogoJarvis mencatat setiap tebakan di
 `%LOCALAPPDATA%\id.gogojarvis.app\logs\guesses.jsonl` (kalimat, label, keyakinan,
 diterima atau tidak, dan siapa yang akhirnya menjawab), dan perintah yang tidak
 dikenali di `misses.jsonl` (juga terlihat di Pengaturan → Riwayat). Kalimat yang

@@ -25,7 +25,7 @@ async function act(action) {
       applyStatus(status);
     }
   } catch (error) {
-    console.error("Menu Jarvis:", error);
+    console.error("Menu GogoJarvis:", error);
   }
 }
 

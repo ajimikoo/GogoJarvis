@@ -69,7 +69,7 @@ pub fn run() {
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
-            log::info!("instance Jarvis sudah berjalan di system tray");
+            log::info!("instance GogoJarvis sudah berjalan di system tray");
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -190,7 +190,7 @@ pub fn run() {
             tray::tray_action,
         ])
         .build(tauri::generate_context!())
-        .expect("gagal menyiapkan Jarvis")
+        .expect("gagal menyiapkan GogoJarvis")
         .run(|_, event| match event {
             tauri::RunEvent::ExitRequested {
                 code: None, api, ..

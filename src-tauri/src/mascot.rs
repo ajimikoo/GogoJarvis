@@ -1,4 +1,4 @@
-//! Maskot Mochi di Dynamic Island: pose, transisi halus antar-mode, level suara, dan
+//! Maskot Gogo (Gogo-Sprout) di Dynamic Island: pose, transisi halus antar-mode, level suara, dan
 //! kebiasaan kecil yang membuatnya terasa hidup (kedip acak, disentuh, ngantuk).
 //!
 //! Tidak bergantung Windows supaya bisa dites di semua platform. `island_view` hanya
@@ -13,13 +13,17 @@ use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// Koordinat master optik (viewBox 12 16 176 176): pusat bodi.
-pub const CENTER: (f32, f32) = (100.0, 104.0);
-/// Sisi kanvas master optik.
-pub const CANVAS: f32 = 176.0;
+/// Koordinat master optik (viewBox 10 10 180 180): pusat visual bodi & tunas daun.
+pub const CENTER: (f32, f32) = (100.0, 102.0);
+/// Sisi efektif kanvas master agar bodi & daun mengisi proporsi pulau dengan bersih.
+pub const CANVAS: f32 = 166.0;
 
-pub const PEACH: u32 = 0xff7a48;
-pub const CREAM: u32 = 0xf7f4ee;
+pub const COBALT: u32 = 0x3b82f6;
+pub const COBALT_DEEP: u32 = 0x2563eb;
+pub const COBALT_LIGHT: u32 = 0x60a5fa;
+pub const COBALT_SOFT: u32 = 0x93c5fd;
+pub const VEIN: u32 = 0xdbeafe;
+pub const BODY: u32 = 0xf6f8fc;
 pub const INK: u32 = 0x181b22;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +47,9 @@ pub enum Mouth {
 /// Semua yang dibutuhkan untuk menggambar satu frame maskot (satuan master optik).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
-    /// Amplitudo belahan gelombang dahi.
+    /// Amplitudo ayunan daun kembar di puncak kepala (derajat).
     pub amp: f32,
-    /// Fase belahan (radian).
+    /// Fase ayunan daun (radian).
     pub ph: f32,
     /// Geser mata/mulut (lirikan).
     pub ex: f32,
@@ -126,28 +130,28 @@ impl Mood {
 
 pub fn preset(m: Mood) -> Pose {
     let mut p = match m {
-        Mood::Idle => Pose::base(4.0, 0.0, 0.0, 0.0, Eyes::Open, Mouth::Smile),
+        Mood::Idle => Pose::base(1.5, 0.0, 0.0, 0.0, Eyes::Open, Mouth::Smile),
         Mood::Late => Pose {
             blink: 0.5,
-            ..Pose::base(4.0, 0.0, 0.0, 2.0, Eyes::Open, Mouth::Flat)
+            ..Pose::base(1.5, 0.0, 0.0, 2.0, Eyes::Open, Mouth::Flat)
         },
         Mood::Sleep => Pose {
             blink: 0.92,
             tilt: -5.0,
             zzz: 1.0,
-            ..Pose::base(3.0, 0.0, 0.0, 4.0, Eyes::Open, Mouth::Flat)
+            ..Pose::base(1.0, 0.0, 0.0, 4.0, Eyes::Open, Mouth::Flat)
         },
         Mood::Greet => Pose {
             tilt: 4.0,
-            ..Pose::base(5.0, 1.0, 2.0, 0.0, Eyes::Wink, Mouth::Grin)
+            ..Pose::base(9.0, 1.2, 2.0, 0.0, Eyes::Wink, Mouth::Grin)
         },
         Mood::Listen => Pose {
             open: 0.4,
-            ..Pose::base(10.0, 0.0, 1.0, -2.0, Eyes::Open, Mouth::O)
+            ..Pose::base(11.0, 0.0, 1.0, -2.0, Eyes::Open, Mouth::O)
         },
         Mood::Think => Pose {
             tilt: -4.0,
-            ..Pose::base(3.0, PI, 5.0, -6.0, Eyes::Open, Mouth::Flat)
+            ..Pose::base(6.0, -PI * 0.5, 5.0, -5.0, Eyes::Open, Mouth::Flat)
         },
         Mood::Speak => Pose {
             open: 0.5,
@@ -471,9 +475,11 @@ impl Animator {
             let t = now.duration_since(since).as_secs_f32();
             if self.mood.listening() {
                 self.pose.amp = 4.0 + 14.0 * lvl;
-                self.pose.ph = self.live_ph + t * 2.4;
+                self.pose.ph = self.live_ph + t * 4.0;
                 self.pose.open = 0.15 + 0.6 * lvl;
             } else {
+                self.pose.amp = 3.0 + 8.0 * lvl;
+                self.pose.ph = self.live_ph + t * 3.8;
                 self.pose.open = (lvl * 1.5).min(1.0);
             }
             busy = true;
@@ -616,20 +622,9 @@ impl Glide {
 
 // ------------------------------------------------------------------ geometri
 
-/// Titik-titik belahan dahi (satuan master), untuk diisi Peach di atasnya.
-pub fn seam_points(amp: f32, ph: f32) -> Vec<(f32, f32)> {
-    let amp = amp.max(0.0);
-    (0..=30)
-        .map(|i| {
-            let x = 10.0 + i as f32 * 6.0;
-            (x, 80.0 + amp * ((x - 20.0) / 160.0 * TAU + ph).sin())
-        })
-        .collect()
-}
-
-/// Amplitudo belahan untuk ukuran kecil: minimal 9 supaya tetap terbaca sebagai ombak.
-pub fn optical_amp(amp: f32) -> f32 {
-    (amp * 1.6).max(9.0)
+/// Sudut ayunan daun kembar puncak kepala (derajat), berputar di sekitar pangkal daun.
+pub fn leaf_angle(amp: f32, ph: f32) -> f32 {
+    amp.max(0.0) * ph.sin()
 }
 
 /// Ucapan terima kasih dari pengguna (maskot merona saat menjawab).
@@ -794,16 +789,15 @@ mod tests {
         assert!(!is_thanks("buka spotify"));
         assert!(is_apology("Maaf, aku belum bisa itu."));
         assert!(is_late(23) && is_late(2) && !is_late(12));
-        assert_eq!(greeting(13, "Miko"), "Siang, Miko!");
+        assert_eq!(greeting(13, "Kak"), "Siang, Kak!");
         assert_eq!(greeting(7, ""), "Pagi! Siap jalan.");
     }
 
     #[test]
-    fn seam_is_a_full_wave() {
-        let pts = seam_points(9.0, 0.0);
-        let ys: Vec<f32> = pts.iter().map(|p| p.1).collect();
-        let max = ys.iter().cloned().fold(f32::MIN, f32::max);
-        let min = ys.iter().cloned().fold(f32::MAX, f32::min);
+    fn leaf_sways_across_full_range() {
+        let min = leaf_angle(9.0, -PI / 2.0);
+        let max = leaf_angle(9.0, PI / 2.0);
         assert!(max - min > 16.0);
+        assert_eq!(leaf_angle(9.0, 0.0), 0.0);
     }
 }

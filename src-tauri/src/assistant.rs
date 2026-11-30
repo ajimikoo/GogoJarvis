@@ -151,7 +151,7 @@ pub fn talk_now(app: &AppHandle) {
     app.state::<Ear>().arm();
     listening(app, "");
     if interrupted {
-        log::info!("pintasan ditekan saat Jarvis sibuk: sesi dipotong");
+        log::info!("pintasan ditekan saat GogoJarvis sibuk: sesi dipotong");
     }
     voice::chime(app);
 }
