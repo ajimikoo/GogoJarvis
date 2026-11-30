@@ -10,6 +10,7 @@ sebagai catatan rilis di GitHub.
 
 ### Bug fix
 - Menyembunyikan tombol **Perbarui** di menu tray ketika aplikasi sudah memakai versi terbaru.
+- Memperbaiki respons sorot garis Dynamic Island saat jendela dimaksimalkan.
 
 ## 0.11.0
 ### Baru
