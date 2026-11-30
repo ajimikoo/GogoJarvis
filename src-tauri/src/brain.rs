@@ -1232,30 +1232,6 @@ pub fn clean_dictation(text: &str, s: &Settings) -> Option<String> {
     }
 }
 
-pub fn encode_base64(bytes: &[u8]) -> String {
-    const LUT: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as usize;
-        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
-        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(LUT[(n >> 18) & 63] as char);
-        out.push(LUT[(n >> 12) & 63] as char);
-        out.push(if chunk.len() > 1 {
-            LUT[(n >> 6) & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            LUT[n & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
 /// Isi pesan pengguna untuk file yang dijatuhkan ke Dynamic Island plus instruksinya.
 pub fn file_message(file: &crate::filedrop::Loaded, instruction: &str, en: bool) -> Value {
     use crate::filedrop::Body;
@@ -1270,13 +1246,8 @@ pub fn file_message(file: &crate::filedrop::Loaded, instruction: &str, en: bool)
          Jawab permintaan itu berdasarkan isi file, singkat dan jelas, dalam bahasa yang sesuai \
          dengan permintaannya (kecuali diminta menerjemahkan).{note}"
     );
-    match &file.body {
-        Body::Text(text) => Value::String(format!("{intro}\n\n[Isi {}]\n{text}", file.name)),
-        Body::Image { mime, base64 } => json!([
-            {"type": "text", "text": intro},
-            {"type": "image_url", "image_url": {"url": format!("data:{mime};base64,{base64}")}}
-        ]),
-    }
+    let Body::Text(text) = &file.body;
+    Value::String(format!("{intro}\n\n[Isi {}]\n{text}", file.name))
 }
 
 /// Jalankan instruksi pengguna atas file yang dijatuhkan ke Dynamic Island.
@@ -1645,15 +1616,6 @@ mod tests {
     }
 
     #[test]
-    fn encodes_base64_rfc4648() {
-        assert_eq!(encode_base64(b""), "");
-        assert_eq!(encode_base64(b"f"), "Zg==");
-        assert_eq!(encode_base64(b"fo"), "Zm8=");
-        assert_eq!(encode_base64(b"foo"), "Zm9v");
-        assert_eq!(encode_base64(b"Hello"), "SGVsbG8=");
-    }
-
-    #[test]
     fn has_api_key_reads_ram_cache() {
         let name = "__test_ram_cache_provider";
         remember_key(name, true);
@@ -1677,20 +1639,5 @@ mod tests {
         assert!(s.contains("terjemahin ke inggris"));
         assert!(s.contains("Pendapatan naik 18%"));
         assert!(s.contains("terlalu panjang"));
-
-        let img = crate::filedrop::Loaded {
-            name: "error.png".into(),
-            kind: crate::filedrop::Kind::Image("image/png"),
-            body: crate::filedrop::Body::Image {
-                mime: "image/png",
-                base64: "AAAA".into(),
-            },
-            parts: None,
-            truncated: false,
-        };
-        let parts = file_message(&img, "jelasin error ini", false);
-        let parts = parts.as_array().unwrap();
-        assert_eq!(parts.len(), 2);
-        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
     }
 }
