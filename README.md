@@ -104,7 +104,7 @@ Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab le
 | Tab | Isinya |
 | --- | --- |
 | **Umum** | Jalankan saat Windows menyala, pintasan, pemutar mini di pulau, briefing pagi, pembaruan otomatis |
-| **Prefix suara** | Wake word (Jarvis, Friday, Atlas, Nova, Wok) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
+| **Prefix suara** | Wake word (Hey Jarvis, Hey Luna, Alexa, Hey Mycroft, Hey Rhasspy; modelnya diunduh dari sini) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
 | **Suara** | Mesin suara (Otomatis, Windows, atau Piper), pilihan suara (Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
 | **Model AI** | Penyedia (Gemini bawaan `gemini-3.8-flash`, Groq bawaan `gpt-oss-120b`), API key di Windows Credential Manager, pilihan model, memori |
 | **Perintah & aplikasi** | Tabel perintah buatan sendiri, folder musik, dan daftar ucapan yang sering tidak dikenali |
@@ -220,7 +220,6 @@ src-tauri/
   src/updater.rs     # cek dan pasang pembaruan dari GitHub Releases
   src/crashlog.rs    # jarvis.log, panic hook, dan handler crash native Windows
   src/net.rs         # klien HTTP bersama
-training/            # notebook Colab untuk melatih model wake word custom
 ui/
   settings/          # jendela pengaturan
   shared/tokens.css  # token desain Astryx

@@ -34,7 +34,7 @@ pub enum CommandKind {
     Shell,
 }
 
-/// Gaya bicara dan suara untuk satu wake word (Jarvis, Friday, Nova, …).
+/// Gaya bicara dan suara untuk satu wake word (Jarvis, Luna, …).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Persona {
@@ -78,24 +78,19 @@ pub fn default_personas() -> Vec<Persona> {
             "Ramah, lembut, dan membantu dengan bahasa santai tapi tetap ringkas.",
         ),
         p(
-            "Friday",
-            110,
-            "Ceria, santai, dan akrab seperti teman dekat. Hangat tapi tetap singkat.",
-        ),
-        p(
-            "Nova",
-            115,
-            "Lugas dan sangat ringkas, langsung ke inti, sesekali jenaka.",
-        ),
-        p(
-            "Atlas",
+            "Alexa",
             100,
-            "Tegas, terstruktur, dan tenang seperti navigator yang selalu siap membantu.",
+            "Sopan, jelas, dan to the point seperti asisten rumah yang efisien.",
         ),
         p(
-            "Wok",
-            110,
-            "Santai, akrab, dan ceplas-ceplos khas tongkrongan tapi tetap sopan dan singkat.",
+            "Mycroft",
+            100,
+            "Tenang, cermat, dan sedikit analitis, menjawab ringkas dengan nada bersahabat.",
+        ),
+        p(
+            "Rhasspy",
+            100,
+            "Santai dan praktis, menjawab singkat seperti teman yang cekatan.",
         ),
     ]
 }
@@ -179,7 +174,7 @@ pub struct Settings {
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
     pub hide_after_secs: u8,
-    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Friday").
+    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Alexa").
     pub prefix: String,
     /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
     pub mic_device: Option<String>,
@@ -355,6 +350,16 @@ impl Settings {
             };
         }
         self.personas.retain(|p| !p.word.trim().is_empty());
+        // Lengkapi persona bawaan yang belum ada (mis. wake word baru) tanpa menyentuh yang diubah pengguna.
+        for preset in default_personas() {
+            if !self
+                .personas
+                .iter()
+                .any(|p| p.word.trim().eq_ignore_ascii_case(&preset.word))
+            {
+                self.personas.push(preset);
+            }
+        }
         for p in &mut self.personas {
             p.word = p.word.trim().to_string();
             p.speed = p.speed.clamp(50, 200);

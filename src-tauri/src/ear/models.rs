@@ -56,24 +56,22 @@ pub const SILERO: ModelSpec = ModelSpec {
     approx_mb: 2,
 };
 
-/// Model satu kata untuk tiap prefix. Dilatih dengan `training/` lalu diunggah
-/// ke rilis `wakeword-models` di repo ini.
-const RELEASE: &str = "https://github.com/ajimikoo/GogoJarvis/releases/download/wakeword-models";
-/// Prefix bawaan siap pakai tanpa perlu dilatih sendiri.
+/// Model wake word siap pakai dari openWakeWord (rilis v0.5.1, dipin) dan koleksi komunitas.
+/// Pengguna memilih salah satunya di pengaturan; tidak ada model yang perlu dilatih sendiri.
+const OWW_RELEASE: &str = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1";
 pub const HEY_JARVIS: &str = "wake-hey-jarvis";
 pub const HEY_LUNA: &str = "wake-hey-luna";
 
-/// True kalau model wake word tersedia siap unduh (tidak perlu dilatih sendiri).
+/// True kalau `key` adalah model wake word yang tersedia untuk diunduh.
 pub fn is_prebuilt_wake(key: &str) -> bool {
-    matches!(key, HEY_JARVIS | HEY_LUNA)
+    WAKE_WORDS.iter().any(|m| m.key == key)
 }
 
-pub const WAKE_WORDS: [ModelSpec; 7] = [
+pub const WAKE_WORDS: [ModelSpec; 5] = [
     ModelSpec {
         key: HEY_JARVIS,
         file: "wake-hey-jarvis.onnx",
-        url:
-            "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_jarvis_v0.1.onnx",
+        url: "hey_jarvis_v0.1.onnx",
         approx_mb: 2,
     },
     ModelSpec {
@@ -83,33 +81,21 @@ pub const WAKE_WORDS: [ModelSpec; 7] = [
         approx_mb: 1,
     },
     ModelSpec {
-        key: "wake-jarvis",
-        file: "wake-jarvis.onnx",
-        url: "jarvis.onnx",
+        key: "wake-alexa",
+        file: "wake-alexa.onnx",
+        url: "alexa_v0.1.onnx",
         approx_mb: 1,
     },
     ModelSpec {
-        key: "wake-friday",
-        file: "wake-friday.onnx",
-        url: "friday.onnx",
+        key: "wake-hey-mycroft",
+        file: "wake-hey-mycroft.onnx",
+        url: "hey_mycroft_v0.1.onnx",
         approx_mb: 1,
     },
     ModelSpec {
-        key: "wake-atlas",
-        file: "wake-atlas.onnx",
-        url: "atlas.onnx",
-        approx_mb: 1,
-    },
-    ModelSpec {
-        key: "wake-nova",
-        file: "wake-nova.onnx",
-        url: "nova.onnx",
-        approx_mb: 1,
-    },
-    ModelSpec {
-        key: "wake-wok",
-        file: "wake-wok.onnx",
-        url: "wok.onnx",
+        key: "wake-hey-rhasspy",
+        file: "wake-hey-rhasspy.onnx",
+        url: "hey_rhasspy_v0.1.onnx",
         approx_mb: 1,
     },
 ];
@@ -144,7 +130,7 @@ pub const VOICES: [ModelSpec; 3] = [
     },
 ];
 
-/// Kunci model wake word untuk sebuah prefix, mis. "Jarvis" → "wake-jarvis".
+/// Kunci model wake word untuk sebuah prefix, mis. "Hey Jarvis" → "wake-hey-jarvis".
 pub fn wake_key(prefix: &str) -> String {
     let word = prefix.split_whitespace().collect::<Vec<_>>().join("-");
     format!("wake-{}", word.to_lowercase())
@@ -163,7 +149,7 @@ fn url(spec: &ModelSpec) -> String {
     if spec.url.starts_with("https://") {
         spec.url.to_string()
     } else {
-        format!("{RELEASE}/{}", spec.url)
+        format!("{OWW_RELEASE}/{}", spec.url)
     }
 }
 
@@ -247,6 +233,9 @@ fn expected_bytes(key: &str) -> Option<u64> {
         "oww-embed" => Some(1_326_578),
         "wake-hey-jarvis" => Some(1_271_370),
         "wake-hey-luna" => Some(206_975),
+        "wake-alexa" => Some(854_246),
+        "wake-hey-mycroft" => Some(857_691),
+        "wake-hey-rhasspy" => Some(204_081),
         "silero-vad" => Some(1_250_932),
         _ => None,
     }
@@ -452,7 +441,7 @@ async fn fetch_once(
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("wake-") {
         return Err(Fetch::Fatal(format!(
-            "Model wake word untuk prefix ini belum dilatih. Sementara itu Jarvis memakai Whisper. Lihat training/README.md di repo ({}).",
+            "Model wake word tidak ditemukan di server ({}). Coba pilih prefix lain.",
             spec.file
         )));
     }
@@ -514,7 +503,9 @@ mod tests {
         assert_eq!(wake_key("Hey Luna"), HEY_LUNA);
         assert!(is_prebuilt_wake(HEY_JARVIS));
         assert!(is_prebuilt_wake(HEY_LUNA));
+        assert!(is_prebuilt_wake("wake-alexa"));
         assert!(!is_prebuilt_wake("wake-friday"));
+        assert_eq!(wake_key("Hey Mycroft"), "wake-hey-mycroft");
         assert_eq!(spec(HEY_LUNA).file, "wake-hey-luna.onnx");
         assert_eq!(expected_bytes(HEY_LUNA), Some(206_975));
     }

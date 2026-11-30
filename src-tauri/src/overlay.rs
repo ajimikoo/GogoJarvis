@@ -32,6 +32,8 @@ pub struct NotificationBanner {
     pub body: String,
     /// Warna aksen RGB 24-bit untuk badge notifikasi.
     pub accent: u32,
+    /// Ikon aplikasi dari Windows; tanpa ini pulau memakai huruf awal nama aplikasi.
+    pub icon: Option<std::sync::Arc<crate::island::Artwork>>,
 }
 
 /// Apa yang harus digambar pulau.
