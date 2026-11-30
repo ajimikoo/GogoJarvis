@@ -518,49 +518,11 @@ pub fn is_composer_placeholder(text: &str, placeholder_name: &str) -> bool {
     let lower = v.to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "type a message" | "ketik pesan" | "tulis pesan" | "write a message" | "message" | "pesan"
+        "type a message" | "ketik pesan" | "tulis pesan" | "write a message"
     ) || lower.starts_with("type to ")
         || lower.starts_with("ketik ke ")
         || lower.starts_with("message @")
         || lower.starts_with("message #")
-}
-
-fn verify_window_still_active(
-    hwnd: isize,
-    expected_app: &str,
-    expected_identity: &str,
-) -> Result<(), String> {
-    let Some(active) = close::active_win().filter(|w| w.id == hwnd) else {
-        return Err("Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into());
-    };
-    let app = if let Some(desktop) = detect_desktop_chat_app(&active.exe) {
-        desktop
-    } else if BROWSERS.contains(&active.exe.trim().to_ascii_lowercase().as_str()) {
-        let Some(url) = imp::browser_address_url(active.id) else {
-            return Err(format!(
-                "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
-            ));
-        };
-        let Some(a) = verify_browser_chat_url(&url) else {
-            return Err(format!(
-                "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
-            ));
-        };
-        a
-    } else {
-        return Err(format!(
-            "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
-        ));
-    };
-    let expected_title = expected_identity
-        .rsplit_once('|')
-        .map_or(expected_identity, |(title, _)| title);
-    if app != expected_app || normalize_chat_title(&active.title) != expected_title {
-        return Err(format!(
-            "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
-        ));
-    }
-    Ok(())
 }
 
 fn verify_target_active(
@@ -611,12 +573,12 @@ pub fn send_to_window(
             ));
         }
     }
-    // Verifikasi ulang sebelum mengetik dan sebelum menekan Enter agar keystroke tidak
-    // pernah jatuh ke jendela lain yang merebut fokus.
+    // Verifikasi ulang identitas ruang chat sebelum mengetik dan sebelum menekan Enter
+    // agar keystroke tidak pernah jatuh ke ruang chat/jendela lain.
     verify_target_active(hwnd, expected_app, expected_identity)?;
     system::type_text(&clean)?;
     std::thread::sleep(std::time::Duration::from_millis(80));
-    verify_window_still_active(hwnd, expected_app, expected_identity)?;
+    verify_target_active(hwnd, expected_app, expected_identity)?;
     if !imp::is_composer_focused(hwnd) {
         return Err("Fokus berpindah dari kotak pesan sebelum dikirim.".into());
     }
@@ -1536,6 +1498,7 @@ mod tests {
         ));
         assert!(is_composer_placeholder("Ketik pesan", "Type to Alvin Ti"));
         assert!(is_composer_placeholder("\u{200b} ", "Type a message"));
+        assert!(!is_composer_placeholder("pesan", "Type to Alvin Ti"));
         assert!(!is_composer_placeholder(
             "halo draft lama",
             "Type to Alvin Ti"
