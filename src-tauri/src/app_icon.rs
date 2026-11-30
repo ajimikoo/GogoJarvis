@@ -1,8 +1,9 @@
 //! Ikon aplikasi untuk banner notifikasi, diambil dari Windows (Shell) per AppUserModelID.
 //! Hasil disimpan per aplikasi; aplikasi tanpa ikon jatuh ke huruf awal di pulau.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use crate::island::Artwork;
 
@@ -12,7 +13,15 @@ const SIDE: i32 = 64;
 type IconCache = Mutex<HashMap<String, Option<Arc<Artwork>>>>;
 static CACHE: OnceLock<IconCache> = OnceLock::new();
 
+/// Batas tunggu ikon pada cache miss; lewat ini banner tampil dulu dengan huruf awal.
+const WAIT: Duration = Duration::from_millis(350);
+
+static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
 /// Ikon aplikasi dengan AppUserModelID `app_id` (mis. "5319275A.WhatsAppDesktop_…!App").
+/// Cache hit langsung; cache miss menunggu paling lama `WAIT`. Pengambilan jalan terus di
+/// thread latar dan hasilnya disimpan untuk notifikasi berikutnya, jadi pemanggil tidak
+/// pernah tertahan oleh Shell yang lambat.
 pub fn icon_for(app_id: &str) -> Option<Arc<Artwork>> {
     if app_id.trim().is_empty() {
         return None;
@@ -23,17 +32,37 @@ pub fn icon_for(app_id: &str) -> Option<Arc<Artwork>> {
             return hit.clone();
         }
     }
-    let id = app_id.to_string();
-    // Shell butuh COM apartemen sendiri; jalankan di thread singkat agar tidak mengganggu pemanggil.
-    let icon = std::thread::spawn(move || load(&id))
-        .join()
-        .ok()
-        .flatten()
-        .map(Arc::new);
-    if let Ok(mut map) = cache.lock() {
-        map.insert(app_id.to_string(), icon.clone());
+    let in_flight = IN_FLIGHT.get_or_init(Default::default);
+    // Satu pengambilan per aplikasi; yang lain langsung memakai huruf awal.
+    let started = in_flight
+        .lock()
+        .map(|mut set| set.insert(app_id.to_string()))
+        .unwrap_or(false);
+    if !started {
+        return None;
     }
-    icon
+    let (tx, rx) = mpsc::channel();
+    let id = app_id.to_string();
+    // Shell butuh COM apartemen sendiri, jadi dijalankan di thread terpisah.
+    let spawned = std::thread::Builder::new()
+        .name("app-icon".into())
+        .spawn(move || {
+            let icon = load(&id).map(Arc::new);
+            if let Ok(mut map) = CACHE.get_or_init(Default::default).lock() {
+                map.insert(id.clone(), icon.clone());
+            }
+            if let Ok(mut set) = IN_FLIGHT.get_or_init(Default::default).lock() {
+                set.remove(&id);
+            }
+            let _ = tx.send(icon);
+        });
+    if spawned.is_err() {
+        if let Ok(mut set) = in_flight.lock() {
+            set.remove(app_id);
+        }
+        return None;
+    }
+    rx.recv_timeout(WAIT).ok().flatten()
 }
 
 #[cfg(not(windows))]

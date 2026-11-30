@@ -77,6 +77,21 @@ pub fn default_personas() -> Vec<Persona> {
             105,
             "Ramah, lembut, dan membantu dengan bahasa santai tapi tetap ringkas.",
         ),
+        p(
+            "Alexa",
+            100,
+            "Sopan, jelas, dan to the point seperti asisten rumah yang efisien.",
+        ),
+        p(
+            "Mycroft",
+            100,
+            "Tenang, cermat, dan sedikit analitis, menjawab ringkas dengan nada bersahabat.",
+        ),
+        p(
+            "Rhasspy",
+            100,
+            "Santai dan praktis, menjawab singkat seperti teman yang cekatan.",
+        ),
     ]
 }
 
@@ -335,6 +350,16 @@ impl Settings {
             };
         }
         self.personas.retain(|p| !p.word.trim().is_empty());
+        // Lengkapi persona bawaan yang belum ada (mis. wake word baru) tanpa menyentuh yang diubah pengguna.
+        for preset in default_personas() {
+            if !self
+                .personas
+                .iter()
+                .any(|p| p.word.trim().eq_ignore_ascii_case(&preset.word))
+            {
+                self.personas.push(preset);
+            }
+        }
         for p in &mut self.personas {
             p.word = p.word.trim().to_string();
             p.speed = p.speed.clamp(50, 200);

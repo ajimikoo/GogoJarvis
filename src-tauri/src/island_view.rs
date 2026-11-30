@@ -3052,7 +3052,8 @@ impl Painter<'_> {
             let hovered = hover_btn == Some(action);
             let main = action == "toggle";
             if main {
-                self.circle(cx, cy, if hovered { 19.0 } else { 18.0 }, WHITE, 1.0)?;
+                // Radius tetap di dalam area klik (17 px), hover hanya mengubah kecerahan.
+                self.circle(cx, cy, 17.0, WHITE, if hovered { 1.0 } else { 0.9 })?;
             } else if hovered {
                 self.circle(cx, cy, 17.0, WHITE, 0.14)?;
             }
