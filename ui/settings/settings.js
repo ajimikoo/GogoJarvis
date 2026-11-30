@@ -412,14 +412,30 @@ function render(s) {
   applyLayout();
 }
 
+function currentAiProvider() {
+  return aiProviders.find((x) => x.id === settings?.ai_provider) ?? null;
+}
+
+function syncAiKeyButton(p = currentAiProvider()) {
+  const btn = $("ai_key_save");
+  const hasDraft = $("ai_key").value.trim().length > 0;
+  const removeMode = Boolean(p?.has_key) && !hasDraft;
+  btn.textContent = removeMode ? "Hapus" : "Simpan";
+  btn.classList.toggle("primary", !removeMode);
+  btn.classList.toggle("danger", removeMode);
+  btn.disabled = !p || (!p.has_key && !hasDraft);
+  btn.setAttribute("aria-label", removeMode ? `Hapus API key ${p.name}` : p ? `Simpan API key ${p.name}` : "Simpan API key");
+}
+
 function renderAi(skipModel = false) {
   if (!settings) return;
   if (!skipModel) renderModel(); // catatan pengenalan suara ikut berubah saat API key diisi
   pressed("ai_provider", settings.ai_provider);
-  const p = aiProviders.find((x) => x.id === settings.ai_provider);
+  const p = currentAiProvider();
   $("ai_details").hidden = !p;
   $("ai_test").disabled = !p || !p.has_key;
   if (!p) {
+    syncAiKeyButton(null);
     applyLayout();
     return;
   }
@@ -432,6 +448,8 @@ function renderAi(skipModel = false) {
   link.addEventListener("click", () => invoke("open_link", { url: p.key_url }).catch((e) => toast(String(e), true)));
   note.append(link);
   $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
+  if (!p.has_key) $("ai_model_note").textContent = "Otomatis memilih model bawaan yang masih tersedia.";
+  syncAiKeyButton(p);
   renderModelList(p);
   applyLayout();
 }
@@ -1056,18 +1074,36 @@ $("voice_download").addEventListener("click", async () => {
 $("ai_provider").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   // Model khusus milik penyedia lama tidak cocok untuk penyedia baru.
-  if (b && b.dataset.value !== settings.ai_provider) save({ ai_provider: b.dataset.value, ai_model: "" });
+  if (b && b.dataset.value !== settings.ai_provider) {
+    $("ai_key").value = "";
+    save({ ai_provider: b.dataset.value, ai_model: "" });
+  }
 });
 $("ai_model").addEventListener("change", (e) => save({ ai_model: e.target.value }));
+$("ai_key").addEventListener("input", () => syncAiKeyButton());
+$("ai_key").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && $("ai_key").value.trim().length > 0) {
+    e.preventDefault();
+    $("ai_key_save").click();
+  }
+});
 $("ai_key_save").addEventListener("click", async () => {
+  const p = currentAiProvider();
+  const draft = $("ai_key").value.trim();
+  const deleting = Boolean(p?.has_key) && !draft;
+  if (!p || (!p.has_key && !draft)) return;
+  $("ai_key_save").disabled = true;
   try {
-    aiProviders = await invoke("set_api_key", { provider: settings.ai_provider, key: $("ai_key").value });
+    aiProviders = await invoke("set_api_key", { provider: settings.ai_provider, key: draft });
     $("ai_key").value = "";
     delete modelLists[settings.ai_provider];
+    if (deleting) $("ai_result").hidden = true;
     renderAi();
-    toast("API key tersimpan");
+    toast(deleting ? "API key dihapus" : "API key tersimpan");
   } catch (err) {
     toast(String(err), true);
+  } finally {
+    syncAiKeyButton();
   }
 });
 $("ai_test").addEventListener("click", async () => {

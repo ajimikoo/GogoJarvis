@@ -13,6 +13,7 @@ sebagai catatan rilis di GitHub.
 - Menyembunyikan tombol **Perbarui** di menu tray ketika aplikasi sudah memakai versi terbaru.
 - Memperbaiki respons sorot garis Dynamic Island saat jendela dimaksimalkan.
 - Menyelaraskan daftar **Persona per wake word** hanya ke prefix aktif (`Hey Jarvis`, `Hey Luna`, `Alexa`), menambah tombol reset bawaan, dan melengkapi balasan `Luna`/`Alexa`.
+- Memperbaiki tombol API key di **Pengaturan > AI & Chat** agar berubah menjadi **Hapus** setelah key tersimpan (bukan tetap **Simpan** yang tanpa sengaja menghapus key saat diklik).
 
 ## 0.11.0
 ### Baru
