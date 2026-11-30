@@ -4,7 +4,8 @@ Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga d
 sebagai catatan rilis di GitHub.
 
 ## Belum dirilis
-- Dua bentuk fisik Dynamic Island di Pengaturan > Umum (`Notch` yang menempel di tepi atas layar atau `Capsule` yang melayang terpisah), garis layar penuh yang tembus klik sampai disentuh kursor, tatapan Mochi yang mengikuti kursor di zona 360 px saat siaga dan parkir saat tidur, serta seret-lepas file teks, kode, atau gambar ke Dynamic Island untuk diringkas AI.
+- Pembaruan identitas visual **Gogo-Sprout** bernuansa **Cobalt** (`#3B82F6` / `#2563EB` terang, `#60A5FA` gelap) pada ikon aplikasi, ikon tray, logo pengaturan, token UI, dan animasi Dynamic Island.
+- Dua bentuk fisik Dynamic Island di Pengaturan > Umum (`Notch` yang menempel di tepi atas layar atau `Capsule` yang melayang terpisah), garis layar penuh yang tembus klik sampai disentuh kursor, tatapan maskot yang mengikuti kursor di zona 360 px saat siaga dan parkir saat tidur, serta seret-lepas file teks, kode, atau gambar ke Dynamic Island untuk diringkas AI.
 - Dikte cepat dengan menahan tombol pemicu (`RightCtrl` bawaan, dapat diubah di Pengaturan > Prefix suara) untuk menempelkan teks ke aplikasi aktif tanpa mengubah clipboard lama, disertai opsi perapian tanda baca lewat AI.
 - Panel tray kini menampilkan tombol pasang saat ada pembaruan dan memangkas memori WebView2 saat tertutup; pembacaan status API key memakai cache RAM, durasi sembunyikan overlay 2 detik di notifikasi kembali berfungsi, dan deteksi VAD melewatkan inferensi Silero ONNX saat wake word belum terpanggil.
 
