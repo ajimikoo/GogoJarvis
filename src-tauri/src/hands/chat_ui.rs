@@ -630,7 +630,7 @@ mod imp {
     }
 
     /// Pastikan elemen UIA berada di dalam `raw_hwnd`, termasuk proses anak WebView2/Electron
-    /// (mis. `msedgewebview2.exe` di dalam `WhatsApp.Root.exe`).
+    /// (mis. `msedgewebview2.exe` di dalam `WhatsApp.Root.exe` dengan pohon DOM React yang dalam).
     fn element_in_window(
         uia: &IUIAutomation,
         el: &IUIAutomationElement,
@@ -653,15 +653,25 @@ mod imp {
             {
                 return true;
             }
-            let Ok(walker) = uia.RawViewWalker() else {
+            // ControlViewWalker melewati wrapper <div> React tak bernama sehingga jauh lebih
+            // dangkal dibanding RawViewWalker; batas 160 langkah mencakup DOM WebView2 terdalam.
+            let walker = uia.ControlViewWalker().or_else(|_| uia.RawViewWalker());
+            let Ok(walker) = walker else {
                 return false;
             };
             let root_el = uia.ElementFromHandle(raw_hwnd).ok();
             let mut cur = el.clone();
-            for _ in 0..32 {
+            for _ in 0..160 {
                 let Ok(parent) = walker.GetParentElement(&cur) else {
                     break;
                 };
+                if parent
+                    .CurrentProcessId()
+                    .ok()
+                    .is_some_and(|p| p as u32 == target_pid)
+                {
+                    return true;
+                }
                 if parent
                     .CurrentNativeWindowHandle()
                     .ok()
@@ -970,6 +980,70 @@ mod imp {
         }
     }
 
+    /// Temukan kotak ketik pesan yang sedang memegang fokus keyboard di dalam `raw_hwnd`.
+    /// Memeriksa elemen fokus langsung serta hingga 5 induk terdekat (karena editor Lexical
+    /// WhatsApp WebView2 dapat memfokuskan node `<p>`/`Text` di dalam `<div role="textbox">`).
+    fn focused_composer_element(
+        uia: &IUIAutomation,
+        raw_hwnd: HWND,
+        win_rect: RECT,
+        target_pid: u32,
+    ) -> Option<(String, IUIAutomationElement)> {
+        // SAFETY: baca-saja terhadap elemen fokus dan induk terdekatnya di pohon UIA.
+        unsafe {
+            let focused = uia.GetFocusedElement().ok()?;
+            let walker = uia.ControlViewWalker().or_else(|_| uia.RawViewWalker()).ok();
+            let win_h = win_rect.bottom - win_rect.top;
+            let mut cur = focused;
+            for hop in 0..6 {
+                if let (Some(is_edit), Ok(r)) =
+                    (is_editable_control(&cur), cur.CurrentBoundingRectangle())
+                {
+                    let name = element_label(&cur);
+                    let rel_bottom = r.bottom - win_rect.top;
+                    if rect_inside(r, win_rect)
+                        && score_input_candidate(&name, is_edit, rel_bottom, win_h)
+                            >= COMPOSER_MIN_SCORE
+                        && element_in_window(uia, &cur, raw_hwnd, target_pid)
+                    {
+                        return Some((name, cur));
+                    }
+                }
+                if hop == 5 {
+                    break;
+                }
+                let Some(w) = walker.as_ref() else {
+                    break;
+                };
+                let Ok(parent) = w.GetParentElement(&cur) else {
+                    break;
+                };
+                cur = parent;
+            }
+            None
+        }
+    }
+
+    fn log_focus_mismatch(uia: &IUIAutomation, raw_hwnd: HWND, target_pid: u32) {
+        // SAFETY: hanya membaca properti diagnostik UIA untuk log.
+        unsafe {
+            match uia.GetFocusedElement() {
+                Ok(f) => {
+                    let ct = f.CurrentControlType().map(|c| c.0).unwrap_or(0);
+                    let pid = f.CurrentProcessId().unwrap_or(0);
+                    let name = element_label(&f);
+                    let in_win = element_in_window(uia, &f, raw_hwnd, target_pid);
+                    log::warn!(
+                        "chat_ui: fokus belum di kotak pesan (ct={ct}, pid={pid}, target_pid={target_pid}, in_win={in_win}, name='{name}')"
+                    );
+                }
+                Err(e) => {
+                    log::warn!("chat_ui: gagal membaca GetFocusedElement ({e})");
+                }
+            }
+        }
+    }
+
     /// Cek apakah fokus keyboard saat ini berada pada kotak ketik pesan di dalam `hwnd`.
     pub fn is_composer_focused(hwnd: isize) -> bool {
         let raw_hwnd = HWND(hwnd as *mut _);
@@ -990,22 +1064,16 @@ mod imp {
             else {
                 return false;
             };
-            let Ok(focused) = uia.GetFocusedElement() else {
-                return false;
-            };
-            let in_win = element_in_window(&uia, &focused, raw_hwnd, target_pid);
-            let Some(is_edit) = is_editable_control(&focused) else {
-                return false;
-            };
-            let Ok(r) = focused.CurrentBoundingRectangle() else {
-                return false;
-            };
-            let name = element_label(&focused);
-            let rel_bottom = r.bottom - win_rect.top;
-            let win_h = win_rect.bottom - win_rect.top;
-            in_win
-                && rect_inside(r, win_rect)
-                && score_input_candidate(&name, is_edit, rel_bottom, win_h) >= COMPOSER_MIN_SCORE
+            if focused_composer_element(&uia, raw_hwnd, win_rect, target_pid).is_some() {
+                return true;
+            }
+            if let Some((_, el, _)) = find_best_composer(&uia, raw_hwnd, win_rect).ok().flatten() {
+                if el.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) {
+                    return true;
+                }
+            }
+            log_focus_mismatch(&uia, raw_hwnd, target_pid);
+            false
         }
     }
 
@@ -1025,27 +1093,15 @@ mod imp {
             let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
                 .map_err(|e| format!("UI Automation tidak tersedia: {e}"))?;
 
-            // 1. Jalur cepat: hanya terima elemen fokus jika berada di dalam jendela target
-            // dan skornya memenuhi ambang kotak pesan.
-            if let Ok(focused) = uia.GetFocusedElement() {
-                let in_win = element_in_window(&uia, &focused, raw_hwnd, target_pid);
-                if let (true, Some(is_edit), Ok(r)) = (
-                    in_win,
-                    is_editable_control(&focused),
-                    focused.CurrentBoundingRectangle(),
-                ) {
-                    let name = element_label(&focused);
-                    let rel_bottom = r.bottom - win_rect.top;
-                    let win_h = win_rect.bottom - win_rect.top;
-                    if rect_inside(r, win_rect)
-                        && score_input_candidate(&name, is_edit, rel_bottom, win_h)
-                            >= COMPOSER_MIN_SCORE
-                    {
-                        if has_existing_draft(&focused, &name) {
-                            return Ok(ComposerReady::HasExistingDraft);
-                        }
-                        return Ok(ComposerReady::Ready);
+            // 1. Jalur cepat: terima langsung bila fokus sudah berada di dalam kotak pesan target.
+            if hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                if let Some((name, focused)) =
+                    focused_composer_element(&uia, raw_hwnd, win_rect, target_pid)
+                {
+                    if has_existing_draft(&focused, &name) {
+                        return Ok(ComposerReady::HasExistingDraft);
                     }
+                    return Ok(ComposerReady::Ready);
                 }
             }
 
@@ -1056,13 +1112,21 @@ mod imp {
             if has_existing_draft(&target, &name) {
                 return Ok(ComposerReady::HasExistingDraft);
             }
-            let _ = target.SetFocus();
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            if !is_composer_focused(hwnd) {
+            let has_focus = || {
+                hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd)
+                    && (focused_composer_element(&uia, raw_hwnd, win_rect, target_pid).is_some()
+                        || target.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()))
+            };
+            if !has_focus() {
+                let _ = target.SetFocus();
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            if !has_focus() {
                 click_composer_safe(raw_hwnd, rect);
                 std::thread::sleep(std::time::Duration::from_millis(80));
             }
-            if !is_composer_focused(hwnd) {
+            if !has_focus() {
+                log_focus_mismatch(&uia, raw_hwnd, target_pid);
                 return Err(
                     "Kotak pesan tidak bisa difokuskan otomatis. Klik kotak ketik lalu coba ulangi."
                         .into(),
