@@ -770,7 +770,10 @@ mod imp {
         !is_composer_placeholder(&val, placeholder_name)
     }
 
-    fn browser_address_url_with_uia(uia: &IUIAutomation, raw_hwnd: HWND) -> Option<String> {
+    fn find_browser_address_bar(
+        uia: &IUIAutomation,
+        raw_hwnd: HWND,
+    ) -> Option<(IUIAutomationElement, String)> {
         // SAFETY: membaca kontrol address bar browser melalui UI Automation.
         unsafe {
             let mut win_rect = RECT::default();
@@ -810,7 +813,7 @@ mod imp {
                     .flatten()
                     .filter(|u| !u.trim().is_empty())
                 {
-                    return Some(url);
+                    return Some((el, url));
                 }
             }
             None
@@ -825,7 +828,7 @@ mod imp {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let uia: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-            browser_address_url_with_uia(&uia, raw_hwnd)
+            find_browser_address_bar(&uia, raw_hwnd).map(|(_, url)| url)
         }
     }
 
@@ -833,16 +836,28 @@ mod imp {
         uia: &IUIAutomation,
         active: &close::Win,
         expected_app: &str,
+        cached_addr_bar: &mut Option<IUIAutomationElement>,
     ) -> Result<(), String> {
         let app = if let Some(desktop) = detect_desktop_chat_app(&active.exe) {
             desktop
         } else if BROWSERS.contains(&active.exe.trim().to_ascii_lowercase().as_str()) {
-            let url =
-                browser_address_url_with_uia(uia, HWND(active.id as *mut _)).ok_or_else(|| {
-                    format!(
+            let live_url = cached_addr_bar
+                .as_ref()
+                .and_then(element_value)
+                .filter(|u| !u.trim().is_empty());
+            let url = if let Some(u) = live_url {
+                u
+            } else {
+                let raw = HWND(active.id as *mut _);
+                let Some((el, u)) = find_browser_address_bar(uia, raw) else {
+                    *cached_addr_bar = None;
+                    return Err(format!(
                         "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
-                    )
-                })?;
+                    ));
+                };
+                *cached_addr_bar = Some(el);
+                u
+            };
             verify_browser_chat_url(&url).ok_or_else(|| {
                 format!("Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan.")
             })?
@@ -1075,7 +1090,8 @@ mod imp {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
                 .map_err(|e| format!("UI Automation tidak tersedia: {e}"))?;
-            verify_window_app(&uia, &active, expected_app)?;
+            let mut cached_addr_bar: Option<IUIAutomationElement> = None;
+            verify_window_app(&uia, &active, expected_app, &mut cached_addr_bar)?;
 
             if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
                 return Err(
@@ -1136,13 +1152,13 @@ mod imp {
 
             // Verifikasi ulang jendela, aplikasi/URL, identitas ruang chat, dan fokus secara O(1)
             // tepat sebelum mengetik dan tepat sebelum menekan Enter tanpa `FindAll` ulang.
-            let check_active_focused = |composer: &IUIAutomationElement| -> Result<(), String> {
+            let mut check_active_focused = |composer: &IUIAutomationElement| -> Result<(), String> {
                 let Some(cur_active) = close::active_win().filter(|w| w.id == hwnd) else {
                     return Err(
                         "Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into(),
                     );
                 };
-                verify_window_app(&uia, &cur_active, expected_app)?;
+                verify_window_app(&uia, &cur_active, expected_app, &mut cached_addr_bar)?;
                 let mut live_rect = RECT::default();
                 if GetWindowRect(raw_hwnd, &mut live_rect).is_err() {
                     return Err("Gagal membaca posisi jendela chat.".into());
@@ -1161,6 +1177,11 @@ mod imp {
                     log_focus_mismatch(&uia, raw_hwnd, target_pid);
                     return Err("Fokus berpindah dari kotak pesan sebelum dikirim.".into());
                 };
+                if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                    return Err(
+                        "Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into(),
+                    );
+                }
                 let live_identity = format!(
                     "{}|{}",
                     normalize_chat_title(&cur_active.title),
