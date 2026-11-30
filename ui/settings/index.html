@@ -9,26 +9,54 @@
 </head>
 <body>
   <div class="app">
-    <nav class="side" role="tablist" aria-label="Bagian pengaturan">
+    <aside class="side">
       <div class="brand"><img class="logo" src="../shared/logo.svg" alt="" width="34" height="34"><b>GogoJarvis</b></div>
-      <button class="nav" role="tab" aria-selected="true" data-tab="umum">Umum</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="prefix">Prefix suara</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="suara">Suara</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="ai">Model AI</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="perintah">Perintah &amp; aplikasi</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="timer">Timer &amp; alarm</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="riwayat">Riwayat</button>
-      <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
+      <div class="search-wrap">
+        <input class="input search-input" id="settings_search" type="search" placeholder="Cari setting (baterai, dikte, alarm)..." aria-label="Cari pengaturan" spellcheck="false">
+      </div>
+      <nav class="side-nav" role="tablist" aria-label="Bagian pengaturan">
+        <div class="nav-section">
+          <div class="nav-title">Jarvis</div>
+          <button class="nav" role="tab" aria-selected="true" data-tab="general">General</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="input">Mic &amp; Dictation</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="voice">TTS &amp; Persona</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="ai">AI &amp; Chat</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="commands">Commands &amp; Kontak</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="timer">Timer &amp; Alarm</button>
+        </div>
+        <div class="nav-section sep">
+          <div class="nav-title">Dynamic Island</div>
+          <button class="nav" role="tab" aria-selected="false" data-tab="island_style_widgets">Style &amp; Widget</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="island_gogo_notif">Gogo &amp; Notif</button>
+        </div>
+        <div class="nav-section sep">
+          <div class="nav-title">Info &amp; Log</div>
+          <button class="nav" role="tab" aria-selected="false" data-tab="history">History</button>
+          <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
+        </div>
+      </nav>
       <div class="side-foot">
         <b><span class="dot"></span>Aktif di tray</b>
         <span id="version">GogoJarvis</span>
       </div>
-    </nav>
+    </aside>
 
-    <main class="main">
-      <section class="panel" data-panel="umum">
+    <main class="main" id="main_content">
+      <div class="p-head" id="search_head" hidden>
+        <div>
+          <h1>Hasil Pencarian</h1>
+          <p class="muted">Menampilkan setelan yang cocok dari Jarvis, Dynamic Island, dan Info &amp; Log.</p>
+        </div>
+      </div>
+      <div class="search-banner" id="search_banner" hidden>
+        <span id="search_summary"></span>
+        <button class="btn" id="search_clear" type="button">Reset pencarian</button>
+      </div>
+
+      <!-- Jarvis > General -->
+      <section class="panel" data-panel="general" data-cat="Jarvis" data-label="General">
         <div class="p-head">
-          <div><h1>Umum</h1><p class="muted">Tutup Pengaturan untuk kembali ke tray. Perubahan langsung tersimpan.</p></div>
+          <div><h1>General</h1><p class="muted">Startup Windows, pembaruan aplikasi, shortcut bicara, dan briefing harian. Tutup Pengaturan untuk kembali ke tray.</p></div>
           <button class="btn primary" id="try">Coba bicara</button>
         </div>
         <div class="setup" id="setup" hidden>
@@ -36,192 +64,207 @@
             <div class="progress" id="setup_progress" hidden><i id="setup_bar"></i></div></div>
           <button class="btn primary" id="setup_start">Unduh semua</button>
         </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Jalankan saat Windows menyala</b><span>GogoJarvis langsung masuk ke system tray tanpa membuka jendela.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Jalankan saat Windows menyala"></button></div>
-          <div class="row"><div class="lbl"><b>Perbarui otomatis</b><span>Versi baru dari GitHub diunduh dan dipasang sendiri saat GogoJarvis sedang diam.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Perbarui otomatis"></button></div>
-          <div class="row"><div class="lbl"><b id="update_title">Pembaruan</b><span id="update_note">Belum dicek.</span></div><button class="btn" id="update_btn">Cek pembaruan</button></div>
-          <div class="row"><div class="lbl"><b>Log dan laporan crash</b><span>Kalau GogoJarvis tertutup sendiri, kirim file crash.log dan jarvis.log dari folder ini.</span></div><button class="btn" id="open_logs">Buka folder log</button></div>
-          <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
-        </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Bentuk Dynamic Island</b><span>Pilih antara menempel ke tepi atas layar (Notch) atau pil melayang terpisah (Capsule).</span></div>
-            <div class="seg" id="island_style" role="group" aria-label="Bentuk Dynamic Island"><button data-value="notch">Notch</button><button data-value="capsule">Capsule</button></div></div>
-          <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat GogoJarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
-            <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
-          <div class="row"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar (1 baris di pemutar mini, 3 baris saat kursor diarahkan) dan menyimpannya di cache lokal.</span></div>
-            <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
-          <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Otomatis senyap saat layar penuh.</span></div>
-            <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
-          <div class="row"><div class="lbl"><b>Tampilkan jam di Dynamic Island</b><span>Menampilkan jam saat ini (HH:MM) di pulau ketika siaga maupun saat pemutar mini tampil.</span></div>
-            <button class="switch" role="switch" id="island_clock" aria-checked="false" aria-label="Tampilkan jam di Dynamic Island"></button></div>
-          <div class="row"><div class="lbl"><b>Tampilkan ikon baterai di Dynamic Island</b><span>Menampilkan ikon baterai melingkar (dengan ikon petir di tengah saat charger tercolok) di pulau saat siaga dan pemutar mini.</span></div>
-            <button class="switch" role="switch" id="island_battery" aria-checked="false" aria-label="Tampilkan ikon baterai di Dynamic Island"></button></div>
-          <div class="row"><div class="lbl"><b>Maskot ekspresif</b><span>Maskot berkedip acak, melirik kursor, goyang saat pulau diklik, sayu saat larut malam, dan tertidur kalau lama tidak dipakai. Diam total saat siaga, tetap senyap saat layar penuh.</span></div>
-            <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Maskot ekspresif"></button></div>
-          <div class="row"><div class="lbl"><b>Kehalusan animasi</b><span>Berlaku saat maskot mendengar, bicara, dan berganti mode. Saat siaga maskot tidak digambar ulang apa pun pilihannya.</span></div>
-            <select class="select" id="mascot_fps" aria-label="Kehalusan animasi"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
-          <div class="row"><div class="lbl"><b>Nama panggilan</b><span>Dipakai maskot untuk menyapa saat GogoJarvis dibuka, mis. “Siang, Kak!”. Kosongkan kalau tidak perlu.</span></div>
-            <input class="input" id="nickname" aria-label="Nama panggilan" spellcheck="false" maxlength="24" placeholder="Nama panggilan"></div>
-          <div class="row"><div class="lbl"><b>Notifikasi Windows di Dynamic Island</b><span>Menampilkan banner notifikasi Windows langsung di Dynamic Island (klik untuk menutup) dan memutar nada lembut untuk notifikasi yang tidak punya suara bawaan.</span></div>
-            <button class="btn" id="open_notifications">Notifikasi Windows</button>
-            <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
-          <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama GogoJarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau GogoJarvis keluar.</span></div>
-            <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
-          <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
-            <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
-          <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
-            <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
-          <div class="row"><div class="lbl"><b>Ringkas Dynamic Island saat jendela diperbesar</b><span>Pulau menjadi garis saat jendela di-maximize atau masuk layar penuh. Arahkan kursor ke garis untuk membukanya. Saat opsi mati, pulau tersembunyi ketika siaga dalam mode layar penuh.</span></div>
-            <button class="switch" role="switch" id="island_fullscreen_line" aria-checked="false" aria-label="Ringkas Dynamic Island saat jendela diperbesar"></button></div>
-          <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b></div>
-            <select class="select" id="hide_after_secs"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
-        </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Briefing pagi</b><span>Sekali sehari antara jam 5 dan 11 pagi, GogoJarvis membacakan cuaca, jadwal, dan berita. Bisa juga diminta kapan saja: “Hey Jarvis, briefing”.</span></div>
-            <button class="btn" id="briefing_now">Coba briefing</button>
-            <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Briefing pagi otomatis"></button></div>
-          <div class="row"><div class="lbl"><b>Kota untuk cuaca</b><span>Contoh: Bandung. Kosongkan kalau tidak perlu cuaca.</span></div>
-            <input class="input" id="briefing_city" spellcheck="false" placeholder="Nama kota"></div>
-          <div class="row"><div class="lbl"><b>Kalender (alamat iCal)</b><span>Google Calendar: Setelan kalender › “Alamat rahasia dalam format iCal”. Outlook juga bisa (.ics).</span></div>
-            <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/basic.ics"></div>
-          <div class="row"><div class="lbl"><b>Sertakan berita utama</b><span>Tiga judul teratas dari Google News.</span></div>
-            <button class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Sertakan berita"></button></div>
-        </div>
+
+        <section class="group-sec" data-group-title="App &amp; Update">
+          <h2 class="group-title">App &amp; Update</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Jalankan saat Windows menyala</b><span>GogoJarvis langsung masuk ke system tray tanpa membuka jendela.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Jalankan saat Windows menyala"></button></div>
+            <div class="row"><div class="lbl"><b>Perbarui otomatis</b><span>Versi baru dari GitHub diunduh dan dipasang sendiri saat GogoJarvis sedang diam.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Perbarui otomatis"></button></div>
+            <div class="row"><div class="lbl"><b id="update_title">Pembaruan</b><span id="update_note">Belum dicek.</span></div><button class="btn" id="update_btn">Cek pembaruan</button></div>
+            <div class="row"><div class="lbl"><b>Log dan laporan crash</b><span>Kalau GogoJarvis tertutup sendiri, kirim file crash.log dan jarvis.log dari folder ini.</span></div><button class="btn" id="open_logs">Buka folder log</button></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Shortcut">
+          <h2 class="group-title">Shortcut</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Morning Briefing">
+          <h2 class="group-title">Morning Briefing</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Briefing pagi otomatis</b><span>Sekali sehari antara jam 5 dan 11 pagi, GogoJarvis membacakan cuaca, jadwal, dan berita. Bisa juga diminta kapan saja: “Hey Jarvis, briefing”.</span></div>
+              <button class="btn" id="briefing_now">Coba briefing</button>
+              <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Briefing pagi otomatis"></button></div>
+            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b>Kota untuk cuaca</b><span>Contoh: Bandung. Kosongkan kalau tidak perlu cuaca.</span></div>
+              <input class="input" id="briefing_city" spellcheck="false" placeholder="Nama kota"></div>
+            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b>Kalender (alamat iCal)</b><span>Google Calendar: Setelan kalender › “Alamat rahasia dalam format iCal”. Outlook juga bisa (.ics).</span></div>
+              <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/basic.ics"></div>
+            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b>Sertakan berita utama</b><span>Tiga judul teratas dari Google News.</span></div>
+              <button class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Sertakan berita"></button></div>
+          </div>
+        </section>
       </section>
 
-      <section class="panel" data-panel="prefix" hidden>
-        <div class="p-head"><div><h1>Prefix suara</h1><p class="muted">Ucapkan prefix lalu perintahnya dalam satu kalimat, misalnya “Hey Jarvis, buka Chrome”.</p></div></div>
+      <!-- Jarvis > Mic & Dictation -->
+      <section class="panel" data-panel="input" data-cat="Jarvis" data-label="Mic &amp; Dictation" hidden>
+        <div class="p-head"><div><h1>Mic &amp; Dictation</h1><p class="muted">Wake word lokal, mikrofon, dikte cepat tahan-tombol, dan pengenalan ucapan (STT). Ucapkan prefix lalu perintah, mis. “Hey Jarvis, buka Chrome”.</p></div></div>
 
         <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Menyiapkan…</span></div>
         <p class="muted heard" id="heard">Terakhir terdengar: belum ada. Coba ucapkan “Hey Jarvis” lalu lihat apa yang ditangkap di sini.</p>
 
-        <div class="group">
-          <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Tiap prefix punya model wake word siap pakai yang diunduh sekali dari sini. “Hey Jarvis” adalah bawaan dan paling teruji.</span></div>
-            <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Alexa">Alexa</button></div></div>
-          <div class="row"><div class="lbl"><b id="wake_title">Model wake word</b><span id="wake_note"></span></div>
-            <button class="btn primary" id="wake_download">Unduh</button></div>
-          <div class="row stack" id="wake_v2_row" hidden><div class="lbl"><b>Model Hey Jarvis (BETA)</b><span id="wake_v2_note"></span></div>
-            <div class="chips" id="wake_engine"><button data-value="std">Standar</button><button data-value="v2">v2 (BETA)</button></div></div>
-          <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>
-            <select class="select" id="language"><option value="id">Bahasa Indonesia</option><option value="en">English</option><option value="auto">Deteksi otomatis</option></select></div>
-        </div>
+        <section class="group-sec" data-group-title="Wake Word &amp; Language">
+          <h2 class="group-title">Wake Word &amp; Language</h2>
+          <div class="group">
+            <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Tiap prefix punya model wake word siap pakai yang diunduh sekali dari sini. “Hey Jarvis” adalah bawaan dan paling teruji.</span></div>
+              <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Alexa">Alexa</button></div></div>
+            <div class="row"><div class="lbl"><b id="wake_title">Model wake word</b><span id="wake_note"></span></div>
+              <button class="btn primary" id="wake_download">Unduh</button></div>
+            <div class="row stack" id="wake_v2_row" hidden><div class="lbl"><b>Model Hey Jarvis (BETA)</b><span id="wake_v2_note"></span></div>
+              <div class="chips" id="wake_engine"><button data-value="std">Standar</button><button data-value="v2">v2 (BETA)</button></div></div>
+            <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>
+              <select class="select" id="language" aria-label="Bahasa"><option value="id">Bahasa Indonesia</option><option value="en">English</option><option value="auto">Deteksi otomatis</option></select></div>
+          </div>
+        </section>
 
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Mikrofon</b><span id="mic_name">Mikrofon default Windows</span></div>
-            <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-            <select class="select" id="mic_device"></select></div>
-          <div class="row stack"><div class="lbl"><b>Sensitivitas</b><span>Tinggi lebih mudah mendengar suara pelan, tapi lebih sering menyala karena suara lain.</span></div>
-            <div class="range"><input type="range" id="sensitivity" min="1" max="10"><output id="sensitivity_out"></output></div></div>
-        </div>
+        <section class="group-sec" data-group-title="Quick Dictation (Hold-to-Dictate)">
+          <h2 class="group-title">Quick Dictation (Hold-to-Dictate)</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Dikte cepat (tahan tombol)</b><span>Tahan tombol pemicu di aplikasi mana pun untuk mendikte suara, lalu lepaskan agar teks langsung ditempel di posisi kursor tanpa mengubah clipboard lama.</span></div>
+              <button class="switch" role="switch" id="dictation_enabled" aria-checked="false" aria-label="Dikte cepat saat tombol ditahan"></button></div>
+            <div class="row child-row" id="dictation_hotkey_row" data-parent="dictation_enabled"><div class="lbl"><b>Tombol tahan dikte</b><span>Pakai tombol yang tidak mengganggu ketikan biasa, lalu lepaskan setelah selesai bicara.</span></div>
+              <select class="select" id="dictation_hotkey" aria-label="Tombol tahan dikte">
+                <option value="RightCtrl">Ctrl kanan</option>
+                <option value="Ctrl+Win">Ctrl + Win</option>
+                <option value="RightAlt">Alt kanan</option>
+                <option value="Pause">Pause</option>
+                <option value="F8">F8</option>
+              </select></div>
+            <div class="row child-row" id="dictation_cleanup_row" data-parent="dictation_enabled"><div class="lbl"><b>Rapikan tanda baca dikte</b><span>Memakai AI aktif (Gemini atau Groq) untuk memperbaiki kapitalisasi dan tanda baca sebelum teks ditempel.</span></div>
+              <button class="switch" role="switch" id="dictation_cleanup" aria-checked="false" aria-label="Rapikan tanda baca dikte"></button></div>
+          </div>
+        </section>
 
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Potong GogoJarvis dengan suara</b><span>Ucapkan wake word saat GogoJarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara GogoJarvis sendiri dari mikrofon, dan hanya berjalan selama GogoJarvis bicara (sekitar 0,1% CPU).</span></div>
-            <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong GogoJarvis dengan suara"></button></div>
-        </div>
+        <section class="group-sec" data-group-title="Microphone &amp; Barge-in">
+          <h2 class="group-title">Microphone &amp; Barge-in</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Mikrofon</b><span id="mic_name">Mikrofon default Windows</span></div>
+              <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <select class="select" id="mic_device" aria-label="Mikrofon"></select></div>
+            <div class="row stack"><div class="lbl"><b>Sensitivitas</b><span>Tinggi lebih mudah mendengar suara pelan, tapi lebih sering menyala karena suara lain.</span></div>
+              <div class="range"><input type="range" id="sensitivity" min="1" max="10" aria-label="Sensitivitas"><output id="sensitivity_out"></output></div></div>
+            <div class="row"><div class="lbl"><b>Potong GogoJarvis dengan suara</b><span>Ucapkan wake word saat GogoJarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara GogoJarvis sendiri dari mikrofon, dan hanya berjalan selama GogoJarvis bicara (sekitar 0,1% CPU).</span></div>
+              <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong GogoJarvis dengan suara"></button></div>
+          </div>
+        </section>
 
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Dikte cepat (tahan tombol)</b><span>Tahan tombol pemicu di aplikasi mana pun untuk mendikte suara, lalu lepaskan agar teks langsung ditempel di posisi kursor tanpa mengubah clipboard lama.</span></div>
-            <button class="switch" role="switch" id="dictation_enabled" aria-checked="false" aria-label="Dikte cepat saat tombol ditahan"></button></div>
-          <div class="row" id="dictation_hotkey_row"><div class="lbl"><b>Tombol tahan dikte</b><span>Pakai tombol yang tidak mengganggu ketikan biasa, lalu lepaskan setelah selesai bicara.</span></div>
-            <select class="select" id="dictation_hotkey">
-              <option value="RightCtrl">Ctrl kanan</option>
-              <option value="Ctrl+Win">Ctrl + Win</option>
-              <option value="RightAlt">Alt kanan</option>
-              <option value="Pause">Pause</option>
-              <option value="F8">F8</option>
-            </select></div>
-          <div class="row" id="dictation_cleanup_row"><div class="lbl"><b>Rapikan tanda baca dikte</b><span>Memakai AI aktif (Gemini atau Groq) untuk memperbaiki kapitalisasi dan tanda baca sebelum teks ditempel.</span></div>
-            <button class="switch" role="switch" id="dictation_cleanup" aria-checked="false" aria-label="Rapikan tanda baca dikte"></button></div>
-        </div>
-
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Pengenalan suara</b><span id="stt_note"></span></div>
-            <div class="seg" id="stt" role="group" aria-label="Pengenalan suara"><button data-value="auto">Otomatis</button><button data-value="groq">Groq</button><button data-value="gemini">Gemini</button><button data-value="local">Lokal</button></div></div>
-          <div class="row" id="whisper_row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, tapi lebih berat.</span></div>
-            <div class="seg" id="whisper_model" role="group" aria-label="Model"><button data-value="base">Base</button><button data-value="small">Small</button></div></div>
-          <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
-              <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>
-            <button class="btn primary" id="download">Unduh</button></div>
-          <!-- Akselerasi GPU disembunyikan dulu: installer dibangun tanpa Vulkan, Whisper selalu di CPU. -->
-          <div class="row" hidden><div class="lbl"><b>Akselerasi</b><span id="accel_note">Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal.</span></div>
-            <div class="seg" id="acceleration" role="group" aria-label="Akselerasi"><button data-value="auto">Otomatis</button><button data-value="cpu">CPU</button><button data-value="gpu">GPU</button></div></div>
-        </div>
+        <section class="group-sec" data-group-title="Speech Recognition (STT)">
+          <h2 class="group-title">Speech Recognition (STT)</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Pengenalan suara</b><span id="stt_note"></span></div>
+              <div class="seg" id="stt" role="group" aria-label="Pengenalan suara"><button data-value="auto">Otomatis</button><button data-value="groq">Groq</button><button data-value="gemini">Gemini</button><button data-value="local">Lokal</button></div></div>
+            <div class="row" id="whisper_row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, tapi lebih berat.</span></div>
+              <div class="seg" id="whisper_model" role="group" aria-label="Model"><button data-value="base">Base</button><button data-value="small">Small</button></div></div>
+            <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
+                <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>
+              <button class="btn primary" id="download">Unduh</button></div>
+            <!-- Akselerasi GPU disembunyikan dulu: installer dibangun tanpa Vulkan, Whisper selalu di CPU. -->
+            <div class="row" data-permanent-hidden="true" hidden><div class="lbl"><b>Akselerasi</b><span id="accel_note">Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal.</span></div>
+              <div class="seg" id="acceleration" role="group" aria-label="Akselerasi"><button data-value="auto">Otomatis</button><button data-value="cpu">CPU</button><button data-value="gpu">GPU</button></div></div>
+          </div>
+        </section>
       </section>
 
-      <section class="panel" data-panel="suara" hidden>
+      <!-- Jarvis > TTS & Persona -->
+      <section class="panel" data-panel="voice" data-cat="Jarvis" data-label="TTS &amp; Persona" hidden>
         <div class="p-head">
-          <div><h1>Suara</h1><p class="muted">Suara balasan berjalan di PC tanpa internet: suara Windows untuk Bahasa Indonesia, Piper untuk English.</p></div>
+          <div><h1>TTS &amp; Persona</h1><p class="muted">Suara balasan berjalan di PC tanpa internet (Windows untuk Bahasa Indonesia, Piper untuk English) serta persona tiap wake word aktif.</p></div>
           <button class="btn primary" id="test_voice">Tes suara</button>
         </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>GogoJarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
-          <div class="row"><div class="lbl"><b>Bunyi tanda siap</b><span>“Ting” pendek saat wake word terdengar atau pintasan ditekan. Tekan pintasan saat GogoJarvis bicara untuk memotongnya.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Bunyi tanda siap"></button></div>
-          <div class="row"><div class="lbl"><b>Mesin suara</b><span id="tts_note"></span></div>
-            <div class="seg" id="tts" role="group" aria-label="Mesin suara"><button data-value="auto">Otomatis</button><button data-value="windows">Windows</button><button data-value="piper">Piper</button></div></div>
-          <div class="row" id="winvoice_row" hidden><div class="lbl"><b>Suara Windows belum terpasang</b><span id="winvoice_note"></span></div>
-            <button class="btn" id="open_speech">Buka Settings Windows</button></div>
-          <div class="row"><div class="lbl"><b>Pilihan suara</b><span>Pilih suara yang sesuai dengan bahasa perintahmu.</span></div>
-            <select class="select" id="voice">
-              <option value="voice-id">Bahasa Indonesia (news_tts)</option>
-              <option value="voice-en-gb">English, Inggris (Alan)</option>
-              <option value="voice-en-us">English, Amerika (Lessac)</option>
-            </select></div>
-          <div class="row" id="voice_dl_row"><div class="lbl"><b id="voice_title">Suara</b><span id="voice_note"></span>
-              <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div></div>
-            <button class="btn primary" id="voice_download">Unduh</button></div>
-        </div>
-        <div class="group">
-          <div class="row stack"><div class="lbl"><b>Kecepatan bicara</b></div>
-            <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="10"><output id="voice_speed_out"></output></div></div>
-          <div class="row stack"><div class="lbl"><b>Volume</b></div>
-            <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5"><output id="voice_volume_out"></output></div></div>
-        </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Nada dering alarm</b><span>Pilih nada dering bawaan atau tambahkan file audio sendiri (WAV, MP3, M4A, WMA).</span></div>
-            <select class="select" id="alarm_ringtone"></select>
-            <button class="btn" id="alarm_preview">Tes</button>
-            <button class="btn primary" id="alarm_add_audio">Tambah audio…</button></div>
-          <div id="alarm_custom_list"></div>
-        </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Persona per wake word</b><span id="persona_note">Tiap wake word punya gaya bicara, suara, dan kecepatan sendiri. Yang dipakai adalah persona yang cocok dengan prefix aktif.</span></div>
-            <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word"></button></div>
-          <div id="persona_list"></div>
-        </div>
+
+        <section class="group-sec" data-group-title="Voice Output (TTS)">
+          <h2 class="group-title">Voice Output (TTS)</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>GogoJarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
+            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b>Bunyi tanda siap</b><span>“Ting” pendek saat wake word terdengar atau pintasan ditekan. Tekan pintasan saat GogoJarvis bicara untuk memotongnya.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Bunyi tanda siap"></button></div>
+            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b>Mesin suara</b><span id="tts_note"></span></div>
+              <div class="seg" id="tts" role="group" aria-label="Mesin suara"><button data-value="auto">Otomatis</button><button data-value="windows">Windows</button><button data-value="piper">Piper</button></div></div>
+            <div class="row child-row" id="winvoice_row" data-parent="voice_enabled" hidden><div class="lbl"><b>Suara Windows belum terpasang</b><span id="winvoice_note"></span></div>
+              <button class="btn" id="open_speech">Buka Settings Windows</button></div>
+            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b>Pilihan suara</b><span>Pilih suara yang sesuai dengan bahasa perintahmu.</span></div>
+              <select class="select" id="voice" aria-label="Pilihan suara">
+                <option value="voice-id">Bahasa Indonesia (news_tts)</option>
+                <option value="voice-en-gb">English, Inggris (Alan)</option>
+                <option value="voice-en-us">English, Amerika (Lessac)</option>
+              </select></div>
+            <div class="row child-row" id="voice_dl_row" data-parent="voice_enabled"><div class="lbl"><b id="voice_title">Suara</b><span id="voice_note"></span>
+                <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div></div>
+              <button class="btn primary" id="voice_download">Unduh</button></div>
+            <div class="row stack child-row" data-parent="voice_enabled"><div class="lbl"><b>Kecepatan bicara</b></div>
+              <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="10" aria-label="Kecepatan bicara"><output id="voice_speed_out"></output></div></div>
+            <div class="row stack child-row" data-parent="voice_enabled"><div class="lbl"><b>Volume</b></div>
+              <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5" aria-label="Volume"><output id="voice_volume_out"></output></div></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Persona per Wake Word">
+          <h2 class="group-title">Persona per Wake Word</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Persona per wake word</b><span id="persona_note">Tiap wake word aktif (Hey Jarvis, Hey Luna, Alexa) punya gaya bicara, suara, dan kecepatan sendiri. Yang dipakai mengikuti pilihan di tab Mic &amp; Dictation.</span></div>
+              <button class="btn" id="persona_reset" type="button" data-parent="persona_enabled">Reset bawaan</button>
+              <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word"></button></div>
+            <div id="persona_list" data-parent="persona_enabled"></div>
+          </div>
+        </section>
       </section>
 
-      <section class="panel" data-panel="ai" hidden>
+      <!-- Jarvis > AI & Chat -->
+      <section class="panel" data-panel="ai" data-cat="Jarvis" data-label="AI &amp; Chat" hidden>
         <div class="p-head">
-          <div><h1>Model AI</h1><p class="muted">Untuk pertanyaan bebas dan perintah yang tidak ada di tabel. Perintah bawaan tetap jalan tanpa internet.</p></div>
+          <div><h1>AI &amp; Chat</h1><p class="muted">Untuk pertanyaan bebas, memori fakta, cadangan Wikipedia offline, dan pembaca pesan chat masuk. Perintah bawaan tetap jalan tanpa internet.</p></div>
           <button class="btn primary" id="ai_test">Tes koneksi</button>
         </div>
-        <div class="group">
-          <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq untuk respons cepat, Gemini untuk Bahasa Indonesia. API key Groq atau Gemini juga dipakai untuk pengenalan suara cloud.</span></div>
-            <div class="seg" id="ai_provider" role="group" aria-label="Penyedia AI">
-              <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button>
-            </div></div>
-        </div>
-        <div class="group" id="ai_details">
-          <div class="row" id="ai_key_row"><div class="lbl"><b id="ai_key_title">API key</b><span id="ai_key_note"></span></div>
-            <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel API key">
-            <button class="btn primary" id="ai_key_save">Simpan</button></div>
-          <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">Otomatis memilih model bawaan yang masih tersedia.</span></div>
-            <select class="select" id="ai_model"></select></div>
-        </div>
+
+        <section class="group-sec" data-group-title="AI Provider">
+          <h2 class="group-title">AI Provider</h2>
+          <div class="group">
+            <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq untuk respons cepat, Gemini untuk Bahasa Indonesia. API key Groq atau Gemini juga dipakai untuk pengenalan suara cloud.</span></div>
+              <div class="seg" id="ai_provider" role="group" aria-label="Penyedia AI">
+                <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button>
+              </div></div>
+          </div>
+        </section>
+
+        <section class="group-sec" id="ai_details" data-group-title="API Key &amp; Model">
+          <h2 class="group-title">API Key &amp; Model</h2>
+          <div class="group">
+            <div class="row" id="ai_key_row"><div class="lbl"><b id="ai_key_title">API key</b><span id="ai_key_note"></span></div>
+              <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel API key">
+              <button class="btn primary" id="ai_key_save">Simpan</button></div>
+            <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">Otomatis memilih model bawaan yang masih tersedia.</span></div>
+              <select class="select" id="ai_model" aria-label="Model AI"></select></div>
+          </div>
+        </section>
+
         <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Cadangan Wikipedia</b><span>Kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan seperti “apa itu lubang hitam” dijawab dari Wikipedia.</span></div>
-            <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Cadangan Wikipedia"></button></div>
-          <div class="row"><div class="lbl"><b>Memori</b><span id="memory_note">GogoJarvis mengingat fakta kecil tentangmu (nama, lagu favorit) dan memakainya saat menjawab. Tersimpan hanya di PC ini.</span></div>
-            <button class="btn" id="memory_clear">Hapus semua</button>
-            <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memori"></button></div>
-          <div id="memory_list"></div>
-        </div>
+
+        <section class="group-sec" data-group-title="Fallback &amp; Memory">
+          <h2 class="group-title">Fallback &amp; Memory</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Cadangan Wikipedia</b><span>Kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan seperti “apa itu lubang hitam” dijawab dari Wikipedia.</span></div>
+              <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Cadangan Wikipedia"></button></div>
+            <div class="row"><div class="lbl"><b>Memori</b><span id="memory_note">GogoJarvis mengingat fakta kecil tentangmu (nama, lagu favorit) dan memakainya saat menjawab. Tersimpan hanya di PC ini.</span></div>
+              <button class="btn" id="memory_clear">Hapus semua</button>
+              <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memori"></button></div>
+            <div id="memory_list"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Chat Reader">
+          <h2 class="group-title">Chat Reader</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
+              <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
+          </div>
+        </section>
       </section>
 
-      <section class="panel" data-panel="perintah" hidden>
+      <!-- Jarvis > Commands & Kontak -->
+      <section class="panel" data-panel="commands" data-cat="Jarvis" data-label="Commands &amp; Kontak" hidden>
         <div class="p-head">
-          <div><h1>Perintah &amp; aplikasi</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI. Tabel ini dicek lebih dulu.</p></div>
+          <div><h1>Commands &amp; Kontak</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI, alias kontak WhatsApp, folder musik, dan daftar perintah bawaan.</p></div>
           <div class="actions">
             <button class="btn" id="cmd_export" title="Simpan perintah buatan sendiri ke file JSON">Ekspor</button>
             <button class="btn" id="cmd_import" title="Gabungkan perintah dari file JSON">Impor</button>
@@ -229,83 +272,207 @@
             <input type="file" id="cmd_import_file" accept=".json,application/json" hidden>
           </div>
         </div>
-        <div class="group" id="cmd_list"></div>
-        <p class="muted small" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
 
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Kontak WhatsApp</b><span>Simpan nama panggilan dan nomor WhatsApp (mis. 0812…) agar perintah “kirim pesan … ke Budi di WhatsApp” 100% akurat. Kontak yang belum disimpan tetap dicari otomatis di WhatsApp.</span></div>
-            <button class="btn primary" id="contact_add">Tambah kontak</button></div>
-          <div id="contact_list"></div>
-          <p class="muted small" id="contact_empty" style="padding:0 16px 12px">Belum ada alias kontak tersimpan.</p>
-        </div>
+        <section class="group-sec" data-group-title="Custom Commands">
+          <h2 class="group-title">Custom Commands</h2>
+          <div class="group">
+            <div id="cmd_list"></div>
+            <p class="muted small empty-note" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
+          </div>
+        </section>
 
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Folder musik lokal</b><span>Untuk “putar musik lokal” atau “putar Hindia dari folder musik”. Kosongkan untuk memakai folder Music.</span></div>
-            <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music"></div>
-        </div>
+        <section class="group-sec" data-group-title="WhatsApp Contacts">
+          <h2 class="group-title">WhatsApp Contacts</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Kontak WhatsApp</b><span>Simpan nama panggilan dan nomor WhatsApp (mis. 0812…) agar perintah “kirim pesan … ke Budi di WhatsApp” 100% akurat. Kontak yang belum disimpan tetap dicari otomatis di WhatsApp.</span></div>
+              <button class="btn primary" id="contact_add">Tambah kontak</button></div>
+            <div id="contact_list"></div>
+            <p class="muted small empty-note" id="contact_empty">Belum ada alias kontak tersimpan.</p>
+          </div>
+        </section>
 
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Sering tidak dikenali</b><span id="miss_note">Ucapan yang tidak cocok dengan perintah bawaan. Yang sering muncul bisa kamu jadikan perintah di atas supaya tidak perlu AI.</span></div>
-            <button class="btn" id="miss_clear">Kosongkan</button></div>
-          <div id="miss_list"></div>
-        </div>
+        <section class="group-sec" data-group-title="Local Music">
+          <h2 class="group-title">Local Music</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Folder musik lokal</b><span>Untuk “putar musik lokal” atau “putar Hindia dari folder musik”. Kosongkan untuk memakai folder Music.</span></div>
+              <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music"></div>
+          </div>
+        </section>
 
-        <div class="group">
-          <div class="row stack"><div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Hey Jarvis, buka YouTube”.</span></div>
-            <ul class="builtin">
-              <li><b>buka …</b> aplikasi di menu Start, folder (unduhan, dokumen), atau situs (YouTube, Gmail, WhatsApp, kompas.com)</li>
-              <li><b>tutup …</b> aplikasi (misalnya Spotify, Chrome) atau tab dan jendela yang judulnya cocok (misalnya YouTube)</li>
-              <li><b>cari …</b> mencari di Google</li>
-              <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
-              <li><b>naikkan / turunkan kecerahan</b>, <b>atur kecerahan 60 persen</b>, <b>redupkan layar</b></li>
-              <li><b>berapa 125 kali 18</b>, <b>20 persen dari 450 ribu</b>, <b>50 km berapa meter</b> (hitung &amp; konversi offline)</li>
-              <li><b>pasang alarm jam 7 pagi</b>, <b>timer 10 menit</b>, <b>lihat / batalkan alarm</b></li>
-              <li><b>kirim pesan …</b> (ke chat aktif WhatsApp/Discord) atau <b>kirim pesan … ke Budi di WhatsApp</b> (konfirmasi “ya” dulu)</li>
-              <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
-              <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
-              <li><b>putar musik lokal</b>, <b>putar Hindia dari folder musik</b></li>
-              <li><b>briefing</b> cuaca, jadwal, dan berita hari ini</li>
-              <li><b>ingat bahwa …</b>, <b>apa yang kamu ingat tentang aku</b>, <b>lupakan semua ingatan</b></li>
-              <li><b>apa itu …</b>, <b>siapa …</b> dijawab AI, atau Wikipedia kalau AI tidak tersedia</li>
-              <li><b>jam berapa</b>, <b>hari apa ini</b></li>
-              <li><b>setel timer 10 menit</b>, <b>pasang alarm jam 7 pagi</b>, <b>cek alarm</b>, <b>batalkan semua alarm</b></li>
-              <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
-              <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (GogoJarvis minta konfirmasi “ya” dulu)</li>
-            </ul></div>
-        </div>
+        <section class="group-sec" data-group-title="Frequent Misses">
+          <h2 class="group-title">Frequent Misses</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Sering tidak dikenali</b><span id="miss_note">Ucapan yang tidak cocok dengan perintah bawaan. Yang sering muncul bisa kamu jadikan perintah di atas supaya tidak perlu AI.</span></div>
+              <button class="btn" id="miss_clear">Kosongkan</button></div>
+            <div id="miss_list"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Built-in Commands">
+          <h2 class="group-title">Built-in Commands</h2>
+          <div class="group">
+            <details class="builtin-accordion">
+              <summary class="row accordion-summary">
+                <div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Hey Jarvis, buka YouTube”. Klik untuk membuka daftar lengkap.</span></div>
+                <svg class="accordion-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+              </summary>
+              <div class="accordion-body">
+                <ul class="builtin">
+                  <li><b>buka …</b> aplikasi di menu Start, folder (unduhan, dokumen), atau situs (YouTube, Gmail, WhatsApp, kompas.com)</li>
+                  <li><b>tutup …</b> aplikasi (misalnya Spotify, Chrome) atau tab dan jendela yang judulnya cocok (misalnya YouTube)</li>
+                  <li><b>cari …</b> mencari di Google</li>
+                  <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
+                  <li><b>naikkan / turunkan kecerahan</b>, <b>atur kecerahan 60 persen</b>, <b>redupkan layar</b></li>
+                  <li><b>berapa 125 kali 18</b>, <b>20 persen dari 450 ribu</b>, <b>50 km berapa meter</b> (hitung &amp; konversi offline)</li>
+                  <li><b>pasang alarm jam 7 pagi</b>, <b>timer 10 menit</b>, <b>lihat / batalkan alarm</b></li>
+                  <li><b>kirim pesan …</b> (ke chat aktif WhatsApp/Discord) atau <b>kirim pesan … ke Budi di WhatsApp</b> (konfirmasi “ya” dulu)</li>
+                  <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
+                  <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
+                  <li><b>putar musik lokal</b>, <b>putar Hindia dari folder musik</b></li>
+                  <li><b>briefing</b> cuaca, jadwal, dan berita hari ini</li>
+                  <li><b>ingat bahwa …</b>, <b>apa yang kamu ingat tentang aku</b>, <b>lupakan semua ingatan</b></li>
+                  <li><b>apa itu …</b>, <b>siapa …</b> dijawab AI, atau Wikipedia kalau AI tidak tersedia</li>
+                  <li><b>jam berapa</b>, <b>hari apa ini</b></li>
+                  <li><b>setel timer 10 menit</b>, <b>pasang alarm jam 7 pagi</b>, <b>cek alarm</b>, <b>batalkan semua alarm</b></li>
+                  <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
+                  <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (GogoJarvis minta konfirmasi “ya” dulu)</li>
+                </ul>
+              </div>
+            </details>
+          </div>
+        </section>
       </section>
-      <section class="panel" data-panel="timer" hidden>
+
+      <!-- Jarvis > Timer & Alarm -->
+      <section class="panel" data-panel="timer" data-cat="Jarvis" data-label="Timer &amp; Alarm" hidden>
         <div class="p-head">
-          <div><h1>Timer &amp; alarm</h1><p class="muted">Berjalan tanpa internet dan tetap tersimpan setelah PC dinyalakan ulang. Bisa juga lewat suara: “Hey Jarvis, setel timer 10 menit”, “pasang alarm jam 7 pagi buat rapat”, “cek alarm”, “hapus alarm rapat”.</p></div>
+          <div><h1>Timer &amp; Alarm</h1><p class="muted">Berjalan tanpa internet, tetap tersimpan setelah PC dinyalakan ulang, dan atur nada dering di satu tempat. Bisa juga lewat suara: “Hey Jarvis, setel timer 10 menit”.</p></div>
         </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat GogoJarvis diam.</span></div>
-            <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Menit">
-            <button class="btn primary" id="timer_add">Mulai</button></div>
-          <div class="row"><div class="lbl"><b>Alarm baru</b><span>Kalau jamnya sudah lewat hari ini, alarm berbunyi besok.</span></div>
-            <input class="input num" id="alarm_time" type="time" value="06:00" aria-label="Jam alarm">
-            <button class="btn primary" id="alarm_add">Pasang</button></div>
-        </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Aktif</b><span id="timer_note">Belum ada timer atau alarm.</span></div></div>
-          <div id="timer_list"></div>
-        </div>
+
+        <section class="group-sec" data-group-title="Create Timer or Alarm">
+          <h2 class="group-title">Create Timer or Alarm</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat GogoJarvis diam.</span></div>
+              <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Menit">
+              <button class="btn primary" id="timer_add">Mulai</button></div>
+            <div class="row"><div class="lbl"><b>Alarm baru</b><span>Kalau jamnya sudah lewat hari ini, alarm berbunyi besok.</span></div>
+              <input class="input num" id="alarm_time" type="time" value="06:00" aria-label="Jam alarm">
+              <button class="btn primary" id="alarm_add">Pasang</button></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Active Timers &amp; Alarms">
+          <h2 class="group-title">Active Timers &amp; Alarms</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Aktif</b><span id="timer_note">Belum ada timer atau alarm.</span></div></div>
+            <div id="timer_list"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Alarm Ringtone">
+          <h2 class="group-title">Alarm Ringtone</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Nada dering alarm</b><span>Pilih nada dering bawaan atau tambahkan file audio sendiri (WAV, MP3, M4A, WMA).</span></div>
+              <select class="select" id="alarm_ringtone" aria-label="Nada dering alarm"></select>
+              <button class="btn" id="alarm_preview">Tes</button>
+              <button class="btn primary" id="alarm_add_audio">Tambah audio…</button></div>
+            <div id="alarm_custom_list"></div>
+          </div>
+        </section>
       </section>
 
-      <section class="panel" data-panel="riwayat" hidden>
+      <!-- Dynamic Island > Style & Widget -->
+      <section class="panel" data-panel="island_style_widgets" data-cat="Dynamic Island" data-label="Style &amp; Widget" hidden>
         <div class="p-head">
-          <div><h1>Riwayat</h1><p class="muted">Percakapan terakhir dengan GogoJarvis, tersimpan hanya di PC ini.</p></div>
+          <div><h1>Style &amp; Widget</h1><p class="muted">Bentuk fisik Dynamic Island, perilaku layar penuh, dan widget informasi di tepi atas layar.</p></div>
+        </div>
+
+        <section class="group-sec" data-group-title="Style &amp; Behavior">
+          <h2 class="group-title">Style &amp; Behavior</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Bentuk Dynamic Island</b><span>Pilih antara menempel ke tepi atas layar (Notch) atau pil melayang terpisah (Capsule).</span></div>
+              <div class="seg" id="island_style" role="group" aria-label="Bentuk Dynamic Island"><button data-value="notch">Notch</button><button data-value="capsule">Capsule</button></div></div>
+            <div class="row"><div class="lbl"><b>Ringkas Dynamic Island saat jendela diperbesar</b><span>Pulau menjadi garis saat jendela di-maximize atau masuk layar penuh. Arahkan kursor ke garis untuk membukanya. Saat opsi mati, pulau tersembunyi ketika siaga dalam mode layar penuh.</span></div>
+              <button class="switch" role="switch" id="island_fullscreen_line" aria-checked="false" aria-label="Ringkas Dynamic Island saat jendela diperbesar"></button></div>
+            <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b><span>Lama kartu jawaban tampil di Dynamic Island saat balasan suara dimatikan.</span></div>
+              <select class="select" id="hide_after_secs" aria-label="Sembunyikan overlay setelah"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Widgets">
+          <h2 class="group-title">Widgets</h2>
+          <div class="group">
+            <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat GogoJarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
+              <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
+            <div class="row child-row" data-parent="island_media"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar (1 baris di pemutar mini, 3 baris saat kursor diarahkan) dan menyimpannya di cache lokal.</span></div>
+              <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
+            <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Otomatis senyap saat layar penuh.</span></div>
+              <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
+            <div class="row"><div class="lbl"><b>Tampilkan jam di Dynamic Island</b><span>Menampilkan jam saat ini (HH:MM) di pulau ketika siaga maupun saat pemutar mini tampil.</span></div>
+              <button class="switch" role="switch" id="island_clock" aria-checked="false" aria-label="Tampilkan jam di Dynamic Island"></button></div>
+            <div class="row"><div class="lbl"><b>Tampilkan ikon baterai di Dynamic Island</b><span>Menampilkan ikon baterai melingkar (dengan ikon petir di tengah saat charger tercolok) di pulau saat siaga dan pemutar mini.</span></div>
+              <button class="switch" role="switch" id="island_battery" aria-checked="false" aria-label="Tampilkan ikon baterai di Dynamic Island"></button></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Dynamic Island > Gogo & Notif -->
+      <section class="panel" data-panel="island_gogo_notif" data-cat="Dynamic Island" data-label="Gogo &amp; Notif" hidden>
+        <div class="p-head">
+          <div><h1>Gogo &amp; Notif</h1><p class="muted">Ekspresi maskot Gogo di pulau serta banner notifikasi Windows dan pembaruan aplikasi.</p></div>
+        </div>
+
+        <section class="group-sec" data-group-title="Maskot Gogo">
+          <h2 class="group-title">Maskot Gogo</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Maskot ekspresif</b><span>Maskot berkedip acak, melirik kursor, goyang saat pulau diklik, sayu saat larut malam, dan tertidur kalau lama tidak dipakai. Diam total saat siaga, tetap senyap saat layar penuh.</span></div>
+              <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Maskot ekspresif"></button></div>
+            <div class="row"><div class="lbl"><b>Kehalusan animasi</b><span>Berlaku saat maskot mendengar, bicara, dan berganti mode. Saat siaga maskot tidak digambar ulang apa pun pilihannya.</span></div>
+              <select class="select" id="mascot_fps" aria-label="Kehalusan animasi"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
+            <div class="row"><div class="lbl"><b>Nama panggilan</b><span>Dipakai maskot untuk menyapa saat GogoJarvis dibuka, mis. “Siang, Kak!”. Kosongkan kalau tidak perlu.</span></div>
+              <input class="input" id="nickname" aria-label="Nama panggilan" spellcheck="false" maxlength="24" placeholder="Nama panggilan"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Island Notifications">
+          <h2 class="group-title">Island Notifications</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Notifikasi Windows di Dynamic Island</b><span>Menampilkan banner notifikasi Windows langsung di Dynamic Island (klik untuk menutup) dan memutar nada lembut untuk notifikasi yang tidak punya suara bawaan.</span></div>
+              <button class="btn" id="open_notifications">Notifikasi Windows</button>
+              <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
+            <div class="row child-row" id="island_hide_banner_row" data-parent="island_notifications"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama GogoJarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau GogoJarvis keluar.</span></div>
+              <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
+            <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
+              <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Info & Log > History -->
+      <section class="panel" data-panel="history" data-cat="Info &amp; Log" data-label="History" hidden>
+        <div class="p-head">
+          <div><h1>History</h1><p class="muted">Percakapan terakhir dengan GogoJarvis, tersimpan hanya di PC ini.</p></div>
           <button class="btn" id="history_clear">Hapus riwayat</button>
         </div>
-        <div class="group">
-          <div class="row"><div class="lbl"><b>Simpan riwayat</b><span>Maksimal 300 percakapan terakhir.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Simpan riwayat"></button></div>
-          <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Cari ucapan, balasan, atau aksi…" aria-label="Cari riwayat"></div>
-        </div>
-        <div class="group" id="history_list"></div>
-        <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Muat lebih banyak</button></div>
-        <p class="muted small" id="history_empty">Belum ada percakapan.</p>
+
+        <section class="group-sec" data-group-title="History Settings &amp; Filter">
+          <h2 class="group-title">History Settings &amp; Filter</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Simpan riwayat</b><span>Maksimal 300 percakapan terakhir.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Simpan riwayat"></button></div>
+            <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Cari ucapan, balasan, atau aksi…" aria-label="Cari riwayat"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Conversation Log" data-search-skip="true">
+          <h2 class="group-title">Conversation Log</h2>
+          <div class="group" id="history_list"></div>
+          <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Muat lebih banyak</button></div>
+          <p class="muted small" id="history_empty">Belum ada percakapan.</p>
+        </section>
       </section>
-      <section class="panel" data-panel="changelog" hidden>
+
+      <!-- Info & Log > Changelog -->
+      <section class="panel" data-panel="changelog" data-cat="Info &amp; Log" data-label="Changelog" hidden>
         <div class="p-head">
           <div><h1>Changelog</h1><p class="muted" id="changelog_current">Perubahan di tiap versi GogoJarvis, terbaru di atas.</p></div>
         </div>
