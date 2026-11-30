@@ -20,6 +20,14 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 <img src="docs/assets/preview-1-jawab.png" alt="Dynamic Island GogoJarvis: kartu jawaban muncul di tepi atas layar" width="100%">
 
+<img src="docs/assets/preview-2-dengar.png" alt="Pulau saat siap, mendengarkan, dan menunggu jawaban" width="100%">
+
+<img src="docs/assets/preview-3-musik.png" alt="Musik ringkas dan pemutar di pulau" width="100%">
+
+<img src="docs/assets/preview-4-info.png" alt="Notifikasi, volume, dan timer di pulau" width="100%">
+
+<img src="docs/assets/preview-5-gaya.png" alt="Gaya Notch dan Capsule, serta garis tipis saat layar penuh" width="100%">
+
 </div>
 
 <br>
@@ -68,16 +76,6 @@ Pulau hitam menyatu dengan tepi atas layar, digambar native dengan Direct2D. Saa
 </td>
 </tr>
 </table>
-
-## Tampilan
-
-<img src="docs/assets/preview-2-dengar.png" alt="Pulau saat siap, mendengarkan, dan menunggu jawaban" width="100%">
-
-<img src="docs/assets/preview-3-musik.png" alt="Musik ringkas dan pemutar di pulau" width="100%">
-
-<img src="docs/assets/preview-4-info.png" alt="Notifikasi, volume, dan timer di pulau" width="100%">
-
-<img src="docs/assets/preview-5-gaya.png" alt="Gaya Notch dan Capsule, serta garis tipis saat layar penuh" width="100%">
 
 ## Coba ucapkan
 
