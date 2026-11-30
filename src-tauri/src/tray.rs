@@ -197,7 +197,7 @@ fn show_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
         panel
     } else {
         WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("tray/index.html".into()))
-            .title("Menu Jarvis")
+            .title("Menu GogoJarvis")
             .decorations(false)
             .resizable(false)
             .skip_taskbar(true)
@@ -316,7 +316,7 @@ fn toggle_mute(app: &AppHandle) -> Result<(), String> {
         Ok(()) => muted_tooltip(muted),
         Err(e) => {
             log::warn!("Status bisu mikrofon gagal disimpan: {e}");
-            "Jarvis · mikrofon dibisukan sementara (gagal menyimpan)"
+            "GogoJarvis · mikrofon dibisukan sementara (gagal menyimpan)"
         }
     };
     set_icon(app, if muted { Icon::Muted } else { Icon::Idle }, tooltip);
@@ -325,9 +325,9 @@ fn toggle_mute(app: &AppHandle) -> Result<(), String> {
 
 fn muted_tooltip(muted: bool) -> &'static str {
     if muted {
-        "Jarvis · mikrofon dibisukan"
+        "GogoJarvis · mikrofon dibisukan"
     } else {
-        "Jarvis · siaga"
+        "GogoJarvis · siaga"
     }
 }
 
@@ -350,8 +350,8 @@ pub fn reflect_state(app: &AppHandle, state: AssistantState) {
         return;
     }
     match state {
-        AssistantState::Idle => set_icon(app, Icon::Idle, "Jarvis · siaga"),
-        _ => set_icon(app, Icon::Listening, "Jarvis · aktif"),
+        AssistantState::Idle => set_icon(app, Icon::Idle, "GogoJarvis · siaga"),
+        _ => set_icon(app, Icon::Listening, "GogoJarvis · aktif"),
     }
 }
 

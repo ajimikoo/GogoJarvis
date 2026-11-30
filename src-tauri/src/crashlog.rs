@@ -83,7 +83,7 @@ fn append_crash(text: &str) {
     {
         let _ = writeln!(
             f,
-            "=== {} · Jarvis {} · {} · CPU: {}\n{text}\n",
+            "=== {} · GogoJarvis {} · {} · CPU: {}\n{text}\n",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
@@ -127,7 +127,7 @@ pub fn init(dir: PathBuf) {
 
     native::install(self::dir().expect("LOG_DIR baru diisi"));
     log::info!(
-        "Jarvis {} mulai · CPU: {}",
+        "GogoJarvis {} mulai · CPU: {}",
         env!("CARGO_PKG_VERSION"),
         cpu_info()
     );
@@ -253,7 +253,7 @@ mod native {
         wide.push(0);
         let _ = CRASH_PATH_UTF16.set(wide);
         let _ = CRASH_HEADER.set(format!(
-            "=== NATIVE CRASH · Jarvis {} · {} · CPU: {}\n",
+            "=== NATIVE CRASH · GogoJarvis {} · {} · CPU: {}\n",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             super::cpu_info()

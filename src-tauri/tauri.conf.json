@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Jarvis",
+  "productName": "GogoJarvis",
   "version": "0.6.16",
   "identifier": "id.gogojarvis.app",
   "build": {
@@ -12,7 +12,7 @@
       {
         "label": "settings",
         "create": false,
-        "title": "Jarvis",
+        "title": "GogoJarvis",
         "url": "settings/index.html",
         "width": 960,
         "height": 640,
@@ -43,10 +43,11 @@
     "license": "MIT",
     "category": "Utility",
     "shortDescription": "Asisten suara Windows di system tray dengan pulau di tepi atas layar",
-    "longDescription": "Jarvis is an open-source voice assistant for Windows that lives in the system tray. It listens for a local wake word, controls Windows apps and media, and can optionally use Groq or Google Gemini with the user's own API key.",
+    "longDescription": "GogoJarvis is an open-source voice assistant for Windows that lives in the system tray. It listens for a local wake word, controls Windows apps and media, and can optionally use Groq or Google Gemini with the user's own API key.",
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
       }
     }
   },

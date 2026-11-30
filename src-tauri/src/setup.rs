@@ -82,7 +82,7 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
         };
         items.push(Item {
             key: voice.key.into(),
-            label: "Suara Jarvis (Piper)".into(),
+            label: "Suara GogoJarvis (Piper)".into(),
             approx_mb: voice.approx_mb + engine,
             optional: false,
         });

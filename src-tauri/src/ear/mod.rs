@@ -483,7 +483,7 @@ fn listen(
                 w.force_open();
                 if let Ok(true) = w.push(&clean) {
                     log::info!(
-                        "barge-in suara: wake word terdengar saat Jarvis bicara (skor {:.2}, gema diredam {:.0} dB)",
+                        "barge-in suara: wake word terdengar saat GogoJarvis bicara (skor {:.2}, gema diredam {:.0} dB)",
                         w.last_score(),
                         st.aec.erle_db()
                     );

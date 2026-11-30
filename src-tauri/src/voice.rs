@@ -1073,7 +1073,7 @@ fn play(
             crate::mascot::rms_level(&audio[at..end]) / volume.max(0.05),
         );
         if failed.load(Ordering::Relaxed) {
-            return Err("Speaker terputus saat Jarvis bicara".into());
+            return Err("Speaker terputus saat GogoJarvis bicara".into());
         }
         if std::time::Instant::now() > deadline {
             return Err("Speaker berhenti memutar suara".into());

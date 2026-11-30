@@ -12,7 +12,7 @@ async function act(action) {
       muteLabel.textContent = muted ? "Aktifkan mikrofon" : "Bisukan mikrofon";
     }
   } catch (error) {
-    console.error("Menu Jarvis:", error);
+    console.error("Menu GogoJarvis:", error);
   }
 }
 

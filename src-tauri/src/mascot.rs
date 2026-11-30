@@ -794,7 +794,7 @@ mod tests {
         assert!(!is_thanks("buka spotify"));
         assert!(is_apology("Maaf, aku belum bisa itu."));
         assert!(is_late(23) && is_late(2) && !is_late(12));
-        assert_eq!(greeting(13, "Miko"), "Siang, Miko!");
+        assert_eq!(greeting(13, "Kak"), "Siang, Kak!");
         assert_eq!(greeting(7, ""), "Pagi! Siap jalan.");
     }
 

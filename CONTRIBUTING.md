@@ -1,4 +1,4 @@
-# Berkontribusi ke Jarvis
+# Berkontribusi ke GogoJarvis
 
 Perbaikan bug, perintah suara baru, dan laporan yang jelas sama-sama membantu.
 
@@ -9,7 +9,7 @@ Perbaikan bug, perintah suara baru, dan laporan yang jelas sama-sama membantu.
 
 ## Menyiapkan build
 
-Jarvis hanya berjalan di Windows 10/11. Alat yang dibutuhkan (Build Tools C++, CMake, LLVM, Rust, Node.js) ada di bagian [Build sendiri](README.md#build-sendiri) README. Setelah terpasang:
+GogoJarvis hanya berjalan di Windows 10/11. Alat yang dibutuhkan (Build Tools C++, CMake, LLVM, Rust, Node.js) ada di bagian [Build sendiri](README.md#build-sendiri) README. Setelah terpasang:
 
 ```powershell
 npm run cek      # cek alat dan isi LIBCLANG_PATH
@@ -38,7 +38,7 @@ Beberapa aturan lain:
 - **Changelog:** kalau perubahanmu terasa oleh pengguna, tambahkan satu baris di `CHANGELOG.md` bagian *Belum dirilis*. Tulis dari sudut pandang pengguna, dalam Bahasa Indonesia. Baris ini menjadi catatan rilis.
 - **Satu PR, satu topik.** PR kecil lebih cepat direview.
 - **Privasi:** fitur yang mengirim data ke luar PC harus bisa dimatikan dan dicatat di [PRIVACY.md](PRIVACY.md).
-- **Tetap ringan saat diam.** Jarvis menyala terus di latar belakang, jadi hindari kerja berat yang berjalan tanpa dipanggil.
+- **Tetap ringan saat diam.** GogoJarvis menyala terus di latar belakang, jadi hindari kerja berat yang berjalan tanpa dipanggil.
 
 Pesan commit dan deskripsi PR boleh Bahasa Indonesia atau Inggris.
 

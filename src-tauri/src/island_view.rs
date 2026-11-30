@@ -280,7 +280,7 @@ fn run() -> Result<()> {
                 | WS_EX_TRANSPARENT
                 | WS_EX_LAYERED,
             class,
-            w!("Jarvis"),
+            w!("GogoJarvis"),
             WS_POPUP,
             0,
             0,
@@ -3516,7 +3516,7 @@ impl Painter<'_> {
             0.0
         };
         let app = self.text(
-            "Jarvis",
+            "GogoJarvis",
             11.5,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             (tw - clock_w).max(1.0),
@@ -3534,7 +3534,7 @@ impl Painter<'_> {
         self.draw_text(&title, tx, y, WHITE, 1.0)?;
         y += title.h + 1.0;
         let body = self.text(
-            &format!("Kamu pakai v{current}. Jarvis tutup sebentar lalu terbuka lagi."),
+            &format!("Kamu pakai v{current}. GogoJarvis tutup sebentar lalu terbuka lagi."),
             12.5,
             DWRITE_FONT_WEIGHT_NORMAL,
             tw,
@@ -3582,9 +3582,11 @@ impl Painter<'_> {
             UpdateNotice::Downloading { version, .. } => {
                 (format!("Mengunduh v{version}"), false, false)
             }
-            UpdateNotice::Installing { .. } => {
-                ("Memasang, Jarvis dibuka lagi…".to_string(), false, false)
-            }
+            UpdateNotice::Installing { .. } => (
+                "Memasang, GogoJarvis dibuka lagi…".to_string(),
+                false,
+                false,
+            ),
             UpdateNotice::Done { version } => (format!("Diperbarui ke v{version}"), true, false),
             UpdateNotice::Failed => (
                 "Update gagal, coba dari Pengaturan".to_string(),
