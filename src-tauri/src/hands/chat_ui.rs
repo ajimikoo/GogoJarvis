@@ -28,12 +28,14 @@ pub struct ChatWindow {
     pub app: &'static str,
     /// Identitas ruang chat (judul tanpa badge angka belum dibaca + label kotak pesan).
     pub identity: String,
+    /// True bila kotak ketik pesan ditemukan di dalam jendela chat ini.
+    pub has_composer: bool,
 }
 
 impl ChatWindow {
     /// True bila jendela chat target memiliki kotak ketik pesan yang terbuka (bukan daftar chat).
     pub fn has_open_composer(&self) -> bool {
-        !self.identity.ends_with('|')
+        self.has_composer
     }
 }
 
@@ -93,7 +95,14 @@ pub fn normalize_chat_title(title: &str) -> String {
     s.to_string()
 }
 
-fn identify_chat_window(win: &close::Win) -> Option<(&'static str, String)> {
+fn build_chat_identity(title: &str, composer: Option<&str>) -> (String, bool) {
+    let has_composer = composer.is_some();
+    let composer_label = composer.unwrap_or_default().trim();
+    let identity = format!("{}|{}", normalize_chat_title(title), composer_label);
+    (identity, has_composer)
+}
+
+fn identify_chat_window(win: &close::Win) -> Option<(&'static str, String, bool)> {
     let app = if let Some(desktop) = detect_desktop_chat_app(&win.exe) {
         desktop
     } else if BROWSERS.contains(&win.exe.trim().to_ascii_lowercase().as_str()) {
@@ -103,23 +112,20 @@ fn identify_chat_window(win: &close::Win) -> Option<(&'static str, String)> {
     } else {
         return None;
     };
-    let composer_label = imp::composer_name(win.id).unwrap_or_default();
-    let identity = format!(
-        "{}|{}",
-        normalize_chat_title(&win.title),
-        composer_label.trim()
-    );
-    Some((app, identity))
+    let composer = imp::composer_name(win.id);
+    let (identity, has_composer) = build_chat_identity(&win.title, composer.as_deref());
+    Some((app, identity, has_composer))
 }
 
 /// Jendela WhatsApp atau Discord yang sedang aktif di layar saat ini.
 pub fn active_chat_window() -> Option<ChatWindow> {
     let win = close::active_win()?;
-    let (app, identity) = identify_chat_window(&win)?;
+    let (app, identity, has_composer) = identify_chat_window(&win)?;
     Some(ChatWindow {
         hwnd: win.id,
         app,
         identity,
+        has_composer,
     })
 }
 
@@ -358,8 +364,8 @@ fn wait_for_whatsapp_contact_chat(
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     while std::time::Instant::now() < deadline {
         let ready = find_whatsapp_window().and_then(|win| {
-            let (app, identity) = identify_chat_window(&win)?;
-            if app != "WhatsApp" || identity.ends_with('|') {
+            let (app, identity, has_composer) = identify_chat_window(&win)?;
+            if app != "WhatsApp" || !has_composer {
                 return None;
             }
             let verified = identity_matches_contact(&identity, hints)
@@ -369,6 +375,7 @@ fn wait_for_whatsapp_contact_chat(
                 hwnd: win.id,
                 app,
                 identity,
+                has_composer,
             })
         });
         if ready.is_some() {
@@ -392,7 +399,7 @@ pub fn open_whatsapp_contact(
     }
     let prev_identity = find_whatsapp_window()
         .and_then(|w| identify_chat_window(&w))
-        .map(|(_, id)| id);
+        .map(|(_, id, _)| id);
 
     // Jalur 1: alias kontak tersimpan di Pengaturan (akurasi 100%).
     if let Some(alias) = match_contact_alias(&clean_name, contacts) {
@@ -1478,7 +1485,7 @@ mod imp {
         let Some(active) = close::active_win().filter(|w| w.id == hwnd) else {
             return Err("Jendela chat sudah berpindah atau ditutup, pengiriman dibatalkan.".into());
         };
-        let Some((app, identity)) = identify_chat_window(&active) else {
+        let Some((app, identity, _)) = identify_chat_window(&active) else {
             return Err(format!(
                 "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
             ));
@@ -1650,17 +1657,31 @@ mod tests {
             "Type to Alvin Ti"
         ));
 
+        let (open_id, open_has) = build_chat_identity("WhatsApp", Some("Type to Alvin Ti"));
+        let (pipe_id, pipe_has) = build_chat_identity("WhatsApp", Some("Type to Alice |"));
+        let (list_id, list_has) = build_chat_identity("WhatsApp", None);
         let open = ChatWindow {
             hwnd: 1,
             app: "WhatsApp",
-            identity: "WhatsApp|Type to Alvin Ti".into(),
+            identity: open_id,
+            has_composer: open_has,
+        };
+        let trailing_pipe = ChatWindow {
+            hwnd: 1,
+            app: "WhatsApp",
+            identity: pipe_id,
+            has_composer: pipe_has,
         };
         let list_only = ChatWindow {
             hwnd: 1,
             app: "WhatsApp",
-            identity: "WhatsApp|".into(),
+            identity: list_id,
+            has_composer: list_has,
         };
         assert!(open.has_open_composer());
+        assert_eq!(trailing_pipe.identity, "WhatsApp|Type to Alice |");
+        assert!(trailing_pipe.has_open_composer());
+        assert_eq!(list_only.identity, "WhatsApp|");
         assert!(!list_only.has_open_composer());
     }
 }
