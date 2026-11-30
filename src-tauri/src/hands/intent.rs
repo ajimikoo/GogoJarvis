@@ -2145,7 +2145,10 @@ mod tests {
             p("kirim pesan ke Alvin bilang bentar lagi sampai"),
             msg("bentar lagi sampai", Some("Alvin"))
         );
-        assert_eq!(p("kirim ke Alvin, halo bos"), msg("halo bos", Some("Alvin")));
+        assert_eq!(
+            p("kirim ke Alvin, halo bos"),
+            msg("halo bos", Some("Alvin"))
+        );
         assert_eq!(p("kirim pesan ke Alvin"), msg("", Some("Alvin")));
         assert_eq!(p("kirim pesan"), msg("", None));
         assert_eq!(p("kirim email ke bos"), Intent::Unknown);

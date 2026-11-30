@@ -512,12 +512,7 @@ pub fn is_composer_placeholder(text: &str, placeholder_name: &str) -> bool {
     let lower = v.to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "type a message"
-            | "ketik pesan"
-            | "tulis pesan"
-            | "write a message"
-            | "message"
-            | "pesan"
+        "type a message" | "ketik pesan" | "tulis pesan" | "write a message" | "message" | "pesan"
     ) || lower.starts_with("type to ")
         || lower.starts_with("ketik ke ")
         || lower.starts_with("message @")
@@ -1187,7 +1182,8 @@ mod imp {
             let root = uia
                 .ElementFromHandle(raw_hwnd)
                 .map_err(|e| format!("Gagal membaca jendela WhatsApp: {e}"))?;
-            let search_cond = editable_condition(&uia).map_err(|e| format!("UI Automation: {e}"))?;
+            let search_cond =
+                editable_condition(&uia).map_err(|e| format!("UI Automation: {e}"))?;
             let all = root
                 .FindAll(TreeScope_Descendants, &search_cond)
                 .map_err(|e| format!("Gagal memindai kotak pencarian WhatsApp: {e}"))?;
@@ -1518,9 +1514,15 @@ mod tests {
             None
         );
 
-        assert!(is_composer_placeholder("Type a message", "Type to Alvin Ti"));
+        assert!(is_composer_placeholder(
+            "Type a message",
+            "Type to Alvin Ti"
+        ));
         assert!(is_composer_placeholder("Ketik pesan", "Type to Alvin Ti"));
         assert!(is_composer_placeholder("\u{200b} ", "Type a message"));
-        assert!(!is_composer_placeholder("halo draft lama", "Type to Alvin Ti"));
+        assert!(!is_composer_placeholder(
+            "halo draft lama",
+            "Type to Alvin Ti"
+        ));
     }
 }
