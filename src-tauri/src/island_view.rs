@@ -1139,7 +1139,8 @@ impl View {
             }
             return;
         }
-        if pressed.is_some() {
+        if pressed.is_some() || pressed_update {
+            // Tekan dimulai di kartu/banner yang sudah hilang: jangan jatuh ke kontrol pemutar.
             return;
         }
         if self.scene.mode != Mode::Player {

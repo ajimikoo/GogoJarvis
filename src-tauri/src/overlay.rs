@@ -153,6 +153,27 @@ pub fn set_update(notice: Option<UpdateNotice>) {
     }
 }
 
+/// Hapus kabar pembaruan hanya bila masih cocok. Pengecekan dan penghapusan berjalan
+/// dalam satu kunci, jadi kabar baru yang terbit di sela-selanya tidak ikut terhapus.
+/// `still` harus murni: jangan memanggil fungsi `overlay` di dalamnya.
+pub fn clear_update_if(still: impl Fn(&UpdateNotice) -> bool) {
+    let cleared = {
+        let mut m = model().lock().unwrap();
+        if m.update.as_ref().is_some_and(still) {
+            m.update = None;
+            true
+        } else {
+            false
+        }
+    };
+    #[cfg(windows)]
+    if cleared {
+        crate::island_view::wake();
+    }
+    #[cfg(not(windows))]
+    let _ = cleared;
+}
+
 /// Kabar pembaruan yang sedang tampil.
 pub fn current_update() -> Option<UpdateNotice> {
     model().lock().unwrap().update.clone()
