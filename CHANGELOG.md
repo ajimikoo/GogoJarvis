@@ -3,7 +3,7 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
-## Belum dirilis
+## 0.8.0
 - Model Hey Jarvis v2 (BETA) di Pengaturan > Prefix suara: model LiveKit WakeWord yang diunduh sekali (sekitar 8 MB) dan jalan offline lewat `tract`, tanpa model mel/embedding terpisah. Bawaan tetap model Standar; v2 bisa dipilih untuk prefix Hey Jarvis dan kembali ke Standar kapan saja.
 
 ## 0.7.0
