@@ -218,7 +218,13 @@ async function saveCommands(commands) {
   return save({ commands });
 }
 
-const PREBUILT_WAKES = new Set(["wake-hey-jarvis", "wake-hey-luna"]);
+const PREBUILT_WAKES = new Set([
+  "wake-hey-jarvis",
+  "wake-hey-luna",
+  "wake-alexa",
+  "wake-hey-mycroft",
+  "wake-hey-rhasspy",
+]);
 let queuedWake = null;
 
 async function downloadWake(key) {
@@ -258,12 +264,10 @@ function renderWake() {
   $("wake_note").textContent = m?.installed
     ? "Terpasang. Pengenalan suara hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
     : "Belum terpasang. Tanpa model ini Jarvis hanya bisa dipanggil dengan pintasan keyboard.";
-  // Prefix siap unduh ("Hey Jarvis", "Hey Luna") selalu bisa dipilih; lainnya butuh model sendiri.
+  // Semua prefix di daftar bisa dipilih; modelnya diunduh dari sini kalau belum terpasang.
   for (const b of $("prefix").children) {
     const k = wakeKey(b.dataset.value);
-    const ok = PREBUILT_WAKES.has(k) || models.some((x) => x.key === k && x.installed);
-    b.disabled = !ok;
-    b.title = ok ? "" : "Perlu model wake word yang dilatih sendiri (lihat folder training/)";
+    b.disabled = !PREBUILT_WAKES.has(k);
   }
   $("wake_download").hidden = !!m?.installed;
   $("wake_download").disabled = busy;

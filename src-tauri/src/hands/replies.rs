@@ -1,5 +1,5 @@
 //! Balasan perintah lokal dari `data/replies.json`: dipilih acak dari beberapa kalimat,
-//! dengan gaya berbeda per persona (Jarvis, Friday, …) dan dalam bahasa Indonesia/Inggris.
+//! dengan gaya berbeda per persona (Jarvis, Luna, …) dan dalam bahasa Indonesia/Inggris.
 //! `%s` diisi berurutan dengan angka, jam, judul, dst.
 
 use std::collections::HashMap;

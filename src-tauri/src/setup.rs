@@ -134,12 +134,12 @@ pub fn start(app: &AppHandle) {
 /// Saat Jarvis mulai, unduh model yang belum ada (pertama kali jalan, atau setelah pembaruan).
 pub fn first_run(app: &AppHandle) {
     let mut s = app.state::<SettingsStore>().get();
-    // Prefix lain hanya bisa dipakai dengan model wake word yang dilatih sendiri.
-    // Tanpa model itu Jarvis tidak bisa dipanggil dengan suara, jadi pindah ke "Hey Jarvis".
+    // Prefix lama yang bukan dari daftar model siap pakai (mis. "Friday") tidak punya model
+    // wake word, jadi pindah ke "Hey Jarvis".
     let wake = models::wake_key(&s.prefix);
-    if !models::is_prebuilt_wake(&wake) && !models::path(app, &wake).exists() {
+    if !models::is_prebuilt_wake(&wake) {
         log::info!(
-            "model wake word “{}” tidak ada, prefix diganti ke “Hey Jarvis”",
+            "prefix “{}” tidak ada di daftar model, diganti ke “Hey Jarvis”",
             s.prefix
         );
         s.prefix = "Hey Jarvis".into();
@@ -148,7 +148,7 @@ pub fn first_run(app: &AppHandle) {
             Err(e) => log::warn!("{e}"),
         }
     }
-    // Model wajib yang belum ada, atau model wake word siap unduh ("Hey Jarvis"/"Hey Luna").
+    // Model wajib yang belum ada, atau model wake word yang dipilih belum diunduh.
     if missing(app, &s)
         .iter()
         .any(|i| !i.optional || models::is_prebuilt_wake(&i.key) || i.key == models::SILERO.key)
