@@ -10,4 +10,3 @@
 
 - [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, dan `cargo test` lolos
 - [ ] Sudah dicoba lewat `npm run dev`
-- [ ] Perubahan yang terasa pengguna dicatat di `CHANGELOG.md` bagian **Belum dirilis**
