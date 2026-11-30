@@ -52,10 +52,8 @@
             <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
           <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Otomatis senyap saat layar penuh.</span></div>
             <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
-          <div class="row"><div class="lbl"><b>Tampilkan jam di Dynamic Island</b><span>Menampilkan jam saat ini (HH:MM) di pulau ketika siaga maupun saat pemutar mini tampil.</span></div>
-            <button class="switch" role="switch" id="island_clock" aria-checked="false" aria-label="Tampilkan jam di Dynamic Island"></button></div>
-          <div class="row"><div class="lbl"><b>Tampilkan ikon baterai di Dynamic Island</b><span>Menampilkan ikon baterai melingkar (dengan ikon petir di tengah saat charger tercolok) di pulau saat siaga dan pemutar mini.</span></div>
-            <button class="switch" role="switch" id="island_battery" aria-checked="false" aria-label="Tampilkan ikon baterai di Dynamic Island"></button></div>
+          <div class="row stack"><div class="lbl"><b>Isi tampilan Dynamic Island</b><span>Pilih elemen yang tampil di samping maskot saat siaga dan pemutar mini.</span></div>
+            <div class="seg" id="island_content" role="group" aria-label="Isi tampilan Dynamic Island"><button data-value="mascot">Maskot saja</button><button data-value="clock">Maskot + Jam</button><button data-value="battery">Maskot + Baterai</button><button data-value="all">Lengkap</button></div></div>
           <div class="row"><div class="lbl"><b>Maskot ekspresif</b><span>Maskot berkedip acak, melirik kursor, goyang saat pulau diklik, sayu saat larut malam, dan tertidur kalau lama tidak dipakai. Diam total saat siaga, tetap senyap saat layar penuh.</span></div>
             <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Maskot ekspresif"></button></div>
           <div class="row"><div class="lbl"><b>Kehalusan animasi</b><span>Berlaku saat maskot mendengar, bicara, dan berganti mode. Saat siaga maskot tidak digambar ulang apa pun pilihannya.</span></div>
@@ -71,8 +69,8 @@
             <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
             <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
-          <div class="row"><div class="lbl"><b>Ringkas Dynamic Island saat jendela diperbesar</b><span>Pulau menjadi garis saat jendela di-maximize atau masuk layar penuh. Arahkan kursor ke garis untuk membukanya. Saat opsi mati, pulau tersembunyi ketika siaga dalam mode layar penuh.</span></div>
-            <button class="switch" role="switch" id="island_fullscreen_line" aria-checked="false" aria-label="Ringkas Dynamic Island saat jendela diperbesar"></button></div>
+          <div class="row stack"><div class="lbl"><b>Visibilitas saat buka aplikasi</b><span>Atur apakah Dynamic Island selalu tampil, mengecil jadi garis saat jendela diperbesar, atau sembunyi saat ada aplikasi terbuka (tetap muncul saat dipanggil atau ada notifikasi).</span></div>
+            <div class="seg" id="island_visibility" role="group" aria-label="Visibilitas saat buka aplikasi"><button data-value="always">Selalu tampil</button><button data-value="collapse_on_maximize">Ringkas jadi garis</button><button data-value="hide_on_app">Sembunyi saat buka app</button></div></div>
           <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b></div>
             <select class="select" id="hide_after_secs"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
         </div>

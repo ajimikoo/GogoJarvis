@@ -98,7 +98,7 @@ pub fn run() {
             tray::setup(&handle)?;
             overlay::setup(
                 &handle,
-                current.island_fullscreen_line,
+                current.island_visibility,
                 current.island_clock,
                 current.island_battery,
                 current.island_style,

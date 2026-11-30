@@ -24,13 +24,22 @@ function pressed(groupId, value) {
   for (const b of $(groupId).children) b.setAttribute("aria-pressed", String(b.dataset.value === value));
 }
 
+function islandContentKey(s) {
+  if (s.island_clock && s.island_battery) return "all";
+  if (s.island_clock) return "clock";
+  if (s.island_battery) return "battery";
+  return "mascot";
+}
+
 function render(s) {
   for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("island_hide_banner_row").hidden = !s.island_notifications;
   pressed("island_style", s.island_style ?? "notch");
+  pressed("island_content", islandContentKey(s));
+  pressed("island_visibility", s.island_visibility ?? (s.island_fullscreen_line ? "collapse_on_maximize" : "always"));
   pressed("prefix", s.prefix);
   pressed("wake_engine", s.wake_v2 ? "v2" : "std");
   renderWakeV2();
@@ -591,13 +600,22 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
 $("dictation_hotkey").addEventListener("change", (e) => save({ dictation_hotkey: e.target.value }));
-for (const id of ["island_style", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
+$("island_content").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  const v = b.dataset.value;
+  save({
+    island_clock: v === "clock" || v === "all",
+    island_battery: v === "battery" || v === "all",
+  });
+});
+for (const id of ["island_style", "island_visibility", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;

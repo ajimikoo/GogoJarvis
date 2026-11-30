@@ -600,18 +600,35 @@ unsafe extern "system" fn on_window_event(
     }
 }
 
+fn is_shell_desktop_window(hwnd: HWND) -> bool {
+    let mut class = [0u16; 64];
+    // SAFETY: membaca nama kelas jendela Windows ke buffer stack valid.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) };
+    if len <= 0 {
+        return false;
+    }
+    let name = String::from_utf16_lossy(&class[..len as usize]);
+    matches!(
+        name.as_str(),
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    )
+}
+
 fn window_mode_on_primary() -> WindowMode {
     // SAFETY: hanya membaca jendela foreground dan geometri monitor Windows.
     unsafe {
         let foreground = GetForegroundWindow();
+        let self_raw = HWND_RAW.load(Ordering::Relaxed);
         let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
         if foreground.is_invalid()
+            || (self_raw != 0 && foreground.0 as usize == self_raw)
             || foreground == GetDesktopWindow()
             || foreground == GetShellWindow()
             || IsIconic(foreground).as_bool()
             || MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) != monitor
+            || is_shell_desktop_window(foreground)
         {
-            return WindowMode::Normal;
+            return WindowMode::Desktop;
         }
         if island::fullscreen_busy() {
             return WindowMode::Fullscreen;
@@ -964,7 +981,9 @@ impl View {
     fn refresh_window_mode(&mut self) {
         let mode = window_mode_on_primary();
         if self.window_mode != mode {
-            if self.window_mode == WindowMode::Normal || mode == WindowMode::Normal {
+            if matches!(self.window_mode, WindowMode::Desktop | WindowMode::Normal)
+                || matches!(mode, WindowMode::Desktop | WindowMode::Normal)
+            {
                 self.line_hover = false;
                 self.hover = false;
             }
@@ -977,7 +996,7 @@ impl View {
         let now = Instant::now();
         let model = overlay::snapshot();
         let was = self.scene.mode;
-        let can_reveal = self.window_mode.shows_line(model.fullscreen_line);
+        let can_reveal = self.window_mode.shows_line(model.effective_visibility());
         if !can_reveal {
             self.line_hover = false;
         }

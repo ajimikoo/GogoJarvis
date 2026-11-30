@@ -46,8 +46,8 @@ pub fn save_settings(
     {
         crate::dictate::configure(&app, saved.dictation_enabled, &saved.dictation_hotkey);
     }
-    if saved.island_fullscreen_line != old.island_fullscreen_line {
-        crate::overlay::set_fullscreen_line(saved.island_fullscreen_line);
+    if saved.island_visibility != old.island_visibility {
+        crate::overlay::set_visibility(saved.island_visibility);
     }
     if saved.island_clock != old.island_clock {
         crate::overlay::set_clock(saved.island_clock);

@@ -1,10 +1,11 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
-body { background: var(--bg-card); color: var(--text-1); font: 14px/1.43 var(--font); border: 1px solid var(--border); }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { background: var(--bg-card); color: var(--text-1); font: 14px/1.43 var(--font); border: 1px solid var(--border); overflow: hidden; user-select: none; }
 main {
   display: grid;
   align-content: center;
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
   gap: 2px;
   padding: 6px;
 }
