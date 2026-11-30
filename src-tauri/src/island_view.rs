@@ -621,7 +621,7 @@ fn window_mode_on_primary() -> WindowMode {
         let self_raw = HWND_RAW.load(Ordering::Relaxed);
         let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
         if foreground.is_invalid()
-            || (self_raw != 0 && foreground.0 as usize == self_raw)
+            || (self_raw != 0 && foreground.0 as isize == self_raw)
             || foreground == GetDesktopWindow()
             || foreground == GetShellWindow()
             || IsIconic(foreground).as_bool()

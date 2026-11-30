@@ -1,11 +1,10 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; }
-body { background: var(--bg-card); color: var(--text-1); font: 14px/1.43 var(--font); border: 1px solid var(--border); overflow: hidden; user-select: none; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg-card); color: var(--text-1); font: 14px/1.43 var(--font); border: 1px solid var(--border); }
 main {
   display: grid;
   align-content: center;
-  height: 100%;
-  overflow: hidden;
+  min-height: 100%;
   gap: 2px;
   padding: 6px;
 }
@@ -38,3 +37,8 @@ hr { margin: 4px 5px; border: 0; border-top: 1px solid var(--border); }
   border-top: 1px solid currentColor;
   transform: rotate(-45deg);
 }
+
+/* Pastikan menu popup tray tidak pernah memunculkan scrollbar di skala DPI mana pun. */
+html, body, main { overflow: hidden; }
+body { user-select: none; }
+main { height: 100%; }
