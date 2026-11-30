@@ -699,10 +699,6 @@ impl View {
                     opacity,
                 });
             }
-            if self.window_mode == WindowMode::Fullscreen {
-                // Sapaan yang sedang memudar pun tidak boleh terlihat di atas layar penuh.
-                self.outgoing.retain(|old| old.scene.mode != Mode::Greet);
-            }
             self.opacity = Smooth::new(resume.as_ref().map_or(0.0, |old| old.opacity.value));
             self.opacity.target = if mode == Mode::None { 0.0 } else { 1.0 };
             if let Some(earlier) = resume {
@@ -1070,6 +1066,11 @@ impl View {
 
         // Maskot maju menurut jadwalnya sendiri (setelan fps), bukan tiap gambar ulang
         // kartu; di antaranya pose terakhir dipakai ulang. Lirikan mata tetap halus.
+        if self.window_mode == WindowMode::Fullscreen {
+            // Sapaan yang sedang memudar pun tidak boleh terlihat di atas layar penuh,
+            // apa pun mode yang menggantikannya.
+            self.outgoing.retain(|old| old.scene.mode != Mode::Greet);
+        }
         let mascot_next = if now >= self.mascot_due
             || self.gaze.iter().any(Smooth::moving)
             || (mode == Mode::Idle && self.resting_mood() != self.mascot.target_mood())
