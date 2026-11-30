@@ -54,6 +54,11 @@ pub fn available_version() -> Option<String> {
         .clone()
 }
 
+fn set_available(app: &AppHandle, version: Option<&str>) {
+    *available_slot().lock().unwrap_or_else(|e| e.into_inner()) = version.map(ToOwned::to_owned);
+    crate::tray::reflect_update(app, version);
+}
+
 #[derive(Default)]
 pub struct Updater {
     busy: AtomicBool,
@@ -102,18 +107,14 @@ pub async fn check(app: &AppHandle) -> Status {
     }
     match fetch(app).await {
         Ok(Some(u)) => {
-            *available_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(u.version.clone());
-            crate::tray::reflect_update(app, Some(&u.version));
+            set_available(app, Some(&u.version));
             st.available = Some(u.version.clone());
             st.notes = u.body.clone();
             if !app.state::<SettingsStore>().get().auto_update {
                 offer(app, u.version, st.current.clone());
             }
         }
-        Ok(None) => {
-            *available_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
-            crate::tray::reflect_update(app, None);
-        }
+        Ok(None) => set_available(app, None),
         Err(e) => st.error = Some(e),
     }
     let _ = app.emit(EVENT, &st);
@@ -148,7 +149,10 @@ async fn install_with_mode(app: &AppHandle, automatic: bool) -> Result<(), Strin
 
 async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
     let Some(update) = fetch(app).await? else {
-        return Err("Sudah versi terbaru".into());
+        // Jika cek ulang menyatakan sudah versi terbaru, bersihkan state update tanpa error banner.
+        set_available(app, None);
+        let _ = app.emit(EVENT, base(app));
+        return Ok(());
     };
     log::info!("memasang pembaruan {}", update.version);
     let mut st = base(app);

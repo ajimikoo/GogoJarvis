@@ -105,6 +105,7 @@ const bumpMarker = /\[(major|minor|patch)\]/i;
 const skipReleaseMarker = /\[(skip release|no release|skip ci)\]/i;
 const breakingCc = /^[a-z]+(?:\([^)]+\))?!:/i;
 const featCc = /^feat(?:\([^)]+\))?:/i;
+const fixCc = /^fix(?:\([^)]+\))?:/i;
 
 function bumpKind(title) {
   if (skipReleaseMarker.test(title)) return "none";
@@ -117,6 +118,14 @@ function bumpKind(title) {
 
 function cleanTitle(title) {
   return title.replace(bumpMarker, " ").replace(skipReleaseMarker, " ").replace(/\s+/g, " ").trim();
+}
+
+function categoryHeading(title) {
+  const cleaned = cleanTitle(title);
+  if (fixCc.test(title.trim()) || /^perbaiki\b/i.test(cleaned)) return "### Bug fix";
+  const kind = bumpKind(title);
+  if (kind === "minor" || kind === "major") return "### Baru";
+  return "### Perbaikan";
 }
 
 function stepVersion(current, kind) {
@@ -139,7 +148,7 @@ function advanceCommits(baseVersion, commits) {
     const kind = bumpKind(title);
     if (kind === "none") continue;
     current = stepVersion(current, kind);
-    out.push({ commit, title: cleanTitle(title), version: current });
+    out.push({ commit, title: cleanTitle(title), category: categoryHeading(title), version: current });
   }
   return out;
 }
@@ -154,7 +163,8 @@ function numberFromFirstCommit(commit) {
   const laterCommits = git(
     "rev-list", "--first-parent", "--reverse", firstCommit + ".." + commit, "--", ".", ...gitPathExcludes(),
   ).split(/\r?\n/).filter(Boolean);
-  const firstEntry = { commit: firstCommit, title: cleanTitle(commitTitle(firstCommit)), version: firstRelease };
+  const firstRaw = commitTitle(firstCommit);
+  const firstEntry = { commit: firstCommit, title: cleanTitle(firstRaw), category: categoryHeading(firstRaw), version: firstRelease };
   return [firstEntry, ...advanceCommits(firstRelease, laterCommits)];
 }
 
@@ -175,7 +185,8 @@ function buildVersion(ref, manifestVersion) {
     const exact = tagAtCommit(commit);
     if (exact) {
       version = exact;
-      commits = [{ commit, title: cleanTitle(commitTitle(commit)), version: exact }];
+      const raw = commitTitle(commit);
+      commits = [{ commit, title: cleanTitle(raw), category: categoryHeading(raw), version: exact }];
     } else {
       const base = latestReachableTag(commit);
       if (base) {
@@ -199,41 +210,6 @@ function buildVersion(ref, manifestVersion) {
   return { version, commits, release };
 }
 
-// Pindahkan bagian "## Belum dirilis" ke heading versi rilis terbaru saat build rilis.
-// Kalau kosong, heading "Belum dirilis" dibuang agar tidak tampil kosong di dalam aplikasi.
-function promoteUnreleased(text, latestVersion, existing) {
-  const unreleased = /^## Belum dirilis[ \t]*(?=\r?$)/m;
-  const match = text.match(unreleased);
-  if (!match) return text;
-  const start = match.index;
-  const afterHeading = start + match[0].length;
-  const rest = text.slice(afterHeading);
-  const nextHeading = rest.match(/\r?\n(?=## )/);
-  const bodyEnd = nextHeading ? afterHeading + nextHeading.index : text.length;
-  const body = text.slice(afterHeading, bodyEnd).trim();
-  if (!body) {
-    const tail = nextHeading ? text.slice(bodyEnd).replace(/^\r?\n/, "") : "";
-    return text.slice(0, start) + tail;
-  }
-  if (existing.has(latestVersion)) return text;
-  existing.add(latestVersion);
-  return text.slice(0, start) + "## " + latestVersion + text.slice(afterHeading);
-}
-
-// Rotasi CHANGELOG.md secara permanen setelah rilis diterbitkan (dipanggil publish-release.sh).
-function rotateChangelogFile(targetVersion) {
-  const path = resolve(root, "CHANGELOG.md");
-  const original = readFileSync(path, "utf8");
-  const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
-  const existing = new Set([...original.matchAll(heading)].map((match) => match[1]));
-  const updated = promoteUnreleased(original, targetVersion, existing);
-  if (updated !== original) {
-    writeFileSync(path, updated);
-    return true;
-  }
-  return false;
-}
-
 // Use the same commits that determine the installer version. Handwritten notes win.
 function fillChangelog(commits) {
   if (!commits.length) return;
@@ -242,14 +218,13 @@ function fillChangelog(commits) {
   const newline = original.includes("\r\n") ? "\r\n" : "\n";
   const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
   const existing = new Set([...original.matchAll(heading)].map((match) => match[1]));
-  const text = promoteUnreleased(original, commits.at(-1).version, existing);
   const missing = commits.filter(({ version }) => !existing.has(version))
-    .map(({ version, title }) => ({ version, notes: ["## " + version, "- " + title, "", ""].join(newline) }));
-  if (!missing.length) {
-    if (text !== original) writeFileSync(path, text);
-    return;
-  }
-  const updated = text.replace(heading, (line, version) => {
+    .map(({ version, category, title }) => ({
+      version,
+      notes: ["## " + version, category, "- " + title, "", ""].join(newline),
+    }));
+  if (!missing.length) return;
+  const updated = original.replace(heading, (line, version) => {
     let notes = "";
     while (missing.at(-1)?.version.localeCompare(version, "en", { numeric: true }) > 0) {
       notes += missing.pop().notes;
@@ -262,16 +237,6 @@ function fillChangelog(commits) {
 }
 
 function main() {
-  if (process.argv[2] === "--rotate-changelog") {
-    const targetVersion = process.argv[3];
-    if (!targetVersion || !/^\d+\.\d+\.\d+$/.test(targetVersion)) {
-      throw new Error("Pemakaian: node scripts/build-version.js --rotate-changelog <X.Y.Z>");
-    }
-    const changed = rotateChangelogFile(targetVersion);
-    console.log(changed ? "CHANGELOG dipindahkan ke " + targetVersion : "CHANGELOG tidak berubah");
-    return;
-  }
-
   const sourceVersion = require("../src-tauri/tauri.conf.json").version;
   const { version, commits, release } = buildVersion(process.env.GITHUB_REF || "", sourceVersion);
   const versionFields = [
@@ -302,7 +267,7 @@ function main() {
   console.log("Versi installer " + version + (release ? "" : " (tanpa rilis baru)"));
 }
 
-module.exports = { IGNORED_PATHS, bumpKind, cleanTitle, promoteUnreleased, stepVersion };
+module.exports = { IGNORED_PATHS, bumpKind, categoryHeading, cleanTitle, stepVersion };
 
 if (require.main === module) {
   main();

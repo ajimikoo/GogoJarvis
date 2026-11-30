@@ -9,7 +9,193 @@ let downloading = null;
 let toastTimer;
 let aiProviders = [];
 let voiceStatus = { windows_voice: null, engine: null };
-let activeTab = "umum";
+let activeTab = "general";
+let searchQuery = "";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgIcon(pathData, className) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  if (className) svg.setAttribute("class", className);
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", pathData);
+  svg.append(path);
+  return svg;
+}
+
+// ---------- Custom themed listbox wrapper untuk <select class="select"> ----------
+
+function closeAllSelects() {
+  for (const wrap of document.querySelectorAll(".cselect.open")) {
+    wrap.classList.remove("open");
+    const btn = wrap.querySelector(".cselect-btn");
+    const menu = wrap.querySelector(".cselect-menu");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    if (menu) menu.hidden = true;
+  }
+}
+
+function openSelect(sel, focusSelected = false) {
+  const ui = sel._cselect;
+  if (!ui || sel.disabled) return;
+  closeAllSelects();
+  syncSelect(sel);
+  ui.wrap.classList.add("open");
+  ui.btn.setAttribute("aria-expanded", "true");
+  ui.menu.hidden = false;
+  if (focusSelected) {
+    const opts = [...ui.menu.querySelectorAll(".cselect-opt")];
+    const target = opts.find((o) => o.getAttribute("aria-selected") === "true") ?? opts[0];
+    target?.focus();
+  }
+}
+
+function syncSelect(sel) {
+  const ui = sel._cselect;
+  if (!ui) return;
+  const opts = [...sel.options];
+  const selected = opts.find((o) => o.value === sel.value) ?? opts[0];
+  ui.label.textContent = selected ? selected.textContent : "";
+  ui.btn.disabled = sel.disabled;
+
+  ui.menu.replaceChildren(
+    ...opts.map((opt) => {
+      const active = opt.value === sel.value;
+      const li = document.createElement("li");
+      const optBtn = document.createElement("button");
+      optBtn.type = "button";
+      optBtn.className = "cselect-opt";
+      optBtn.setAttribute("role", "option");
+      optBtn.setAttribute("aria-selected", String(active));
+      optBtn.dataset.value = opt.value;
+      const textSpan = document.createElement("span");
+      textSpan.className = "cselect-opt-label";
+      textSpan.textContent = opt.textContent;
+      optBtn.append(textSpan);
+      if (active) {
+        optBtn.append(svgIcon("M3.5 8.5l3 3 6-6.5", "cselect-check"));
+      }
+      optBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const changed = sel.value !== opt.value;
+        sel.value = opt.value;
+        syncSelect(sel);
+        closeAllSelects();
+        ui.btn.focus();
+        if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      li.append(optBtn);
+      return li;
+    }),
+  );
+}
+
+function upgradeSelect(sel) {
+  if (!sel) return;
+  if (sel._cselect) {
+    syncSelect(sel);
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "cselect";
+  if (sel.id) wrap.dataset.for = sel.id;
+
+  sel.parentNode.insertBefore(wrap, sel);
+  wrap.append(sel);
+  sel.classList.add("native-select");
+  sel.tabIndex = -1;
+  sel.setAttribute("aria-hidden", "true");
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "cselect-btn";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  const ariaLabel = sel.getAttribute("aria-label");
+  if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+
+  const label = document.createElement("span");
+  label.className = "cselect-label";
+  const chev = svgIcon("M4 6l4 4 4-4", "cselect-chev");
+  btn.append(label, chev);
+
+  const menu = document.createElement("ul");
+  menu.className = "cselect-menu";
+  menu.setAttribute("role", "listbox");
+  menu.hidden = true;
+  if (ariaLabel) menu.setAttribute("aria-label", ariaLabel);
+
+  wrap.append(btn, menu);
+  sel._cselect = { wrap, btn, label, menu };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (wrap.classList.contains("open")) {
+      closeAllSelects();
+    } else {
+      openSelect(sel, false);
+    }
+  });
+
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      openSelect(sel, true);
+    }
+  });
+
+  menu.addEventListener("keydown", (e) => {
+    const items = [...menu.querySelectorAll(".cselect-opt")];
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(idx + 1) % items.length].focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length].focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAllSelects();
+      btn.focus();
+    } else if (e.key === "Tab") {
+      closeAllSelects();
+    }
+  });
+
+  sel.addEventListener("change", () => syncSelect(sel));
+  const obs = new MutationObserver(() => syncSelect(sel));
+  obs.observe(sel, { childList: true, attributes: true, attributeFilter: ["disabled"] });
+  syncSelect(sel);
+}
+
+function syncAllSelects() {
+  for (const sel of document.querySelectorAll("select.select")) {
+    upgradeSelect(sel);
+  }
+}
+
+document.addEventListener("click", closeAllSelects);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeAllSelects();
+});
+
+// ---------- Utilitas umum ----------
 
 function toast(text, isError = false) {
   const t = $("toast");
@@ -24,12 +210,167 @@ function pressed(groupId, value) {
   for (const b of $(groupId).children) b.setAttribute("aria-pressed", String(b.dataset.value === value));
 }
 
+// ---------- Pengungkapan bertahap & pencarian lintas kategori ----------
+
+function rowMatchesQuery(row, q, contextText) {
+  const cloneParts = [contextText];
+  const lbl = row.querySelector(".lbl");
+  if (lbl) cloneParts.push(lbl.textContent);
+  for (const inp of row.querySelectorAll("input, select, button")) {
+    if (inp.id) cloneParts.push(inp.id);
+    if (inp.placeholder) cloneParts.push(inp.placeholder);
+    if (inp.tagName === "BUTTON") cloneParts.push(inp.textContent);
+    if (inp.tagName === "SELECT") {
+      cloneParts.push([...inp.options].map((o) => o.textContent).join(" "));
+    }
+  }
+  const accordion = row.closest(".builtin-accordion");
+  if (accordion) {
+    const body = accordion.querySelector(".accordion-body");
+    if (body) cloneParts.push(body.textContent);
+  }
+  return cloneParts.join(" ").toLowerCase().includes(q);
+}
+
+function applyLayout() {
+  const rawQuery = searchQuery.trim();
+  const q = rawQuery.toLowerCase();
+  const searching = q.length > 0;
+
+  // Bersihkan tag lokasi lama sebelum menghitung ulang.
+  for (const tag of document.querySelectorAll(".loc-tag")) tag.remove();
+
+  $("search_head").hidden = !searching;
+  $("search_banner").hidden = !searching;
+
+  // Status pengungkapan bertahap (disembunyikan saat induknya mati, kecuali saat mencari).
+  if (settings) {
+    for (const el of document.querySelectorAll("[data-parent]")) {
+      const parentOn = !!settings[el.dataset.parent];
+      el.classList.toggle("disclosure-hidden", !searching && !parentOn);
+    }
+  }
+
+  for (const nav of document.querySelectorAll(".nav")) {
+    nav.setAttribute("aria-selected", String(!searching && nav.dataset.tab === activeTab));
+  }
+
+  const auxSelectors = [".status-line:not(#ai_result)", ".heard", "#setup", "#changelog", "#history_more_wrap", "#history_empty"];
+  for (const sel of auxSelectors) {
+    for (const el of document.querySelectorAll(sel)) {
+      el.classList.toggle("search-aux-hidden", searching);
+    }
+  }
+
+  let totalMatches = 0;
+
+  for (const panel of document.querySelectorAll(".panel")) {
+    const pHead = panel.querySelector(":scope > .p-head");
+    if (pHead) pHead.hidden = searching;
+
+    if (!searching) {
+      panel.hidden = panel.dataset.panel !== activeTab;
+      for (const sec of panel.querySelectorAll(".group-sec")) {
+        sec.classList.remove("search-hidden");
+        const titleEl = sec.querySelector(":scope > .group-title");
+        if (titleEl && sec.dataset.groupTitle) {
+          titleEl.textContent = sec.dataset.groupTitle;
+        }
+      }
+      for (const row of panel.querySelectorAll(".row")) {
+        row.classList.remove("search-hidden");
+      }
+      continue;
+    }
+
+    const catName = panel.dataset.cat || "";
+    const tabLabel = panel.dataset.label || "";
+    let panelHasMatch = false;
+
+    for (const sec of panel.querySelectorAll(".group-sec")) {
+      if (sec.hidden || sec.dataset.searchSkip === "true") {
+        sec.classList.add("search-hidden");
+        continue;
+      }
+      const grpTitle = sec.dataset.groupTitle || "";
+      const titleEl = sec.querySelector(":scope > .group-title");
+      const rows = [...sec.querySelectorAll(".row")];
+      let secMatches = 0;
+
+      if (rows.length > 0) {
+        for (const row of rows) {
+          if (row.dataset.permanentHidden === "true" || row.hidden) {
+            row.classList.add("search-hidden");
+            continue;
+          }
+          const matched = rowMatchesQuery(row, q, `${catName} ${tabLabel} ${grpTitle}`);
+          row.classList.toggle("search-hidden", !matched);
+          if (matched) {
+            secMatches++;
+            totalMatches++;
+            const titleBold = row.querySelector(".lbl > b");
+            if (titleBold) {
+              const tag = document.createElement("span");
+              tag.className = "loc-tag";
+              tag.textContent = `${catName} > ${tabLabel}`;
+              titleBold.prepend(tag);
+            }
+            const acc = row.closest(".builtin-accordion");
+            if (acc) acc.open = true;
+          }
+        }
+      } else {
+        // Kartu tanpa .row statis (seperti daftar Custom Commands atau Conversation Log)
+        const secText = `${catName} ${tabLabel} ${grpTitle} ${sec.textContent}`.toLowerCase();
+        const matched = secText.includes(q);
+        if (matched) {
+          secMatches = 1;
+          totalMatches++;
+        }
+      }
+
+      sec.classList.toggle("search-hidden", secMatches === 0);
+      if (secMatches > 0) {
+        panelHasMatch = true;
+        if (titleEl) titleEl.textContent = `${catName} › ${tabLabel} › ${grpTitle}`;
+      }
+    }
+
+    panel.hidden = !panelHasMatch;
+  }
+
+  if (searching) {
+    $("search_summary").textContent = totalMatches
+      ? `Ditemukan ${totalMatches} setelan untuk kata kunci "${rawQuery}".`
+      : `Tidak ada setelan yang cocok untuk "${rawQuery}".`;
+  }
+}
+
+$("settings_search").addEventListener("input", (e) => {
+  searchQuery = e.target.value;
+  applyLayout();
+});
+$("settings_search").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    searchQuery = "";
+    e.target.value = "";
+    applyLayout();
+  }
+});
+$("search_clear").addEventListener("click", () => {
+  searchQuery = "";
+  $("settings_search").value = "";
+  applyLayout();
+  $("settings_search").focus();
+});
+
+// ---------- Render pengaturan ----------
+
 function render(s) {
   for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
   for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
-  $("island_hide_banner_row").hidden = !s.island_notifications;
   pressed("island_style", s.island_style ?? "notch");
   pressed("prefix", s.prefix);
   pressed("wake_engine", s.wake_v2 ? "v2" : "std");
@@ -49,8 +390,6 @@ function render(s) {
   $("voice_barge_in").setAttribute("aria-checked", String(s.voice_barge_in));
   $("dictation_enabled").setAttribute("aria-checked", String(s.dictation_enabled));
   $("dictation_cleanup").setAttribute("aria-checked", String(s.dictation_cleanup));
-  $("dictation_hotkey_row").hidden = !s.dictation_enabled;
-  $("dictation_cleanup_row").hidden = !s.dictation_enabled;
   const dkSel = $("dictation_hotkey");
   const dkVal = s.dictation_hotkey || "RightCtrl";
   if (![...dkSel.options].some((o) => o.value === dkVal)) dkSel.add(new Option(dkVal, dkVal));
@@ -69,6 +408,8 @@ function render(s) {
   renderModel();
   renderCommands();
   renderAi(true);
+  syncAllSelects();
+  applyLayout();
 }
 
 function renderAi(skipModel = false) {
@@ -78,7 +419,10 @@ function renderAi(skipModel = false) {
   const p = aiProviders.find((x) => x.id === settings.ai_provider);
   $("ai_details").hidden = !p;
   $("ai_test").disabled = !p || !p.has_key;
-  if (!p) return;
+  if (!p) {
+    applyLayout();
+    return;
+  }
   $("ai_key_title").textContent = `API key ${p.name}`;
   const note = $("ai_key_note");
   note.textContent = p.has_key ? "Tersimpan di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
@@ -89,6 +433,7 @@ function renderAi(skipModel = false) {
   note.append(link);
   $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
   renderModelList(p);
+  applyLayout();
 }
 
 // Daftar model diambil dari penyedia (sekali per penyedia + key).
@@ -100,6 +445,7 @@ function renderModelList(p) {
   const names = current && !list.includes(current) ? [current, ...list] : list;
   sel.replaceChildren(new Option("Otomatis (disarankan)", ""), ...names.map((m) => new Option(m, m)));
   sel.value = current;
+  syncSelect(sel);
   if (p.has_key && !(p.id in modelLists)) loadModelList(p);
 }
 async function loadModelList(p) {
@@ -166,6 +512,7 @@ function renderVoice() {
   $("voice_download").textContent = busy ? "Mengunduh…" : "Unduh suara";
   $("voice_progress").hidden = !busy;
   $("test_voice").disabled = !installed && !voiceStatus.engine;
+  applyLayout();
 }
 
 const KIND_LABEL = { app: "Aplikasi / folder", url: "Situs", shell: "Perintah" };
@@ -223,6 +570,7 @@ function renderCommands() {
     del.addEventListener("click", () => saveCommands(settings.commands.filter((_, j) => j !== i)));
     row.append(phrase, kind, target, del);
     list.append(row);
+    upgradeSelect(kind);
   });
 }
 
@@ -326,7 +674,7 @@ function renderModel() {
     ? settings.stt === "auto"
       ? "Otomatis: belum ada API key Groq atau Gemini, jadi Whisper berjalan di PC ini tanpa internet (lebih berat di CPU dan RAM)."
       : "Whisper berjalan di PC ini tanpa internet. Lebih berat di CPU dan RAM."
-    : `${settings.stt === "auto" ? "Otomatis memakai " : ""}${sttName}: hanya perintah setelah prefix yang dikirim, hemat RAM. ${hasKey(engine) ? "API key sudah ada." : `Isi API key ${sttName} di tab Model AI.`}`;
+    : `${settings.stt === "auto" ? "Otomatis memakai " : ""}${sttName}: hanya perintah setelah prefix yang dikirim, hemat RAM. ${hasKey(engine) ? "API key sudah ada." : `Isi API key ${sttName} di tab AI & Chat.`}`;
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
   $("model_title").textContent = `Model ${name}`;
@@ -343,6 +691,7 @@ function renderModel() {
   $("accel_note").textContent = gpuBuild
     ? "Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal."
     : "Versi ini dibangun tanpa dukungan GPU, jadi semua pilihan berjalan di CPU.";
+  applyLayout();
 }
 
 let saveQueue = Promise.resolve();
@@ -410,6 +759,7 @@ async function loadMics() {
     sel.append(o);
   }
   if (settings) sel.value = settings.mic_device ?? "";
+  syncSelect(sel);
 }
 
 async function loadModels() {
@@ -519,7 +869,7 @@ $("history_clear").addEventListener("click", async () => {
 });
 listen("history://added", (e) => {
   historyEntries = [e.payload, ...historyEntries].slice(0, 300);
-  if (activeTab === "riwayat") renderHistory();
+  if (activeTab === "history" || searchQuery.trim()) renderHistory();
 });
 
 // ---------- Persiapan pertama ----------
@@ -579,14 +929,16 @@ function setSetupBar(frac) {
 document.querySelectorAll(".nav").forEach((n) =>
   n.addEventListener("click", () => {
     activeTab = n.dataset.tab;
-    document.querySelectorAll(".nav").forEach((x) => x.setAttribute("aria-selected", String(x === n)));
-    document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.dataset.panel !== n.dataset.tab));
-    if (n.dataset.tab === "prefix") loadMics();
-    if (n.dataset.tab === "suara") loadVoiceStatus();
-    if (n.dataset.tab === "riwayat") loadHistory();
+    searchQuery = "";
+    $("settings_search").value = "";
+    closeAllSelects();
+    applyLayout();
+    if (n.dataset.tab === "input") loadMics();
+    if (n.dataset.tab === "voice") loadVoiceStatus();
+    if (n.dataset.tab === "history") loadHistory();
     if (n.dataset.tab === "timer") loadTimers();
     if (n.dataset.tab === "ai") loadMemory();
-    if (n.dataset.tab === "perintah") loadMisses();
+    if (n.dataset.tab === "commands") loadMisses();
     if (n.dataset.tab === "changelog") loadChangelog();
   }),
 );
@@ -669,8 +1021,8 @@ listen("update://status", (e) => renderUpdate(e.payload));
 $("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
 $("voice").addEventListener("change", (e) => save({ voice: e.target.value }).then(loadVoiceStatus));
 $("tts").addEventListener("click", () => saveQueue.then(loadVoiceStatus));
-// Kembali dari Settings Windows setelah memasang suara: perbarui statusnya bila tab Suara aktif.
-window.addEventListener("focus", () => settings && activeTab === "suara" && loadVoiceStatus());
+// Kembali dari Settings Windows setelah memasang suara: perbarui statusnya bila tab TTS & Persona aktif.
+window.addEventListener("focus", () => settings && (activeTab === "voice" || searchQuery.trim()) && loadVoiceStatus());
 $("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
 $("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));
@@ -788,7 +1140,7 @@ listen("models://progress", (e) => {
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
-window.addEventListener("focus", () => activeTab === "prefix" && loadMics());
+window.addEventListener("focus", () => (activeTab === "input" || searchQuery.trim()) && loadMics());
 listen("ear://heard", (e) => {
   const { text, for_jarvis } = e.payload;
   $("heard").textContent = text.startsWith("(")
@@ -796,12 +1148,13 @@ listen("ear://heard", (e) => {
     : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk GogoJarvis" : "✗ bukan untuk GogoJarvis (prefix tidak cocok)"}`;
 });
 listen("ear://level", (e) => {
-  if (activeTab !== "prefix") return;
+  if (activeTab !== "input" && !searchQuery.trim()) return;
   const on = Math.round(e.payload * 10);
   [...$("meter").children].forEach((bar, i) => bar.classList.toggle("on", i < on));
 });
 
 (async () => {
+  syncAllSelects();
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
   $("version").textContent = `Versi ${info.version}`;
@@ -819,32 +1172,106 @@ function wakeKey(prefix) {
   return `wake-${prefix.trim().split(/\s+/).join("-").toLowerCase()}`;
 }
 
-// Changelog: CHANGELOG.md yang ikut di dalam aplikasi, ditampilkan per versi.
+// Merender teks **tebal** dan `kode` via DOM secara aman (tanpa innerHTML).
+function appendFormattedText(parent, raw) {
+  const token = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  for (const match of raw.matchAll(token)) {
+    if (match.index > last) parent.append(document.createTextNode(raw.slice(last, match.index)));
+    const chunk = match[0];
+    const el = document.createElement(chunk.startsWith("`") ? "code" : "b");
+    el.textContent = chunk.startsWith("`") ? chunk.slice(1, -1) : chunk.slice(2, -2);
+    parent.append(el);
+    last = match.index + chunk.length;
+  }
+  if (last < raw.length) parent.append(document.createTextNode(raw.slice(last)));
+}
+
+function categoryMeta(label) {
+  const key = label.trim().toLowerCase();
+  if (key.includes("bug")) return { label: "Bug fix", kind: "bug" };
+  if (key === "baru" || key === "yang baru" || key === "new") return { label: "Baru", kind: "new" };
+  return { label: "Perbaikan", kind: "fix" };
+}
+
+function parseChangelogSections(text) {
+  const versions = [];
+  let current = null;
+  let bucket = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const version = rawLine.match(/^##\s+(.+)/);
+    const category = rawLine.match(/^###\s+(.+)/);
+    const item = rawLine.match(/^[-*]\s+(.+)/);
+    if (version) {
+      current = { version: version[1].trim(), categories: [], count: 0 };
+      bucket = null;
+      versions.push(current);
+    } else if (category && current) {
+      bucket = { ...categoryMeta(category[1]), items: [] };
+      current.categories.push(bucket);
+    } else if (item && current && item[1].trim()) {
+      if (!bucket) {
+        bucket = { label: null, kind: null, items: [] };
+        current.categories.push(bucket);
+      }
+      bucket.items.push(item[1].trim());
+      current.count += 1;
+    }
+  }
+  return versions.filter((v) => v.count > 0);
+}
+
+// Changelog: CHANGELOG.md yang ikut di dalam aplikasi, ditampilkan per versi & kategori.
 let changelogLoaded = false;
 async function loadChangelog() {
   if (changelogLoaded) return;
   const text = await invoke("changelog");
   const box = $("changelog");
   box.textContent = "";
-  let group = null;
-  let list = null;
-  for (const line of text.split("\n")) {
-    const version = line.match(/^##\s+(.+)/);
-    const item = line.match(/^[-*]\s+(.+)/);
-    if (version) {
-      group = document.createElement("div");
-      group.className = "group changelog";
-      const h = document.createElement("h2");
-      h.textContent = `Versi ${version[1].trim()}`;
-      list = document.createElement("ul");
-      group.append(h, list);
-    } else if (item && group && item[1].trim()) {
-      if (!list.childElementCount) box.append(group);
-      const li = document.createElement("li");
-      li.textContent = item[1];
-      list.append(li);
+  const versions = parseChangelogSections(text);
+  versions.forEach((v, idx) => {
+    const card = document.createElement("article");
+    card.className = idx === 0 ? "group changelog latest" : "group changelog";
+    const top = document.createElement("div");
+    top.className = "chg-top";
+    const h = document.createElement("h2");
+    h.textContent = `Versi ${v.version}`;
+    top.append(h);
+    if (idx === 0) {
+      const latest = document.createElement("span");
+      latest.className = "chg-latest";
+      latest.textContent = "Terbaru";
+      top.append(latest);
     }
-  }
+    const count = document.createElement("span");
+    count.className = "chg-count";
+    count.textContent = `${v.count} perubahan`;
+    top.append(count);
+    card.append(top);
+
+    for (const cat of v.categories) {
+      if (!cat.items.length) continue;
+      const ul = document.createElement("ul");
+      for (const line of cat.items) {
+        const li = document.createElement("li");
+        appendFormattedText(li, line);
+        ul.append(li);
+      }
+      if (cat.label) {
+        const wrap = document.createElement("div");
+        wrap.className = "chg-cat";
+        const badge = document.createElement("span");
+        badge.className = `chg-tag ${cat.kind}`;
+        badge.textContent = cat.label;
+        wrap.append(badge, ul);
+        card.append(wrap);
+      } else {
+        ul.className = "uncategorized";
+        card.append(ul);
+      }
+    }
+    box.append(card);
+  });
   changelogLoaded = true;
 }
 
@@ -863,32 +1290,47 @@ $("briefing_now").addEventListener("click", async () => {
   }
 });
 
+const PERSONA_PREFIXES = {
+  jarvis: "Hey Jarvis",
+  luna: "Hey Luna",
+  alexa: "Alexa",
+};
+
 function renderPersonas() {
   const list = $("persona_list");
   list.innerHTML = "";
   if (!settings) return;
   const word = settings.prefix.trim().split(/\s+/).pop().toLowerCase();
   (settings.personas ?? []).forEach((p, i) => {
+    const prefixLabel = PERSONA_PREFIXES[p.word.toLowerCase()] ?? p.word;
     const row = document.createElement("div");
     row.className = "persona" + (settings.persona_enabled && p.word.toLowerCase() === word ? " active" : "");
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "persona-name";
     const name = document.createElement("b");
-    name.textContent = p.word;
+    name.textContent = prefixLabel;
+    nameWrap.append(name);
+    if (prefixLabel.toLowerCase() !== p.word.toLowerCase()) {
+      const sub = document.createElement("span");
+      sub.textContent = p.word;
+      nameWrap.append(sub);
+    }
     const voice = document.createElement("select");
     voice.className = "select";
-    voice.setAttribute("aria-label", `Suara ${p.word}`);
+    voice.setAttribute("aria-label", `Suara ${prefixLabel}`);
     voice.append(new Option("Suara umum", ""), ...Object.entries(VOICE_NAMES).map(([k, v]) => new Option(v, k)));
     voice.value = p.voice;
     const speed = document.createElement("select");
     speed.className = "select";
-    speed.setAttribute("aria-label", `Kecepatan ${p.word}`);
-    for (const v of [80, 90, 100, 110, 115, 120, 130]) speed.append(new Option(`${v}%`, String(v)));
+    speed.setAttribute("aria-label", `Kecepatan ${prefixLabel}`);
+    for (const v of [80, 90, 100, 105, 110, 120, 130]) speed.append(new Option(`${v}%`, String(v)));
     if (![...speed.options].some((o) => o.value === String(p.speed))) speed.append(new Option(`${p.speed}%`, String(p.speed)));
     speed.value = String(p.speed);
     const style = document.createElement("input");
     style.className = "input";
     style.value = p.style;
     style.placeholder = "Gaya bicara, mis. ceria dan santai";
-    style.setAttribute("aria-label", `Gaya bicara ${p.word}`);
+    style.setAttribute("aria-label", `Gaya bicara ${prefixLabel}`);
     const update = () => {
       const personas = settings.personas.map((x, j) =>
         j === i ? { ...x, voice: voice.value, speed: Number(speed.value), style: style.value.trim() } : x,
@@ -898,10 +1340,17 @@ function renderPersonas() {
     voice.addEventListener("change", update);
     speed.addEventListener("change", update);
     style.addEventListener("change", update);
-    row.append(name, voice, speed, style);
+    row.append(nameWrap, voice, speed, style);
     list.append(row);
+    upgradeSelect(voice);
+    upgradeSelect(speed);
   });
 }
+
+$("persona_reset").addEventListener("click", async () => {
+  const ok = await save({ personas: [] });
+  if (ok) toast("Persona dikembalikan ke bawaan");
+});
 
 function factRow(text, onDelete, count) {
   const row = document.createElement("div");
@@ -1076,6 +1525,7 @@ function renderAlarmRingtones() {
     ...custom.map((t) => new Option(`${t.name} (kustom)`, `custom:${t.id}`)),
   );
   sel.value = settings.alarm_ringtone || "classic";
+  syncSelect(sel);
   $("alarm_custom_list").replaceChildren(
     ...custom.map((t) =>
       factRow(t.name, async () => {
