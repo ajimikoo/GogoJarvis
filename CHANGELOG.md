@@ -4,17 +4,29 @@ Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga d
 sebagai catatan rilis di GitHub.
 
 ## Belum dirilis
-- Dynamic Island dirapikan di semua mode: satu aksen Amber (warna Spotify, YouTube, dan aplikasi notifikasi dihapus), tinggi seragam, bayangan lembut di bawah pulau, cover mini di mode musik ringkas (tanpa animasi, jadi CPU tetap nol), tampilan Mendengarkan yang menampilkan ucapanmu langsung, kartu jawaban lebih ringkas, cincin baterai di mode ringkas seukuran cincin "Menunggu jawaban" dan kini mati secara bawaan (bisa dinyalakan di Pengaturan), serta efek hover dan kursor tangan pada tombol pemutar. Banner notifikasi kini memakai ikon asli aplikasi dari Windows (huruf awal bila tidak tersedia). Menu tray: sorotan hanya muncul saat kursor di atas item (mikrofon yang dibisukan ditandai ikon merah) dan antar-item diberi jarak. Gambar pratinjau README diperbarui dengan semua mode island.
-- Wake word kini cuma dari daftar model siap pakai: Hey Jarvis (bawaan), Hey Luna, dan Alexa. Prefix satu kata lama (Jarvis, Friday, Atlas, Nova, Wok) dihapus beserta folder pelatihan model; pengaturan lama otomatis pindah ke Hey Jarvis, dan model prefix baru diunduh sekali dari Pengaturan > Prefix suara.
+- Model Hey Jarvis v2 (BETA) di Pengaturan > Prefix suara: model LiveKit WakeWord yang diunduh sekali (sekitar 8 MB) dan jalan offline lewat `tract`, tanpa model mel/embedding terpisah. Bawaan tetap model Standar; v2 bisa dipilih untuk prefix Hey Jarvis dan kembali ke Standar kapan saja.
+
+## 0.7.0
+- Dynamic Island dibuat lebih ringan di mode musik ringkas (cover mini tanpa animasi, CPU nol saat diam), cincin baterai di mode ringkas seukuran cincin "Menunggu jawaban" dan mati secara bawaan (bisa dinyalakan di Pengaturan), serta menu tray diperhalus (sorotan saat hover, ikon merah saat mikrofon dibisukan, dan jarak antar-item).
+- Daftar wake word siap pakai dirapikan menjadi Hey Jarvis (bawaan), Hey Luna, dan Alexa.
+- Notif update di Dynamic Island (bisa dimatikan di Pengaturan, bawaan nyala): kartu "Update tersedia" dengan tombol Pasang dan Nanti saat pemasangan otomatis mati, baris "Mengunduh…" dan "Memasang…" saat dipasang, lalu "Diperbarui ke vX" sekali setelah Jarvis terbuka lagi. "Nanti" melewati versi itu sampai ada versi berikutnya.
+- Penomoran versi rilis kini mengikuti penanda `[major]` / `[minor]` / `[patch]` di judul PR.
+
+## 0.6.39
+- Dynamic Island dirapikan di semua mode: satu aksen Amber (warna Spotify, YouTube, dan aplikasi notifikasi dihapus), tinggi seragam, bayangan lembut di bawah pulau, tampilan Mendengarkan yang menampilkan ucapanmu langsung, kartu jawaban lebih ringkas, serta efek hover dan kursor tangan pada tombol pemutar. Banner notifikasi kini memakai ikon asli aplikasi dari Windows (huruf awal bila tidak tersedia).
+- Wake word kini memakai model siap pakai (prefix satu kata lama Jarvis, Friday, Atlas, Nova, Wok beserta folder pelatihan model dihapus; pengaturan lama otomatis pindah ke Hey Jarvis, dan model prefix baru diunduh sekali dari Pengaturan > Prefix suara).
+
+## 0.6.38
 - Lirik sinkron opsional (LRCLIB + cache lokal) dan HUD volume singkat di Dynamic Island yang otomatis senyap saat layar penuh.
 - Perintah suara lokal baru: tanya cuaca atau jadwal terpisah dari briefing, cek baterai, bacakan notifikasi terakhir (on-demand), dan salin jawaban terakhir ke clipboard.
 - Perbaikan pengenalan perintah untuk kalimat dengan kata “dan”/koma, prioritas pencarian vs perintah sistem, optimasi latensi Gemini STT & idle audio.
 - Pengaturan & tray: pencarian, tombol salin, dan muat bertahap di Riwayat; tombol `+` pada daftar ucapan yang sering tidak dikenali; ekspor/impor perintah buatan sendiri (JSON); serta bingkai tipis di menu tray.
+
+## 0.6.29
 - Potong Jarvis dengan suara: ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU). Bisa dimatikan di Pengaturan > Prefix suara.
 - Wake word dua tahap: bagian termahal dari pendeteksi wake word kini hanya berjalan saat ada suara yang menonjol. Di ruangan tenang, CPU untuk mendengarkan wake word turun sekitar 97% dengan akurasi yang sama.
 - Timer dan alarm kini tampil di Pengaturan (tab Timer & alarm) untuk dipasang atau dibatalkan manual, dan hitung mundurnya terlihat di pulau saat Jarvis diam.
 - Warna kembali ke aksen Grafit + Amber (logo, ikon, pulau, Pengaturan), dengan latar netral: putih polos di mode terang, gelap polos di mode gelap.
-- Notif update di Dynamic Island (bisa dimatikan di Pengaturan, bawaan nyala): kartu "Update tersedia" dengan tombol Pasang dan Nanti saat pemasangan otomatis mati, baris "Mengunduh…" dan "Memasang…" saat dipasang, lalu "Diperbarui ke vX" sekali setelah Jarvis terbuka lagi. "Nanti" melewati versi itu sampai ada versi berikutnya.
 
 ## 0.6.23
 - Jarvis mengingat status bisu mikrofon saat aplikasi dibuka kembali.

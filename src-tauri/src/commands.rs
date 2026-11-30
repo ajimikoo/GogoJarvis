@@ -61,6 +61,7 @@ pub fn save_settings(
         || saved.acceleration != old.acceleration
         || saved.sensitivity != old.sensitivity
         || saved.prefix != old.prefix
+        || saved.wake_v2 != old.wake_v2
     {
         app.state::<Ear>().restart();
     }

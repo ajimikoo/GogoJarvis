@@ -31,6 +31,8 @@ function render(s) {
   for (const id of ["island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("island_hide_banner_row").hidden = !s.island_notifications;
   pressed("prefix", s.prefix);
+  pressed("wake_engine", s.wake_v2 ? "v2" : "std");
+  renderWakeV2();
   pressed("whisper_model", s.whisper_model);
   pressed("stt", s.stt);
   pressed("tts", s.tts);
@@ -223,6 +225,8 @@ const PREBUILT_WAKES = new Set([
   "wake-hey-luna",
   "wake-alexa",
 ]);
+/** Model BETA Hey Jarvis v2 (LiveKit WakeWord); sama dengan `models::HEY_JARVIS_V2`. */
+const WAKE_V2_KEY = "wake-hey-jarvis-v2";
 let queuedWake = null;
 
 async function downloadWake(key) {
@@ -270,6 +274,23 @@ function renderWake() {
   $("wake_download").hidden = !!m?.installed;
   $("wake_download").disabled = busy;
   $("wake_download").textContent = busy ? "Mengunduh…" : "Unduh model wake word";
+  renderWakeV2();
+}
+
+// Pilihan BETA hanya relevan untuk prefix "Hey Jarvis" (satu-satunya yang punya model v2).
+function renderWakeV2() {
+  if (!settings) return;
+  const row = $("wake_v2_row");
+  row.hidden = wakeKey(settings.prefix) !== "wake-hey-jarvis";
+  if (row.hidden) return;
+  const installed = models.some((x) => x.key === WAKE_V2_KEY && x.installed);
+  const busy = downloading === WAKE_V2_KEY;
+  for (const b of $("wake_engine").children) b.disabled = busy;
+  $("wake_v2_note").textContent = busy
+    ? "Mengunduh model v2…"
+    : settings.wake_v2 && !installed
+      ? "Model v2 belum terpasang, sementara memakai model Standar. Pilih v2 lagi untuk mengunduh (sekitar 8 MB)."
+      : "Eksperimental: model LiveKit WakeWord (sekitar 8 MB, diunduh sekali, jalan offline). Kalau sering salah terpicu atau tidak merespons, kembali ke Standar.";
 }
 
 // Sama dengan ear::cloud::engine: Otomatis = Groq kalau ada key-nya, lalu Gemini, lalu lokal.
@@ -578,6 +599,13 @@ for (const id of ["prefix", "stt", "tts", "whisper_model", "acceleration"]) {
     }
   });
 }
+$("wake_engine").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  const v2 = b.dataset.value === "v2";
+  await save({ wake_v2: v2 });
+  if (v2 && !models.some((x) => x.key === WAKE_V2_KEY && x.installed)) downloadWake(WAKE_V2_KEY);
+});
 $("hide_after_secs").addEventListener("change", (e) => save({ hide_after_secs: Number(e.target.value) }));
 $("language").addEventListener("change", (e) => save({ language: e.target.value }));
 $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textContent = e.target.value));
