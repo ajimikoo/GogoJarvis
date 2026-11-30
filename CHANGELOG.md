@@ -4,7 +4,7 @@ Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga d
 sebagai catatan rilis di GitHub.
 
 ## Belum dirilis
-- Dynamic Island dirapikan di semua mode: satu aksen Amber (warna Spotify, YouTube, dan aplikasi notifikasi dihapus), tinggi seragam, bayangan lembut di bawah pulau, cover mini dan bar equalizer di mode musik ringkas, tampilan Mendengarkan yang menampilkan ucapanmu langsung, kartu jawaban lebih ringkas, cincin baterai lebih tebal, serta efek hover dan kursor tangan pada tombol pemutar.
+- Dynamic Island dirapikan di semua mode: satu aksen Amber (warna Spotify, YouTube, dan aplikasi notifikasi dihapus), tinggi seragam, bayangan lembut di bawah pulau, cover mini dan bar equalizer di mode musik ringkas, tampilan Mendengarkan yang menampilkan ucapanmu langsung, kartu jawaban lebih ringkas, cincin baterai lebih tebal, serta efek hover dan kursor tangan pada tombol pemutar. Banner notifikasi kini memakai ikon asli aplikasi dari Windows (huruf awal bila tidak tersedia).
 - Lirik sinkron opsional (LRCLIB + cache lokal) dan HUD volume singkat di Dynamic Island yang otomatis senyap saat layar penuh.
 - Perintah suara lokal baru: tanya cuaca atau jadwal terpisah dari briefing, cek baterai, bacakan notifikasi terakhir (on-demand), dan salin jawaban terakhir ke clipboard.
 - Perbaikan pengenalan perintah untuk kalimat dengan kata “dan”/koma, prioritas pencarian vs perintah sistem, optimasi latensi Gemini STT & idle audio, serta persona bawaan Atlas dan Wok.

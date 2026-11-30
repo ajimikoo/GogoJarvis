@@ -129,6 +129,8 @@ struct Gfx {
     dw: IDWriteFactory,
     dpi: u32,
     cover: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
+    /// Ikon aplikasi untuk banner notifikasi yang sedang tampil.
+    notify_icon: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
     mini_label: Option<MiniLabel>,
     shape: Option<IslandShape>,
 }
@@ -1181,6 +1183,7 @@ impl View {
             dc: &dc,
             dw: &g.dw,
             cover: None,
+            icon: None,
             opacity: 1.0,
         };
         let (w, h, r) = (self.w.value, self.h.value, self.r.value);
@@ -1249,6 +1252,9 @@ impl View {
                 g.cover = None;
                 g.mini_label = None;
             }
+            if self.scene.model.notification.is_none() && self.outgoing.is_empty() {
+                g.notify_icon = None;
+            }
             Ok(want)
         }
     }
@@ -1303,6 +1309,13 @@ impl Gfx {
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
         let reveal = frame.player_reveal;
+        let notify_icon = scene
+            .model
+            .notification
+            .as_ref()
+            .and_then(|n| n.icon.clone())
+            .filter(|_| scene.mode == Mode::Notify);
+        self.load_notify_icon(notify_icon.as_ref());
         let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
         if let Some(media) = media {
             // Cover dipakai juga oleh mode ringkas (22 px).
@@ -1315,6 +1328,7 @@ impl Gfx {
             dc: &self.dc,
             dw: &self.dw,
             cover: self.cover.as_ref().map(|(_, bitmap)| bitmap),
+            icon: self.notify_icon.as_ref().map(|(_, bitmap)| bitmap),
             opacity: frame.opacity,
         };
         let t = frame.time;
@@ -1479,6 +1493,7 @@ impl Gfx {
             dc: &self.dc,
             dw: &self.dw,
             cover: None,
+            icon: None,
             opacity: 1.0,
         };
         self.mini_label = Some(MiniLabel::new(media, &p)?);
@@ -1486,16 +1501,25 @@ impl Gfx {
     }
 
     fn load_cover(&mut self, artwork: Option<&Arc<Artwork>>) {
-        let Some(artwork) = artwork else {
-            self.cover = None;
-            return;
-        };
-        if self
-            .cover
+        self.cover = Self::reuse_or_upload(&self.dc, self.cover.take(), artwork);
+    }
+
+    fn load_notify_icon(&mut self, artwork: Option<&Arc<Artwork>>) {
+        self.notify_icon = Self::reuse_or_upload(&self.dc, self.notify_icon.take(), artwork);
+    }
+
+    /// Pakai bitmap yang sudah dimuat bila gambarnya sama, kalau tidak unggah yang baru.
+    fn reuse_or_upload(
+        dc: &ID2D1DeviceContext,
+        current: Option<(Arc<Artwork>, ID2D1Bitmap1)>,
+        artwork: Option<&Arc<Artwork>>,
+    ) -> Option<(Arc<Artwork>, ID2D1Bitmap1)> {
+        let artwork = artwork?;
+        if current
             .as_ref()
             .is_some_and(|(loaded, _)| Arc::ptr_eq(artwork, loaded))
         {
-            return;
+            return current;
         }
         let properties = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
@@ -1507,8 +1531,8 @@ impl Gfx {
             ..Default::default()
         };
         // SAFETY: BGRA penuh dari decoder. Direct2D menyalin buffer dengan pitch 4 byte per piksel.
-        self.cover = unsafe {
-            self.dc.CreateBitmap(
+        unsafe {
+            dc.CreateBitmap(
                 D2D_SIZE_U {
                     width: artwork.side,
                     height: artwork.side,
@@ -1519,7 +1543,7 @@ impl Gfx {
             )
         }
         .ok()
-        .map(|bitmap| (artwork.clone(), bitmap));
+        .map(|bitmap| (artwork.clone(), bitmap))
     }
 
     fn new(hwnd: HWND, dpi: u32) -> Result<Self> {
@@ -1596,6 +1620,7 @@ impl Gfx {
                 dw,
                 dpi,
                 cover: None,
+                notify_icon: None,
                 mini_label: None,
                 shape: None,
             })
@@ -1609,6 +1634,8 @@ struct Painter<'a> {
     dc: &'a ID2D1DeviceContext,
     dw: &'a IDWriteFactory,
     cover: Option<&'a ID2D1Bitmap1>,
+    /// Ikon aplikasi banner notifikasi.
+    icon: Option<&'a ID2D1Bitmap1>,
     opacity: f32,
 }
 
@@ -2786,37 +2813,51 @@ impl Painter<'_> {
         let (pad, top) = (16.0, 12.0);
         let tile = 36.0;
 
-        // Badge ikon aplikasi di kiri.
+        // Badge ikon aplikasi di kiri: ikon asli dari Windows, atau huruf awal bila tidak ada.
         self.fill_round(
             [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
             11.0,
             WHITE,
             0.1,
         )?;
-        let initial = notif
-            .app
-            .chars()
-            .find(|c| c.is_alphanumeric())
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "!".into());
-        let badge = &layouts
-            .notify_badge
-            .get(
-                self.dw,
-                &initial,
-                16.0,
-                DWRITE_FONT_WEIGHT_BOLD,
-                tile,
-                false,
-            )?
-            .text;
-        self.draw_text(
-            badge,
-            x0 + pad + (tile - badge.w) / 2.0,
-            top + 2.0 + (tile - badge.h) / 2.0,
-            WHITE,
-            0.85,
-        )?;
+        if let Some(icon) = self.icon {
+            let inset = 4.0;
+            self.draw_cover(
+                icon,
+                D2D_RECT_F {
+                    left: x0 + pad + inset,
+                    top: top + 2.0 + inset,
+                    right: x0 + pad + tile - inset,
+                    bottom: top + 2.0 + tile - inset,
+                },
+                6.0,
+            )?;
+        } else {
+            let initial = notif
+                .app
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_else(|| "!".into());
+            let badge = &layouts
+                .notify_badge
+                .get(
+                    self.dw,
+                    &initial,
+                    16.0,
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    tile,
+                    false,
+                )?
+                .text;
+            self.draw_text(
+                badge,
+                x0 + pad + (tile - badge.w) / 2.0,
+                top + 2.0 + (tile - badge.h) / 2.0,
+                WHITE,
+                0.85,
+            )?;
+        }
 
         let tx = x0 + pad + tile + 12.0;
         let tw = (x1 - pad - tx).max(1.0);

@@ -1003,6 +1003,7 @@ mod imp {
                         title: parsed.title,
                         body: parsed.body,
                         accent,
+                        icon: crate::app_icon::icon_for(&raw.primary_id),
                     };
                     let _ = queue_tx.send(QueueEvent::Push(QueuedBanner { banner, play_sound }));
                 }

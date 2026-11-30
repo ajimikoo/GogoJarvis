@@ -282,6 +282,7 @@ mod tests {
             title: "Pesan baru".into(),
             body: "Halo".into(),
             accent: 0x5865f2,
+            icon: None,
         });
         assert_eq!(mode_of(&m, false), Mode::Notify);
         m.active = true;
