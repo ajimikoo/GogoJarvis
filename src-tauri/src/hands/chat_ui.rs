@@ -837,13 +837,12 @@ mod imp {
         let app = if let Some(desktop) = detect_desktop_chat_app(&active.exe) {
             desktop
         } else if BROWSERS.contains(&active.exe.trim().to_ascii_lowercase().as_str()) {
-            let url = browser_address_url_with_uia(uia, HWND(active.id as *mut _)).ok_or_else(
-                || {
+            let url =
+                browser_address_url_with_uia(uia, HWND(active.id as *mut _)).ok_or_else(|| {
                     format!(
                         "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
                     )
-                },
-            )?;
+                })?;
             verify_browser_chat_url(&url).ok_or_else(|| {
                 format!("Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan.")
             })?
@@ -1085,20 +1084,18 @@ mod imp {
             }
 
             // 1. Jalur cepat O(1) bila kotak pesan sudah fokus; cadangan pindai sekali saja.
-            let (name, target, target_rect, already_focused) =
-                if let Some((focused_name, focused_el)) =
-                    focused_composer_element(&uia, raw_hwnd, win_rect, target_pid)
-                {
-                    let r = focused_el.CurrentBoundingRectangle().unwrap_or(win_rect);
-                    (focused_name, focused_el, r, true)
-                } else {
-                    let Some((n, el, r)) = find_best_composer(&uia, raw_hwnd, win_rect)? else {
-                        return Err(format!(
-                            "Kotak ketik pesan di {expected_app} tidak ditemukan. Pastikan ruang chat sudah terbuka."
-                        ));
-                    };
-                    (n, el, r, false)
+            let focused = focused_composer_element(&uia, raw_hwnd, win_rect, target_pid);
+            let (name, target, target_rect, already_focused) = if let Some((n, el)) = focused {
+                let r = el.CurrentBoundingRectangle().unwrap_or(win_rect);
+                (n, el, r, true)
+            } else {
+                let Some((n, el, r)) = find_best_composer(&uia, raw_hwnd, win_rect)? else {
+                    return Err(format!(
+                        "Kotak ketik pesan di {expected_app} tidak ditemukan. Pastikan ruang chat sudah terbuka."
+                    ));
                 };
+                (n, el, r, false)
+            };
 
             let initial_identity =
                 format!("{}|{}", normalize_chat_title(&active.title), name.trim());
