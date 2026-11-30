@@ -78,7 +78,8 @@ Awali dengan "Hey Jarvis" atau tekan <kbd>Ctrl</kbd> + <kbd>Space</kbd>.
 | Aplikasi dan jendela | *"buka Chrome"*, *"tutup tab YouTube"*, *"tampilkan desktop"* | Tidak |
 | Musik dan media | *"putar Hindia di Spotify"*, *"lagu berikutnya"*, *"putar musik lokal"* | Tidak |
 | Volume dan sistem | *"gedein volumenya"*, *"bisukan"*, *"kunci layar"*, *"restart laptop"* | Tidak |
-| Info cepat | *"jam berapa"*, *"tanggal berapa sekarang"*, *"briefing pagi"* | Tidak |
+| Info cepat | *"jam berapa"*, *"cuaca hari ini gimana"*, *"cek baterai"*, *"briefing pagi"* | Tidak |
+| Timer dan alarm | *"setel timer 10 menit"*, *"pasang alarm jam 7 pagi"* | Tidak |
 | Dikte | *"ketik halo, rapat jam 3 ya?"* | Tidak |
 | Clipboard dan layar | *"bacakan clipboard"*, *"jendela apa ini"* | Tidak |
 | Memori | *"ingat bahwa band favoritku Hindia"*, *"apa yang kamu ingat tentang aku"* | Tidak |
@@ -103,11 +104,12 @@ Tanpa API key pun Jarvis tetap bisa menjalankan perintah Windows dan menjawab le
 
 | Tab | Isinya |
 | --- | --- |
-| **Umum** | Jalankan saat Windows menyala, pintasan, pemutar mini di pulau, briefing pagi, pembaruan otomatis |
+| **Umum** | Jalankan saat Windows menyala, pintasan, pemutar mini di pulau, notifikasi Windows di pulau, lirik lagu (opsional), briefing pagi, pembaruan otomatis |
 | **Prefix suara** | Wake word (Hey Jarvis, Hey Luna, Alexa, Hey Mycroft, Hey Rhasspy; modelnya diunduh dari sini) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
 | **Suara** | Mesin suara (Otomatis, Windows, atau Piper), pilihan suara (Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
 | **Model AI** | Penyedia (Gemini bawaan `gemini-3.8-flash`, Groq bawaan `gpt-oss-120b`), API key di Windows Credential Manager, pilihan model, memori |
 | **Perintah & aplikasi** | Tabel perintah buatan sendiri, folder musik, dan daftar ucapan yang sering tidak dikenali |
+| **Timer & alarm** | Daftar timer dan alarm aktif, pasang atau batalkan manual |
 | **Riwayat** | 300 percakapan terakhir, tersimpan lokal |
 | **Changelog** | Catatan perubahan tiap versi |
 
@@ -119,6 +121,7 @@ Jarvis tidak punya akun, analitik, atau server sendiri.
 
 - **Selalu lokal:** deteksi wake word, suara balasan (Windows atau Piper), riwayat, memori, dan log.
 - **Ke cloud hanya kalau kamu atur:** potongan suara perintah dan teks percakapan ke Groq atau Gemini, memakai API key milikmu sendiri.
+- **Layanan pihak ketiga lain** hanya dihubungi saat fiturnya dipakai: Wikipedia (pertanyaan tanpa AI), Open-Meteo (cuaca), dan LRCLIB (lirik, mati secara bawaan).
 - **Clipboard dan jendela aktif** hanya dibaca kalau kamu memintanya.
 - **Uninstall** menghapus entri autostart, dan centang *Delete the application data* menghapus semua data lokal.
 
@@ -201,6 +204,10 @@ src-tauri/
   src/island_view.rs # pulau native: Win32 + DirectComposition + Direct2D/DirectWrite
   src/island_anim.rs # animasi pulau dan pilihan tampilan (bisa dites di semua OS)
   src/island.rs      # lagu yang sedang diputar dari event Windows Media Session
+  src/notifications.rs # notifikasi Windows sebagai banner di pulau
+  src/app_icon.rs    # ikon aplikasi untuk banner notifikasi
+  src/hud.rs         # HUD volume singkat di pulau
+  src/lyrics.rs      # lirik sinkron opsional dari LRCLIB
   src/tray.rs        # ikon dan menu system tray
   src/windows.rs     # jendela pengaturan yang dapat dibuka dari tray
   src/hotkey.rs      # pintasan global (bawaan Ctrl+Space)
@@ -209,17 +216,22 @@ src-tauri/
   src/ear/           # mikrofon, resample, openWakeWord, Silero VAD, STT Groq/Gemini/Whisper, unduh model
   src/hands/         # pengurai perintah, aksi Windows, tutup jendela, Spotify/YouTube, musik lokal
   src/voice.rs       # suara Windows atau Piper TTS (streaming per kalimat) dan pemutar audio cpal
+  src/winvoice.rs    # suara bawaan Windows (OneCore), mis. Microsoft Andika
   src/brain.rs       # klien AI OpenAI-compatible (Gemini, Groq) + tool calling
   src/memory.rs      # memori fakta kecil (facts.json)
   src/wiki.rs        # cadangan jawaban dari Wikipedia
   src/briefing.rs    # briefing pagi: cuaca, jadwal iCal, berita
+  src/alarm.rs       # timer dan alarm lokal (alarms.json)
   src/context.rs     # clipboard dan jendela aktif (hanya kalau diminta)
   src/misses.rs      # catatan perintah yang tidak dikenali
+  src/guesses.rs     # catatan tebakan pengenal perintah lokal
+  src/mic_mute.rs    # ingat status bisu mikrofon
   src/history.rs     # riwayat percakapan lokal (history.jsonl)
   src/setup.rs       # unduh model otomatis saat pertama jalan
   src/updater.rs     # cek dan pasang pembaruan dari GitHub Releases
   src/crashlog.rs    # jarvis.log, panic hook, dan handler crash native Windows
   src/net.rs         # klien HTTP bersama
+  data/skills/       # contoh kalimat untuk pengenal perintah lokal
 ui/
   settings/          # jendela pengaturan
   shared/tokens.css  # token desain Astryx
@@ -233,6 +245,16 @@ File data lokal:
 
 </details>
 
+## Kontribusi
+
+Laporan bug, ide perintah suara baru, dan pull request sangat diterima.
+
+- **Lapor bug atau usul fitur:** buka [issue baru](https://github.com/ajimikoo/GogoJarvis/issues/new/choose) dan pilih templatnya.
+- **Kirim kode:** baca [CONTRIBUTING.md](CONTRIBUTING.md) dulu. Isinya cara menyiapkan build, perintah yang perlu dijalankan sebelum membuka PR, dan aturan changelog serta nomor versi.
+- **Celah keamanan:** jangan lewat issue publik. Laporkan secara privat sesuai [SECURITY.md](SECURITY.md).
+
+Semua kontributor diharapkan mengikuti [Kode Etik](CODE_OF_CONDUCT.md). Catatan aksesibilitas ada di [ACCESSIBILITY.md](ACCESSIBILITY.md).
+
 ## Terima kasih
 
 Jarvis berdiri di atas proyek-proyek open source ini:
@@ -244,6 +266,7 @@ Jarvis berdiri di atas proyek-proyek open source ini:
 - [Piper](https://github.com/rhasspy/piper) untuk suara balasan
 - [Astryx](https://astryx.atmeta.com/) untuk token desain antarmuka
 - [Open-Meteo](https://open-meteo.com/) untuk cuaca di briefing pagi
+- [LRCLIB](https://lrclib.net/) untuk lirik sinkron di pulau
 
 ## Lisensi
 
