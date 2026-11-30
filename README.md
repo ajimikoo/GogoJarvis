@@ -18,7 +18,7 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
 
-<img src="docs/assets/preview-desktop.png" alt="Dynamic Island Jarvis: kartu jawaban di tepi atas layar, plus tampilan diam, mendengarkan, pemutar mini, dan timer" width="100%">
+<img src="docs/assets/preview-desktop.png" alt="Dynamic Island Jarvis: kartu jawaban di tepi atas layar, plus mode diam, mendengarkan, menunggu jawaban, notifikasi, volume, timer, musik ringkas, dan pemutar" width="100%">
 
 </div>
 
