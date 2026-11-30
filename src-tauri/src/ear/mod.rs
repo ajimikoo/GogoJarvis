@@ -224,23 +224,42 @@ fn run(app: AppHandle) {
 
         // 2. Wake word: satu-satunya pendeteksi prefix. Whisper hanya menyala setelah
         //    prefix terdengar (atau Ctrl+Space), jadi CPU tetap ringan saat diam atau ada obrolan.
-        let wake_path = models::path(&app, &models::wake_key(&s.prefix));
-        let mut wake = if wake_path.exists() {
-            match WakeWord::load(
-                &models::path(&app, models::OWW_MEL.key),
-                &models::path(&app, models::OWW_EMBED.key),
-                &wake_path,
-                wake::threshold_for(s.sensitivity),
-            ) {
-                Ok(w) => Some(w),
-                Err(e) => {
-                    log::warn!("wake word: {e}");
-                    None
+        let threshold = wake::threshold_for(s.sensitivity);
+        let v2_path = models::path(&app, models::HEY_JARVIS_V2);
+        let want_v2 = s.wake_v2 && models::wake_key(&s.prefix) == models::HEY_JARVIS;
+        let mut wake = None;
+        if want_v2 {
+            if v2_path.exists() {
+                match WakeWord::load_v2(&v2_path, threshold) {
+                    Ok(w) => {
+                        log::info!("wake word: Hey Jarvis v2 (BETA)");
+                        wake = Some(w);
+                    }
+                    Err(e) => log::warn!("wake word v2: {e}; memakai model standar"),
                 }
+            } else {
+                log::info!("wake word v2 belum diunduh; memakai model standar");
             }
-        } else {
-            None
-        };
+        }
+        if wake.is_none() {
+            let wake_path = models::path(&app, &models::wake_key(&s.prefix));
+            wake = if wake_path.exists() {
+                match WakeWord::load(
+                    &models::path(&app, models::OWW_MEL.key),
+                    &models::path(&app, models::OWW_EMBED.key),
+                    &wake_path,
+                    threshold,
+                ) {
+                    Ok(w) => Some(w),
+                    Err(e) => {
+                        log::warn!("wake word: {e}");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+        }
 
         // 3. Silero VAD: memisahkan ucapan dari derau (kipas, keyboard, musik).
         //    Kalau modelnya belum diunduh, VAD energi yang dipakai.

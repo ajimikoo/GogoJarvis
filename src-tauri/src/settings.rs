@@ -168,6 +168,9 @@ pub struct Settings {
     pub hide_after_secs: u8,
     /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Alexa").
     pub prefix: String,
+    /// BETA: pakai model Hey Jarvis v2 (LiveKit WakeWord) kalau prefix "Hey Jarvis".
+    /// Default mati; model lama openWakeWord tetap dipakai.
+    pub wake_v2: bool,
     /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
     pub mic_device: Option<String>,
     /// Kode bahasa Whisper: "id", "en", atau "auto".
@@ -249,6 +252,7 @@ impl Default for Settings {
             glass_opacity: 40,
             hide_after_secs: 4,
             prefix: "Hey Jarvis".into(),
+            wake_v2: false,
             mic_device: None,
             language: "id".into(),
             stt: "auto".into(),

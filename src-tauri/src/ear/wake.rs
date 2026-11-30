@@ -1,4 +1,6 @@
 //! Deteksi wake word dengan openWakeWord, dijalankan di Rust murni lewat `tract`.
+//! Ada juga model "Hey Jarvis v2 (BETA)" dari LiveKit WakeWord: satu model streaming
+//! yang menerima audio mentah 80 ms per langkah dan menyimpan state sendiri (lihat `V2`).
 //!
 //! Alurnya mengikuti openWakeWord (`AudioFeatures` di utils.py):
 //! setiap 80 ms audio (1280 sampel, 16 kHz) dibuat 8 frame mel-spectrogram,
@@ -76,10 +78,99 @@ impl VoiceGate {
     }
 }
 
+/// Model streaming LiveKit WakeWord v2: satu file ONNX, masukan `chunk` (1, 1280) audio
+/// 16 kHz (-1..1) ditambah tensor state yang disuapkan balik tiap langkah. Urutan
+/// keluaran: `score` lalu state baru, searah dengan urutan masukan state.
+struct V2 {
+    plan: Plan,
+    /// State saat ini, urutan sama dengan masukan model setelah `chunk`.
+    state: Vec<Tensor>,
+    /// State setelah pemanasan pada keheningan (awal tiap aliran, seperti saat pelatihan).
+    warm: Vec<Tensor>,
+    /// Potongan terakhir yang dilewati saat gerbang tertutup, diputar ulang saat terbuka.
+    recent: VecDeque<Vec<f32>>,
+    /// True kalau state sudah berisi audio terkini (gerbang terbuka tanpa jeda).
+    live: bool,
+}
+
+/// Pemanasan 25 langkah keheningan (2 detik), sama dengan klien resmi LiveKit.
+const V2_WARMUP: usize = 25;
+
+impl V2 {
+    fn load(path: &Path) -> Result<Self, String> {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let err = |e: &dyn std::fmt::Display| format!("Model {name} gagal dimuat: {e}");
+        let plan = tract_onnx::onnx()
+            .model_for_path(path)
+            .and_then(|m| m.into_optimized())
+            .and_then(|m| m.into_runnable())
+            .map_err(|e| err(&e))?;
+        let model = plan.model();
+        let inputs = model.input_outlets().map_err(|e| err(&e))?.len();
+        if inputs < 2 {
+            return Err(err(&"bukan model streaming LiveKit v2"));
+        }
+        let mut state = Vec::with_capacity(inputs - 1);
+        for i in 1..inputs {
+            let fact = model.input_fact(i).map_err(|e| err(&e))?;
+            let shape = fact
+                .shape
+                .as_concrete()
+                .ok_or_else(|| err(&"state tanpa bentuk tetap"))?;
+            state.push(Tensor::zero_dt(fact.datum_type, shape).map_err(|e| err(&e))?);
+        }
+        let mut v2 = Self {
+            plan,
+            state,
+            warm: Vec::new(),
+            recent: VecDeque::new(),
+            live: true,
+        };
+        let silence = vec![0.0f32; CHUNK];
+        for _ in 0..V2_WARMUP {
+            v2.step(&silence)?;
+        }
+        v2.warm = v2.state.clone();
+        Ok(v2)
+    }
+
+    /// Satu langkah 80 ms; mengembalikan skor 0..1.
+    fn step(&mut self, chunk: &[f32]) -> Result<f32, String> {
+        let audio = tract_ndarray::Array2::from_shape_vec((1, chunk.len()), chunk.to_vec())
+            .map_err(|e| e.to_string())?;
+        let mut inputs: TVec<TValue> = tvec!(Tensor::from(audio).into());
+        inputs.extend(self.state.iter().map(|t| t.clone().into()));
+        let out = self.plan.run(inputs).map_err(|e| e.to_string())?;
+        if out.len() != self.state.len() + 1 {
+            return Err("keluaran model v2 tidak sesuai".into());
+        }
+        let score = out[0]
+            .to_plain_array_view::<f32>()
+            .ok()
+            .and_then(|a| a.iter().next().copied())
+            .unwrap_or(0.0);
+        for (dst, src) in self.state.iter_mut().zip(out.iter().skip(1)) {
+            *dst = src.clone().into_tensor();
+        }
+        Ok(score)
+    }
+
+    /// Kembali ke state hangat (lupakan audio yang sudah didengar).
+    fn reset(&mut self) {
+        self.state = self.warm.clone();
+    }
+}
+
 pub struct WakeWord {
-    mel: Plan,
-    embed: Plan,
-    word: Plan,
+    mel: Option<Plan>,
+    embed: Option<Plan>,
+    word: Option<Plan>,
+    /// Model LiveKit v2; kalau ada, jalur openWakeWord di atas tidak dipakai.
+    v2: Option<V2>,
     threshold: f32,
     /// Ambang dinaikkan sedikit (saat mendengar barge-in selagi Jarvis bicara).
     strict: bool,
@@ -117,10 +208,39 @@ fn load(path: &Path, shape: &[usize]) -> Result<Plan, String> {
 impl WakeWord {
     /// `threshold` 0..1; openWakeWord menyarankan 0,5.
     pub fn load(mel: &Path, embed: &Path, word: &Path, threshold: f32) -> Result<Self, String> {
-        Ok(Self {
-            mel: load(mel, &[1, CHUNK + MEL_CONTEXT])?,
-            embed: load(embed, &[1, MEL_WINDOW, 32, 1])?,
-            word: load(word, &[1, FEATURES, EMBED_DIM])?,
+        Ok(Self::new(
+            Some(load(mel, &[1, CHUNK + MEL_CONTEXT])?),
+            Some(load(embed, &[1, MEL_WINDOW, 32, 1])?),
+            Some(load(word, &[1, FEATURES, EMBED_DIM])?),
+            None,
+            threshold,
+        ))
+    }
+
+    /// Model streaming LiveKit WakeWord v2 (satu file ONNX). Ambang 0,5 setara sekitar
+    /// 0,5 alarm palsu per jam menurut LiveKit.
+    pub fn load_v2(word: &Path, threshold: f32) -> Result<Self, String> {
+        Ok(Self::new(
+            None,
+            None,
+            None,
+            Some(V2::load(word)?),
+            threshold,
+        ))
+    }
+
+    fn new(
+        mel: Option<Plan>,
+        embed: Option<Plan>,
+        word: Option<Plan>,
+        v2: Option<V2>,
+        threshold: f32,
+    ) -> Self {
+        Self {
+            mel,
+            embed,
+            word,
+            v2,
             threshold,
             strict: false,
             raw: VecDeque::from(vec![0.0; CHUNK + MEL_CONTEXT]),
@@ -135,7 +255,7 @@ impl WakeWord {
             embeds: 0,
             cooldown: 0,
             last_score: 0.0,
-        })
+        }
     }
 
     pub fn last_score(&self) -> f32 {
@@ -180,7 +300,55 @@ impl WakeWord {
         Ok(detected)
     }
 
+    /// Jalur model v2: gerbang suara yang sama, tetapi karena modelnya punya state,
+    /// potongan yang dilewati disimpan dan diputar ulang dari state hangat saat gerbang
+    /// terbuka, jadi awal kata tidak hilang.
+    fn process_v2(&mut self, chunk: &[f32]) -> Result<bool, String> {
+        let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt();
+        let open = self.gate.update(rms) || !self.gated;
+        self.chunks_seen += 1;
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
+        }
+        let Some(v2) = self.v2.as_mut() else {
+            return Ok(false);
+        };
+        if !open {
+            v2.recent.push_back(chunk.to_vec());
+            while v2.recent.len() > FEATURES {
+                v2.recent.pop_front();
+            }
+            v2.live = false;
+            self.last_score = 0.0;
+            return Ok(false);
+        }
+        let mut best = 0.0f32;
+        if !v2.live {
+            v2.reset();
+            while let Some(old) = v2.recent.pop_front() {
+                best = best.max(v2.step(&old)?);
+            }
+            v2.live = true;
+        }
+        best = best.max(v2.step(chunk)?);
+        self.last_score = best;
+        if self.chunks_seen < WARMUP_CHUNKS || self.cooldown > 0 {
+            return Ok(false);
+        }
+        if best >= self.effective_threshold() {
+            self.cooldown = 12; // ~1 detik
+            if let Some(v2) = self.v2.as_mut() {
+                v2.reset(); // seperti klien resmi: mulai bersih setelah deteksi
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn process(&mut self, chunk: &[f32]) -> Result<bool, String> {
+        if self.v2.is_some() {
+            return self.process_v2(chunk);
+        }
         // Model dilatih dengan sampel int16, jadi skalakan ke rentang itu.
         for &s in chunk {
             self.raw.push_back(s.clamp(-1.0, 1.0) * 32767.0);
@@ -193,6 +361,8 @@ impl WakeWord {
             .map_err(|e| e.to_string())?;
         let out = self
             .mel
+            .as_ref()
+            .ok_or("model mel tidak ada")?
             .run(tvec!(Tensor::from(mel_in).into()))
             .map_err(|e| e.to_string())?;
         let mel = out[0]
@@ -244,6 +414,8 @@ impl WakeWord {
             .map_err(|e| e.to_string())?;
         let out = self
             .word
+            .as_ref()
+            .ok_or("model kata tidak ada")?
             .run(tvec!(Tensor::from(word_in).into()))
             .map_err(|e| e.to_string())?;
         let score = out[0]
@@ -276,6 +448,8 @@ impl WakeWord {
             .map_err(|e| e.to_string())?;
         let out = self
             .embed
+            .as_ref()
+            .ok_or("model embedding tidak ada")?
             .run(tvec!(Tensor::from(emb_in).into()))
             .map_err(|e| e.to_string())?;
         let emb = out[0]
@@ -361,6 +535,31 @@ mod tests {
                 "gerbang {gated}: skor maks {max:.4}, deteksi di {hits:?} dtk, embedding {embeds}/{chunks}, {:?}",
                 started.elapsed()
             );
+        }
+    }
+
+    /// Model v2 asli (`JARVIS_V2_MODEL` = path hey_jarvis.onnx): harus termuat, hening dan
+    /// derau tidak memicu, dan jalur gerbang tidak mengubah hasil pada audio yang sama.
+    #[test]
+    #[ignore]
+    fn real_v2_model() {
+        let path = PathBuf::from(std::env::var("JARVIS_V2_MODEL").unwrap());
+        let mut audio = vec![0.0f32; CHUNK * 20];
+        audio.extend((0..CHUNK * 40).map(|i| ((i * 7919 % 2003) as f32 / 2003.0 - 0.5) * 0.05));
+        for gated in [false, true] {
+            let mut ww = WakeWord::load_v2(&path, 0.5).unwrap();
+            ww.gated = gated;
+            let mut max = 0.0f32;
+            let started = std::time::Instant::now();
+            for c in audio.chunks(CHUNK) {
+                assert!(!ww.push(c).unwrap(), "derau tidak boleh memicu");
+                max = max.max(ww.last_score());
+            }
+            println!(
+                "v2 gerbang {gated}: skor maks {max:.4}, {:?}",
+                started.elapsed()
+            );
+            assert!(max < 0.5);
         }
     }
 }

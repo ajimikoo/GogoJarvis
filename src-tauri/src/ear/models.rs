@@ -61,13 +61,16 @@ pub const SILERO: ModelSpec = ModelSpec {
 const OWW_RELEASE: &str = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1";
 pub const HEY_JARVIS: &str = "wake-hey-jarvis";
 pub const HEY_LUNA: &str = "wake-hey-luna";
+/// "Hey Jarvis v2 (BETA)": model streaming LiveKit WakeWord (Apache-2.0 untuk kodenya),
+/// satu file ONNX tanpa model mel/embedding terpisah. Dipin ke tag rilis.
+pub const HEY_JARVIS_V2: &str = "wake-hey-jarvis-v2";
 
 /// True kalau `key` adalah model wake word yang tersedia untuk diunduh.
 pub fn is_prebuilt_wake(key: &str) -> bool {
     WAKE_WORDS.iter().any(|m| m.key == key)
 }
 
-pub const WAKE_WORDS: [ModelSpec; 3] = [
+pub const WAKE_WORDS: [ModelSpec; 4] = [
     ModelSpec {
         key: HEY_JARVIS,
         file: "wake-hey-jarvis.onnx",
@@ -79,6 +82,12 @@ pub const WAKE_WORDS: [ModelSpec; 3] = [
         file: "wake-hey-luna.onnx",
         url: "https://raw.githubusercontent.com/fwartner/home-assistant-wakewords-collection/7406ea971affaefb15fc62e1082df98fc4214e69/en/Hey%20Luna/hey_luna.onnx",
         approx_mb: 1,
+    },
+    ModelSpec {
+        key: HEY_JARVIS_V2,
+        file: "wake-hey-jarvis-v2.onnx",
+        url: "https://github.com/livekit/livekit-wakeword/releases/download/v2.1.3/hey_jarvis.onnx",
+        approx_mb: 8,
     },
     ModelSpec {
         key: "wake-alexa",
@@ -220,6 +229,7 @@ fn expected_bytes(key: &str) -> Option<u64> {
         "oww-mel" => Some(1_087_958),
         "oww-embed" => Some(1_326_578),
         "wake-hey-jarvis" => Some(1_271_370),
+        "wake-hey-jarvis-v2" => Some(7_406_177),
         "wake-hey-luna" => Some(206_975),
         "wake-alexa" => Some(854_246),
         "wake-hey-mycroft" => Some(857_691),
@@ -258,7 +268,8 @@ pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
     if is_installed(&app, &key) && (!key.starts_with("voice-") || is_installed(&app, PIPER.key)) {
         return Ok(());
     }
-    if key.starts_with("wake-") {
+    // Model v2 berdiri sendiri; hanya model openWakeWord yang butuh mel + embedding.
+    if key.starts_with("wake-") && key != HEY_JARVIS_V2 {
         for base in [OWW_MEL, OWW_EMBED] {
             if !path(&app, base.key).exists() {
                 download_one(app.clone(), base.key.to_string()).await?;
@@ -496,6 +507,8 @@ mod tests {
         assert!(!is_prebuilt_wake("wake-hey-mycroft"));
         assert!(!is_prebuilt_wake("wake-hey-rhasspy"));
         assert_eq!(spec(HEY_LUNA).file, "wake-hey-luna.onnx");
+        assert!(is_prebuilt_wake(HEY_JARVIS_V2));
+        assert_eq!(spec(HEY_JARVIS_V2).file, "wake-hey-jarvis-v2.onnx");
         assert_eq!(expected_bytes(HEY_LUNA), Some(206_975));
     }
 }
