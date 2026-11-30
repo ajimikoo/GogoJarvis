@@ -8,9 +8,12 @@
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
@@ -45,6 +48,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -52,11 +56,13 @@ use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
     idle_dimensions, mini_max_text_width, mini_right_layout, mini_width, mode_with_display,
-    ms_until_next_minute, player_reveal, update_line_width, wave, MiniRightLayout, Mode, Smooth,
-    WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    ms_until_next_minute, player_reveal, shape_corner_radius, target_y, update_line_width, wave,
+    MiniRightLayout, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_LEFT_PAD,
+    MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
+use crate::settings::IslandStyle;
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
 const WIN_W: f32 = 600.0;
@@ -66,6 +72,11 @@ const EAR: f32 = 14.0;
 const WM_MODEL: u32 = WM_APP + 1;
 const WM_REPOSITION: u32 = WM_APP + 2;
 const WM_WINDOW_MODE: u32 = WM_APP + 3;
+const WM_CURSOR_LINE_ENTER: u32 = WM_APP + 4;
+const WM_CURSOR_GAZE: u32 = WM_APP + 5;
+const WM_DROPFILES_MSG: u32 = 0x0233;
+/// Radius zona tatap kursor di sekitar pulau siaga (dalam DIP).
+const NEAR_ZONE: f32 = 360.0;
 const FRAME_TIMER: usize = 1;
 const WINDOW_MODE_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
@@ -92,6 +103,7 @@ const SLEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60)
 const MOUSE_LEAVE: u32 = 0x02A3;
 
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 /// Model berubah: minta thread penggambar menghitung ulang.
 pub fn wake() {
@@ -104,7 +116,8 @@ pub fn wake() {
     }
 }
 
-pub fn start() {
+pub fn start(app: tauri::AppHandle) {
+    let _ = APP.set(app);
     std::thread::Builder::new()
         .name("pulau".into())
         .spawn(|| {
@@ -113,6 +126,184 @@ pub fn start() {
             }
         })
         .ok();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WatchMode {
+    /// Tidur / tersembunyi / mode selain garis atau siaga-bangun: 0% CPU.
+    Parked,
+    /// Memantau tepi atas saat garis layar penuh tembus klik (`WS_EX_TRANSPARENT`).
+    CollapsedLine {
+        left_px: i32,
+        top_px: i32,
+        right_px: i32,
+        bottom_px: i32,
+    },
+    /// Memantau kursor di sekitar pulau siaga yang sedang bangun untuk tatapan mata Mochi.
+    IdleGaze {
+        center_x_px: i32,
+        center_y_px: i32,
+        radius_px: i32,
+    },
+}
+
+struct WatchShared {
+    mode: WatchMode,
+    stop: bool,
+}
+
+/// Pengamat kursor bersama: diam pada `Condvar` (0% CPU) ketika tak diperlukan.
+struct CursorWatch {
+    shared: Arc<(Mutex<WatchShared>, Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl CursorWatch {
+    fn start(hwnd: HWND) -> Self {
+        let hwnd_raw = hwnd.0 as isize;
+        let shared = Arc::new((
+            Mutex::new(WatchShared {
+                mode: WatchMode::Parked,
+                stop: false,
+            }),
+            Condvar::new(),
+        ));
+        let bg = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("pulau-kursor".into())
+            .spawn(move || Self::loop_bg(hwnd_raw, &bg))
+            .ok();
+        Self { shared, thread }
+    }
+
+    fn set(&self, mode: WatchMode) {
+        if let Ok(mut guard) = self.shared.0.lock() {
+            if guard.mode != mode {
+                guard.mode = mode;
+                self.shared.1.notify_all();
+            }
+        }
+    }
+
+    fn loop_bg(hwnd_raw: isize, shared: &(Mutex<WatchShared>, Condvar)) {
+        let mut last_pt = POINT::default();
+        let mut in_strip = false;
+        let mut in_near = false;
+        let mut prev_mode = WatchMode::Parked;
+
+        loop {
+            let mode = {
+                let Ok(mut guard) = shared.0.lock() else {
+                    return;
+                };
+                while !guard.stop && matches!(guard.mode, WatchMode::Parked) {
+                    in_strip = false;
+                    in_near = false;
+                    guard = match shared.1.wait(guard) {
+                        Ok(g) => g,
+                        Err(e) => e.into_inner(),
+                    };
+                }
+                if guard.stop {
+                    return;
+                }
+                guard.mode
+            };
+
+            if mode != prev_mode {
+                prev_mode = mode;
+                in_strip = false;
+                in_near = false;
+                last_pt = POINT {
+                    x: i32::MIN,
+                    y: i32::MIN,
+                };
+            }
+
+            let mut pt = POINT::default();
+            // SAFETY: struct `POINT` valid di stack; hanya membaca koordinat kursor global.
+            let ok = unsafe { GetCursorPos(&mut pt) }.is_ok();
+            if ok {
+                match mode {
+                    WatchMode::Parked => {}
+                    WatchMode::CollapsedLine {
+                        left_px,
+                        top_px,
+                        right_px,
+                        bottom_px,
+                    } => {
+                        let inside = pt.x >= left_px
+                            && pt.x <= right_px
+                            && pt.y >= top_px
+                            && pt.y <= bottom_px;
+                        if inside && !in_strip {
+                            in_strip = true;
+                            // SAFETY: post asinkron ke jendela overlay milik thread `pulau`.
+                            unsafe {
+                                let _ = PostMessageW(
+                                    Some(HWND(hwnd_raw as _)),
+                                    WM_CURSOR_LINE_ENTER,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                        } else if !inside {
+                            in_strip = false;
+                        }
+                    }
+                    WatchMode::IdleGaze {
+                        center_x_px,
+                        center_y_px,
+                        radius_px,
+                    } => {
+                        let moved = (pt.x - last_pt.x).abs() >= 2 || (pt.y - last_pt.y).abs() >= 2;
+                        if moved {
+                            last_pt = pt;
+                            let dx = i64::from(pt.x - center_x_px);
+                            let dy = i64::from(pt.y - center_y_px);
+                            let r = i64::from(radius_px.max(1));
+                            let inside = dx * dx + dy * dy <= r * r;
+                            if inside || in_near {
+                                in_near = inside;
+                                // SAFETY: post asinkron ke jendela overlay; koordinat penuh di WPARAM/LPARAM.
+                                unsafe {
+                                    let _ = PostMessageW(
+                                        Some(HWND(hwnd_raw as _)),
+                                        WM_CURSOR_GAZE,
+                                        WPARAM(pt.x as isize as usize),
+                                        LPARAM(pt.y as isize),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let interval = match mode {
+                WatchMode::CollapsedLine { .. } => Duration::from_millis(60),
+                WatchMode::IdleGaze { .. } => Duration::from_millis(50),
+                WatchMode::Parked => continue,
+            };
+            if let Ok(guard) = shared.0.lock() {
+                if !guard.stop && guard.mode == mode {
+                    let _ = shared.1.wait_timeout(guard, interval);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for CursorWatch {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.shared.0.lock() {
+            guard.stop = true;
+            self.shared.1.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 // ---------------------------------------------------------------- warna & animasi
@@ -150,7 +341,7 @@ struct Gfx {
 }
 
 struct IslandShape {
-    size: (f32, f32, f32),
+    size: (IslandStyle, f32, f32, f32),
     geometry: ID2D1PathGeometry,
 }
 
@@ -175,7 +366,7 @@ struct View {
     started: Instant,
     last_frame: Instant,
     timer_ms: u32,
-    region_pixels: Option<(i32, i32, i32)>,
+    region_pixels: Option<(i32, i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
     /// Maskot Gogo: satu objek untuk semua mode (pose + letak yang meluncur).
@@ -191,6 +382,7 @@ struct View {
     /// Tombol mouse ditekan di atas kartu "Update tersedia".
     pressed_update: bool,
     transparent: bool,
+    cursor_watch: CursorWatch,
 }
 
 struct Scene {
@@ -335,6 +527,7 @@ fn run() -> Result<()> {
             pressed_notify_id: None,
             pressed_update: false,
             transparent: true,
+            cursor_watch: CursorWatch::start(hwnd),
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
         // tetap dari DirectComposition (alfa 255 = tidak mengubah apa pun).
@@ -370,6 +563,10 @@ fn run() -> Result<()> {
             DispatchMessageW(&msg);
         }
         HWND_RAW.store(0, Ordering::SeqCst);
+        let raw = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if raw != 0 {
+            drop(Box::from_raw(raw as *mut View));
+        }
         for hook in hooks.into_iter().filter(|hook| !hook.is_invalid()) {
             let _ = UnhookWinEvent(hook);
         }
@@ -461,6 +658,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MODEL
             | WM_REPOSITION
             | WM_WINDOW_MODE
+            | WM_CURSOR_LINE_ENTER
+            | WM_CURSOR_GAZE
+            | WM_DROPFILES_MSG
             | WM_TIMER
             | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
@@ -494,6 +694,70 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             view.refresh_window_mode();
             LRESULT(0)
         }
+        WM_CURSOR_LINE_ENTER => {
+            if view.scene.mode == Mode::CollapsedLine && !view.line_hover {
+                view.line_hover = true;
+                view.on_model();
+                if !view.transparent && !view.tracking {
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: struktur lengkap untuk jendela ini.
+                    view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CURSOR_GAZE => {
+            if !view.tracking && view.scene.mode == Mode::Idle && view.mascot.mood() != Mood::Sleep
+            {
+                let mut wr = RECT::default();
+                // SAFETY: `hwnd` adalah jendela aktif thread ini.
+                if unsafe { GetWindowRect(hwnd, &mut wr) }.is_ok() {
+                    let scale = view.scale();
+                    let sx = wp.0 as isize as i32;
+                    let sy = lp.0 as i32;
+                    view.gaze_for_window_dip(
+                        (sx - wr.left) as f32 / scale,
+                        (sy - wr.top) as f32 / scale,
+                    );
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DROPFILES_MSG => {
+            // SAFETY: `wp` adalah handle `HDROP` dari Windows untuk pesan `WM_DROPFILES`.
+            let hdrop = HDROP(wp.0 as *mut _);
+            let mut paths = Vec::new();
+            // SAFETY: kueri jumlah dan path Unicode dari `HDROP`, lalu selalu `DragFinish`.
+            unsafe {
+                let count = DragQueryFileW(hdrop, u32::MAX, None);
+                for index in 0..count.min(3) {
+                    let len = DragQueryFileW(hdrop, index, None);
+                    if len == 0 {
+                        continue;
+                    }
+                    let mut buf = vec![0u16; len as usize + 1];
+                    let written = DragQueryFileW(hdrop, index, Some(&mut buf));
+                    if written > 0 {
+                        let path = PathBuf::from(OsString::from_wide(&buf[..written as usize]));
+                        if !path.is_dir() {
+                            paths.push(path);
+                        }
+                    }
+                }
+                DragFinish(hdrop);
+            }
+            if !paths.is_empty() {
+                if let Some(app) = APP.get() {
+                    crate::assistant::drop_files(app, paths);
+                }
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == FRAME_TIMER => {
             view.frame();
             LRESULT(0)
@@ -519,34 +783,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 // SAFETY: struktur lengkap untuk jendela ini.
                 view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
             }
-            {
-                let scale = view.scale();
-                let x = (lp.0 & 0xffff) as i16 as f32 / scale;
-                let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
-                view.pointer_moved(x, y);
-            }
+            let scale = view.scale();
+            let x = (lp.0 & 0xffff) as i16 as f32 / scale;
+            let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
+            view.pointer_moved(x, y);
             if view.scene.mode == Mode::CollapsedLine {
                 view.line_hover = true;
                 view.on_model();
             } else if view.scene.mode == Mode::Idle {
-                let scale = view.scale();
-                let x = (lp.0 & 0xffff) as i16 as f32 / scale;
-                let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
-                let show_batt = view.scene.model.battery && read_battery_status().is_some();
-                let (w, h, _) = idle_dimensions(view.scene.model.clock, show_batt);
-                let _ = h;
-                let (mx, my) = ((WIN_W - w) / 2.0 + view.place_now.dx, view.place_now.cy);
                 if view.mascot.mood() == Mood::Sleep {
                     // Kursor mendekat: bangun.
                     view.idle_since = Instant::now();
                     view.mascot.set_mood(Mood::Idle, Instant::now());
                     view.mascot_due = Instant::now();
+                    view.sync_cursor_watch();
                     view.schedule(ANIMATION_MS);
                 }
-                view.update_gaze([
-                    ((x - mx) / 9.0).clamp(-5.0, 5.0),
-                    ((y - my) / 5.0).clamp(-2.0, 2.0),
-                ]);
+                view.gaze_for_window_dip(x, y);
             } else if view.scene.mode == Mode::Mini {
                 view.hover = true;
                 view.on_model();
@@ -558,7 +811,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             view.pressed_notify_id = None;
             view.pressed_update = false;
             if view.scene.mode == Mode::Idle {
-                view.update_gaze([0.0; 2]);
+                view.gaze_from_cursor_screen();
             }
             if view.hover || view.line_hover {
                 view.hover = false;
@@ -625,6 +878,86 @@ impl View {
         }
     }
 
+    fn gaze_for_window_dip(&mut self, x: f32, y: f32) {
+        if self.scene.mode != Mode::Idle {
+            return;
+        }
+        let show_batt = self.scene.model.battery && read_battery_status().is_some();
+        let (w, _, _) = idle_dimensions(self.scene.model.clock, show_batt);
+        let (mx, my) = (
+            (WIN_W - w) / 2.0 + self.place_now.dx,
+            self.y.value + self.place_now.cy,
+        );
+        let dx = x - mx;
+        let dy = y - my;
+        if dx * dx + dy * dy > NEAR_ZONE * NEAR_ZONE {
+            self.update_gaze([0.0; 2]);
+        } else {
+            self.update_gaze([(dx / 9.0).clamp(-5.0, 5.0), (dy / 5.0).clamp(-2.0, 2.0)]);
+        }
+    }
+
+    fn gaze_from_cursor_screen(&mut self) {
+        if self.mascot.mood() == Mood::Sleep {
+            self.update_gaze([0.0; 2]);
+            return;
+        }
+        let mut pt = POINT::default();
+        let mut wr = RECT::default();
+        // SAFETY: struct `POINT` dan `RECT` valid di stack; `self.hwnd` valid.
+        let ok =
+            unsafe { GetCursorPos(&mut pt).is_ok() && GetWindowRect(self.hwnd, &mut wr).is_ok() };
+        if ok {
+            let s = self.scale();
+            self.gaze_for_window_dip((pt.x - wr.left) as f32 / s, (pt.y - wr.top) as f32 / s);
+        } else {
+            self.update_gaze([0.0; 2]);
+        }
+    }
+
+    fn sync_cursor_watch(&self) {
+        if !self.shown || self.scene.mode == Mode::None {
+            self.cursor_watch.set(WatchMode::Parked);
+            return;
+        }
+        let mut wr = RECT::default();
+        // SAFETY: `self.hwnd` valid di thread ini.
+        if unsafe { GetWindowRect(self.hwnd, &mut wr) }.is_err() {
+            self.cursor_watch.set(WatchMode::Parked);
+            return;
+        }
+        let s = self.scale();
+        match self.scene.mode {
+            Mode::CollapsedLine => {
+                let cx = WIN_W / 2.0;
+                let half_w = COLLAPSED_LINE_WIDTH / 2.0 + 10.0;
+                let strip_bottom = target_y(
+                    self.scene.model.style,
+                    Mode::CollapsedLine,
+                    COLLAPSED_LINE_HEIGHT,
+                ) + COLLAPSED_LINE_HEIGHT
+                    + 6.0;
+                self.cursor_watch.set(WatchMode::CollapsedLine {
+                    left_px: wr.left + ((cx - half_w) * s) as i32,
+                    top_px: wr.top,
+                    right_px: wr.left + ((cx + half_w) * s).ceil() as i32,
+                    bottom_px: wr.top + (strip_bottom * s).ceil() as i32,
+                });
+            }
+            Mode::Idle if self.mascot.target_mood() != Mood::Sleep => {
+                let cx = WIN_W / 2.0;
+                let cy = target_y(self.scene.model.style, Mode::Idle, self.h.target)
+                    + self.h.target / 2.0;
+                self.cursor_watch.set(WatchMode::IdleGaze {
+                    center_x_px: wr.left + (cx * s).round() as i32,
+                    center_y_px: wr.top + (cy * s).round() as i32,
+                    radius_px: (NEAR_ZONE * s).ceil() as i32,
+                });
+            }
+            _ => self.cursor_watch.set(WatchMode::Parked),
+        }
+    }
+
     fn refresh_window_mode(&mut self) {
         let mode = window_mode_on_primary();
         if self.window_mode != mode {
@@ -654,8 +987,9 @@ impl View {
         } else {
             now
         };
+        let style_changed = self.scene.model.style != model.style;
         let next_key = mode.scene_key(model.assistant.state);
-        if next_key == was.scene_key(self.scene.model.assistant.state) {
+        if next_key == was.scene_key(self.scene.model.assistant.state) && !style_changed {
             self.scene.model = model;
             self.scene.mode = mode;
             self.scene.player_open.target = mode.player_target();
@@ -715,7 +1049,7 @@ impl View {
         if mode == Mode::None {
             // Naik kembali ke luar layar, lalu jendela disembunyikan (lihat frame()).
             self.target_size(self.w.value, self.h.value, self.r.value);
-            self.y.target = -(self.h.value + 30.0);
+            self.y.target = target_y(self.scene.model.style, Mode::None, self.h.value);
         } else {
             if !self.shown {
                 self.appear();
@@ -733,14 +1067,20 @@ impl View {
                     );
                 }
             }
-            self.y.target = 0.0;
+            self.y.target = target_y(self.scene.model.style, mode, self.h.value);
         }
         let click_through = matches!(
             mode,
-            Mode::Compact | Mode::Card | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
+            Mode::CollapsedLine
+                | Mode::Compact
+                | Mode::Card
+                | Mode::Timer
+                | Mode::HudPeek
+                | Mode::UpdateLine
         ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         self.retarget_mascot(was, now);
+        self.sync_cursor_watch();
         self.schedule(ANIMATION_MS);
     }
 
@@ -850,6 +1190,7 @@ impl View {
                     self.drop_graphics();
                     self.hit = PlayerHit::default();
                 }
+                self.sync_cursor_watch();
             }
             Err(e) => log::warn!("pulau: gagal memosisikan jendela di layar utama: {e}"),
         }
@@ -902,7 +1243,7 @@ impl View {
             return;
         }
         self.transparent = on;
-        // SAFETY: hanya mengubah satu bit gaya jendela milik thread ini.
+        // SAFETY: hanya mengubah satu bit gaya jendela milik thread ini dan status DragAcceptFiles.
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let bit = WS_EX_TRANSPARENT.0 as isize;
@@ -911,6 +1252,7 @@ impl View {
                 GWL_EXSTYLE,
                 if on { ex | bit } else { ex & !bit },
             );
+            DragAcceptFiles(self.hwnd, !on);
         }
     }
 
@@ -1056,6 +1398,7 @@ impl View {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
+            self.sync_cursor_watch();
             overlay::set_update_visible(false);
             self.painted_notify_id = None;
             self.pressed_notify_id = None;
@@ -1071,6 +1414,7 @@ impl View {
             // apa pun mode yang menggantikannya.
             self.outgoing.retain(|old| old.scene.mode != Mode::Greet);
         }
+        let was_target_mood = self.mascot.target_mood();
         let mascot_next = if now >= self.mascot_due
             || self.gaze.iter().any(Smooth::moving)
             || (mode == Mode::Idle && self.resting_mood() != self.mascot.target_mood())
@@ -1084,6 +1428,9 @@ impl View {
                 .as_millis()
                 .max(1) as u32
         };
+        if self.mascot.target_mood() != was_target_mood {
+            self.sync_cursor_watch();
+        }
         let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
@@ -1291,19 +1638,36 @@ impl View {
     fn region(&mut self) {
         let s = self.scale();
         let cx = WIN_W / 2.0;
-        let half = self.w.value / 2.0 + EAR + 4.0;
+        let style = self.scene.model.style;
+        let pad_x = match style {
+            IslandStyle::Notch => EAR + 4.0,
+            IslandStyle::Capsule => 4.0,
+        };
+        let half = self.w.value / 2.0 + pad_x;
         let bottom = (self.h.value + self.y.value + 10.0).max(1.0);
+        let bottom_px = (bottom * s).ceil() as i32;
+        let top_px = match style {
+            IslandStyle::Notch => 0,
+            IslandStyle::Capsule => {
+                if self.scene.mode == Mode::CollapsedLine || self.line_hover {
+                    0
+                } else {
+                    (((self.y.value - 4.0).max(0.0) * s) as i32).min((bottom_px - 1).max(0))
+                }
+            }
+        };
         let bounds = (
             ((cx - half) * s) as i32,
+            top_px,
             ((cx + half) * s).ceil() as i32,
-            (bottom * s).ceil() as i32,
+            bottom_px,
         );
         if self.region_pixels == Some(bounds) {
             return;
         }
         // SAFETY: Windows mengambil alih region hanya jika SetWindowRgn sukses.
         unsafe {
-            let rgn = CreateRectRgn(bounds.0, 0, bounds.1, bounds.2);
+            let rgn = CreateRectRgn(bounds.0, bounds.1, bounds.2, bounds.3);
             if !rgn.is_invalid() {
                 if SetWindowRgn(self.hwnd, Some(rgn), false) != 0 {
                     self.region_pixels = Some(bounds);
@@ -1394,6 +1758,7 @@ impl View {
                 self.idle_since = Instant::now();
                 self.mascot.poke(Instant::now());
                 self.mascot_due = Instant::now();
+                self.sync_cursor_watch();
                 self.schedule(ANIMATION_MS);
             }
             return;
@@ -1506,19 +1871,25 @@ impl View {
             icon: None,
             opacity: 1.0,
         };
+        let style = self.scene.model.style;
         let (w, h, r) = (self.w.value, self.h.value, self.r.value);
         let (pose, place) = (self.pose, self.place_now);
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
-        let size = (w, h, r);
+        let size = (style, w, h, r);
         if !g.shape.as_ref().is_some_and(|shape| shape.size == size) {
             g.shape = Some(IslandShape {
                 size,
-                geometry: p.island_shape(x0, x1, h, r)?,
+                geometry: p.island_shape(style, x0, x1, h, r)?,
             });
         }
-        let shape = &g.shape.as_ref().expect("bentuk pulau").geometry;
+        let shape = g.shape.as_ref().expect("bentuk pulau").geometry.clone();
         let backdrop = p.brush(ISL, 1.0)?;
+        let capsule_border = if style == IslandStyle::Capsule && h > 12.0 {
+            p.brush(WHITE, 0.10).ok()
+        } else {
+            None
+        };
         // SAFETY: menggambar ke target milik swap chain jendela ini.
         unsafe {
             dc.BeginDraw();
@@ -1526,15 +1897,16 @@ impl View {
             dc.SetTransform(&Matrix3x2::translation(0.0, self.y.value));
         }
         if h > 12.0 {
+            let sr = shape_corner_radius(style, h, r);
             // Bayangan lembut di bawah pulau (tanpa glow berwarna), muat di dalam region jendela.
             for i in 1..=4 {
                 let d = i as f32 * 2.0;
-                p.fill_round([x0 + 3.0, h - 8.0, x1 - 3.0, h + d], r + d * 0.5, 0, 0.09)?;
+                p.fill_round([x0 + 3.0, h - 8.0, x1 - 3.0, h + d], sr + d * 0.5, 0, 0.09)?;
             }
         }
         // SAFETY: menggambar ke target milik swap chain jendela ini.
         unsafe {
-            dc.FillGeometry(shape, &backdrop, None);
+            dc.FillGeometry(&shape, &backdrop, None);
             dc.PushAxisAlignedClip(
                 &D2D_RECT_F {
                     left: x0,
@@ -1573,6 +1945,9 @@ impl View {
         // SAFETY: klip dan sesi gambar ditutup, termasuk bila salah satu scene gagal.
         unsafe {
             dc.PopAxisAlignedClip();
+            if let Some(border) = capsule_border.as_ref() {
+                dc.DrawGeometry(&shape, border, 1.0, None);
+            }
             dc.SetTransform(&Matrix3x2::identity());
             let end = dc.EndDraw(None, None);
             let want = draw?;
@@ -2385,8 +2760,37 @@ impl Painter<'_> {
         unsafe { sink.AddLine(Vector2 { X: x, Y: y }) }
     }
 
-    /// Bentuk pulau: atas rata menempel tepi layar, sudut bawah bulat, telinga cekung.
-    fn island_shape(&self, x0: f32, x1: f32, h: f32, r: f32) -> Result<ID2D1PathGeometry> {
+    /// Bentuk pulau: notch menempel ke tepi layar, atau kapsul melayang dengan sudut penuh.
+    fn island_shape(
+        &self,
+        style: IslandStyle,
+        x0: f32,
+        x1: f32,
+        h: f32,
+        r: f32,
+    ) -> Result<ID2D1PathGeometry> {
+        let r = shape_corner_radius(style, h, r);
+        if style == IslandStyle::Capsule {
+            let w = (x1 - x0).max(0.0);
+            let r = r.min(w / 2.0).max(0.0);
+            return self.path(|s| {
+                use D2D1_SWEEP_DIRECTION_CLOCKWISE as CW;
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.BeginFigure(Vector2 { X: x0 + r, Y: 0.0 }, D2D1_FIGURE_BEGIN_FILLED);
+                }
+                Self::line(s, x1 - r, 0.0);
+                Self::arc(s, x1, r, r, CW);
+                Self::line(s, x1, h - r);
+                Self::arc(s, x1 - r, h, r, CW);
+                Self::line(s, x0 + r, h);
+                Self::arc(s, x0, h - r, r, CW);
+                Self::line(s, x0, r);
+                Self::arc(s, x0 + r, 0.0, r, CW);
+                // SAFETY: sink terbuka.
+                unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
+            });
+        }
         let r = r.min(h / 2.0).max(0.0);
         let ear = EAR.min(h - r);
         self.path(|s| {

@@ -15,6 +15,7 @@ mod briefing;
 mod commands;
 mod context;
 mod crashlog;
+mod dictate;
 mod ear;
 mod guesses;
 mod hands;
@@ -96,9 +97,11 @@ pub fn run() {
             handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
             overlay::setup(
+                &handle,
                 current.island_fullscreen_line,
                 current.island_clock,
                 current.island_battery,
+                current.island_style,
             );
             overlay::set_mascot(current.mascot_fps, current.mascot_expressive);
             overlay::greet(&mascot::greeting(
@@ -109,6 +112,11 @@ pub fn run() {
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");
             }
+            dictate::start(
+                &handle,
+                current.dictation_enabled,
+                &current.dictation_hotkey,
+            );
 
             // Dulu: bisa mengganti prefix yang tidak punya model wake word sebelum telinga mulai.
             setup::first_run(&handle);

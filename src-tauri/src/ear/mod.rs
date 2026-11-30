@@ -75,9 +75,18 @@ struct ArmState {
 }
 
 #[derive(Default)]
+struct DictateState {
+    active: bool,
+    started_at: Option<Instant>,
+    finish: bool,
+    cancel: bool,
+}
+
+#[derive(Default)]
 pub struct Ear {
     generation: AtomicU64,
     arm: Mutex<ArmState>,
+    dictate: Mutex<DictateState>,
     status: Mutex<EarStatus>,
 }
 
@@ -127,6 +136,78 @@ impl Ear {
 
     pub fn status(&self) -> EarStatus {
         self.status.lock().unwrap().clone()
+    }
+
+    pub fn start_dictation(&self) -> bool {
+        let mut st = self.dictate.lock().unwrap();
+        if st.active {
+            return false;
+        }
+        st.active = true;
+        st.started_at = Some(Instant::now());
+        st.finish = false;
+        st.cancel = false;
+        drop(st);
+        self.disarm();
+        true
+    }
+
+    pub fn finish_dictation(&self) {
+        let mut st = self.dictate.lock().unwrap();
+        if st.active {
+            st.finish = true;
+        }
+    }
+
+    pub fn cancel_dictation(&self) {
+        let mut st = self.dictate.lock().unwrap();
+        if st.active || st.finish {
+            st.active = false;
+            st.finish = false;
+            st.cancel = true;
+            st.started_at = None;
+        }
+    }
+
+    fn take_dictate_action(&self) -> (bool, Option<Instant>, bool, bool) {
+        let mut st = self.dictate.lock().unwrap();
+        let cancel = std::mem::take(&mut st.cancel);
+        let finish = std::mem::take(&mut st.finish);
+        if finish {
+            st.active = false;
+            st.started_at = None;
+        }
+        (st.active, st.started_at, finish, cancel)
+    }
+}
+
+fn chunk_level(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+    let db = 20.0 * rms.max(1e-6).log10();
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings) {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        assistant::cancel_if_dictating(&app);
+        return;
+    }
+    let final_text = if s.dictation_cleanup {
+        crate::brain::clean_dictation(&text, &s).unwrap_or(text)
+    } else {
+        text
+    };
+    match crate::context::paste_and_restore(&final_text) {
+        Ok(()) => assistant::finish_dictation_done(&app, &final_text),
+        Err(e) => {
+            log::warn!("tempel dikte: {e}");
+            let _ = crate::context::set_clipboard_text(&final_text);
+            assistant::finish_dictation_done(&app, &final_text);
+        }
     }
 }
 
@@ -326,6 +407,8 @@ fn listen(
         Ok(m) => m,
         Err(e) => {
             set_status(app, false, e, None, gpu);
+            ear.disarm();
+            assistant::cancel_if_listening(app);
             // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
             wait_restart(app, gen, Duration::from_secs(5));
             return;
@@ -335,10 +418,10 @@ fn listen(
     let message = if wake.is_some() {
         let mode = match stt {
             _ if whisper.is_some() => "Whisper lokal",
-            cloud::Engine::Groq if crate::brain::api_key("groq").is_some() => {
+            cloud::Engine::Groq if crate::brain::has_api_key("groq") => {
                 "perintah dikenali lewat Groq"
             }
-            cloud::Engine::Gemini if crate::brain::api_key("gemini").is_some() => {
+            cloud::Engine::Gemini if crate::brain::has_api_key("gemini") => {
                 "perintah dikenali lewat Gemini"
             }
             cloud::Engine::Gemini => {
@@ -384,6 +467,9 @@ fn listen(
     let mut segments = 0u32;
     // Peredam gema: hanya ada selama Jarvis bicara.
     let mut echo: Option<EchoState> = None;
+    let mut dictate_buf: Vec<f32> = Vec::new();
+    let mut dictate_cut: Option<Instant> = None;
+    const MAX_DICTATE_SAMPLES: usize = 16_000 * 60;
     // Ambang ketat hanya untuk selama Jarvis bicara. `listen` bisa berhenti di tengah
     // bicara (mis. dibisukan), jadi selalu mulai dari ambang normal.
     if let Some(w) = wake.as_mut() {
@@ -393,19 +479,68 @@ fn listen(
     while ear.generation.load(Ordering::SeqCst) == gen {
         // Dibisukan: kembali ke `run`, yang menutup mikrofon (drop stream) selama bisu.
         if app.state::<Assistant>().is_muted() {
+            ear.cancel_dictation();
+            assistant::cancel_if_dictating(app);
             assistant::cancel_if_listening(app);
             return;
+        }
+        let (dict_active, dict_started, dict_finish, dict_cancel) = ear.take_dictate_action();
+        if dict_cancel {
+            dictate_buf.clear();
+            dictate_cut = None;
+            assistant::cancel_if_dictating(app);
+        } else if dict_finish || (dict_active && dictate_buf.len() >= MAX_DICTATE_SAMPLES) {
+            if dict_active {
+                // Hentikan rekaman batas 60 detik dan proses hasilnya tanpa membatalkan UI.
+                let mut st = ear.dictate.lock().unwrap();
+                st.active = false;
+                st.finish = false;
+                st.started_at = None;
+            }
+            let seg = std::mem::take(&mut dictate_buf);
+            dictate_cut = None;
+            if seg.is_empty() || too_faint(&seg) {
+                assistant::cancel_if_dictating(app);
+            } else {
+                assistant::dictating_busy(app);
+                let settings = app.state::<SettingsStore>().get();
+                let normalized = resample::normalize_speech(&seg);
+                let app_clone = app.clone();
+                if let Some(w) = whisper.as_deref_mut() {
+                    let text = run_whisper(w, &normalized, &settings.language);
+                    std::thread::spawn(move || deliver_dictation(app_clone, text, settings));
+                } else {
+                    std::thread::spawn(move || {
+                        match cloud::transcribe(stt, &normalized, &settings) {
+                            Ok(text) => deliver_dictation(app_clone, text, settings),
+                            Err(err) => {
+                                log::warn!("dikte cepat cloud: {err}");
+                                assistant::cancel_if_dictating(&app_clone);
+                                assistant::say(&app_clone, &err);
+                            }
+                        }
+                    });
+                }
+            }
+        } else if dict_active && dictate_cut.is_none() {
+            dictate_cut = dict_started;
+            vad.reset();
+            showing = false;
+            segment_armed = false;
         }
         // Mikrofon dicabut / headset Bluetooth putus: stream mati tanpa menutup channel.
         if mic.failed() || last_chunk.elapsed() >= MIC_SILENT_LIMIT {
             set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+            ear.cancel_dictation();
+            assistant::cancel_if_dictating(app);
             assistant::cancel_if_listening(app);
             std::thread::sleep(Duration::from_secs(1));
             return;
         }
         // Deteksi headset baru disambungkan/dicabut atau mikrofon pilihan tersambung kembali
         // (hanya saat tidak sedang di tengah ucapan agar perintah tidak terpotong).
-        if !vad.in_speech() && last_device_check.elapsed() >= Duration::from_secs(3) {
+        if !dict_active && !vad.in_speech() && last_device_check.elapsed() >= Duration::from_secs(3)
+        {
             last_device_check = Instant::now();
             let retry_due = Instant::now() >= retry_at;
             if let Some(wanted) = s.mic_device.as_deref() {
@@ -445,9 +580,8 @@ fn listen(
                 return;
             }
         };
-        // Jika Jarvis baru saja dibangunkan (Ctrl+Space, wake word, atau pertanyaan balik),
-        // cek ulang tepat setelah chunk diterima agar sampel sebelum aktivasi selalu dibuang
-        // sebelum sempat masuk ke VAD.
+        // Jika Jarvis baru saja dibangunkan (Ctrl+Space, wake word, pertanyaan balik, atau dikte),
+        // cek ulang tepat setelah chunk diterima agar sampel sebelum aktivasi selalu dibuang.
         let (cur_arm_seq, cur_armed_at) = ear.arm_snapshot();
         if cur_arm_seq != last_arm_seq {
             last_arm_seq = cur_arm_seq;
@@ -455,10 +589,20 @@ fn listen(
             vad.reset();
             segment_armed = false;
         }
-        let chunk = match min_chunk_at {
+        let active_cut = if dict_active {
+            dictate_cut.take()
+        } else {
+            min_chunk_at
+        };
+        let chunk = match active_cut {
             Some(cut) => match trim_pre_activation(chunk_at, raw_chunk, mic.rate, cut) {
                 Some(kept) => kept,
-                None => continue,
+                None => {
+                    if dict_active {
+                        dictate_cut = Some(cut);
+                    }
+                    continue;
+                }
             },
             None => raw_chunk,
         };
@@ -501,6 +645,12 @@ fn listen(
         }
 
         let audio = resampler.process(&chunk);
+        if dict_active {
+            crate::mascot::set_mic_level(chunk_level(&audio));
+            let room = MAX_DICTATE_SAMPLES.saturating_sub(dictate_buf.len());
+            dictate_buf.extend_from_slice(&audio[..audio.len().min(room)]);
+            continue;
+        }
         // Bunyi "ting" tanda Jarvis siap jangan sampai terdengar sebagai awal ucapan.
         if app.state::<crate::voice::Voice>().is_chiming() {
             continue;
@@ -528,13 +678,13 @@ fn listen(
                 }
             }
         }
-        // Whisper hanya bekerja setelah dipanggil (wake word atau Ctrl+Space).
+        // Whisper & Silero penuh hanya bekerja setelah dipanggil (atau bila model wake word belum ada).
         let whisper_on = ear.is_armed();
         if whisper_on && vad.in_speech() {
             segment_armed = true;
         }
-
-        let events = vad.push(&audio);
+        let detect_speech = wake.is_none() || whisper_on || segment_armed || vad.in_speech();
+        let events = vad.push_mode(&audio, detect_speech);
         // Level untuk maskot di pulau (mendengar mengikuti volume suaramu).
         crate::mascot::set_mic_level(vad.level());
         for event in events {

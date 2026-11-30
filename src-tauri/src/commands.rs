@@ -29,7 +29,23 @@ pub fn save_settings(
     if settings.hotkey != old.hotkey {
         hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
     }
+    if settings.dictation_enabled
+        && crate::dictate::parse_trigger(&settings.dictation_hotkey).is_none()
+    {
+        return Err(format!(
+            "Pintasan dikte \"{}\" tidak valid.",
+            settings.dictation_hotkey
+        ));
+    }
     let saved = store.set(settings)?;
+    if saved.island_style != old.island_style {
+        crate::overlay::set_style(saved.island_style);
+    }
+    if saved.dictation_enabled != old.dictation_enabled
+        || saved.dictation_hotkey != old.dictation_hotkey
+    {
+        crate::dictate::configure(&app, saved.dictation_enabled, &saved.dictation_hotkey);
+    }
     if saved.island_fullscreen_line != old.island_fullscreen_line {
         crate::overlay::set_fullscreen_line(saved.island_fullscreen_line);
     }

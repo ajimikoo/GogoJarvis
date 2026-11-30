@@ -14,6 +14,16 @@ pub enum OverlayPosition {
     Bottom,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum IslandStyle {
+    /// Menempel pada tepi atas layar dengan telinga cekung.
+    #[default]
+    Notch,
+    /// Pil mengambang dengan keempat sudut membulat di tepi atas layar.
+    Capsule,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Acceleration {
@@ -135,6 +145,8 @@ pub struct Settings {
     /// Tidak dipakai lagi sejak overlay jadi pulau native di tepi atas layar; disimpan
     /// supaya config lama tetap terbaca.
     pub overlay_position: OverlayPosition,
+    /// Pulau: bentuk fisik Dynamic Island ("notch" atau "capsule").
+    pub island_style: IslandStyle,
     /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
     pub island_media: bool,
     /// Pulau: tampilkan lirik sinkron (opt-in via LRCLIB + cache lokal) saat memutar lagu.
@@ -167,6 +179,12 @@ pub struct Settings {
     pub alarm_custom_tones: Vec<CustomRingtone>,
     /// Daftar alias kontak + nomor WhatsApp untuk pengiriman pesan akurat.
     pub contacts: Vec<ContactAlias>,
+    /// Dikte cepat: tahan pintasan di aplikasi mana pun untuk berbicara lalu tempel hasilnya.
+    pub dictation_enabled: bool,
+    /// Tombol yang ditahan untuk dikte cepat (mis. "RightCtrl", "Ctrl+Win", "RightAlt", "Pause", "F8").
+    pub dictation_hotkey: String,
+    /// Rapikan tanda baca & kapitalisasi hasil dikte dengan AI sebelum ditempel.
+    pub dictation_cleanup: bool,
     /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
     pub island_fullscreen_line: bool,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
@@ -243,6 +261,7 @@ impl Default for Settings {
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
+            island_style: IslandStyle::Notch,
             island_media: true,
             island_lyrics: false,
             island_volume_hud: true,
@@ -258,6 +277,9 @@ impl Default for Settings {
             alarm_ringtone: "classic".into(),
             alarm_custom_tones: Vec::new(),
             contacts: Vec::new(),
+            dictation_enabled: true,
+            dictation_hotkey: "RightCtrl".into(),
+            dictation_cleanup: false,
             island_fullscreen_line: true,
             glass_opacity: 40,
             hide_after_secs: 4,
@@ -347,6 +369,8 @@ impl Settings {
         if self.hotkey.trim().is_empty() {
             self.hotkey = Settings::default().hotkey;
         }
+        self.dictation_hotkey = crate::dictate::normalize_spec(&self.dictation_hotkey)
+            .unwrap_or_else(|| Settings::default().dictation_hotkey);
         self.music_dir = self.music_dir.trim().to_string();
         self.briefing_city = self.briefing_city.trim().to_string();
         self.briefing_calendar = self.briefing_calendar.trim().to_string();
@@ -517,5 +541,24 @@ mod tests {
         assert!(!def.read_incoming_messages);
         assert!(def.island_update_notif);
         assert_eq!(def.alarm_ringtone, "classic");
+        assert_eq!(def.island_style, IslandStyle::Notch);
+        assert!(def.dictation_enabled);
+        assert_eq!(def.dictation_hotkey, "RightCtrl");
+        assert!(!def.dictation_cleanup);
+    }
+
+    #[test]
+    fn island_style_and_dictation_hotkey_sanitize_properly() {
+        let parsed: Settings =
+            toml::from_str("island_style = \"capsule\"\ndictation_hotkey = \"ctrl + win\"")
+                .unwrap();
+        let clean = parsed.sanitized();
+        assert_eq!(clean.island_style, IslandStyle::Capsule);
+        assert_eq!(clean.dictation_hotkey, "Ctrl+Win");
+
+        let fallback = toml::from_str::<Settings>("dictation_hotkey = \"invalid-xyz\"")
+            .unwrap()
+            .sanitized();
+        assert_eq!(fallback.dictation_hotkey, "RightCtrl");
     }
 }

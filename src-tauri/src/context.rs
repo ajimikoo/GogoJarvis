@@ -79,27 +79,27 @@ pub fn active_window() -> Option<(String, String)> {
 }
 
 #[cfg(windows)]
+unsafe fn open_clipboard_retry() -> bool {
+    use windows_sys::Win32::System::DataExchange::OpenClipboard;
+    for _ in 0..5 {
+        if OpenClipboard(std::ptr::null_mut()) != 0 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+#[cfg(windows)]
 pub fn clipboard_text() -> Option<String> {
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable,
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
     // SAFETY: clipboard dibuka, datanya disalin selagi terkunci, lalu dilepas dan ditutup.
     unsafe {
-        if IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 {
-            return None;
-        }
-        // Aplikasi lain bisa sedang memegang clipboard: coba beberapa kali.
-        let mut opened = false;
-        for _ in 0..5 {
-            if OpenClipboard(std::ptr::null_mut()) != 0 {
-                opened = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        if !opened {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 || !open_clipboard_retry() {
             return None;
         }
         let handle = GetClipboardData(CF_UNICODETEXT);
@@ -128,12 +128,39 @@ pub fn clipboard_text() -> Option<String> {
     None
 }
 
-/// Tulis teks ke clipboard Windows (`CF_UNICODETEXT`).
 #[cfg(windows)]
-pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+unsafe fn set_dword_format(name: &str, value: u32) {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{RegisterClipboardFormatW, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let fmt = RegisterClipboardFormatW(wide.as_ptr());
+    if fmt == 0 {
+        return;
+    }
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of::<u32>());
+    if hmem.is_null() {
+        return;
+    }
+    let ptr = GlobalLock(hmem) as *mut u32;
+    if ptr.is_null() {
+        GlobalFree(hmem);
+        return;
+    }
+    *ptr = value;
+    GlobalUnlock(hmem);
+    if SetClipboardData(fmt, hmem).is_null() {
+        GlobalFree(hmem);
+    }
+}
+
+#[cfg(windows)]
+fn set_clipboard_internal(text: &str, private: bool) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, SetClipboardData,
     };
     use windows_sys::Win32::System::Memory::{
         GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
@@ -143,15 +170,7 @@ pub fn set_clipboard_text(text: &str) -> Result<(), String> {
     let bytes = wide.len() * std::mem::size_of::<u16>();
     // SAFETY: membuka clipboard, mengalokasikan buffer global UTF-16, lalu menyerahkannya ke Windows.
     unsafe {
-        let mut opened = false;
-        for _ in 0..5 {
-            if OpenClipboard(std::ptr::null_mut()) != 0 {
-                opened = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        if !opened {
+        if !open_clipboard_retry() {
             return Err("Clipboard sedang dipakai aplikasi lain.".into());
         }
         let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -171,6 +190,10 @@ pub fn set_clipboard_text(text: &str) -> Result<(), String> {
         let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
         if !ok {
             GlobalFree(hmem);
+        } else if private {
+            // Jauhkan tempelan dikte sementara dari Riwayat Clipboard & sinkronisasi cloud Windows.
+            set_dword_format("CanIncludeInClipboardHistory", 0);
+            set_dword_format("CanUploadToCloudClipboard", 0);
         }
         CloseClipboard();
         if ok {
@@ -181,8 +204,80 @@ pub fn set_clipboard_text(text: &str) -> Result<(), String> {
     }
 }
 
+/// Tulis teks ke clipboard Windows (`CF_UNICODETEXT`).
+#[cfg(windows)]
+pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+    set_clipboard_internal(text, false)
+}
+
 #[cfg(not(windows))]
 pub fn set_clipboard_text(_text: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn send_ctrl_v() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    };
+    const VK_CONTROL: u16 = 0x11;
+    const VK_V: u16 = 0x56;
+    let key = |vk: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [
+        key(VK_CONTROL, 0),
+        key(VK_V, 0),
+        key(VK_V, KEYEVENTF_KEYUP),
+        key(VK_CONTROL, KEYEVENTF_KEYUP),
+    ];
+    // SAFETY: array statis empat event keyboard valid selama pemanggilan.
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        ) == inputs.len() as u32
+    }
+}
+
+/// Tempelkan `text` ke aplikasi yang sedang fokus lewat clipboard sementara (tidak masuk riwayat
+/// clipboard Windows), kirim `Ctrl+V`, lalu pulihkan isi clipboard sebelumnya bila belum berubah.
+#[cfg(windows)]
+pub fn paste_and_restore(text: &str) -> Result<(), String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let previous = clipboard_text();
+    set_clipboard_internal(trimmed, true)?;
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    if !send_ctrl_v() {
+        return Err("Gagal mengirim pintasan tempel (Ctrl+V).".into());
+    }
+    if let Some(prev) = previous {
+        let pasted = trimmed.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            if clipboard_text().as_deref() == Some(pasted.as_str()) {
+                let _ = set_clipboard_internal(&prev, true);
+            }
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn paste_and_restore(_text: &str) -> Result<(), String> {
     Ok(())
 }
 

@@ -3,6 +3,11 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.10.0
+- Dua bentuk fisik Dynamic Island di Pengaturan > Umum (`Notch` yang menempel di tepi atas layar atau `Capsule` yang melayang terpisah), garis layar penuh yang tembus klik sampai disentuh kursor, tatapan Mochi yang mengikuti kursor di zona 360 px saat siaga dan parkir saat tidur, serta seret-lepas file teks, kode, atau gambar ke Dynamic Island untuk diringkas AI.
+- Dikte cepat dengan menahan tombol pemicu (`RightCtrl` bawaan, dapat diubah di Pengaturan > Prefix suara) untuk menempelkan teks ke aplikasi aktif tanpa mengubah clipboard lama, disertai opsi perapian tanda baca lewat AI.
+- Panel tray kini menampilkan tombol pasang saat ada pembaruan dan memangkas memori WebView2 saat tertutup; pembacaan status API key memakai cache RAM, durasi sembunyikan overlay 2 detik di notifikasi kembali berfungsi, dan deteksi VAD melewatkan inferensi Silero ONNX saat wake word belum terpanggil.
+
 ## 0.8.4
 - Dynamic Island di mode pemutar mini kini menyesuaikan lebarnya secara dinamis mengikuti panjang judul lagu atau lirik aktif, dengan posisi jam lebih rapat ke tepi kanan agar tidak menyisakan ruang kosong.
 - Notifikasi pembaruan dan notifikasi Windows di Dynamic Island kini tetap muncul saat jendela aplikasi di-maximize, pembaruan otomatis menunggu Jarvis diam alih-alih melewati siklus 6 jam, dan waktu tampil kartu update hanya dihitung saat benar-benar terlihat di layar.

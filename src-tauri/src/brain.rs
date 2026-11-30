@@ -4,7 +4,8 @@
 //! (`/chat/completions` + tool calling), jadi cukup satu klien. API key disimpan
 //! di Windows Credential Manager, bukan di config.toml.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -57,16 +58,49 @@ pub fn provider(id: &str) -> Option<Provider> {
 
 // ---------- API key ----------
 
+static KEY_PRESENT: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+
+fn key_cache() -> &'static Mutex<HashMap<String, bool>> {
+    KEY_PRESENT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_key(provider: &str, present: bool) {
+    key_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(provider.to_string(), present);
+}
+
 fn entry(provider: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, provider).map_err(|e| e.to_string())
 }
 
 pub fn api_key(provider: &str) -> Option<String> {
-    entry(provider)
-        .ok()?
-        .get_password()
-        .ok()
-        .filter(|k| !k.trim().is_empty())
+    let e = entry(provider).ok()?;
+    match e.get_password() {
+        Ok(k) if !k.trim().is_empty() => {
+            remember_key(provider, true);
+            Some(k)
+        }
+        Ok(_) | Err(keyring::Error::NoEntry) => {
+            remember_key(provider, false);
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// Cek apakah API key tersedia, memakai cache status boolean di RAM agar perpindahan tab
+/// Settings dan pemeriksaan telinga tidak berulang kali memanggil Credential Manager.
+pub fn has_api_key(provider: &str) -> bool {
+    if let Some(&known) = key_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(provider)
+    {
+        return known;
+    }
+    api_key(provider).is_some()
 }
 
 /// Hapus Client ID/Secret Spotify yang tersimpan dari versi lama (fitur itu sudah tidak
@@ -89,12 +123,17 @@ pub fn set_api_key(provider: &str, key: &str) -> Result<(), String> {
     let key = key.trim();
     if key.is_empty() {
         match e.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring::Error::NoEntry) => {
+                remember_key(provider, false);
+                Ok(())
+            }
             Err(err) => Err(format!("API key tidak bisa dihapus: {err}")),
         }
     } else {
         e.set_password(key)
-            .map_err(|err| format!("API key tidak bisa disimpan: {err}"))
+            .map_err(|err| format!("API key tidak bisa disimpan: {err}"))?;
+        remember_key(provider, true);
+        Ok(())
     }
 }
 
@@ -115,14 +154,14 @@ pub fn providers_info() -> Vec<ProviderInfo> {
             name: p.name,
             default_model: p.default_model,
             key_url: p.key_url,
-            has_key: api_key(p.id).is_some(),
+            has_key: has_api_key(p.id),
         })
         .collect()
 }
 
 /// AI siap dipakai: penyedia dipilih dan API key-nya ada.
 pub fn configured(s: &Settings) -> bool {
-    provider(&s.ai_provider).is_some_and(|p| api_key(p.id).is_some())
+    provider(&s.ai_provider).is_some_and(|p| has_api_key(p.id))
 }
 
 // ---------- Percakapan ----------
@@ -1023,7 +1062,24 @@ pub fn ask_streaming(
         None => text.to_string(),
     };
     messages.push(json!({"role": "user", "content": content}));
+    ask_messages(app, text, messages, s, true, true, on_sentence, alive)
+}
 
+#[allow(clippy::too_many_arguments)]
+fn ask_messages(
+    app: &AppHandle,
+    remember_user: &str,
+    messages: Vec<Value>,
+    s: &Settings,
+    with_tools: bool,
+    extract_memory: bool,
+    on_sentence: &dyn Fn(&str),
+    alive: &dyn Fn() -> bool,
+) -> Outcome {
+    if !alive() {
+        return Outcome::default();
+    }
+    let brain = app.state::<Brain>();
     let mut streamed = String::new();
     let mut buf = String::new();
     let mut on_text = |piece: &str, has_calls: bool| {
@@ -1053,7 +1109,7 @@ pub fn ask_streaming(
         Ok(r) => Ok(r),
         Err(e) if streamed.is_empty() => {
             log::info!("streaming AI gagal ({e}); memakai permintaan biasa");
-            tauri::async_runtime::block_on(chat(s, messages, true))
+            tauri::async_runtime::block_on(chat(s, messages, with_tools))
         }
         // Sudah sempat bicara: pakai yang sudah ada daripada mengulang dari awal.
         Err(e) => {
@@ -1081,11 +1137,15 @@ pub fn ask_streaming(
 
     // Jalankan aksi yang diminta AI lewat jalur yang sama dengan perintah suara
     // (termasuk "buka Spotify" + play_pause → putar di Spotify tanpa jeda).
-    let intents: Vec<Intent> = reply
-        .calls
-        .iter()
-        .filter_map(|(name, args)| tool_intent(name, args, s))
-        .collect();
+    let intents: Vec<Intent> = if with_tools {
+        reply
+            .calls
+            .iter()
+            .filter_map(|(name, args)| tool_intent(name, args, s))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let had_calls = !intents.is_empty();
     let mut said = Vec::new();
     let mut combined = Outcome::default();
@@ -1143,9 +1203,204 @@ pub fn ask_streaming(
     if !alive() {
         return Outcome::default();
     }
-    brain.remember(text, &combined.reply);
-    crate::memory::extract_in_background(text, s);
+    brain.remember(remember_user, &combined.reply);
+    if extract_memory {
+        crate::memory::extract_in_background(remember_user, s);
+    }
     combined
+}
+
+/// Rapikan tanda baca & kapitalisasi teks dikte dengan AI (fallback `None` bila gagal/kosong).
+pub fn clean_dictation(text: &str, s: &Settings) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !configured(s) {
+        return None;
+    }
+    let prompt = "Rapikan tanda baca, spasi, dan huruf kapital teks dikte pengguna tanpa \
+                  mengubah kata, bahasa, maupun maknanya. Kembalikan hanya teks hasilnya saja tanpa kutipan.";
+    let messages = vec![
+        json!({"role": "system", "content": prompt}),
+        json!({"role": "user", "content": trimmed}),
+    ];
+    match tauri::async_runtime::block_on(chat(s, messages, false)) {
+        Ok(r) if !r.text.trim().is_empty() => Some(r.text.trim().to_string()),
+        Ok(_) => None,
+        Err(e) => {
+            log::debug!("rapikan dikte AI gagal ({e}), memakai hasil asli");
+            None
+        }
+    }
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const LUT: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(LUT[(n >> 18) & 63] as char);
+        out.push(LUT[(n >> 12) & 63] as char);
+        out.push(if chunk.len() > 1 {
+            LUT[(n >> 6) & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            LUT[n & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+const DROP_TEXT_LIMIT: usize = 24 * 1024;
+const DROP_IMAGE_LIMIT: u64 = 4 * 1024 * 1024;
+
+pub fn prepare_dropped_content(
+    paths: &[std::path::PathBuf],
+    allow_images: bool,
+) -> Result<(String, Value), String> {
+    if paths.is_empty() {
+        return Err("Tidak ada file yang dijatuhkan.".into());
+    }
+    let mut names = Vec::new();
+    let mut text_blocks = Vec::new();
+    let mut parts: Vec<Value> = Vec::new();
+    for path in paths.iter().take(3) {
+        let meta = std::fs::metadata(path)
+            .map_err(|_| format!("File “{}” tidak bisa dibaca.", path.display()))?;
+        if !meta.is_file() {
+            return Err("Untuk sementara, jatuhkan file (bukan folder) ke Dynamic Island.".into());
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let image_mime = match ext.as_str() {
+            "png" => Some("image/png"),
+            "jpg" | "jpeg" => Some("image/jpeg"),
+            "webp" => Some("image/webp"),
+            _ => None,
+        };
+        if let Some(mime) = image_mime {
+            if !allow_images {
+                return Err(format!(
+                    "Analisis gambar (“{name}”) saat ini membutuhkan penyedia AI Gemini."
+                ));
+            }
+            if meta.len() > DROP_IMAGE_LIMIT {
+                return Err(format!("Gambar “{name}” lebih besar dari batas 4 MB."));
+            }
+            let bytes = std::fs::read(path).map_err(|e| format!("Gagal membaca “{name}”: {e}"))?;
+            let b64 = encode_base64(&bytes);
+            parts.push(json!({
+                "type": "image_url",
+                "image_url": { "url": format!("data:{mime};base64,{b64}") }
+            }));
+            names.push(name);
+            continue;
+        }
+        let raw = std::fs::read(path).map_err(|e| format!("Gagal membaca “{name}”: {e}"))?;
+        if raw.iter().take(512).any(|&b| b == 0) {
+            return Err(format!(
+                "File biner “{name}” belum bisa dibaca langsung. Jatuhkan file teks, kode, atau gambar."
+            ));
+        }
+        let truncated = raw.len() > DROP_TEXT_LIMIT;
+        let slice = &raw[..raw.len().min(DROP_TEXT_LIMIT)];
+        let content = String::from_utf8_lossy(slice);
+        let note = if truncated {
+            "\n…(terpotong di 24 KB)"
+        } else {
+            ""
+        };
+        text_blocks.push(format!("[File: {name}]\n{content}{note}"));
+        names.push(name);
+    }
+    let summary_label = names.join(", ");
+    let intro = if parts.is_empty() {
+        format!(
+            "Pengguna menjatuhkan file ({summary_label}) ke Dynamic Island. Ringkas inti dan hal pentingnya dengan singkat dalam bahasa yang sesuai:\n\n{}",
+            text_blocks.join("\n\n")
+        )
+    } else {
+        let extra = if text_blocks.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{}", text_blocks.join("\n\n"))
+        };
+        format!(
+            "Pengguna menjatuhkan file ({summary_label}) ke Dynamic Island. Jelaskan atau ringkas isinya dengan jelas dan singkat.{extra}"
+        )
+    };
+    let user_content = if parts.is_empty() {
+        Value::String(intro)
+    } else {
+        let mut all = vec![json!({"type": "text", "text": intro})];
+        all.extend(parts);
+        Value::Array(all)
+    };
+    Ok((summary_label, user_content))
+}
+
+/// Ringkas atau jelaskan file yang dijatuhkan ke Dynamic Island lewat AI.
+pub fn ask_with_files(
+    app: &AppHandle,
+    paths: &[std::path::PathBuf],
+    s: &Settings,
+    on_sentence: &dyn Fn(&str),
+    alive: &dyn Fn() -> bool,
+) -> Outcome {
+    if !configured(s) {
+        let msg = if s.language == "en" {
+            "Set up an AI provider and API key in Settings > AI Model to inspect dropped files."
+        } else {
+            "Isi penyedia AI dan API key di Pengaturan > Model AI untuk menganalisis file."
+        };
+        return Outcome {
+            reply: msg.into(),
+            action: Some("File".into()),
+            ..Default::default()
+        };
+    }
+    let allow_images = s.ai_provider == "gemini";
+    let (label, content) = match prepare_dropped_content(paths, allow_images) {
+        Ok(v) => v,
+        Err(err) => {
+            return Outcome {
+                reply: err,
+                action: Some("File".into()),
+                ..Default::default()
+            };
+        }
+    };
+    let messages = vec![
+        json!({"role": "system", "content": system_prompt(s)}),
+        json!({"role": "user", "content": content}),
+    ];
+    let mut out = ask_messages(
+        app,
+        &format!("File: {label}"),
+        messages,
+        s,
+        false,
+        false,
+        on_sentence,
+        alive,
+    );
+    if out.action.is_none() {
+        out.action = Some(format!("File · {label}"));
+    }
+    out
 }
 
 /// Permintaan chat streaming dengan model yang sama seperti `chat` (tanpa cadangan model;
@@ -1468,5 +1723,63 @@ mod tests {
             Some("Mau yang mana?")
         );
         assert_eq!(last_question("Sudah."), None);
+    }
+
+    #[test]
+    fn encodes_base64_rfc4648() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"Hello"), "SGVsbG8=");
+    }
+
+    #[test]
+    fn has_api_key_reads_ram_cache() {
+        let name = "__test_ram_cache_provider";
+        remember_key(name, true);
+        assert!(has_api_key(name));
+        remember_key(name, false);
+        assert!(!has_api_key(name));
+    }
+
+    #[test]
+    fn prepare_dropped_content_handles_text_image_and_binary() {
+        let dir = std::env::temp_dir().join(format!("gogojarvis-drop-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let txt = dir.join("catatan.txt");
+        std::fs::write(&txt, "Baris satu\nBaris dua").unwrap();
+        let (label, content) = prepare_dropped_content(std::slice::from_ref(&txt), false).unwrap();
+        assert_eq!(label, "catatan.txt");
+        let s = content.as_str().expect("string payload");
+        assert!(s.contains("[File: catatan.txt]"));
+        assert!(s.contains("Baris dua"));
+
+        let big = dir.join("besar.log");
+        std::fs::write(&big, vec![b'a'; DROP_TEXT_LIMIT + 128]).unwrap();
+        let (_, big_content) = prepare_dropped_content(&[big], false).unwrap();
+        assert!(big_content.as_str().unwrap().contains("terpotong di 24 KB"));
+
+        let png = dir.join("foto.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n").unwrap();
+        let err = prepare_dropped_content(std::slice::from_ref(&png), false).unwrap_err();
+        assert!(err.contains("Gemini"));
+        let (_, img_content) = prepare_dropped_content(&[png], true).unwrap();
+        let parts = img_content.as_array().expect("multimodal array");
+        assert_eq!(parts.len(), 2);
+        assert!(parts[1]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+
+        let bin = dir.join("data.bin");
+        std::fs::write(&bin, [0u8, 1, 2, 3]).unwrap();
+        assert!(prepare_dropped_content(&[bin], true).is_err());
+        assert!(prepare_dropped_content(std::slice::from_ref(&dir), true).is_err());
+        assert!(prepare_dropped_content(&[], true).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

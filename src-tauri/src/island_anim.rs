@@ -4,6 +4,7 @@
 
 use crate::assistant::AssistantState;
 use crate::overlay::{Model, UpdateNotice};
+use crate::settings::IslandStyle;
 
 pub const ANIMATION_MS: u32 = 16;
 
@@ -55,6 +56,36 @@ pub const PLAYER_WIDTH: f32 = 400.0;
 pub const MINI_MAX_WIDTH: f32 = PLAYER_WIDTH;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
+pub const CAPSULE_TOP_GAP: f32 = 8.0;
+pub const CAPSULE_LINE_GAP: f32 = 6.0;
+
+/// Posisi vertikal `y.target` pulau sesuai gaya (`Notch` di y=0 atau `Capsule` mengambang).
+pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
+    if mode == Mode::None {
+        return -(h + 30.0);
+    }
+    match style {
+        IslandStyle::Notch => 0.0,
+        IslandStyle::Capsule => {
+            if mode == Mode::CollapsedLine {
+                CAPSULE_LINE_GAP
+            } else {
+                CAPSULE_TOP_GAP
+            }
+        }
+    }
+}
+
+/// Radius sudut bentuk pulau; pada `Capsule` kartu tinggi dibatasi 22 px agar sudut atas tidak
+/// memotong ikon aplikasi, sementara pil pendek membulat penuh.
+pub fn shape_corner_radius(style: IslandStyle, h: f32, r: f32) -> f32 {
+    let base = r.min(h / 2.0).max(0.0);
+    match style {
+        IslandStyle::Notch => base,
+        IslandStyle::Capsule if h > 60.0 => base.min(22.0),
+        IslandStyle::Capsule => base,
+    }
+}
 
 /// Tata letak sisi kanan pemutar mini yang dihitung dari tepi kanan ke dalam.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -513,5 +544,22 @@ mod tests {
         });
         assert_eq!(select(&m, Maximized, false), Mode::Notify);
         assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+    }
+
+    #[test]
+    fn capsule_and_notch_vertical_offsets_and_radii() {
+        assert_eq!(target_y(IslandStyle::Notch, Mode::Idle, 28.0), 0.0);
+        assert_eq!(
+            target_y(IslandStyle::Capsule, Mode::Idle, 28.0),
+            CAPSULE_TOP_GAP
+        );
+        assert_eq!(
+            target_y(IslandStyle::Capsule, Mode::CollapsedLine, 4.0),
+            CAPSULE_LINE_GAP
+        );
+        assert_eq!(target_y(IslandStyle::Capsule, Mode::None, 36.0), -66.0);
+        assert_eq!(shape_corner_radius(IslandStyle::Notch, 100.0, 28.0), 28.0);
+        assert_eq!(shape_corner_radius(IslandStyle::Capsule, 100.0, 28.0), 22.0);
+        assert_eq!(shape_corner_radius(IslandStyle::Capsule, 36.0, 18.0), 18.0);
     }
 }
