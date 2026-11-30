@@ -183,6 +183,8 @@ struct View {
     place: Glide,
     pose: Pose,
     place_now: Place,
+    /// Kapan pose maskot boleh dimajukan lagi (menurut setelan fps).
+    mascot_due: Instant,
     hit: PlayerHit,
     painted_notify_id: Option<u64>,
     pressed_notify_id: Option<u64>,
@@ -327,6 +329,7 @@ fn run() -> Result<()> {
             place: Glide::new(HIDDEN_PLACE, now),
             pose: mascot::preset(Mood::Idle),
             place_now: HIDDEN_PLACE,
+            mascot_due: now,
             hit: PlayerHit::default(),
             painted_notify_id: None,
             pressed_notify_id: None,
@@ -537,6 +540,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     // Kursor mendekat: bangun.
                     view.idle_since = Instant::now();
                     view.mascot.set_mood(Mood::Idle, Instant::now());
+                    view.mascot_due = Instant::now();
                     view.schedule(ANIMATION_MS);
                 }
                 view.update_gaze([
@@ -737,6 +741,7 @@ impl View {
         ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         self.retarget_mascot(was, now);
+        self.mascot_due = now;
         self.schedule(ANIMATION_MS);
     }
 
@@ -747,20 +752,7 @@ impl View {
         let mode = self.scene.mode;
         let show_batt = model.battery && read_battery_status().is_some();
         let place = match mode {
-            Mode::Idle => {
-                let (w, h, _) = idle_dimensions(model.clock, show_batt);
-                let dx = if model.clock || show_batt {
-                    23.0
-                } else {
-                    w / 2.0
-                };
-                Place {
-                    dx,
-                    cy: h / 2.0,
-                    size: 22.0,
-                    alpha: 1.0,
-                }
-            }
+            Mode::Idle => idle_place(model.clock, show_batt),
             Mode::Compact | Mode::Greet => Place {
                 dx: 24.0,
                 cy: MINI_HEIGHT / 2.0,
@@ -820,7 +812,9 @@ impl View {
         if !self.scene.model.mascot_expressive {
             return Mood::Idle;
         }
-        if self.mascot.mood() == Mood::Sleep || self.idle_since.elapsed() >= SLEEP_AFTER {
+        // Hanya periode siaga yang sedang berjalan yang dihitung: kembali ke Idle setelah
+        // lagu/notifikasi berarti mulai segar lagi (idle_since di-reset di on_model).
+        if self.scene.mode == Mode::Idle && self.idle_since.elapsed() >= SLEEP_AFTER {
             Mood::Sleep
         } else if mascot::is_late(Local::now().hour()) {
             Mood::Late
@@ -979,7 +973,13 @@ impl View {
             }
             Mode::Idle => {
                 let (w, h, r) = idle_dimensions(self.scene.model.clock, show_battery);
-                self.target_size(w, h, r)
+                self.target_size(w, h, r);
+                // Baterai bisa hilang/muncul lewat event daya tanpa on_model: ikut geser.
+                let place = idle_place(self.scene.model.clock, show_battery);
+                if self.place.target().alpha > 0.0 && place != self.place.target() {
+                    self.place.set(place, now);
+                    self.mascot_due = now;
+                }
             }
             Mode::Compact => self.target_size(self.scene.compact_width(), MINI_HEIGHT, 18.0),
             Mode::Greet => {
@@ -1056,7 +1056,21 @@ impl View {
             return;
         }
 
-        let mascot_next = self.step_mascot(now);
+        // Maskot maju menurut jadwalnya sendiri (setelan fps), bukan tiap gambar ulang
+        // kartu; di antaranya pose terakhir dipakai ulang. Lirikan mata tetap halus.
+        let mascot_next = if now >= self.mascot_due
+            || self.gaze.iter().any(Smooth::moving)
+            || (mode == Mode::Idle && self.resting_mood() != self.mascot.target_mood())
+        {
+            let next = self.step_mascot(now);
+            self.mascot_due = now + std::time::Duration::from_millis(u64::from(next.max(1)));
+            next
+        } else {
+            self.mascot_due
+                .saturating_duration_since(now)
+                .as_millis()
+                .max(1) as u32
+        };
         let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
@@ -1366,6 +1380,7 @@ impl View {
                 // Disentuh: goyang senang sebentar (atau bangun dari tidur).
                 self.idle_since = Instant::now();
                 self.mascot.poke(Instant::now());
+                self.mascot_due = Instant::now();
                 self.schedule(ANIMATION_MS);
             }
             return;
@@ -2451,10 +2466,14 @@ impl Painter<'_> {
         })?;
         let stroke = self.stroke()?;
         let ink = |a: f32| self.brush(mascot::INK, a * alpha);
+        // Semua yang bisa gagal dibuat dulu: di antara PushLayer dan PopLayer tidak boleh ada `?`.
+        let cream = self.brush(mascot::CREAM, alpha)?;
+        let peach = self.brush(mascot::PEACH, alpha)?;
+        let outline = ink(1.0)?;
+        let mask: ID2D1Geometry = body.cast()?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw; layer dilepas di blok yang sama.
         unsafe {
-            self.dc
-                .FillGeometry(&body, &self.brush(mascot::CREAM, alpha)?, None);
+            self.dc.FillGeometry(&body, &cream, None);
             let mut layer = D2D1_LAYER_PARAMETERS1 {
                 contentBounds: D2D_RECT_F {
                     left: 0.0,
@@ -2462,18 +2481,17 @@ impl Painter<'_> {
                     right: 200.0,
                     bottom: 200.0,
                 },
-                geometricMask: std::mem::ManuallyDrop::new(Some(body.cast()?)),
+                geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
                 maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 maskTransform: Matrix3x2::identity(),
                 opacity: 1.0,
                 ..Default::default()
             };
             self.dc.PushLayer(&layer, None::<&ID2D1Layer>);
-            self.dc
-                .FillGeometry(&cap, &self.brush(mascot::PEACH, alpha)?, None);
+            self.dc.FillGeometry(&cap, &peach, None);
             self.dc.PopLayer();
             std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
-            self.dc.DrawGeometry(&body, &ink(1.0)?, 10.0, &stroke);
+            self.dc.DrawGeometry(&body, &outline, 10.0, &stroke);
         }
 
         // Mata dan mulut: bentuk lama memudar keluar, bentuk baru memudar masuk.
@@ -3976,6 +3994,17 @@ fn truncate_preview(s: &str, max_chars: usize) -> String {
         format!("{}…", head.trim_end())
     } else {
         head
+    }
+}
+
+/// Letak maskot di pulau siaga: di kiri kalau ada jam/baterai, di tengah kalau sendirian.
+fn idle_place(clock: bool, show_battery: bool) -> Place {
+    let (w, h, _) = idle_dimensions(clock, show_battery);
+    Place {
+        dx: if clock || show_battery { 23.0 } else { w / 2.0 },
+        cy: h / 2.0,
+        size: 22.0,
+        alpha: 1.0,
     }
 }
 

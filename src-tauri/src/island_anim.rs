@@ -210,7 +210,9 @@ pub fn mode_with_display(
     line_hover: bool,
 ) -> Mode {
     let line = window.shows_line(m.fullscreen_line);
-    let mode = mode_of(m, media_hover || (line && line_hover));
+    // Sapaan pembuka tidak pernah muncul di atas aplikasi layar penuh, termasuk saat garis disorot.
+    let greet = window != WindowMode::Fullscreen;
+    let mode = pick_mode(m, media_hover || (line && line_hover), greet);
     if line && !line_hover {
         // Saat jendela hanya di-maximize, notifikasi sementara dan kabar update tetap muncul.
         if window == WindowMode::Maximized
@@ -236,7 +238,12 @@ pub fn mode_with_display(
     }
 }
 
+#[cfg(test)]
 pub fn mode_of(m: &Model, hover: bool) -> Mode {
+    pick_mode(m, hover, true)
+}
+
+fn pick_mode(m: &Model, hover: bool, greet: bool) -> Mode {
     if m.active && m.assistant.state != AssistantState::Idle {
         let asking =
             m.assistant.state == AssistantState::Listening && !m.assistant.reply.is_empty();
@@ -245,10 +252,10 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         } else {
             Mode::Card
         }
-    } else if m
-        .greeting
-        .as_ref()
-        .is_some_and(|g| g.until > std::time::Instant::now())
+    } else if greet
+        && m.greeting
+            .as_ref()
+            .is_some_and(|g| g.until > std::time::Instant::now())
     {
         Mode::Greet
     } else if m.notification.is_some() {
@@ -406,6 +413,33 @@ mod tests {
         assert_eq!(paused_all.battery_center_offset, Some(46.0));
         assert_eq!(paused_all.clock_right_offset, Some(64.0));
         assert_eq!(paused_all.right_reserve, 110.0);
+    }
+
+    #[test]
+    fn greeting_never_shows_over_fullscreen() {
+        let mut m = Model {
+            fullscreen_line: true,
+            greeting: Some(crate::overlay::Greeting {
+                text: "Pagi!".into(),
+                until: std::time::Instant::now() + std::time::Duration::from_secs(5),
+            }),
+            ..Model::default()
+        };
+        use WindowMode::{Fullscreen, Normal};
+        assert_eq!(mode_with_display(&m, false, Normal, false), Mode::Greet);
+        assert_eq!(mode_with_display(&m, false, Fullscreen, true), Mode::Idle);
+        m.notification = Some(crate::overlay::NotificationBanner {
+            id: 1,
+            app: "Discord".into(),
+            title: "Pesan baru".into(),
+            body: "Halo".into(),
+            accent: 0x5865f2,
+            icon: None,
+        });
+        assert_eq!(mode_with_display(&m, false, Fullscreen, true), Mode::Notify);
+        m.fullscreen_line = false;
+        m.notification = None;
+        assert_eq!(mode_with_display(&m, false, Fullscreen, false), Mode::None);
     }
 
     #[test]
