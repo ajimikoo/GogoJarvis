@@ -144,7 +144,10 @@ pub fn handle(
             | Intent::PlayLocal(_)
             | Intent::Remember(_)
             | Intent::Weather(_)
-            | Intent::CopyText(_) => !has_sequence_joiner(text),
+            | Intent::CopyText(_)
+            | Intent::BrightnessUp(_)
+            | Intent::BrightnessDown(_)
+            | Intent::BrightnessSet(_) => !has_sequence_joiner(text),
             Intent::SetAlarmAt { label, .. } | Intent::SetAlarmIn { label, .. } => {
                 !label.is_empty() && !has_sequence_joiner(text)
             }
@@ -663,16 +666,36 @@ fn prepare_send_message(
     settings: &Settings,
     l: &Lang,
 ) -> Outcome {
-    let clean = chat_ui::sanitize_chat_text(text);
-    if clean.is_empty() {
-        return Outcome::say(l.t(
-            "Pesan apa yang mau saya kirim?",
-            "What message should I send?",
-        ));
+    let mut clean = chat_ui::sanitize_chat_text(text);
+    let mut resolved_recipient: Option<String> = recipient
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    // Jika penerima belum terdeteksi dari kata "di WhatsApp", cocokkan dengan daftar kontak
+    // tersimpan di Pengaturan (mis. "kirim pesan ada apa ke Alvin" atau "ke Alvin Ti halo").
+    if resolved_recipient.is_none() {
+        if let Some((extracted_msg, contact_name)) =
+            chat_ui::resolve_contact_in_message(&clean, &settings.contacts)
+        {
+            clean = chat_ui::sanitize_chat_text(&extracted_msg);
+            resolved_recipient = Some(contact_name);
+        }
     }
-    let (chat, target_name) = if let Some(person) =
-        recipient.map(str::trim).filter(|s| !s.is_empty())
-    {
+
+    if clean.is_empty() {
+        return Outcome::say(match resolved_recipient.as_deref() {
+            Some(person) if l.0 => format!("What message should I send to {person}?"),
+            Some(person) => format!("Pesan apa yang mau saya kirim ke {person}?"),
+            None => l
+                .t(
+                    "Pesan apa yang mau saya kirim?",
+                    "What message should I send?",
+                )
+                .to_string(),
+        });
+    }
+    let (chat, target_name) = if let Some(person) = resolved_recipient.as_deref() {
         match chat_ui::open_whatsapp_contact(person, &settings.contacts) {
             Ok((c, resolved)) => (c, Some(resolved)),
             Err(e) => return Outcome::say(e),
@@ -684,6 +707,19 @@ fn prepare_send_message(
                 "Open a WhatsApp or Discord chat on screen first, or specify a WhatsApp contact name.",
             ));
         };
+        if !chat_ui::has_open_composer(c.hwnd) {
+            return Outcome::say(if l.0 {
+                format!(
+                    "Open a chat conversation in {} first, or mention the WhatsApp contact name.",
+                    c.app
+                )
+            } else {
+                format!(
+                    "Buka dulu salah satu ruang chat di {}, atau sebutkan nama kontak WhatsApp-nya.",
+                    c.app
+                )
+            });
+        }
         (c, None)
     };
     let prompt = match target_name.as_deref() {
@@ -1284,5 +1320,18 @@ mod tests {
         assert!(is_spotify_target("spotifai"));
         assert!(is_spotify_target("spotify music"));
         assert!(!is_spotify_target("chrome"));
+    }
+
+    #[test]
+    fn keeps_brightness_when_whisper_splits_naikkan_as_naik_dan() {
+        let s = Settings::default();
+        assert_eq!(
+            intent::parse("Naik dan kecerahan 10", &s.commands),
+            Intent::BrightnessUp(10)
+        );
+        // "kirim pesan ke Alvin" tanpa isi pesan -> minta isi pesan untuk Alvin, bukan suruh buka chat.
+        let ask = handle("kirim pesan ke Alvin", &s, None, &|| true);
+        assert!(ask.reply.contains("Alvin"));
+        assert!(ask.reply.contains("Pesan apa"));
     }
 }

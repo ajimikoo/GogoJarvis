@@ -116,6 +116,137 @@ pub fn active_chat_window() -> Option<ChatWindow> {
     })
 }
 
+/// True bila jendela chat target memiliki kotak ketik pesan yang terbuka (bukan halaman daftar chat).
+pub fn has_open_composer(hwnd: isize) -> bool {
+    imp::composer_name(hwnd).is_some()
+}
+
+fn word_spans(s: &str) -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    let mut start = None;
+    for (i, c) in s.char_indices() {
+        if c.is_whitespace() {
+            if let Some(st) = start.take() {
+                v.push((st, i));
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start {
+        v.push((st, s.len()));
+    }
+    v
+}
+
+/// Cocokkan kandidat nama kontak pada batas kata tanpa memakan teks pesan sesudahnya
+/// (tidak mengizinkan `query.starts_with(alias)` yang terlalu panjang).
+fn match_contact_token<'a>(query: &str, contacts: &'a [ContactAlias]) -> Option<&'a ContactAlias> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(exact) = contacts.iter().find(|c| c.name.trim().to_lowercase() == q) {
+        return Some(exact);
+    }
+    if let Some(prefix) = contacts.iter().find(|c| {
+        let name = c.name.trim().to_lowercase();
+        !name.is_empty() && name.starts_with(&q)
+    }) {
+        return Some(prefix);
+    }
+    contacts
+        .iter()
+        .filter_map(|c| {
+            let score = jaro_winkler(&q, &c.name.trim().to_lowercase());
+            (score >= 0.88).then_some((score, c))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, c)| c)
+}
+
+/// Ekstrak nama kontak tersimpan di Pengaturan dari isi pesan jika pengguna tidak menyebut
+/// "di WhatsApp" (mis. `"ke Alvin Ti ada apa"` atau `"ada apa ke Alvin"`).
+pub fn resolve_contact_in_message(
+    text: &str,
+    contacts: &[ContactAlias],
+) -> Option<(String, String)> {
+    if contacts.is_empty() {
+        return None;
+    }
+    let trimmed = text.trim();
+    let spans = word_spans(trimmed);
+    if spans.len() < 2 {
+        return None;
+    }
+
+    // 1. Awalan "ke <alias>[,|:|;| bilang| isinya] <pesan>" atau "to <alias> <pesan>".
+    let first_word = &trimmed[spans[0].0..spans[0].1];
+    if first_word.eq_ignore_ascii_case("ke") || first_word.eq_ignore_ascii_case("to") {
+        let after = trimmed[spans[0].1..].trim_start();
+        let after_spans = word_spans(after);
+        let max_alias_words = contacts
+            .iter()
+            .map(|c| c.name.split_whitespace().count())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let max_words = after_spans.len().min(max_alias_words);
+        // Pilih kecocokan alias terpanjang pada batas kata, lalu simpan sisa teks sebagai pesan.
+        for count in (1..=max_words).rev() {
+            let end = after_spans[count - 1].1;
+            let cand = after[..end].trim_matches(|c: char| !c.is_alphanumeric());
+            if let Some(alias) = match_contact_token(cand, contacts) {
+                let mut rest = after[end..].trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-')
+                });
+                let rest_spans = word_spans(rest);
+                if let Some(&(s0, e0)) = rest_spans.first() {
+                    let conn = rest[s0..e0].to_ascii_lowercase();
+                    if matches!(
+                        conn.as_str(),
+                        "bilang"
+                            | "bahwa"
+                            | "dengan"
+                            | "isinya"
+                            | "isi"
+                            | "pesan"
+                            | "saying"
+                            | "that"
+                            | "with"
+                    ) && rest_spans.len() >= 2
+                    {
+                        rest = rest[e0..].trim_start();
+                    }
+                }
+                return Some((rest.trim().to_string(), alias.name.clone()));
+            }
+        }
+    }
+
+    // 2. Akhiran "<pesan> ke <alias>" atau "<pesan> to <alias>" (pakai offset asli UTF-8).
+    let clean_end = trimmed.trim_end_matches(['.', '!', '?']).trim_end();
+    let end_spans = word_spans(clean_end);
+    for idx in (1..end_spans.len().saturating_sub(1)).rev() {
+        let w = &clean_end[end_spans[idx].0..end_spans[idx].1];
+        if !w.eq_ignore_ascii_case("ke") && !w.eq_ignore_ascii_case("to") {
+            continue;
+        }
+        let cand = clean_end[end_spans[idx].1..]
+            .trim()
+            .trim_matches(|c: char| !c.is_alphanumeric());
+        if let Some(alias) = match_contact_token(cand, contacts) {
+            let msg = clean_end[..end_spans[idx].0]
+                .trim()
+                .trim_end_matches([',', ':', ';'])
+                .trim();
+            return Some((msg.to_string(), alias.name.clone()));
+        }
+    }
+
+    None
+}
+
 /// Cocokkan nama kontak yang diucapkan dengan daftar alias kontak di Pengaturan.
 pub fn match_contact_alias<'a>(
     query: &str,
@@ -226,7 +357,7 @@ fn wait_for_whatsapp_contact_chat(
     while std::time::Instant::now() < deadline {
         let ready = find_whatsapp_window().and_then(|win| {
             let (app, identity) = identify_chat_window(&win)?;
-            if app != "WhatsApp" || imp::composer_name(win.id).is_none() {
+            if app != "WhatsApp" || identity.ends_with('|') {
                 return None;
             }
             let verified = identity_matches_contact(&identity, hints)
@@ -270,7 +401,7 @@ pub fn open_whatsapp_contact(
                 .map_err(|e| format!("Gagal membuka WhatsApp untuk {}: {e}", alias.name))?;
             let hints = [alias.name.as_str(), phone.as_str()];
             if let Some(chat) =
-                wait_for_whatsapp_contact_chat(5500, prev_identity.as_deref(), &hints)
+                wait_for_whatsapp_contact_chat(8000, prev_identity.as_deref(), &hints)
             {
                 let _ = close::focus_window(chat.hwnd);
                 return Ok((chat, alias.name.clone()));
@@ -363,6 +494,8 @@ pub fn score_input_candidate(name: &str, is_edit: bool, bottom: i32, win_bottom:
         "reply",
         "chat",
         "kirim",
+        "composer",
+        "inputbar",
     ];
     if explicit || HINTS.iter().any(|w| lower.contains(w)) {
         score += 200;
@@ -372,6 +505,24 @@ pub fn score_input_candidate(name: &str, is_edit: bool, bottom: i32, win_bottom:
         score += ratio;
     }
     score
+}
+
+/// True bila teks yang terbaca dari kotak ketik hanyalah teks placeholder kosong
+/// (mis. `"Type a message"` / `"Ketik pesan"` pada editor Lexical WhatsApp WebView2).
+pub fn is_composer_placeholder(text: &str, placeholder_name: &str) -> bool {
+    let is_blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}');
+    let v = text.trim_matches(is_blank);
+    if v.is_empty() || v.eq_ignore_ascii_case(placeholder_name.trim()) {
+        return true;
+    }
+    let lower = v.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "type a message" | "ketik pesan" | "tulis pesan" | "write a message"
+    ) || lower.starts_with("type to ")
+        || lower.starts_with("ketik ke ")
+        || lower.starts_with("message @")
+        || lower.starts_with("message #")
 }
 
 fn verify_target_active(
@@ -422,11 +573,11 @@ pub fn send_to_window(
             ));
         }
     }
-    // Verifikasi ulang sebelum mengetik dan sebelum menekan Enter agar keystroke tidak
-    // pernah jatuh ke jendela lain yang merebut fokus.
+    // Verifikasi ulang identitas ruang chat sebelum mengetik dan sebelum menekan Enter
+    // agar keystroke tidak pernah jatuh ke ruang chat/jendela lain.
     verify_target_active(hwnd, expected_app, expected_identity)?;
     system::type_text(&clean)?;
-    std::thread::sleep(std::time::Duration::from_millis(60));
+    std::thread::sleep(std::time::Duration::from_millis(80));
     verify_target_active(hwnd, expected_app, expected_identity)?;
     if !imp::is_composer_focused(hwnd) {
         return Err("Fokus berpindah dari kotak pesan sebelum dikirim.".into());
@@ -444,8 +595,8 @@ enum ComposerReady {
 #[cfg(windows)]
 mod imp {
     use super::{
-        identity_matches_contact, score_input_candidate, score_search_candidate, system,
-        ComposerReady, COMPOSER_MIN_SCORE,
+        identity_matches_contact, is_composer_placeholder, score_input_candidate,
+        score_search_candidate, system, ComposerReady, COMPOSER_MIN_SCORE,
     };
     use strsim::jaro_winkler;
     use windows::core::Interface;
@@ -453,14 +604,145 @@ mod imp {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
+    use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-        IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
-        TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_DocumentControlTypeId,
-        UIA_EditControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
-        UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_ValuePatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
+        IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
+        IUIAutomationValuePattern, TreeScope_Descendants, UIA_ButtonControlTypeId,
+        UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+        UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_SelectionItemPatternId,
+        UIA_TextControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GA_ROOT,
+        GA_ROOTOWNER,
+    };
+
+    fn hwnd_belongs_to_root(child: HWND, root: HWND) -> bool {
+        if child.0.is_null() {
+            return false;
+        }
+        if child == root {
+            return true;
+        }
+        // SAFETY: `GetAncestor` baca-saja terhadap handle jendela valid.
+        unsafe { GetAncestor(child, GA_ROOT) == root || GetAncestor(child, GA_ROOTOWNER) == root }
+    }
+
+    /// Pastikan elemen UIA berada di dalam `raw_hwnd`, termasuk proses anak WebView2/Electron
+    /// (mis. `msedgewebview2.exe` di dalam `WhatsApp.Root.exe`).
+    fn element_in_window(
+        uia: &IUIAutomation,
+        el: &IUIAutomationElement,
+        raw_hwnd: HWND,
+        target_pid: u32,
+    ) -> bool {
+        // SAFETY: traversal baca-saja pada pohon UIA untuk memverifikasi induk jendela.
+        unsafe {
+            if el
+                .CurrentProcessId()
+                .ok()
+                .is_some_and(|p| p as u32 == target_pid)
+            {
+                return true;
+            }
+            if el
+                .CurrentNativeWindowHandle()
+                .ok()
+                .is_some_and(|h| hwnd_belongs_to_root(h, raw_hwnd))
+            {
+                return true;
+            }
+            let Ok(walker) = uia.RawViewWalker() else {
+                return false;
+            };
+            let root_el = uia.ElementFromHandle(raw_hwnd).ok();
+            let mut cur = el.clone();
+            for _ in 0..32 {
+                let Ok(parent) = walker.GetParentElement(&cur) else {
+                    break;
+                };
+                if parent
+                    .CurrentNativeWindowHandle()
+                    .ok()
+                    .is_some_and(|h| hwnd_belongs_to_root(h, raw_hwnd))
+                {
+                    return true;
+                }
+                if let Some(root) = root_el.as_ref() {
+                    if uia
+                        .CompareElements(&parent, root)
+                        .is_ok_and(|b| b.as_bool())
+                    {
+                        return true;
+                    }
+                }
+                cur = parent;
+            }
+            false
+        }
+    }
+
+    fn editable_condition(uia: &IUIAutomation) -> windows::core::Result<IUIAutomationCondition> {
+        // SAFETY: membuat kondisi UIA baca-saja untuk menyaring hanya kontrol Edit/Document
+        // di dalam proses target (jauh lebih cepat daripada memindai ribuan node WebView2).
+        unsafe {
+            let c_edit = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_EditControlTypeId.0),
+            )?;
+            let c_doc = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_DocumentControlTypeId.0),
+            )?;
+            uia.CreateOrCondition(&c_edit, &c_doc)
+        }
+    }
+
+    fn list_or_button_condition(
+        uia: &IUIAutomation,
+    ) -> windows::core::Result<IUIAutomationCondition> {
+        // SAFETY: menyaring hanya ListItem / Button di dalam proses target.
+        unsafe {
+            let c_item = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ListItemControlTypeId.0),
+            )?;
+            let c_btn = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ButtonControlTypeId.0),
+            )?;
+            uia.CreateOrCondition(&c_item, &c_btn)
+        }
+    }
+
+    fn header_condition(uia: &IUIAutomation) -> windows::core::Result<IUIAutomationCondition> {
+        // SAFETY: menyaring hanya Text / Button di dalam proses target untuk header chat.
+        unsafe {
+            let c_text = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_TextControlTypeId.0),
+            )?;
+            let c_btn = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ButtonControlTypeId.0),
+            )?;
+            uia.CreateOrCondition(&c_text, &c_btn)
+        }
+    }
+
+    fn element_label(el: &IUIAutomationElement) -> String {
+        // SAFETY: panggilan COM baca-saja.
+        unsafe {
+            let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+            if !name.trim().is_empty() {
+                return name;
+            }
+            el.CurrentAutomationId()
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        }
+    }
 
     fn is_editable_control(el: &IUIAutomationElement) -> Option<bool> {
         // SAFETY: panggilan COM baca-saja pada elemen UIA aktif.
@@ -523,9 +805,7 @@ mod imp {
         let Some(val) = element_text(el) else {
             return false;
         };
-        let is_blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}');
-        let v = val.trim_matches(is_blank);
-        !v.is_empty() && !v.eq_ignore_ascii_case(placeholder_name.trim())
+        !is_composer_placeholder(&val, placeholder_name)
     }
 
     /// Baca URL address bar browser lewat UI Automation (tidak dapat dipalsukan judul tab).
@@ -540,16 +820,18 @@ mod imp {
             let uia: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
             let root = uia.ElementFromHandle(raw_hwnd).ok()?;
-            let cond = uia.CreateTrueCondition().ok()?;
+            let cond = uia
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_EditControlTypeId.0),
+                )
+                .ok()?;
             let all = root.FindAll(TreeScope_Descendants, &cond).ok()?;
             let count = all.Length().unwrap_or(0);
             for i in 0..count {
                 let Ok(el) = all.GetElement(i) else {
                     continue;
                 };
-                if el.CurrentControlType().ok() != Some(UIA_EditControlTypeId) {
-                    continue;
-                }
                 let Ok(r) = el.CurrentBoundingRectangle() else {
                     continue;
                 };
@@ -582,21 +864,19 @@ mod imp {
         uia: &IUIAutomation,
         raw_hwnd: HWND,
         win_rect: RECT,
-    ) -> Result<Option<(String, IUIAutomationElement)>, String> {
-        // SAFETY: traversing elemen UIA jendela target secara baca-saja.
+    ) -> Result<Option<(String, IUIAutomationElement, RECT)>, String> {
+        // SAFETY: traversing elemen UIA Edit/Document jendela target secara baca-saja.
         unsafe {
             let root = uia
                 .ElementFromHandle(raw_hwnd)
                 .map_err(|e| format!("Gagal membaca elemen jendela chat: {e}"))?;
-            let cond = uia
-                .CreateTrueCondition()
-                .map_err(|e| format!("UI Automation: {e}"))?;
+            let cond = editable_condition(uia).map_err(|e| format!("UI Automation: {e}"))?;
             let all = root
                 .FindAll(TreeScope_Descendants, &cond)
                 .map_err(|e| format!("Gagal mencari kotak pesan: {e}"))?;
 
             let win_h = win_rect.bottom - win_rect.top;
-            let mut best: Option<(i32, String, IUIAutomationElement)> = None;
+            let mut best: Option<(i32, String, IUIAutomationElement, RECT)> = None;
             let count = all.Length().unwrap_or(0);
             for i in 0..count {
                 let Ok(el) = all.GetElement(i) else {
@@ -611,18 +891,65 @@ mod imp {
                 if !rect_inside(r, win_rect) {
                     continue;
                 }
-                let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                let name = element_label(&el);
                 let rel_bottom = r.bottom - win_rect.top;
                 let score = score_input_candidate(&name, is_edit, rel_bottom, win_h);
                 let better = match &best {
-                    Some((b, _, _)) => score > *b,
+                    Some((b, _, _, _)) => score > *b,
                     None => true,
                 };
                 if score >= COMPOSER_MIN_SCORE && better {
-                    best = Some((score, name, el));
+                    best = Some((score, name, el, r));
                 }
             }
-            Ok(best.map(|(_, name, el)| (name, el)))
+            Ok(best.map(|(_, name, el, r)| (name, el, r)))
+        }
+    }
+
+    /// Klik aman di dalam kotak pesan (hanya jika `raw_hwnd` masih foreground) lalu kembalikan
+    /// kursor mouse, sebagai cadangan bila `SetFocus()` UIA pada WebView2 belum memindahkan caret.
+    fn click_composer_safe(raw_hwnd: HWND, r: RECT) {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            MOUSEINPUT,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+
+        // SAFETY: hanya mengklik saat jendela target benar-benar di depan dan memulihkan kursor.
+        unsafe {
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return;
+            }
+            let x = r.left + ((r.right - r.left).clamp(16, 80) / 2);
+            let y = (r.top + r.bottom) / 2;
+            let mut prev = POINT { x: 0, y: 0 };
+            let saved = GetCursorPos(&mut prev) != 0;
+            if SetCursorPos(x, y) == 0 {
+                return;
+            }
+            let click = |flags: u32| INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: 0,
+                        dwFlags: flags,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            let inputs = [click(MOUSEEVENTF_LEFTDOWN), click(MOUSEEVENTF_LEFTUP)];
+            let _ = SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            );
+            if saved {
+                let _ = SetCursorPos(prev.x, prev.y);
+            }
         }
     }
 
@@ -639,7 +966,7 @@ mod imp {
             find_best_composer(&uia, raw_hwnd, win_rect)
                 .ok()
                 .flatten()
-                .map(|(name, _)| name)
+                .map(|(name, _, _)| name)
         }
     }
 
@@ -648,6 +975,9 @@ mod imp {
         let raw_hwnd = HWND(hwnd as *mut _);
         // SAFETY: baca-saja pada elemen fokus saat ini.
         unsafe {
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return false;
+            }
             let mut win_rect = RECT::default();
             if GetWindowRect(raw_hwnd, &mut win_rect).is_err() {
                 return false;
@@ -663,23 +993,17 @@ mod imp {
             let Ok(focused) = uia.GetFocusedElement() else {
                 return false;
             };
-            let same_pid = focused
-                .CurrentProcessId()
-                .ok()
-                .is_some_and(|p| p as u32 == target_pid);
+            let in_win = element_in_window(&uia, &focused, raw_hwnd, target_pid);
             let Some(is_edit) = is_editable_control(&focused) else {
                 return false;
             };
             let Ok(r) = focused.CurrentBoundingRectangle() else {
                 return false;
             };
-            let name = focused
-                .CurrentName()
-                .map(|s| s.to_string())
-                .unwrap_or_default();
+            let name = element_label(&focused);
             let rel_bottom = r.bottom - win_rect.top;
             let win_h = win_rect.bottom - win_rect.top;
-            same_pid
+            in_win
                 && rect_inside(r, win_rect)
                 && score_input_candidate(&name, is_edit, rel_bottom, win_h) >= COMPOSER_MIN_SCORE
         }
@@ -701,21 +1025,16 @@ mod imp {
             let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
                 .map_err(|e| format!("UI Automation tidak tersedia: {e}"))?;
 
-            // 1. Jalur cepat: hanya terima elemen fokus jika skornya memenuhi ambang kotak pesan.
+            // 1. Jalur cepat: hanya terima elemen fokus jika berada di dalam jendela target
+            // dan skornya memenuhi ambang kotak pesan.
             if let Ok(focused) = uia.GetFocusedElement() {
-                let same_pid = focused
-                    .CurrentProcessId()
-                    .ok()
-                    .is_some_and(|p| p as u32 == target_pid);
+                let in_win = element_in_window(&uia, &focused, raw_hwnd, target_pid);
                 if let (true, Some(is_edit), Ok(r)) = (
-                    same_pid,
+                    in_win,
                     is_editable_control(&focused),
                     focused.CurrentBoundingRectangle(),
                 ) {
-                    let name = focused
-                        .CurrentName()
-                        .map(|s| s.to_string())
-                        .unwrap_or_default();
+                    let name = element_label(&focused);
                     let rel_bottom = r.bottom - win_rect.top;
                     let win_h = win_rect.bottom - win_rect.top;
                     if rect_inside(r, win_rect)
@@ -731,16 +1050,24 @@ mod imp {
             }
 
             // 2. Cari kotak ketik pesan di dalam jendela chat, cek draf, lalu fokuskan.
-            let Some((name, target)) = find_best_composer(&uia, raw_hwnd, win_rect)? else {
+            let Some((name, target, rect)) = find_best_composer(&uia, raw_hwnd, win_rect)? else {
                 return Ok(ComposerReady::NotFound);
             };
             if has_existing_draft(&target, &name) {
                 return Ok(ComposerReady::HasExistingDraft);
             }
-            target
-                .SetFocus()
-                .map_err(|e| format!("Gagal memfokuskan kotak pesan: {e}"))?;
-            std::thread::sleep(std::time::Duration::from_millis(60));
+            let _ = target.SetFocus();
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            if !is_composer_focused(hwnd) {
+                click_composer_safe(raw_hwnd, rect);
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            if !is_composer_focused(hwnd) {
+                return Err(
+                    "Kotak pesan tidak bisa difokuskan otomatis. Klik kotak ketik lalu coba ulangi."
+                        .into(),
+                );
+            }
             Ok(ComposerReady::Ready)
         }
     }
@@ -823,11 +1150,10 @@ mod imp {
             let root = uia
                 .ElementFromHandle(raw_hwnd)
                 .map_err(|e| format!("Gagal membaca jendela WhatsApp: {e}"))?;
-            let cond = uia
-                .CreateTrueCondition()
-                .map_err(|e| format!("UI Automation: {e}"))?;
+            let search_cond =
+                editable_condition(&uia).map_err(|e| format!("UI Automation: {e}"))?;
             let all = root
-                .FindAll(TreeScope_Descendants, &cond)
+                .FindAll(TreeScope_Descendants, &search_cond)
                 .map_err(|e| format!("Gagal memindai kotak pencarian WhatsApp: {e}"))?;
 
             // 1. Cari kotak Search / Cari di bagian atas WhatsApp.
@@ -846,7 +1172,7 @@ mod imp {
                 if !rect_inside(r, win_rect) {
                     continue;
                 }
-                let name = el.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+                let name = element_label(&el);
                 let score = score_search_candidate(&name, r.top - win_rect.top, win_h);
                 let better = match &best_search {
                     Some((b, _, _)) => score > *b,
@@ -863,18 +1189,30 @@ mod imp {
                 );
             };
 
-            search_el
-                .SetFocus()
-                .map_err(|e| format!("Gagal memfokuskan pencarian WhatsApp: {e}"))?;
+            let _ = search_el.SetFocus();
             std::thread::sleep(std::time::Duration::from_millis(80));
+            click_composer_safe(raw_hwnd, search_rect);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return Err(
+                    "Jendela WhatsApp tidak lagi di depan. Pencarian kontak dibatalkan.".into(),
+                );
+            }
             clear_focused_input();
             std::thread::sleep(std::time::Duration::from_millis(50));
+            if !hwnd_belongs_to_root(GetForegroundWindow(), raw_hwnd) {
+                return Err(
+                    "Jendela WhatsApp tidak lagi di depan. Pencarian kontak dibatalkan.".into(),
+                );
+            }
             system::type_text(query)?;
             std::thread::sleep(std::time::Duration::from_millis(650));
 
             // 2. Cari hasil kontak yang cocok tepat di bawah kotak pencarian.
+            let item_cond =
+                list_or_button_condition(&uia).map_err(|e| format!("UI Automation: {e}"))?;
             let results = root
-                .FindAll(TreeScope_Descendants, &cond)
+                .FindAll(TreeScope_Descendants, &item_cond)
                 .map_err(|e| format!("Gagal membaca hasil pencarian WhatsApp: {e}"))?;
             let needle = query.trim().to_lowercase();
             let mut best_contact: Option<(f64, String, IUIAutomationElement)> = None;
@@ -883,12 +1221,6 @@ mod imp {
                 let Ok(el) = results.GetElement(i) else {
                     continue;
                 };
-                let Ok(ct) = el.CurrentControlType() else {
-                    continue;
-                };
-                if ct != UIA_ListItemControlTypeId && ct != UIA_ButtonControlTypeId {
-                    continue;
-                }
                 let Ok(r) = el.CurrentBoundingRectangle() else {
                     continue;
                 };
@@ -963,7 +1295,7 @@ mod imp {
             let Ok(root) = uia.ElementFromHandle(raw_hwnd) else {
                 return false;
             };
-            let Ok(cond) = uia.CreateTrueCondition() else {
+            let Ok(cond) = header_condition(&uia) else {
                 return false;
             };
             let Ok(all) = root.FindAll(TreeScope_Descendants, &cond) else {
@@ -1123,5 +1455,53 @@ mod tests {
         assert!(score_search_candidate("Cari atau mulai chat baru", 90, 800) > 0);
         assert!(score_search_candidate("Address and search bar", 50, 800) < 0);
         assert!(score_search_candidate("Type a message", 740, 800) < 0);
+    }
+
+    #[test]
+    fn resolves_saved_contacts_without_whatsapp_keyword_and_ignores_placeholders() {
+        let contacts = vec![ContactAlias {
+            name: "Alvin Ti".into(),
+            phone: "6281234567890".into(),
+        }];
+        assert_eq!(
+            resolve_contact_in_message("ke Alvin, ada apa?", &contacts),
+            Some(("ada apa?".into(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("ke Alvin Ti ada apa", &contacts),
+            Some(("ada apa".into(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("ada apa ke Alvin", &contacts),
+            Some(("ada apa".into(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("ke Alvin", &contacts),
+            Some((String::new(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("ke Alvin Ti", &contacts),
+            Some((String::new(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("İ ke Alvin", &contacts),
+            Some(("İ".into(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("aku mau pergi ke pasar", &contacts),
+            None
+        );
+
+        assert!(is_composer_placeholder(
+            "Type a message",
+            "Type to Alvin Ti"
+        ));
+        assert!(is_composer_placeholder("Ketik pesan", "Type to Alvin Ti"));
+        assert!(is_composer_placeholder("\u{200b} ", "Type a message"));
+        assert!(!is_composer_placeholder("pesan", "Type to Alvin Ti"));
+        assert!(!is_composer_placeholder(
+            "halo draft lama",
+            "Type to Alvin Ti"
+        ));
     }
 }
