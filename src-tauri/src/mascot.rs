@@ -1,4 +1,4 @@
-//! Maskot Mochi di Dynamic Island: pose, transisi halus antar-mode, level suara, dan
+//! Maskot Gogo di Dynamic Island: pose, transisi halus antar-mode, level suara, dan
 //! kebiasaan kecil yang membuatnya terasa hidup (kedip acak, disentuh, ngantuk).
 //!
 //! Tidak bergantung Windows supaya bisa dites di semua platform. `island_view` hanya

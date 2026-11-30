@@ -128,7 +128,7 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
 
 const ISL: u32 = 0x0b0c0e;
 const WHITE: u32 = 0xffffff;
-/// Aksen Peach maskot Mochi.
+/// Aksen Peach maskot Gogo.
 const PEACH: u32 = 0xff7a48;
 const SIGNAL_RED: u32 = 0xe5483b;
 
@@ -178,7 +178,7 @@ struct View {
     region_pixels: Option<(i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
-    /// Maskot Mochi: satu objek untuk semua mode (pose + letak yang meluncur).
+    /// Maskot Gogo: satu objek untuk semua mode (pose + letak yang meluncur).
     mascot: Animator,
     place: Glide,
     pose: Pose,
@@ -1538,7 +1538,7 @@ impl View {
                     icon: None,
                     opacity: 1.0,
                 };
-                p.mochi(&pose, x0 + place.dx, place.cy, place.size, place.alpha)?;
+                p.gogo(&pose, x0 + place.dx, place.cy, place.size, place.alpha)?;
             }
             Ok(want)
         })();
@@ -2387,8 +2387,8 @@ impl Painter<'_> {
         })
     }
 
-    /// Maskot Mochi (master optik 176) berpusat di (cx, cy) selebar `size` DIP.
-    fn mochi(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
+    /// Maskot Gogo (master optik 176) berpusat di (cx, cy) selebar `size` DIP.
+    fn gogo(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
         let (ox, oy) = mascot::CENTER;
         let k = size / mascot::CANVAS;
         // SAFETY: transform device context dipulihkan sebelum fungsi selesai.
@@ -2405,13 +2405,13 @@ impl Painter<'_> {
             * base;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe { self.dc.SetTransform(&local) };
-        let drawn = self.mochi_shapes(pose, alpha);
+        let drawn = self.gogo_shapes(pose, alpha);
         // SAFETY: kembalikan transform semula apa pun hasilnya.
         unsafe { self.dc.SetTransform(&base) };
         drawn
     }
 
-    fn mochi_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
+    fn gogo_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
         let pt = |x: f32, y: f32| Vector2 { X: x, Y: y };
         let body = self.path(|s| {
             let bez = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
@@ -3491,8 +3491,8 @@ impl Painter<'_> {
         let x1 = x0 + NOTIFY_WIDTH;
         let (pad, top, tile) = (16.0, 12.0, 36.0);
 
-        // Badge: maskot Mochi diam.
-        self.mochi(
+        // Badge: maskot Gogo diam.
+        self.gogo(
             &mascot::preset(Mood::Idle),
             x0 + pad + tile / 2.0,
             top + 2.0 + tile / 2.0,
