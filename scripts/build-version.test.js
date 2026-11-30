@@ -146,3 +146,65 @@ test("penanda [minor] dan [major] di judul PR menaikkan versi yang sesuai", (t) 
   assert.match(changelog, /## 0\.7\.0\n- Fitur alarm baru\n\n## 0\.6\.18\n- Perbaiki mic\n\n## 0\.6\.17\n- Aktifkan penomoran versi\n\n## 0\.6\.16\n/);
   assert.doesNotMatch(changelog, /\[(major|minor|patch)\]/i);
 });
+
+test("bagian Belum dirilis dipindahkan ke heading versi terbaru saat build rilis", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "jarvis-build-unreleased-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+  const write = (file, content) => writeFileSync(join(repo, file), content);
+  const read = (file) => readFileSync(join(repo, file), "utf8");
+  const output = join(repo, ".git", "version-output");
+  const build = (ref = "refs/heads/main") => {
+    writeFileSync(output, "");
+    execFileSync(process.execPath, ["scripts/build-version.js"], {
+      cwd: repo, env: { ...process.env, GITHUB_REF: ref, GITHUB_OUTPUT: output }, stdio: "pipe",
+    });
+    git("restore", "--", "package.json", "src-tauri");
+    return readFileSync(output, "utf8").trim();
+  };
+
+  git("init", "-b", "main");
+  git("config", "user.name", "Jarvis CI");
+  git("config", "user.email", "ci@example.invalid");
+  for (const dir of ["scripts", "src-tauri"]) mkdirSync(join(repo, dir));
+  write("package.json", '{"version":"0.6.16"}\n');
+  write("src-tauri/tauri.conf.json", '{"version":"0.6.16"}\n');
+  write("src-tauri/Cargo.toml", '[package]\nversion = "0.6.16"\n');
+  write("src-tauri/Cargo.lock", '[[package]]\nname = "gogojarvis"\nversion = "0.6.16"\n');
+  write("CHANGELOG.md", "# Changelog\n\n## 0.6.17\n- Versi awal.\n");
+  copyFileSync(join(__dirname, "build-version.js"), join(repo, "scripts", "build-version.js"));
+  copyFileSync(join(__dirname, "changelog-notes.js"), join(repo, "scripts", "changelog-notes.js"));
+  git("add", ".");
+  git("commit", "-m", "Aktifkan penomoran versi");
+
+  // PR menambah catatan manual di "Belum dirilis".
+  git("switch", "-q", "-c", "fitur-v2");
+  write("CHANGELOG.md", "# Changelog\n\n## Belum dirilis\n- Catatan manual fitur baru.\n\n## 0.6.17\n- Versi awal.\n");
+  git("add", "CHANGELOG.md");
+  git("commit", "-m", "Tambah fitur");
+  // Build cabang PR tidak mengubah Belum dirilis.
+  assert.equal(build("refs/heads/fitur-v2"), "version=0.6.16");
+  assert.match(read("CHANGELOG.md"), /^## Belum dirilis$/m);
+
+  git("switch", "-q", "main");
+  git("merge", "--no-ff", "fitur-v2", "-m", "Merge pull request #59 from jarvis/fitur-v2", "-m", "[minor] Fitur baru");
+  // changelog-notes.js mengambil dari Belum dirilis sebelum build-version.js dijalankan (kasus job publish-release).
+  const releaseNotes = execFileSync(process.execPath, ["scripts/changelog-notes.js", "0.7.0"], {
+    cwd: repo, encoding: "utf8",
+  });
+  assert.equal(releaseNotes, "- Catatan manual fitur baru.\n");
+
+  // Saat build rilis di main, Belum dirilis diganti jadi ## 0.7.0 tanpa duplikasi judul commit.
+  assert.equal(build("refs/heads/main"), "version=0.7.0");
+  const promoted = read("CHANGELOG.md").replace(/\r\n/g, "\n");
+  assert.doesNotMatch(promoted, /## Belum dirilis/);
+  assert.equal(promoted, "# Changelog\n\n## 0.7.0\n- Catatan manual fitur baru.\n\n## 0.6.17\n- Versi awal.\n");
+
+  // Bagian Belum dirilis yang kosong dibuang dan diganti judul commit.
+  git("restore", "--", "CHANGELOG.md");
+  write("CHANGELOG.md", "# Changelog\n\n## Belum dirilis\n\n## 0.6.17\n- Versi awal.\n");
+  assert.equal(build("refs/heads/main"), "version=0.7.0");
+  const fromTitle = read("CHANGELOG.md").replace(/\r\n/g, "\n");
+  assert.doesNotMatch(fromTitle, /## Belum dirilis/);
+  assert.equal(fromTitle, "# Changelog\n\n## 0.7.0\n- Fitur baru\n\n## 0.6.17\n- Versi awal.\n");
+});

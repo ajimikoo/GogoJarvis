@@ -79,17 +79,42 @@ function numberCommits(commits) {
   });
 }
 
+// Pindahkan bagian "## Belum dirilis" ke heading versi rilis terbaru saat build rilis.
+// Kalau kosong, heading "Belum dirilis" dibuang agar tidak tampil kosong di dalam aplikasi.
+function promoteUnreleased(text, latestVersion, existing) {
+  const unreleased = /^## Belum dirilis[ \t]*(?=\r?$)/m;
+  const match = text.match(unreleased);
+  if (!match) return text;
+  const start = match.index;
+  const afterHeading = start + match[0].length;
+  const rest = text.slice(afterHeading);
+  const nextHeading = rest.match(/\r?\n(?=## )/);
+  const bodyEnd = nextHeading ? afterHeading + nextHeading.index : text.length;
+  const body = text.slice(afterHeading, bodyEnd).trim();
+  if (!body) {
+    const tail = nextHeading ? text.slice(bodyEnd).replace(/^\r?\n/, "") : "";
+    return text.slice(0, start) + tail;
+  }
+  if (existing.has(latestVersion)) return text;
+  existing.add(latestVersion);
+  return text.slice(0, start) + "## " + latestVersion + text.slice(afterHeading);
+}
+
 // Use the same commits that determine the installer version. Handwritten notes win.
 function fillChangelog(commits) {
   if (!commits.length) return;
   const path = resolve(root, "CHANGELOG.md");
-  const text = readFileSync(path, "utf8");
-  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const original = readFileSync(path, "utf8");
+  const newline = original.includes("\r\n") ? "\r\n" : "\n";
   const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
-  const existing = new Set([...text.matchAll(heading)].map((match) => match[1]));
+  const existing = new Set([...original.matchAll(heading)].map((match) => match[1]));
+  const text = promoteUnreleased(original, commits.at(-1).version, existing);
   const missing = commits.filter(({ version }) => !existing.has(version))
     .map(({ version, title }) => ({ version, notes: ["## " + version, "- " + title, "", ""].join(newline) }));
-  if (!missing.length) return;
+  if (!missing.length) {
+    if (text !== original) writeFileSync(path, text);
+    return;
+  }
   const updated = text.replace(heading, (line, version) => {
     let notes = "";
     while (missing.at(-1)?.version.localeCompare(version, "en", { numeric: true }) > 0) {
