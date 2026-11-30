@@ -49,9 +49,31 @@ jobs:
       - name: Uji penomoran installer
         run: node --test scripts/build-version.test.js
 
-  # Satu job Windows setelah merge: cek, tes, lalu installer. Semua memakai profil release,
-  # jadi whisper.cpp dan dependensi lain cukup di-compile sekali (dan di-cache antar run).
-  # Id job tetap "installer" supaya cache rust-cache dari run sebelumnya ikut terpakai.
+  # Setelah merge ke main ada dua job Windows yang jalan paralel: "cek" (format, clippy, tes)
+  # dan "installer" (build installer). Rilis baru terbit kalau keduanya hijau.
+  # Id job "installer" dipertahankan supaya cache rust-cache dari run sebelumnya ikut terpakai.
+  cek:
+    name: Cek kode (Windows)
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: cek-avx2
+      - name: Cek kode
+        working-directory: src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets -- -D warnings
+          cargo test --release
+
   installer:
     name: Build & installer (Windows)
     if: github.event_name != 'pull_request'
@@ -65,8 +87,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -78,12 +98,6 @@ jobs:
       - name: Tentukan versi installer
         id: build-version
         run: node scripts/build-version.js
-      - name: Cek kode
-        working-directory: src-tauri
-        run: |
-          cargo fmt --check
-          cargo clippy --release --all-targets -- -D warnings
-          cargo test --release
       - run: npm install
 
       # Dengan secret kunci tanda tangan, installer ditandatangani dan kunci publiknya
@@ -108,7 +122,6 @@ jobs:
         run: |
           mkdir dist
           cp src-tauri/target/release/bundle/nsis/*.exe dist/
-          cp src-tauri/target/release/bundle/msi/*.msi dist/
           # latest.json: dibaca Jarvis yang sudah terpasang untuk tahu ada versi baru.
           if ls src-tauri/target/release/bundle/nsis/*.exe.sig >/dev/null 2>&1; then
             node scripts/latest-json.js "${{ github.repository }}" > dist/latest.json
@@ -126,7 +139,7 @@ jobs:
 
   publish-release:
     name: Publikasikan rilis
-    needs: installer
+    needs: [cek, installer]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     # Pakai grup lama agar publikasi juga menunggu workflow lama yang masih aktif.
     concurrency:
