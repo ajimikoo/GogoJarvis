@@ -62,7 +62,7 @@ if [[ -n "$release" ]]; then
   previous_notes=$(sed -E '/^<!-- jarvis-pending-build: [0-9a-f]{40} -->$/d' <<< "$previous_notes")
 fi
 
-assets=(dist/*.exe dist/*.msi)
+assets=(dist/*.exe)
 for asset in "${assets[@]}"; do
   [[ -f "$asset" ]] || { echo "Installer tidak ditemukan: $asset" >&2; exit 1; }
 done

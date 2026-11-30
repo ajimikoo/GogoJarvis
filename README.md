@@ -158,7 +158,7 @@ Jika muncul error `Unable to find libclang`, jalankan `npm run cek`, tutup lalu 
 ```powershell
 npm install
 npm run dev      # mode pengembangan
-npm run build    # installer NSIS + MSI di src-tauri/target/release/bundle
+npm run build    # installer NSIS di src-tauri/target/release/bundle
 ```
 
 Untuk Whisper lokal dengan akselerasi GPU Vulkan (butuh [Vulkan SDK](https://vulkan.lunarg.com/)): `npm run tauri build -- --features gpu-vulkan`.
