@@ -47,12 +47,74 @@ pub fn wave(t: f32, p: f32, delay: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::TAU * (t / p - delay)).cos()
 }
 
-pub const MINI_WIDTH: f32 = 300.0;
-pub const MINI_CLOCK_EXTRA: f32 = 48.0;
-pub const MINI_BATTERY_EXTRA: f32 = 28.0;
+pub const MINI_LEFT_PAD: f32 = 40.0;
+pub const MINI_RIGHT_PAD: f32 = 16.0;
+pub const MINI_CONTENT_GAP: f32 = 14.0;
+pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 400.0;
+pub const MINI_MAX_WIDTH: f32 = PLAYER_WIDTH;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
+
+/// Tata letak sisi kanan pemutar mini yang dihitung dari tepi kanan ke dalam.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MiniRightLayout {
+    pub right_reserve: f32,
+    pub clock_right_offset: Option<f32>,
+    pub battery_center_offset: Option<f32>,
+    pub paused_center_offset: Option<f32>,
+}
+
+/// Hitung posisi elemen sisi kanan pemutar mini (jam, baterai, titik jeda) agar rapat
+/// ke tepi kanan tanpa menyisakan ruang kosong saat indikator tertentu tidak aktif.
+pub fn mini_right_layout(
+    clock_w: Option<f32>,
+    show_battery: bool,
+    paused: bool,
+) -> MiniRightLayout {
+    let mut cursor = 0.0f32;
+    let paused_center_offset = if paused {
+        cursor = 29.5;
+        Some(22.0)
+    } else {
+        None
+    };
+    let battery_center_offset = if show_battery {
+        let center = if cursor > 0.0 { cursor + 16.5 } else { 20.0 };
+        cursor = center + 8.0;
+        Some(center)
+    } else {
+        None
+    };
+    let clock_right_offset = if let Some(cw) = clock_w {
+        let right_off = if cursor > 0.0 { cursor + 10.0 } else { 16.0 };
+        cursor = right_off + cw.max(0.0);
+        Some(right_off)
+    } else {
+        None
+    };
+    let right_reserve = if cursor > 0.0 {
+        cursor + MINI_CONTENT_GAP
+    } else {
+        MINI_RIGHT_PAD
+    };
+    MiniRightLayout {
+        right_reserve,
+        clock_right_offset,
+        battery_center_offset,
+        paused_center_offset,
+    }
+}
+
+/// Batas maksimum lebar teks judul/lirik pada pemutar mini agar tidak menabrak sisi kanan.
+pub fn mini_max_text_width(right: MiniRightLayout) -> f32 {
+    (MINI_MAX_WIDTH - MINI_LEFT_PAD - right.right_reserve).max(24.0)
+}
+
+/// Lebar dinamis pemutar mini mengikuti panjang konten teks serta elemen sisi kanan yang aktif.
+pub fn mini_width(content_w: f32, right: MiniRightLayout) -> f32 {
+    (MINI_LEFT_PAD + content_w.max(0.0) + right.right_reserve).clamp(MINI_MIN_WIDTH, MINI_MAX_WIDTH)
+}
 
 /// Lebar baris kabar pembaruan (36 px, satu baris).
 pub fn update_line_width(n: &UpdateNotice) -> f32 {
@@ -71,17 +133,6 @@ pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) 
         (false, true) => (116.0, 28.0, 14.0),
         (false, false) => (88.0, 28.0, 14.0),
     }
-}
-
-/// Lebar pemutar mini (sedikit lebih lebar bila jam dan/atau ikon baterai ditampilkan).
-pub fn mini_width(show_clock: bool, show_battery: bool) -> f32 {
-    MINI_WIDTH
-        + if show_clock { MINI_CLOCK_EXTRA } else { 0.0 }
-        + if show_battery {
-            MINI_BATTERY_EXTRA
-        } else {
-            0.0
-        }
 }
 
 /// Milidetik hingga pergantian menit berikutnya (untuk memperbarui jam tanpa polling boros).
@@ -183,7 +234,17 @@ pub fn mode_with_display(
     let line = window.shows_line(m.fullscreen_line);
     let mode = mode_of(m, media_hover || (line && line_hover));
     if line && !line_hover {
-        Mode::CollapsedLine
+        // Saat jendela hanya di-maximize, notifikasi sementara dan kabar update tetap muncul.
+        if window == WindowMode::Maximized
+            && matches!(
+                mode,
+                Mode::Notify | Mode::UpdateCard | Mode::UpdateLine | Mode::HudPeek
+            )
+        {
+            mode
+        } else {
+            Mode::CollapsedLine
+        }
     } else if window == WindowMode::Fullscreen
         && !line
         && (matches!(
@@ -367,11 +428,26 @@ mod tests {
         assert_eq!(idle_dimensions(true, false), (136.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(false, true), (116.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(true, true), (168.0, 28.0, 14.0));
-        assert_eq!(mini_width(false, false), MINI_WIDTH);
-        assert_eq!(
-            mini_width(true, true),
-            MINI_WIDTH + MINI_CLOCK_EXTRA + MINI_BATTERY_EXTRA
-        );
+
+        // Memutar lagu dengan jam aktif tanpa baterai: jam mepet kanan (offset 16), tanpa celah paused_dots.
+        let play_clock = mini_right_layout(Some(32.0), false, false);
+        assert_eq!(play_clock.clock_right_offset, Some(16.0));
+        assert_eq!(play_clock.battery_center_offset, None);
+        assert_eq!(play_clock.paused_center_offset, None);
+        assert_eq!(play_clock.right_reserve, 62.0);
+        // Judul pendek (120 px) menyusut dinamis agar kiri jam tidak kosong.
+        assert_eq!(mini_width(120.0, play_clock), 222.0);
+        // Judul sangat pendek dijaga minimal MINI_MIN_WIDTH.
+        assert_eq!(mini_width(20.0, play_clock), MINI_MIN_WIDTH);
+        // Judul sangat panjang dibatasi MINI_MAX_WIDTH.
+        assert_eq!(mini_width(500.0, play_clock), MINI_MAX_WIDTH);
+
+        // Saat dijeda + jam + baterai, ruang sisi kanan bertambah secara berurutan tanpa bertumpuk.
+        let paused_all = mini_right_layout(Some(32.0), true, true);
+        assert_eq!(paused_all.paused_center_offset, Some(22.0));
+        assert_eq!(paused_all.battery_center_offset, Some(46.0));
+        assert_eq!(paused_all.clock_right_offset, Some(64.0));
+        assert_eq!(paused_all.right_reserve, 110.0);
     }
 
     #[test]
@@ -418,5 +494,32 @@ mod tests {
         assert_eq!(select(&m, Maximized, false), Mode::CollapsedLine);
         assert_eq!(select(&m, Fullscreen, true), Mode::Timer);
         assert_eq!(select(&m, Maximized, true), Mode::Timer);
+
+        // Kabar pembaruan dan notifikasi tetap muncul saat jendela hanya Maximized,
+        // lalu kembali menjadi garis bila hilang (tetap terlipat di Fullscreen).
+        m.timer = None;
+        m.update = Some(UpdateNotice::Available {
+            version: "0.9.0".into(),
+            current: "0.8.0".into(),
+        });
+        assert_eq!(select(&m, Maximized, false), Mode::UpdateCard);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+        m.update = Some(UpdateNotice::Done {
+            version: "0.9.0".into(),
+        });
+        assert_eq!(select(&m, Maximized, false), Mode::UpdateLine);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
+        m.update = None;
+        assert_eq!(select(&m, Maximized, false), Mode::CollapsedLine);
+        m.notification = Some(crate::overlay::NotificationBanner {
+            id: 1,
+            app: "Jarvis".into(),
+            title: "Hai".into(),
+            body: String::new(),
+            accent: 0,
+            icon: None,
+        });
+        assert_eq!(select(&m, Maximized, false), Mode::Notify);
+        assert_eq!(select(&m, Fullscreen, false), Mode::CollapsedLine);
     }
 }

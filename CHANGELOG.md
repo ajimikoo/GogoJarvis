@@ -3,6 +3,10 @@
 Catatan perubahan Jarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## Belum dirilis
+- Dynamic Island di mode pemutar mini kini menyesuaikan lebarnya secara dinamis mengikuti panjang judul lagu atau lirik aktif, dengan posisi jam lebih rapat ke tepi kanan agar tidak menyisakan ruang kosong.
+- Notifikasi pembaruan dan notifikasi Windows di Dynamic Island kini tetap muncul saat jendela aplikasi di-maximize, pembaruan otomatis menunggu Jarvis diam alih-alih melewati siklus 6 jam, dan waktu tampil kartu update hanya dihitung saat benar-benar terlihat di layar.
+
 ## 0.8.0
 - Model Hey Jarvis v2 (BETA) di Pengaturan > Prefix suara: model LiveKit WakeWord yang diunduh sekali (sekitar 8 MB) dan jalan offline lewat `tract`, tanpa model mel/embedding terpisah. Bawaan tetap model Standar; v2 bisa dipilih untuk prefix Hey Jarvis dan kembali ke Standar kapan saja.
 

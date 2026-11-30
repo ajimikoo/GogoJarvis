@@ -8,6 +8,7 @@
 //! Modul ini hanya menyimpan "apa yang harus tampil" (model) lalu membangunkan thread
 //! penggambar. Di luar Windows semuanya tidak melakukan apa-apa.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
 
@@ -105,9 +106,21 @@ pub fn set_timer(timer: Option<IslandTimer>) {
 }
 
 static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();
+static UPDATE_VISIBLE: AtomicBool = AtomicBool::new(false);
 
 fn model() -> &'static Mutex<Model> {
     MODEL.get_or_init(|| Mutex::new(Model::default()))
+}
+
+/// Catat apakah kartu/baris pembaruan benar-benar sedang tampil di pulau.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn set_update_visible(visible: bool) {
+    UPDATE_VISIBLE.store(visible, Ordering::Relaxed);
+}
+
+/// Apakah kartu/baris pembaruan saat ini sedang terlihat di pulau.
+pub fn is_update_visible() -> bool {
+    UPDATE_VISIBLE.load(Ordering::Relaxed)
 }
 
 /// Salinan model saat ini (dibaca thread penggambar).
