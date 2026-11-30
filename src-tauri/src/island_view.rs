@@ -57,9 +57,9 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    collapsed_line_watch_px, idle_dimensions, line_hover_watch_px, mini_max_text_width,
-    mini_right_layout, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
-    shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
+    backdrop_alpha, collapsed_line_watch_px, idle_dimensions, line_hover_watch_px,
+    mini_max_text_width, mini_right_layout, mini_width, mode_with_display, ms_until_next_minute,
+    player_reveal, shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
     MiniRightLayout, Mode, PxRect, Smooth, WindowMode, ANIMATION_MS, COLLAPSED_LINE_HEIGHT,
     COLLAPSED_LINE_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH,
     NOTIFY_WIDTH, PLAYER_WIDTH,
@@ -1959,9 +1959,12 @@ impl View {
             });
         }
         let shape = g.shape.as_ref().expect("bentuk pulau").geometry.clone();
-        let backdrop = p.brush(ISL, 1.0)?;
-        let capsule_border = if style == IslandStyle::Capsule && h > 12.0 {
-            p.brush(WHITE, 0.10).ok()
+        // Saat mengecil jadi garis, latar hitam memudar habis sehingga yang tersisa hanya
+        // garis tipis (sama untuk Notch dan Capsule, sesuai mockup).
+        let solid = backdrop_alpha(h);
+        let backdrop = p.brush(ISL, solid)?;
+        let capsule_border = if style == IslandStyle::Capsule && solid > 0.0 {
+            p.brush(WHITE, 0.10 * solid).ok()
         } else {
             None
         };
@@ -1971,12 +1974,17 @@ impl View {
             dc.Clear(Some(&rgba(0, 0.0)));
             dc.SetTransform(&Matrix3x2::translation(0.0, self.y.value));
         }
-        if h > 12.0 {
+        if h > 12.0 && solid > 0.0 {
             let sr = shape_corner_radius(style, h, r);
             // Bayangan lembut di bawah pulau (tanpa glow berwarna), muat di dalam region jendela.
             for i in 1..=4 {
                 let d = i as f32 * 2.0;
-                p.fill_round([x0 + 3.0, h - 8.0, x1 - 3.0, h + d], sr + d * 0.5, 0, 0.09)?;
+                p.fill_round(
+                    [x0 + 3.0, h - 8.0, x1 - 3.0, h + d],
+                    sr + d * 0.5,
+                    0,
+                    0.09 * solid,
+                )?;
             }
         }
         // SAFETY: menggambar ke target milik swap chain jendela ini.

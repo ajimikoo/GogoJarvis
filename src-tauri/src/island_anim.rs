@@ -213,6 +213,12 @@ pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
     }
 }
 
+/// Opasitas latar hitam pulau menurut tingginya: penuh mulai 16 DIP, habis di tinggi garis
+/// (`CollapsedLine`), jadi garis tipis tampil sendiri tanpa balok hitam di belakangnya.
+pub fn backdrop_alpha(h: f32) -> f32 {
+    ((h - COLLAPSED_LINE_HEIGHT) / 12.0).clamp(0.0, 1.0)
+}
+
 /// Radius sudut bentuk pulau; pada `Capsule` kartu tinggi dibatasi 22 px agar sudut atas tidak
 /// memotong ikon aplikasi, sementara pil pendek membulat penuh.
 pub fn shape_corner_radius(style: IslandStyle, h: f32, r: f32) -> f32 {
@@ -863,5 +869,13 @@ mod tests {
         assert!(box_px.contains(win_left + 100, 100));
         assert!(!box_px.contains(win_left + 95, 100));
         assert!(!box_px.contains(win_left + 300, 122));
+    }
+
+    #[test]
+    fn backdrop_fades_out_into_collapsed_line() {
+        assert_eq!(backdrop_alpha(COLLAPSED_LINE_HEIGHT), 0.0);
+        assert_eq!(backdrop_alpha(10.0), 0.5);
+        assert_eq!(backdrop_alpha(16.0), 1.0);
+        assert_eq!(backdrop_alpha(28.0), 1.0);
     }
 }
