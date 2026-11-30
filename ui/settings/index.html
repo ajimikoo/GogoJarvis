@@ -59,6 +59,8 @@
             <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
           <div class="row" id="island_hide_banner_row"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama Jarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau Jarvis keluar.</span></div>
             <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
+          <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
+            <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
           <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
             <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
           <div class="row"><div class="lbl"><b>Ringkas Dynamic Island saat jendela diperbesar</b><span>Pulau menjadi garis saat jendela di-maximize atau masuk layar penuh. Arahkan kursor ke garis untuk membukanya. Saat opsi mati, pulau tersembunyi ketika siaga dalam mode layar penuh.</span></div>
@@ -87,7 +89,7 @@
 
         <div class="group">
           <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Tiap prefix punya model wake word siap pakai yang diunduh sekali dari sini. “Hey Jarvis” adalah bawaan dan paling teruji.</span></div>
-            <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Alexa">Alexa</button><button data-value="Hey Mycroft">Hey Mycroft</button><button data-value="Hey Rhasspy">Hey Rhasspy</button></div></div>
+            <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Alexa">Alexa</button></div></div>
           <div class="row"><div class="lbl"><b id="wake_title">Model wake word</b><span id="wake_note"></span></div>
             <button class="btn primary" id="wake_download">Unduh</button></div>
           <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>

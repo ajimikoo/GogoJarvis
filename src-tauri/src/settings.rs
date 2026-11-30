@@ -82,16 +82,6 @@ pub fn default_personas() -> Vec<Persona> {
             100,
             "Sopan, jelas, dan to the point seperti asisten rumah yang efisien.",
         ),
-        p(
-            "Mycroft",
-            100,
-            "Tenang, cermat, dan sedikit analitis, menjawab ringkas dengan nada bersahabat.",
-        ),
-        p(
-            "Rhasspy",
-            100,
-            "Santai dan praktis, menjawab singkat seperti teman yang cekatan.",
-        ),
     ]
 }
 
@@ -159,6 +149,8 @@ pub struct Settings {
     pub island_notifications: bool,
     /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
     pub island_hide_windows_banner: bool,
+    /// Pulau: kabari saat versi baru tersedia, sedang dipasang, dan selesai.
+    pub island_update_notif: bool,
     /// Bacakan pesan chat yang masuk (WhatsApp, Discord, dll.) beserta nama pengirimnya.
     pub read_incoming_messages: bool,
     /// Nada dering alarm aktif: bawaan ("classic", "radar", "gentle", "digital", "morning")
@@ -245,9 +237,10 @@ impl Default for Settings {
             island_lyrics: false,
             island_volume_hud: true,
             island_clock: true,
-            island_battery: true,
+            island_battery: false,
             island_notifications: true,
             island_hide_windows_banner: true,
+            island_update_notif: true,
             read_incoming_messages: false,
             alarm_ringtone: "classic".into(),
             alarm_custom_tones: Vec::new(),
@@ -502,8 +495,9 @@ mod tests {
         );
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
-        assert!(def.island_battery);
+        assert!(!def.island_battery);
         assert!(!def.read_incoming_messages);
+        assert!(def.island_update_notif);
         assert_eq!(def.alarm_ringtone, "classic");
     }
 }

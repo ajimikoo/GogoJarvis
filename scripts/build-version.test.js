@@ -86,3 +86,63 @@ test("versi installer mengikuti merge dan stabil ketika build dijalankan ulang",
   assert.equal(build("refs/tags/v0.6.17"), "version=0.6.17");
   assert.equal(read("CHANGELOG.md"), manualNotes);
 });
+
+test("penanda [minor] dan [major] di judul PR menaikkan versi yang sesuai", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "jarvis-build-bump-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+  const write = (file, content) => writeFileSync(join(repo, file), content);
+  const read = (file) => readFileSync(join(repo, file), "utf8");
+  const output = join(repo, ".git", "version-output");
+  const build = () => {
+    writeFileSync(output, "");
+    execFileSync(process.execPath, ["scripts/build-version.js"], {
+      cwd: repo, env: { ...process.env, GITHUB_REF: "refs/heads/main", GITHUB_OUTPUT: output }, stdio: "pipe",
+    });
+    git("restore", "--", "package.json", "src-tauri");
+    return readFileSync(output, "utf8").trim();
+  };
+  let pr = 0;
+  const merge = (title) => {
+    pr += 1;
+    git("switch", "-q", "-c", "pr" + pr);
+    write("app.txt", "perubahan " + pr + "\n");
+    git("add", "app.txt");
+    git("commit", "-m", "Kerjaan " + pr);
+    git("switch", "-q", "main");
+    git("merge", "--no-ff", "pr" + pr, "-m", "Merge pull request #" + pr + " from jarvis/pr" + pr, "-m", title);
+  };
+
+  git("init", "-b", "main");
+  git("config", "user.name", "Jarvis CI");
+  git("config", "user.email", "ci@example.invalid");
+  for (const dir of ["scripts", "src-tauri"]) mkdirSync(join(repo, dir));
+  write("package.json", '{"version":"0.6.16"}\n');
+  write("src-tauri/tauri.conf.json", '{"version":"0.6.16"}\n');
+  write("src-tauri/Cargo.toml", '[package]\nversion = "0.6.16"\n');
+  write("src-tauri/Cargo.lock", '[[package]]\nname = "gogojarvis"\nversion = "0.6.16"\n');
+  write("CHANGELOG.md", "# Changelog\n\n## 0.6.16\n- Versi lama.\n");
+  copyFileSync(join(__dirname, "build-version.js"), join(repo, "scripts", "build-version.js"));
+  git("add", ".");
+  git("commit", "-m", "[major] Aktifkan penomoran versi");
+  assert.equal(build(), "version=0.6.17");
+
+  merge("Perbaiki mic");
+  assert.equal(build(), "version=0.6.18");
+  merge("[minor] Fitur alarm baru");
+  assert.equal(build(), "version=0.7.0");
+  merge("[patch] Rapikan teks");
+  assert.equal(build(), "version=0.7.1");
+  write("app.txt", "squash merge\n");
+  git("commit", "-am", "Pengingat suara [MINOR] (#9)");
+  assert.equal(build(), "version=0.8.0");
+  merge("[major] Antarmuka baru");
+  assert.equal(build(), "version=1.0.0");
+  merge("Perbaiki crash");
+  assert.equal(build(), "version=1.0.1");
+
+  const changelog = read("CHANGELOG.md");
+  assert.match(changelog, /## 1\.0\.1\n- Perbaiki crash\n\n## 1\.0\.0\n- Antarmuka baru\n\n## 0\.8\.0\n- Pengingat suara \(#9\)\n/);
+  assert.match(changelog, /## 0\.7\.0\n- Fitur alarm baru\n\n## 0\.6\.18\n- Perbaiki mic\n\n## 0\.6\.17\n- Aktifkan penomoran versi\n\n## 0\.6\.16\n/);
+  assert.doesNotMatch(changelog, /\[(major|minor|patch)\]/i);
+});
