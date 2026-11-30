@@ -699,6 +699,10 @@ impl View {
                     opacity,
                 });
             }
+            if self.window_mode == WindowMode::Fullscreen {
+                // Sapaan yang sedang memudar pun tidak boleh terlihat di atas layar penuh.
+                self.outgoing.retain(|old| old.scene.mode != Mode::Greet);
+            }
             self.opacity = Smooth::new(resume.as_ref().map_or(0.0, |old| old.opacity.value));
             self.opacity.target = if mode == Mode::None { 0.0 } else { 1.0 };
             if let Some(earlier) = resume {
@@ -741,13 +745,13 @@ impl View {
         ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         self.retarget_mascot(was, now);
-        self.mascot_due = now;
         self.schedule(ANIMATION_MS);
     }
 
     /// Letak dan suasana maskot untuk mode sekarang. Maskot satu objek: berpindah mode
     /// berarti meluncur ke letak baru sambil berganti ekspresi, bukan diganti.
     fn retarget_mascot(&mut self, was: Mode, now: Instant) {
+        let before = (self.place.target(), self.mascot.target_mood());
         let model = &self.scene.model;
         let mode = self.scene.mode;
         let show_batt = model.battery && read_battery_status().is_some();
@@ -804,6 +808,14 @@ impl View {
             self.mascot.greet_then(Mood::Listen, now);
         } else {
             self.mascot.set_mood(mood, now);
+        }
+        // Hanya perubahan maskot yang memajukan pose seketika; pembaruan isi biasa
+        // (teks, lagu) tetap menunggu jadwal fps maskot.
+        if mode == Mode::Greet && was != Mode::Greet
+            || mode == Mode::Compact && fresh
+            || before != (self.place.target(), self.mascot.target_mood())
+        {
+            self.mascot_due = now;
         }
     }
 
