@@ -3,7 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::assistant::AssistantState;
-use crate::overlay::Model;
+use crate::overlay::{Model, UpdateNotice};
 
 pub const ANIMATION_MS: u32 = 16;
 
@@ -53,6 +53,15 @@ pub const MINI_BATTERY_EXTRA: f32 = 28.0;
 pub const PLAYER_WIDTH: f32 = 400.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
+
+/// Lebar baris kabar pembaruan (36 px, satu baris).
+pub fn update_line_width(n: &UpdateNotice) -> f32 {
+    match n {
+        UpdateNotice::Done { .. } => 250.0,
+        UpdateNotice::Failed => 310.0,
+        _ => 300.0,
+    }
+}
 
 /// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
 pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
@@ -124,6 +133,10 @@ pub enum Mode {
     Player,
     /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
     Timer,
+    /// Kartu "Update tersedia" dengan tombol Pasang / Nanti.
+    UpdateCard,
+    /// Satu baris kabar pembaruan: mengunduh, memasang, selesai, gagal.
+    UpdateLine,
 }
 
 impl Mode {
@@ -173,7 +186,10 @@ pub fn mode_with_display(
         Mode::CollapsedLine
     } else if window == WindowMode::Fullscreen
         && !line
-        && (matches!(mode, Mode::Idle | Mode::Timer | Mode::HudPeek) || mode.is_media())
+        && (matches!(
+            mode,
+            Mode::Idle | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
+        ) || mode.is_media())
     {
         Mode::None
     } else {
@@ -198,6 +214,12 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         .is_some_and(|h| h.until > std::time::Instant::now())
     {
         Mode::HudPeek
+    } else if let Some(update) = &m.update {
+        if update.is_card() {
+            Mode::UpdateCard
+        } else {
+            Mode::UpdateLine
+        }
     } else if m.media.is_some() {
         if hover {
             Mode::Player
@@ -302,6 +324,34 @@ mod tests {
         assert_eq!(mode_of(&m, false), Mode::Mini);
         m.media = None;
         assert_eq!(mode_of(&m, false), Mode::Timer);
+    }
+
+    #[test]
+    fn update_notice_sits_between_notifications_and_music() {
+        let mut m = Model {
+            update: Some(UpdateNotice::Available {
+                version: "0.6.31".into(),
+                current: "0.6.24".into(),
+            }),
+            media: Some(NowPlaying::default()),
+            ..Default::default()
+        };
+        assert_eq!(mode_of(&m, false), Mode::UpdateCard);
+        m.update = Some(UpdateNotice::Downloading {
+            version: "0.6.31".into(),
+            percent: Some(40),
+        });
+        assert_eq!(mode_of(&m, false), Mode::UpdateLine);
+        // Asisten yang aktif selalu menang.
+        m.active = true;
+        m.assistant.state = AssistantState::Thinking;
+        assert_eq!(mode_of(&m, false), Mode::Card);
+        // Baris kabar disembunyikan saat layar penuh tanpa garis, seperti mode diam.
+        m.active = false;
+        assert_eq!(
+            mode_with_display(&m, false, WindowMode::Fullscreen, false),
+            Mode::None
+        );
     }
 
     #[test]

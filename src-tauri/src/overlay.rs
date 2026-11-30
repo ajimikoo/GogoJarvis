@@ -36,6 +36,31 @@ pub struct NotificationBanner {
     pub icon: Option<std::sync::Arc<crate::island::Artwork>>,
 }
 
+/// Kabar pembaruan Jarvis di pulau (opsi "Notif update di pulau").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateNotice {
+    /// Versi baru tersedia; kartu dengan tombol Pasang dan Nanti.
+    Available { version: String, current: String },
+    /// Satu baris saat mengunduh, dengan persen kalau ukurannya diketahui.
+    Downloading {
+        version: String,
+        percent: Option<u8>,
+    },
+    /// Tepat sebelum installer menutup Jarvis.
+    Installing { version: String },
+    /// Sekali setelah Jarvis terbuka dengan versi baru.
+    Done { version: String },
+    /// Unduh atau pasang gagal.
+    Failed,
+}
+
+impl UpdateNotice {
+    /// Kartu yang bisa diklik (bukan baris tembus klik).
+    pub fn is_card(&self) -> bool {
+        matches!(self, Self::Available { .. })
+    }
+}
+
 /// Apa yang harus digambar pulau.
 #[derive(Debug, Clone, Default)]
 pub struct Model {
@@ -57,6 +82,8 @@ pub struct Model {
     pub fullscreen_line: bool,
     /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
     pub timer: Option<IslandTimer>,
+    /// Kabar pembaruan yang sedang tampil.
+    pub update: Option<UpdateNotice>,
 }
 
 /// Hitung mundur di pulau.
@@ -116,6 +143,19 @@ pub fn set_clock(enabled: bool) {
 
 pub fn set_battery(enabled: bool) {
     update(|m| m.battery = enabled);
+}
+
+/// Tampilkan (atau hilangkan bila `None`) kabar pembaruan di pulau.
+pub fn set_update(notice: Option<UpdateNotice>) {
+    let same = model().lock().unwrap().update == notice;
+    if !same {
+        update(|m| m.update = notice);
+    }
+}
+
+/// Kabar pembaruan yang sedang tampil.
+pub fn current_update() -> Option<UpdateNotice> {
+    model().lock().unwrap().update.clone()
 }
 
 /// Tampilkan (atau hilangkan bila `None`) banner notifikasi di pulau.
