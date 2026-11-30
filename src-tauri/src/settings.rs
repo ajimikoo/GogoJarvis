@@ -34,7 +34,7 @@ pub enum CommandKind {
     Shell,
 }
 
-/// Gaya bicara dan suara untuk satu wake word (Jarvis, Friday, Nova, …).
+/// Gaya bicara dan suara untuk satu wake word (Jarvis, Luna, …).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Persona {
@@ -76,26 +76,6 @@ pub fn default_personas() -> Vec<Persona> {
             "Luna",
             105,
             "Ramah, lembut, dan membantu dengan bahasa santai tapi tetap ringkas.",
-        ),
-        p(
-            "Friday",
-            110,
-            "Ceria, santai, dan akrab seperti teman dekat. Hangat tapi tetap singkat.",
-        ),
-        p(
-            "Nova",
-            115,
-            "Lugas dan sangat ringkas, langsung ke inti, sesekali jenaka.",
-        ),
-        p(
-            "Atlas",
-            100,
-            "Tegas, terstruktur, dan tenang seperti navigator yang selalu siap membantu.",
-        ),
-        p(
-            "Wok",
-            110,
-            "Santai, akrab, dan ceplas-ceplos khas tongkrongan tapi tetap sopan dan singkat.",
         ),
     ]
 }
@@ -179,7 +159,7 @@ pub struct Settings {
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
     pub hide_after_secs: u8,
-    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Friday").
+    /// Prefix suara, mis. "Hey Jarvis" untuk "Hey Jarvis, buka Chrome", atau satu kata ("Alexa").
     pub prefix: String,
     /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
     pub mic_device: Option<String>,

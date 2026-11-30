@@ -6,7 +6,7 @@ Jarvis dibuat supaya PC bisa dipakai lewat suara. Halaman ini mencatat apa yang 
 
 **Kontrol suara**
 
-- Perintah dijalankan tanpa menyentuh keyboard atau mouse: ucapkan wake word (Jarvis, Friday, Atlas, Nova, atau Wok), lalu perintahnya.
+- Perintah dijalankan tanpa menyentuh keyboard atau mouse: ucapkan wake word (mis. “Hey Jarvis” atau “Hey Luna”), lalu perintahnya.
 - Bunyi "ting" pendek menandakan Jarvis siap mendengar. Bisa dimatikan di Pengaturan > Suara.
 - Jarvis bisa mengetikkan teks yang kamu ucapkan ke jendela yang sedang aktif (dikte).
 - Ucapkan wake word saat Jarvis bicara untuk memotongnya.

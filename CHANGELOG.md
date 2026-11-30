@@ -5,9 +5,10 @@ sebagai catatan rilis di GitHub.
 
 ## Belum dirilis
 - Dynamic Island dirapikan di semua mode: satu aksen Amber (warna Spotify, YouTube, dan aplikasi notifikasi dihapus), tinggi seragam, bayangan lembut di bawah pulau, cover mini dan bar equalizer di mode musik ringkas, tampilan Mendengarkan yang menampilkan ucapanmu langsung, kartu jawaban lebih ringkas, cincin baterai lebih tebal, serta efek hover dan kursor tangan pada tombol pemutar. Banner notifikasi kini memakai ikon asli aplikasi dari Windows (huruf awal bila tidak tersedia).
+- Wake word kini cuma dari daftar model siap pakai: Hey Jarvis (bawaan), Hey Luna, Alexa, Hey Mycroft, dan Hey Rhasspy. Prefix satu kata lama (Jarvis, Friday, Atlas, Nova, Wok) dihapus beserta folder pelatihan model; pengaturan lama otomatis pindah ke Hey Jarvis, dan model prefix baru diunduh sekali dari Pengaturan > Prefix suara.
 - Lirik sinkron opsional (LRCLIB + cache lokal) dan HUD volume singkat di Dynamic Island yang otomatis senyap saat layar penuh.
 - Perintah suara lokal baru: tanya cuaca atau jadwal terpisah dari briefing, cek baterai, bacakan notifikasi terakhir (on-demand), dan salin jawaban terakhir ke clipboard.
-- Perbaikan pengenalan perintah untuk kalimat dengan kata “dan”/koma, prioritas pencarian vs perintah sistem, optimasi latensi Gemini STT & idle audio, serta persona bawaan Atlas dan Wok.
+- Perbaikan pengenalan perintah untuk kalimat dengan kata “dan”/koma, prioritas pencarian vs perintah sistem, optimasi latensi Gemini STT & idle audio.
 - Pengaturan & tray: pencarian, tombol salin, dan muat bertahap di Riwayat; tombol `+` pada daftar ucapan yang sering tidak dikenali; ekspor/impor perintah buatan sendiri (JSON); serta bingkai tipis di menu tray.
 - Potong Jarvis dengan suara: ucapkan wake word saat Jarvis sedang bicara untuk memotongnya, tanpa menekan pintasan. Peredam gema membersihkan suara Jarvis sendiri dari mikrofon dan hanya berjalan selama Jarvis bicara (sekitar 0,1% CPU). Bisa dimatikan di Pengaturan > Prefix suara.
 - Wake word dua tahap: bagian termahal dari pendeteksi wake word kini hanya berjalan saat ada suara yang menonjol. Di ruangan tenang, CPU untuk mendengarkan wake word turun sekitar 97% dengan akurasi yang sama.

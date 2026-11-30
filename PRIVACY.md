@@ -6,7 +6,7 @@ Jarvis (GogoJarvis) is a voice assistant that runs on your Windows PC. It has no
 
 ## Microphone
 
-- Jarvis keeps the microphone open while it runs so it can hear the wake word ("Hey Jarvis" and the other prefixes). Wake word detection runs **locally on your CPU**. That audio is never recorded to disk and never leaves your computer.
+- Jarvis keeps the microphone open while it runs so it can hear the wake word ("Hey Jarvis" or the other prefix you choose). Wake word detection runs **locally on your CPU**. That audio is never recorded to disk and never leaves your computer.
 - Only after the wake word is heard, or after you press the hotkey (`Ctrl+Space` by default), Jarvis records the command you speak until you stop talking.
 - That command recording is turned into text either locally (Whisper, offline) or by a cloud service you chose (see below). Recordings are kept in memory only and are not saved to disk.
 - You can quit Jarvis from the tray icon at any time; the microphone is released when it exits.
