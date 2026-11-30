@@ -1057,14 +1057,28 @@ fn play(
     // jangan menunggu selamanya (mikrofon diabaikan selama Jarvis bicara).
     let length = Duration::from_secs_f64(audio.len() as f64 / config.sample_rate.max(1) as f64);
     let deadline = std::time::Instant::now() + length + Duration::from_secs(2);
+    // Level suara untuk mulut maskot; selalu dinolkan lagi saat selesai.
+    struct QuietMascot;
+    impl Drop for QuietMascot {
+        fn drop(&mut self) {
+            crate::mascot::set_speaker_level(0.0);
+        }
+    }
+    let _quiet = QuietMascot;
+    let window = (config.sample_rate as usize / 50).max(64);
     while pos.load(Ordering::Relaxed) < audio.len() && alive() {
+        let at = pos.load(Ordering::Relaxed).min(audio.len());
+        let end = (at + window).min(audio.len());
+        crate::mascot::set_speaker_level(
+            crate::mascot::rms_level(&audio[at..end]) / volume.max(0.05),
+        );
         if failed.load(Ordering::Relaxed) {
             return Err("Speaker terputus saat Jarvis bicara".into());
         }
         if std::time::Instant::now() > deadline {
             return Err("Speaker berhenti memutar suara".into());
         }
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(20));
     }
     if alive() {
         std::thread::sleep(Duration::from_millis(120));

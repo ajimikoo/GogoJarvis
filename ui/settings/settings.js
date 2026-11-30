@@ -28,7 +28,7 @@ function render(s) {
   for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("island_hide_banner_row").hidden = !s.island_notifications;
   pressed("prefix", s.prefix);
   pressed("wake_engine", s.wake_v2 ? "v2" : "std");
@@ -38,6 +38,7 @@ function render(s) {
   pressed("tts", s.tts);
   pressed("acceleration", s.acceleration);
   $("hide_after_secs").value = String(s.hide_after_secs);
+  $("mascot_fps").value = String(s.mascot_fps);
   $("language").value = s.language;
   $("sensitivity").value = s.sensitivity;
   $("sensitivity_out").textContent = s.sensitivity;
@@ -52,7 +53,7 @@ function render(s) {
   $("voice_volume").value = s.voice_volume;
   $("voice_volume_out").textContent = `${s.voice_volume}%`;
   for (const id of ["briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) $(id).setAttribute("aria-checked", String(s[id]));
-  for (const id of ["briefing_city", "briefing_calendar", "music_dir"]) if (document.activeElement !== $(id)) $(id).value = s[id];
+  for (const id of ["briefing_city", "briefing_calendar", "music_dir", "nickname"]) if (document.activeElement !== $(id)) $(id).value = s[id];
   renderPersonas();
   renderAlarmRingtones();
   renderContacts();
@@ -581,7 +582,7 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
@@ -607,6 +608,7 @@ $("wake_engine").addEventListener("click", async (e) => {
   if (v2 && !models.some((x) => x.key === WAKE_V2_KEY && x.installed)) downloadWake(WAKE_V2_KEY);
 });
 $("hide_after_secs").addEventListener("change", (e) => save({ hide_after_secs: Number(e.target.value) }));
+$("mascot_fps").addEventListener("change", (e) => save({ mascot_fps: Number(e.target.value) }));
 $("language").addEventListener("change", (e) => save({ language: e.target.value }));
 $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textContent = e.target.value));
 $("sensitivity").addEventListener("change", (e) => save({ sensitivity: Number(e.target.value) }));
@@ -837,7 +839,7 @@ async function loadChangelog() {
 }
 
 // ---------- Briefing, persona, memori, perintah gagal ----------
-for (const id of ["briefing_city", "briefing_calendar", "music_dir"]) {
+for (const id of ["briefing_city", "briefing_calendar", "music_dir", "nickname"]) {
   $(id).addEventListener("change", (e) => save({ [id]: e.target.value.trim() }));
 }
 $("briefing_now").addEventListener("click", async () => {

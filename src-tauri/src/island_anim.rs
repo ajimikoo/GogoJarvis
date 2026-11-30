@@ -147,30 +147,6 @@ pub fn player_reveal(progress: f32) -> f32 {
     p * p * (3.0 - 2.0 * p)
 }
 
-/// Bukaan mata dan waktu tunggu frame berikutnya. Diam menunggu di antara kedipan.
-pub fn idle_blink(elapsed: std::time::Duration) -> (f32, u32) {
-    let ms = elapsed.as_millis() as u64;
-    if ms < 900 {
-        return (1.0, (900 - ms) as u32);
-    }
-    let phase = (ms - 900) % 4900;
-    if phase >= 240 {
-        return (1.0, (4900 - phase) as u32);
-    }
-    let scale = 1.0 - 0.8 * (std::f32::consts::PI * phase as f32 / 240.0).sin();
-    (scale, ANIMATION_MS.min((240 - phase) as u32))
-}
-
-/// Skala tinggi tiap bar logo untuk status `state` pada waktu `t`.
-pub fn bar_scales(state: AssistantState, t: f32) -> [f32; 3] {
-    match state {
-        AssistantState::Listening => [0.0, 0.15, 0.3].map(|d| 0.45 + 0.55 * wave(t, 0.9, d)),
-        AssistantState::Thinking => [0.0, 0.17, 0.33].map(|d| 0.35 + 0.65 * wave(t, 1.2, d)),
-        AssistantState::Speaking => [0.5, 0.38, 0.62].map(|p| 0.5 + 0.58 * wave(t, p * 2.0, 0.0)),
-        AssistantState::Idle => [1.0; 3],
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     None,
@@ -188,6 +164,8 @@ pub enum Mode {
     UpdateCard,
     /// Satu baris kabar pembaruan: mengunduh, memasang, selesai, gagal.
     UpdateLine,
+    /// Sapaan singkat maskot saat aplikasi dibuka ("Siang, Miko!").
+    Greet,
 }
 
 impl Mode {
@@ -249,7 +227,7 @@ pub fn mode_with_display(
         && !line
         && (matches!(
             mode,
-            Mode::Idle | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
+            Mode::Idle | Mode::Timer | Mode::HudPeek | Mode::UpdateLine | Mode::Greet
         ) || mode.is_media())
     {
         Mode::None
@@ -267,6 +245,12 @@ pub fn mode_of(m: &Model, hover: bool) -> Mode {
         } else {
             Mode::Card
         }
+    } else if m
+        .greeting
+        .as_ref()
+        .is_some_and(|g| g.until > std::time::Instant::now())
+    {
+        Mode::Greet
     } else if m.notification.is_some() {
         Mode::Notify
     } else if m
@@ -312,21 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn bars_stay_in_range() {
-        for st in [
-            AssistantState::Listening,
-            AssistantState::Thinking,
-            AssistantState::Speaking,
-        ] {
-            for i in 0..200 {
-                for s in bar_scales(st, i as f32 * 0.037) {
-                    assert!((0.3..=1.1).contains(&s), "{st:?} {s}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn player_reveal_starts_from_mode_and_follows_hover_reversal() {
         let mut hover = Smooth::new(Mode::Mini.player_target());
         assert_eq!(player_reveal(hover.value), 0.0);
@@ -339,17 +308,6 @@ mod tests {
         hover.step_to(0.016, 0.01);
         assert!(player_reveal(hover.value) < opening);
         assert_eq!(player_reveal(Mode::Player.player_target()), 1.0);
-    }
-
-    #[test]
-    fn idle_blink_sleeps_between_blinks() {
-        let at = |ms| idle_blink(std::time::Duration::from_millis(ms));
-        assert_eq!(at(0), (1.0, 900));
-        let (eyes, next) = at(1020);
-        assert!(eyes < 0.25);
-        assert_eq!(next, ANIMATION_MS);
-        assert_eq!(at(1139).1, 1);
-        assert_eq!(at(1140), (1.0, 4660));
     }
 
     #[test]

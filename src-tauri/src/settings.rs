@@ -147,6 +147,13 @@ pub struct Settings {
     pub island_battery: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
     pub island_notifications: bool,
+    /// Kehalusan animasi maskot saat mendengar/bicara/transisi: 60, 30, atau 15 fps.
+    /// Saat siaga maskot tetap diam (0 fps) apa pun pilihannya.
+    pub mascot_fps: u8,
+    /// Maskot ekspresif: kedip acak, melirik kursor, goyang saat diklik, ikut jam, ngantuk.
+    pub mascot_expressive: bool,
+    /// Nama panggilan untuk sapaan maskot ("Siang, Miko!"); kosong = tanpa nama.
+    pub nickname: String,
     /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
     pub island_hide_windows_banner: bool,
     /// Pulau: kabari saat versi baru tersedia, sedang dipasang, dan selesai.
@@ -242,6 +249,9 @@ impl Default for Settings {
             island_clock: true,
             island_battery: false,
             island_notifications: true,
+            mascot_fps: 60,
+            mascot_expressive: true,
+            nickname: String::new(),
             island_hide_windows_banner: true,
             island_update_notif: true,
             read_incoming_messages: false,
@@ -302,6 +312,10 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.glass_opacity = self.glass_opacity.clamp(20, 90);
         self.hide_after_secs = self.hide_after_secs.clamp(1, 30);
+        if !matches!(self.mascot_fps, 15 | 30 | 60) {
+            self.mascot_fps = 60;
+        }
+        self.nickname = self.nickname.trim().chars().take(24).collect();
         self.sensitivity = self.sensitivity.clamp(1, 10);
         if !matches!(self.language.as_str(), "id" | "en" | "auto") {
             self.language = "id".into();

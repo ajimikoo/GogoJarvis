@@ -26,6 +26,7 @@ mod island_anim;
 #[cfg(windows)]
 mod island_view;
 mod lyrics;
+mod mascot;
 mod memory;
 mod mic_mute;
 mod misses;
@@ -99,6 +100,11 @@ pub fn run() {
                 current.island_clock,
                 current.island_battery,
             );
+            overlay::set_mascot(current.mascot_fps, current.mascot_expressive);
+            overlay::greet(&mascot::greeting(
+                chrono::Timelike::hour(&chrono::Local::now()),
+                &current.nickname,
+            ));
             commands::apply_autostart(&handle, current.launch_at_startup);
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");

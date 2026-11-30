@@ -534,7 +534,10 @@ fn listen(
             segment_armed = true;
         }
 
-        for event in vad.push(&audio) {
+        let events = vad.push(&audio);
+        // Level untuk maskot di pulau (mendengar mengikuti volume suaramu).
+        crate::mascot::set_mic_level(vad.level());
+        for event in events {
             match event {
                 VadEvent::SpeechStart => {
                     last_partial = Instant::now();
