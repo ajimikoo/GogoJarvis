@@ -945,8 +945,6 @@ impl View {
                     }
                 }
                 Mode::Notify => self.clock_interval(clock_now),
-                // Bar equalizer bergerak selama lagu diputar (~30 fps); diam bila dijeda.
-                Mode::Mini if self.scene.model.media.as_ref().is_some_and(|m| m.playing) => 33,
                 Mode::Mini => self.mini_interval(status_refresh, frame.media_position),
                 Mode::HudPeek => self.scene.model.volume_hud.as_ref().map_or(0, |h| {
                     h.until
@@ -1443,7 +1441,6 @@ impl Gfx {
                         &mut scene.text.clock,
                         frame.battery.filter(|_| scene.model.battery),
                         &mut scene.text.battery_pct,
-                        t,
                     )?;
                 }
                 if reveal > 0.0 {
@@ -2363,8 +2360,9 @@ impl Painter<'_> {
         show_pct: bool,
     ) -> Result<()> {
         // Garis lebih tebal; radius dikurangi separuh selisihnya agar tepi luar tetap.
-        const STROKE: f32 = 2.6;
-        let r = r - (STROKE - 2.0) / 2.0;
+        // Cincin kecil (mode ringkas) pakai garis lebih tipis agar tidak dominan.
+        let ring_w: f32 = if r < 8.5 { 2.2 } else { 2.6 };
+        let r = r - (ring_w - 2.0) / 2.0;
         let pct = info.percent.map(|p| p.min(100));
         // Putih netral; merah hanya saat kritis, Amber saat rendah.
         let (color, alpha) = if info.plugged_in {
@@ -2389,7 +2387,7 @@ impl Painter<'_> {
                     radiusY: r,
                 },
                 &bg,
-                STROKE,
+                ring_w,
                 &stroke,
             );
         }
@@ -2403,7 +2401,7 @@ impl Painter<'_> {
                         radiusY: r,
                     },
                     &fg,
-                    STROKE,
+                    ring_w,
                     &stroke,
                 );
             }
@@ -2436,7 +2434,7 @@ impl Painter<'_> {
                 }
             })?;
             // SAFETY: menggambar busur progres baterai.
-            unsafe { self.dc.DrawGeometry(&arc, &fg, STROKE, &stroke) };
+            unsafe { self.dc.DrawGeometry(&arc, &fg, ring_w, &stroke) };
         }
         if info.plugged_in {
             // Gambar petir vektor di tengah lingkaran saat charger tercolok.
@@ -2694,7 +2692,7 @@ impl Painter<'_> {
     }
 
     /// Pemutar mini ringkas: cover kecil, judul · artis (atau 1 baris lirik aktif), jam & baterai
-    /// opsional, dan tiga bar equalizer Amber di kanan (rata saat dijeda). Tanpa warna merek.
+    /// opsional, dan tiga titik abu statis di kanan saat dijeda. Tanpa animasi, tanpa warna merek.
     #[allow(clippy::too_many_arguments)]
     fn mini(
         &self,
@@ -2706,7 +2704,6 @@ impl Painter<'_> {
         clock_slot: &mut LayoutSlot,
         battery: Option<BatteryInfo>,
         battery_slot: &mut LayoutSlot,
-        t: f32,
     ) -> Result<()> {
         let has_batt = battery.is_some();
         let w = mini_width(show_clock, has_batt);
@@ -2772,13 +2769,15 @@ impl Painter<'_> {
             self.draw_text(clk, x1 - right_offset - clk.w, cy - clk.h / 2.0, WHITE, 0.7)?;
         }
         if let Some(info) = battery {
-            self.battery_ring(x1 - 46.0, cy, 9.0, info, battery_slot, false)?;
+            self.battery_ring(x1 - 45.0, cy, 7.0, info, battery_slot, false)?;
         }
-        self.eq_bars(x1 - 24.0, cy, np.playing, t)
+        if !np.playing {
+            self.paused_dots(x1 - 24.0, cy)?;
+        }
+        Ok(())
     }
 
-    /// Tiga bar equalizer yang naik-turun dari garis tengah (seperti gelombang Mendengarkan);
-    /// saat dijeda menjadi tiga titik pendek abu.
+    /// Tiga bar equalizer yang naik-turun dari garis tengah (mode Mendengarkan).
     fn eq_bars(&self, cx: f32, cy: f32, playing: bool, t: f32) -> Result<()> {
         for (i, (period, delay)) in [(0.9, 0.0), (0.7, 0.2), (1.1, 0.45)]
             .into_iter()
@@ -2796,6 +2795,16 @@ impl Painter<'_> {
                 color,
                 alpha,
             )?;
+        }
+        Ok(())
+    }
+
+    /// Penanda statis saat lagu dijeda: tiga titik pendek abu. Saat diputar tidak ada
+    /// animasi sama sekali (cover sudah menandai), jadi island tidak perlu digambar ulang.
+    fn paused_dots(&self, cx: f32, cy: f32) -> Result<()> {
+        for i in 0..3 {
+            let x = cx + (i as f32 - 1.0) * 6.0;
+            self.fill_round([x - 1.5, cy - 1.5, x + 1.5, cy + 1.5], 1.5, WHITE, 0.35)?;
         }
         Ok(())
     }
