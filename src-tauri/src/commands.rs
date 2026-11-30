@@ -48,6 +48,9 @@ pub fn save_settings(
     {
         crate::notifications::wake_settings();
     }
+    if !saved.island_update_notif && old.island_update_notif {
+        crate::overlay::set_update(None);
+    }
     crate::island::wake(crate::island::Wake::Settings);
     apply_autostart(&app, saved.launch_at_startup);
 

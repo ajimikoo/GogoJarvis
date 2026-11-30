@@ -14,6 +14,7 @@ sebagai catatan rilis di GitHub.
 - Wake word dua tahap: bagian termahal dari pendeteksi wake word kini hanya berjalan saat ada suara yang menonjol. Di ruangan tenang, CPU untuk mendengarkan wake word turun sekitar 97% dengan akurasi yang sama.
 - Timer dan alarm kini tampil di Pengaturan (tab Timer & alarm) untuk dipasang atau dibatalkan manual, dan hitung mundurnya terlihat di pulau saat Jarvis diam.
 - Warna kembali ke aksen Grafit + Amber (logo, ikon, pulau, Pengaturan), dengan latar netral: putih polos di mode terang, gelap polos di mode gelap.
+- Notif update di Dynamic Island (bisa dimatikan di Pengaturan, bawaan nyala): kartu "Update tersedia" dengan tombol Pasang dan Nanti saat pemasangan otomatis mati, baris "Mengunduh…" dan "Memasang…" saat dipasang, lalu "Diperbarui ke vX" sekali setelah Jarvis terbuka lagi. "Nanti" melewati versi itu sampai ada versi berikutnya.
 
 ## 0.6.23
 - Jarvis mengingat status bisu mikrofon saat aplikasi dibuka kembali.

@@ -52,10 +52,10 @@ use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
     bar_scales, idle_blink, idle_dimensions, mini_width, mode_with_display, ms_until_next_minute,
-    player_reveal, wave, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_WIDTH,
-    NOTIFY_WIDTH, PLAYER_WIDTH,
+    player_reveal, update_line_width, wave, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH,
+    MINI_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
 };
-use crate::overlay::{self, Model, NotificationBanner, VolumeHud};
+use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
 const WIN_W: f32 = 600.0;
@@ -167,6 +167,8 @@ struct View {
     hit: PlayerHit,
     painted_notify_id: Option<u64>,
     pressed_notify_id: Option<u64>,
+    /// Tombol mouse ditekan di atas kartu "Update tersedia".
+    pressed_update: bool,
     transparent: bool,
 }
 
@@ -238,6 +240,8 @@ struct PlayerHit {
     /// Tombol pemutar (x, y, ukuran, aksi) dalam DIP, dari frame terakhir.
     buttons: Vec<(f32, f32, f32, &'static str)>,
     seek_area: Option<(D2D_RECT_F, u64)>,
+    /// Tombol kartu "Update tersedia" (kotak, aksi) dalam DIP.
+    update: Vec<(D2D_RECT_F, &'static str)>,
 }
 
 fn run() -> Result<()> {
@@ -308,6 +312,7 @@ fn run() -> Result<()> {
             hit: PlayerHit::default(),
             painted_notify_id: None,
             pressed_notify_id: None,
+            pressed_update: false,
             transparent: true,
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
@@ -526,6 +531,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         MOUSE_LEAVE => {
             view.tracking = false;
             view.pressed_notify_id = None;
+            view.pressed_update = false;
             if view.scene.mode == Mode::Idle {
                 view.update_gaze([0.0; 2]);
             }
@@ -707,7 +713,7 @@ impl View {
         }
         let click_through = matches!(
             mode,
-            Mode::Compact | Mode::Card | Mode::Timer | Mode::HudPeek
+            Mode::Compact | Mode::Card | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
         ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         self.schedule(ANIMATION_MS);
@@ -856,7 +862,18 @@ impl View {
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
             Mode::HudPeek => self.target_size(HUD_WIDTH, MINI_HEIGHT, 18.0),
-            Mode::Notify => self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0),
+            Mode::Notify | Mode::UpdateCard => {
+                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0)
+            }
+            Mode::UpdateLine => {
+                let width = self
+                    .scene
+                    .model
+                    .update
+                    .as_ref()
+                    .map_or(300.0, update_line_width);
+                self.target_size(width, MINI_HEIGHT, 18.0)
+            }
             Mode::Mini => self.target_size(
                 mini_width(self.scene.model.clock, show_battery),
                 MINI_HEIGHT,
@@ -954,6 +971,7 @@ impl View {
                 }),
                 // Hitung mundur: cukup sekali per detik.
                 Mode::Timer => 1000,
+                Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => self.player_interval(frame.media_position),
                 _ => 0,
             }
@@ -1051,6 +1069,15 @@ impl View {
         }
     }
 
+    /// Tombol kartu "Update tersedia" di (x, y) dalam DIP.
+    fn update_button_at(&self, x: f32, y: f32) -> Option<&'static str> {
+        self.hit
+            .update
+            .iter()
+            .find(|(r, _)| (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y))
+            .map(|b| b.1)
+    }
+
     /// Tombol pemutar di (x, y) dalam DIP; area klik 34 px per tombol.
     fn button_at(&self, x: f32, y: f32) -> Option<&'static str> {
         self.hit
@@ -1062,10 +1089,10 @@ impl View {
 
     /// Perbarui status hover; gambar ulang hanya bila berubah.
     fn pointer_moved(&mut self, x: f32, y: f32) {
-        let btn = if self.scene.mode == Mode::Player {
-            self.button_at(x, y - self.y.value)
-        } else {
-            None
+        let btn = match self.scene.mode {
+            Mode::Player => self.button_at(x, y - self.y.value),
+            Mode::UpdateCard => self.update_button_at(x, y - self.y.value),
+            _ => None,
         };
         let idle = self.scene.mode == Mode::Idle;
         if btn != self.hover_btn || idle != self.idle_hover {
@@ -1084,12 +1111,22 @@ impl View {
         } else {
             None
         };
+        self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
     }
 
     fn click(&mut self, x: f32, y: f32) {
         let pressed = self.pressed_notify_id.take();
+        let pressed_update = std::mem::take(&mut self.pressed_update);
         let y = y - self.y.value;
         if !(0.0..=self.h.value).contains(&y) {
+            return;
+        }
+        if self.scene.mode == Mode::UpdateCard {
+            let x0 = (WIN_W - self.w.value) / 2.0;
+            if pressed_update && (x0..=x0 + self.w.value).contains(&x) {
+                let action = self.update_button_at(x, y).unwrap_or("close");
+                crate::updater::island_action(action);
+            }
             return;
         }
         if self.scene.mode == Mode::Notify {
@@ -1224,6 +1261,7 @@ impl View {
         }
         self.hit.buttons.clear();
         self.hit.seek_area = None;
+        self.hit.update.clear();
         let draw = (|| {
             let mut ignored = PlayerHit::default();
             for previous in &mut self.outgoing {
@@ -1471,6 +1509,19 @@ impl Gfx {
             Mode::Timer => {
                 if let Some(timer) = scene.model.timer.as_ref() {
                     p.timer(timer)?;
+                }
+            }
+            Mode::UpdateCard => {
+                if let Some(notice) = scene.model.update.clone() {
+                    let clock = scene.model.clock.then_some(frame.clock_now);
+                    return p
+                        .update_card(&notice, clock, frame.hover_btn, &mut hit.update)
+                        .map(Some);
+                }
+            }
+            Mode::UpdateLine => {
+                if let Some(notice) = scene.model.update.as_ref() {
+                    p.update_line(notice)?;
                 }
             }
             Mode::None => {}
@@ -2939,6 +2990,239 @@ impl Painter<'_> {
         }
 
         Ok((y + 12.0).max(top + tile + 14.0).ceil())
+    }
+
+    /// Kartu "Update tersedia": logo Jarvis, versi baru, lalu tombol Pasang (Amber) dan Nanti.
+    fn update_card(
+        &self,
+        notice: &UpdateNotice,
+        clock_now: Option<DateTime<Local>>,
+        hover: Option<&'static str>,
+        hits: &mut Vec<(D2D_RECT_F, &'static str)>,
+    ) -> Result<f32> {
+        let UpdateNotice::Available { version, current } = notice else {
+            return Ok(62.0);
+        };
+        let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
+        let x1 = x0 + NOTIFY_WIDTH;
+        let (pad, top, tile) = (16.0, 12.0, 36.0);
+
+        // Badge: kotak abu netral dengan logo J-Wave diam di tengah.
+        self.fill_round(
+            [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
+            10.0,
+            WHITE,
+            0.08,
+        )?;
+        let logo_h = 22.0;
+        let logo_w = logo_h * 50.0 / 56.0;
+        self.logo(
+            x0 + pad + (tile - logo_w) / 2.0,
+            top + 2.0 + (tile - logo_h) / 2.0,
+            logo_h,
+            AssistantState::Idle,
+            0.0,
+            1.0,
+        )?;
+
+        let tx = x0 + pad + tile + 12.0;
+        let tw = (x1 - pad - tx).max(1.0);
+        let clock_w = if let Some(now) = clock_now {
+            let clk = self.text(
+                &now.format("%H:%M").to_string(),
+                11.0,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                56.0,
+                false,
+            )?;
+            self.draw_text(&clk, x1 - pad - clk.w, top + 1.0, WHITE, 0.45)?;
+            clk.w + 8.0
+        } else {
+            0.0
+        };
+        let app = self.text(
+            "Jarvis",
+            11.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            (tw - clock_w).max(1.0),
+            false,
+        )?;
+        self.draw_text(&app, tx, top, WHITE, 0.6)?;
+        let mut y = top + app.h + 1.0;
+        let title = self.text(
+            &format!("Update v{version} tersedia"),
+            13.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            tw,
+            false,
+        )?;
+        self.draw_text(&title, tx, y, WHITE, 1.0)?;
+        y += title.h + 1.0;
+        let body = self.text(
+            &format!("Kamu pakai v{current}. Jarvis tutup sebentar lalu terbuka lagi."),
+            12.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            tw,
+            true,
+        )?;
+        self.draw_text(&body, tx, y, WHITE, 0.6)?;
+        y += body.h.min(40.0) + 10.0;
+
+        // Tombol pil: Pasang (Amber, teks gelap) lalu Nanti (abu).
+        let mut bx = tx;
+        for (label, action, primary) in [("Pasang", "install", true), ("Nanti", "later", false)] {
+            let t = self.text(label, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
+            let (bw, bh) = (t.w + 28.0, 26.0);
+            let rect = [bx, y, bx + bw, y + bh];
+            let hovered = hover == Some(action);
+            if primary {
+                self.fill_round(rect, bh / 2.0, AMBER, if hovered { 0.88 } else { 1.0 })?;
+                self.draw_text(&t, bx + 14.0, y + (bh - t.h) / 2.0, 0x1a1205, 1.0)?;
+            } else {
+                self.fill_round(rect, bh / 2.0, WHITE, if hovered { 0.16 } else { 0.1 })?;
+                self.draw_text(&t, bx + 14.0, y + (bh - t.h) / 2.0, WHITE, 0.92)?;
+            }
+            hits.push((
+                D2D_RECT_F {
+                    left: rect[0],
+                    top: rect[1],
+                    right: rect[2],
+                    bottom: rect[3],
+                },
+                action,
+            ));
+            bx += bw + 8.0;
+        }
+        y += 26.0;
+        Ok((y + 14.0).max(top + tile + 14.0).ceil())
+    }
+
+    /// Satu baris kabar pembaruan (36 px): ikon cincin, teks, dan bilah unduh Amber.
+    fn update_line(&self, notice: &UpdateNotice) -> Result<()> {
+        let w = update_line_width(notice);
+        let x0 = (WIN_W - w) / 2.0;
+        let x1 = x0 + w;
+        let cy = MINI_HEIGHT / 2.0;
+        let (label, done, failed) = match notice {
+            UpdateNotice::Downloading { version, .. } => {
+                (format!("Mengunduh v{version}"), false, false)
+            }
+            UpdateNotice::Installing { .. } => {
+                ("Memasang, Jarvis dibuka lagi…".to_string(), false, false)
+            }
+            UpdateNotice::Done { version } => (format!("Diperbarui ke v{version}"), true, false),
+            UpdateNotice::Failed => (
+                "Update gagal, coba dari Pengaturan".to_string(),
+                false,
+                true,
+            ),
+            UpdateNotice::Available { version, .. } => {
+                (format!("Update v{version} tersedia"), false, false)
+            }
+        };
+        self.update_icon(x0 + 21.0, cy, done, failed)?;
+
+        let mut right = x1 - 16.0;
+        if let UpdateNotice::Downloading {
+            percent: Some(pct), ..
+        } = notice
+        {
+            let pct = (*pct).min(100);
+            let num = self.text(
+                &pct.to_string(),
+                12.5,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                30.0,
+                false,
+            )?;
+            self.draw_text(&num, right - num.w, cy - num.h / 2.0, WHITE, 0.6)?;
+            right -= 30.0 + 8.0;
+            let bar_l = right - 64.0;
+            self.fill_round([bar_l, cy - 2.0, right, cy + 2.0], 2.0, WHITE, 0.16)?;
+            if pct > 0 {
+                let fill = bar_l + 64.0 * f32::from(pct) / 100.0;
+                self.fill_round(
+                    [bar_l, cy - 2.0, fill.max(bar_l + 4.0), cy + 2.0],
+                    2.0,
+                    AMBER,
+                    1.0,
+                )?;
+            }
+            right = bar_l - 10.0;
+        }
+        let tx = x0 + 38.0;
+        let text = self.text(
+            &label,
+            13.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            (right - tx).max(1.0),
+            false,
+        )?;
+        self.draw_text(
+            &text,
+            tx,
+            cy - text.h / 2.0,
+            WHITE,
+            if failed { 0.6 } else { 1.0 },
+        )
+    }
+
+    /// Cincin kecil Amber dengan panah naik (atau centang saat selesai); abu saat gagal.
+    fn update_icon(&self, cx: f32, cy: f32, done: bool, failed: bool) -> Result<()> {
+        let r = 7.6;
+        let stroke = self.stroke()?;
+        let ring = if failed {
+            self.brush(WHITE, 0.35)?
+        } else {
+            self.brush(AMBER, 1.0)?
+        };
+        let ink = self.brush(WHITE, if failed { 0.6 } else { 1.0 })?;
+        let glyph = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                if done {
+                    s.BeginFigure(
+                        Vector2 {
+                            X: cx - 3.2,
+                            Y: cy + 0.2,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(s, cx - 1.0, cy + 2.4);
+                    Self::line(s, cx + 3.2, cy - 2.2);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                } else {
+                    s.BeginFigure(Vector2 { X: cx, Y: cy + 3.6 }, D2D1_FIGURE_BEGIN_HOLLOW);
+                    Self::line(s, cx, cy - 3.4);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    s.BeginFigure(
+                        Vector2 {
+                            X: cx - 3.0,
+                            Y: cy - 0.6,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(s, cx, cy - 3.6);
+                    Self::line(s, cx + 3.0, cy - 0.6);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            }
+        })?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &ring,
+                1.8,
+                &stroke,
+            );
+            self.dc.DrawGeometry(&glyph, &ink, 1.8, &stroke);
+        }
+        Ok(())
     }
 
     fn draw_cover(&self, cover: &ID2D1Bitmap1, tile: D2D_RECT_F, radius: f32) -> Result<()> {
