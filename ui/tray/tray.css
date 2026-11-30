@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg-card); color: var(--text-1); font: 14px/1.43 var(--font); border: 1px solid var(--border); }
 main {
