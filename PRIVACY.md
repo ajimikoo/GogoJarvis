@@ -31,6 +31,7 @@ Jarvis only talks to a third-party service when you configure it or ask for some
 Notes:
 
 - **Clipboard and active window:** Jarvis reads your clipboard (up to 4,000 characters) or the title of the active window only when you explicitly ask about it, for example "summarize what I copied". That text is then sent to the AI provider you configured.
+- **Dropped files and dictation:** When you drop text, code (up to 24 KB), or image files (PNG/JPEG/WebP up to 4 MB, Gemini only) onto the Dynamic Island, only that drop's content is sent to the AI provider you configured. Hold-to-dictate follows the same speech recognition setting (*Lokal* stays offline; optional punctuation cleanup uses your configured cloud AI when turned on).
 - **Memory facts:** when memory is on (Settings), Jarvis may ask your AI provider to pick out short facts about you (such as your name or favorite song) from what you said. You can view, delete or turn off memory in Settings.
 - Data sent to Groq or Google is handled under their own privacy policies. Jarvis uses your own API key, so the requests are tied to your account with them, not to the Jarvis project.
 - If you want nothing to leave your computer, leave the API key fields empty and set speech recognition to *Lokal* (local Whisper).

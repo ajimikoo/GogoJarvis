@@ -30,6 +30,7 @@ function render(s) {
   $("hotkey").classList.remove("invalid");
   for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("island_hide_banner_row").hidden = !s.island_notifications;
+  pressed("island_style", s.island_style ?? "notch");
   pressed("prefix", s.prefix);
   pressed("wake_engine", s.wake_v2 ? "v2" : "std");
   renderWakeV2();
@@ -46,6 +47,14 @@ function render(s) {
   $("voice_enabled").setAttribute("aria-checked", String(s.voice_enabled));
   $("chime_enabled").setAttribute("aria-checked", String(s.chime_enabled));
   $("voice_barge_in").setAttribute("aria-checked", String(s.voice_barge_in));
+  $("dictation_enabled").setAttribute("aria-checked", String(s.dictation_enabled));
+  $("dictation_cleanup").setAttribute("aria-checked", String(s.dictation_cleanup));
+  $("dictation_hotkey_row").hidden = !s.dictation_enabled;
+  $("dictation_cleanup_row").hidden = !s.dictation_enabled;
+  const dkSel = $("dictation_hotkey");
+  const dkVal = s.dictation_hotkey || "RightCtrl";
+  if (![...dkSel.options].some((o) => o.value === dkVal)) dkSel.add(new Option(dkVal, dkVal));
+  dkSel.value = dkVal;
   $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
@@ -582,12 +591,13 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_clock", "island_battery", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "island_fullscreen_line", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
-for (const id of ["prefix", "stt", "tts", "whisper_model", "acceleration"]) {
+$("dictation_hotkey").addEventListener("change", (e) => save({ dictation_hotkey: e.target.value }));
+for (const id of ["island_style", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;

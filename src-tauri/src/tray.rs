@@ -4,7 +4,7 @@
 use tauri::{
     image::Image,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
 };
 
@@ -107,6 +107,53 @@ fn watch_theme(app: AppHandle) {
 const PANEL: &str = "tray-panel";
 const PANEL_WIDTH: f64 = 218.0;
 const PANEL_HEIGHT: f64 = 144.0;
+const PANEL_HEIGHT_UPDATE: f64 = 184.0;
+const TRAY_STATUS_EVENT: &str = "tray://status";
+
+#[derive(serde::Serialize, Clone)]
+pub struct TrayStatus {
+    pub muted: bool,
+    pub update_version: Option<String>,
+}
+
+fn current_status(app: &AppHandle) -> TrayStatus {
+    TrayStatus {
+        muted: app.state::<assistant::Assistant>().is_muted(),
+        update_version: crate::updater::available_version(),
+    }
+}
+
+/// Minta WebView2 memangkas penggunaan memori saat panel tray disembunyikan (best effort).
+#[cfg(windows)]
+fn set_panel_memory_low(panel: &WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let _ = panel.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else {
+            return;
+        };
+        let level = if low {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        let _ = core.SetMemoryUsageTargetLevel(level);
+    });
+}
+
+#[cfg(not(windows))]
+fn set_panel_memory_low(_panel: &WebviewWindow, _low: bool) {}
+
+fn hide_panel(panel: &WebviewWindow) -> tauri::Result<()> {
+    set_panel_memory_low(panel, true);
+    panel.hide()
+}
 
 #[derive(Default)]
 struct PanelClick {
@@ -142,7 +189,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     LIGHT.store(light, Ordering::Relaxed);
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(icon.bytes(light))?)
-        .tooltip(muted_tooltip(muted))
+        .tooltip(format_tooltip(muted, false, None))
         .on_tray_icon_event(|tray, event| {
             let app = tray.app_handle();
             let click = app.state::<Mutex<PanelClick>>();
@@ -169,7 +216,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                         .get_webview_window(PANEL)
                         .filter(|panel| panel.is_visible().unwrap_or(false))
                     {
-                        let _ = panel.hide();
+                        let _ = hide_panel(&panel);
                     } else if !close {
                         let app = app.clone();
                         tauri::async_runtime::spawn_blocking(move || {
@@ -207,11 +254,17 @@ fn show_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
             .build()?
     };
 
+    let status = current_status(app);
+    let target_h = if status.update_version.is_some() {
+        PANEL_HEIGHT_UPDATE
+    } else {
+        PANEL_HEIGHT
+    };
     if let Some(monitor) = app.monitor_from_point(anchor.x, anchor.y)? {
         let scale = monitor.scale_factor();
         let size = PhysicalSize::new(
             (PANEL_WIDTH * scale).round() as u32,
-            (PANEL_HEIGHT * scale).round() as u32,
+            (target_h * scale).round() as u32,
         );
         let area = monitor.work_area();
         let gap = (8.0 * scale).round() as i32;
@@ -229,6 +282,8 @@ fn show_panel(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
         panel.set_position(PhysicalPosition::new(x, y))?;
         panel.set_size(size)?;
     }
+    set_panel_memory_low(&panel, false);
+    let _ = panel.emit(TRAY_STATUS_EVENT, &status);
     panel.show()?;
     panel.set_focus()
 }
@@ -249,7 +304,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             .unwrap()
             .dismissed_over_icon = Some(Instant::now());
     }
-    let _ = window.hide();
+    if let Some(panel) = app.get_webview_window(PANEL) {
+        let _ = hide_panel(&panel);
+    } else {
+        let _ = window.hide();
+    }
 }
 
 fn cursor_over_icon(app: &AppHandle) -> bool {
@@ -272,13 +331,14 @@ fn cursor_over_icon(app: &AppHandle) -> bool {
 pub enum Action {
     State,
     ToggleMute,
+    Update,
     Settings,
     Exit,
     Dismiss,
 }
 
 #[tauri::command]
-pub fn tray_action(window: WebviewWindow, action: Action) -> Result<bool, String> {
+pub fn tray_action(window: WebviewWindow, action: Action) -> Result<TrayStatus, String> {
     if window.label() != PANEL {
         return Err("Aksi ini hanya tersedia di panel tray".into());
     }
@@ -286,14 +346,23 @@ pub fn tray_action(window: WebviewWindow, action: Action) -> Result<bool, String
     match action {
         Action::State => {}
         Action::ToggleMute => toggle_mute(app)?,
+        Action::Update => {
+            hide_panel(&window).map_err(|e| e.to_string())?;
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::updater::install(&app).await {
+                    log::warn!("pembaruan dari tray gagal: {e}");
+                }
+            });
+        }
         Action::Settings => {
-            window.hide().map_err(|e| e.to_string())?;
+            hide_panel(&window).map_err(|e| e.to_string())?;
             windows::show_settings(app);
         }
         Action::Exit => app.exit(0),
-        Action::Dismiss => window.hide().map_err(|e| e.to_string())?,
+        Action::Dismiss => hide_panel(&window).map_err(|e| e.to_string())?,
     }
-    Ok(app.state::<assistant::Assistant>().is_muted())
+    Ok(current_status(app))
 }
 
 fn toggle_mute(app: &AppHandle) -> Result<(), String> {
@@ -313,21 +382,37 @@ fn toggle_mute(app: &AppHandle) -> Result<(), String> {
         assistant.set_muted(false);
     }
     let tooltip = match saved {
-        Ok(()) => muted_tooltip(muted),
+        Ok(()) => format_tooltip(muted, false, crate::updater::available_version().as_deref()),
         Err(e) => {
             log::warn!("Status bisu mikrofon gagal disimpan: {e}");
-            "Jarvis · mikrofon dibisukan sementara (gagal menyimpan)"
+            "Jarvis · mikrofon dibisukan sementara (gagal menyimpan)".to_string()
         }
     };
-    set_icon(app, if muted { Icon::Muted } else { Icon::Idle }, tooltip);
+    set_icon(app, if muted { Icon::Muted } else { Icon::Idle }, &tooltip);
     Ok(())
 }
 
-fn muted_tooltip(muted: bool) -> &'static str {
+fn format_tooltip(muted: bool, active: bool, update_version: Option<&str>) -> String {
     if muted {
-        "Jarvis · mikrofon dibisukan"
+        "Jarvis · mikrofon dibisukan".to_string()
+    } else if active {
+        "Jarvis · aktif".to_string()
+    } else if let Some(v) = update_version {
+        format!("Jarvis · update v{v} tersedia")
     } else {
-        "Jarvis · siaga"
+        "Jarvis · siaga".to_string()
+    }
+}
+
+/// Perbarui tooltip dan panel tray saat ketersediaan update berubah.
+pub fn reflect_update(app: &AppHandle, version: Option<&str>) {
+    let muted = app.state::<assistant::Assistant>().is_muted();
+    let tip = format_tooltip(muted, false, version);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tip));
+    }
+    if let Some(panel) = app.get_webview_window(PANEL) {
+        let _ = panel.emit(TRAY_STATUS_EVENT, current_status(app));
     }
 }
 
@@ -349,10 +434,14 @@ pub fn reflect_state(app: &AppHandle, state: AssistantState) {
     if app.state::<assistant::Assistant>().is_muted() {
         return;
     }
-    match state {
-        AssistantState::Idle => set_icon(app, Icon::Idle, "Jarvis · siaga"),
-        _ => set_icon(app, Icon::Listening, "Jarvis · aktif"),
-    }
+    let active = !matches!(state, AssistantState::Idle);
+    let icon = if active { Icon::Listening } else { Icon::Idle };
+    let tip = format_tooltip(
+        false,
+        active,
+        crate::updater::available_version().as_deref(),
+    );
+    set_icon(app, icon, &tip);
 }
 
 #[cfg(test)]
@@ -386,5 +475,19 @@ mod tests {
         };
         click.press(false);
         assert!(!click.release());
+    }
+
+    #[test]
+    fn tooltip_preserves_update_when_idle_and_unmuted() {
+        assert_eq!(
+            format_tooltip(false, false, Some("1.2.0")),
+            "Jarvis · update v1.2.0 tersedia"
+        );
+        assert_eq!(
+            format_tooltip(true, false, Some("1.2.0")),
+            "Jarvis · mikrofon dibisukan"
+        );
+        assert_eq!(format_tooltip(false, true, Some("1.2.0")), "Jarvis · aktif");
+        assert_eq!(format_tooltip(false, false, None), "Jarvis · siaga");
     }
 }

@@ -15,6 +15,7 @@ use tauri::AppHandle;
 use crate::assistant::StatePayload;
 use crate::island::NowPlaying;
 use crate::lyrics::SyncedLyrics;
+use crate::settings::IslandStyle;
 
 /// HUD volume singkat (~1,8 detik) saat volume atau status bisu Windows berubah.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +91,8 @@ pub struct Model {
     /// Setelan maskot: fps animasi (15/30/60) dan mode ekspresif.
     pub mascot_fps: u8,
     pub mascot_expressive: bool,
+    /// Bentuk fisik Dynamic Island ("notch" atau "capsule").
+    pub style: IslandStyle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,14 +150,27 @@ pub fn update(change: impl FnOnce(&mut Model)) {
     crate::island_view::wake();
 }
 
-pub fn setup(fullscreen_line: bool, clock: bool, battery: bool) {
+pub fn setup(
+    app: &AppHandle,
+    fullscreen_line: bool,
+    clock: bool,
+    battery: bool,
+    style: IslandStyle,
+) {
     update(|m| {
         m.fullscreen_line = fullscreen_line;
         m.clock = clock;
         m.battery = battery;
+        m.style = style;
     });
     #[cfg(windows)]
-    crate::island_view::start();
+    crate::island_view::start(app.clone());
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+pub fn set_style(style: IslandStyle) {
+    update(|m| m.style = style);
 }
 
 pub fn set_fullscreen_line(enabled: bool) {
