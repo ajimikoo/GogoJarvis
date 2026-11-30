@@ -28,6 +28,8 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 
 <img src="docs/assets/preview-5-gaya.png" alt="Gaya Notch dan Capsule, serta garis tipis saat layar penuh" width="100%">
 
+<img src="docs/assets/preview-6-file.png" alt="Seret file ke pulau, lalu Gogo tanya mau diringkas atau diterjemahkan" width="100%">
+
 </div>
 
 <br>
@@ -131,6 +133,7 @@ GogoJarvis tidak punya akun, analitik, atau server sendiri.
 - **Ke cloud hanya kalau kamu atur:** potongan suara perintah dan teks percakapan ke Groq atau Gemini, memakai API key milikmu sendiri.
 - **Layanan pihak ketiga lain** hanya dihubungi saat fiturnya dipakai: Wikipedia (pertanyaan tanpa AI), Open-Meteo (cuaca), dan LRCLIB (lirik, mati secara bawaan).
 - **Clipboard dan jendela aktif** hanya dibaca kalau kamu memintanya.
+- **File yang kamu seret ke pulau** dibaca di PC, lalu teksnya (atau gambarnya, khusus Gemini) dikirim ke Groq atau Gemini yang kamu atur. Tanpa API key, file tidak diproses.
 - **Uninstall** menghapus entri autostart, dan centang *Delete the application data* menghapus semua data lokal.
 
 Rincian lengkapnya ada di [PRIVACY.md](PRIVACY.md).
