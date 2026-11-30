@@ -222,8 +222,6 @@ const PREBUILT_WAKES = new Set([
   "wake-hey-jarvis",
   "wake-hey-luna",
   "wake-alexa",
-  "wake-hey-mycroft",
-  "wake-hey-rhasspy",
 ]);
 let queuedWake = null;
 
