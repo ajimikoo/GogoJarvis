@@ -58,6 +58,143 @@ pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
 pub const CAPSULE_TOP_GAP: f32 = 8.0;
 pub const CAPSULE_LINE_GAP: f32 = 6.0;
+pub const ISLAND_WIN_WIDTH: f32 = 600.0;
+pub const ISLAND_EAR: f32 = 14.0;
+pub const COLLAPSED_LINE_WIDTH: f32 = 80.0;
+pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
+pub const COLLAPSED_LINE_HOVER_PAD_X: f32 = 10.0;
+pub const COLLAPSED_LINE_HOVER_PAD_BOTTOM: f32 = 6.0;
+pub const COLLAPSED_LINE_REGION_MARGIN: f32 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DipRect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PxRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl PxRect {
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
+/// Area deteksi strip garis tipis (dalam DIP relatif terhadap jendela pulau).
+pub fn collapsed_line_watch_dip(style: IslandStyle) -> DipRect {
+    let cx = ISLAND_WIN_WIDTH / 2.0;
+    let half_w = COLLAPSED_LINE_WIDTH / 2.0 + COLLAPSED_LINE_HOVER_PAD_X;
+    let bottom = target_y(style, Mode::CollapsedLine, COLLAPSED_LINE_HEIGHT)
+        + COLLAPSED_LINE_HEIGHT
+        + COLLAPSED_LINE_HOVER_PAD_BOTTOM;
+    DipRect {
+        left: cx - half_w,
+        top: 0.0,
+        right: cx + half_w,
+        bottom,
+    }
+}
+
+/// Konversi area deteksi strip ke koordinat piksel layar inklusif untuk `CursorWatch`.
+pub fn collapsed_line_watch_px(
+    style: IslandStyle,
+    win_left: i32,
+    win_top: i32,
+    scale: f32,
+) -> PxRect {
+    let s = scale.max(1.0);
+    let dip = collapsed_line_watch_dip(style);
+    PxRect {
+        left: win_left + (dip.left * s) as i32,
+        top: win_top + (dip.top * s) as i32,
+        right: win_left + (dip.right * s).ceil() as i32,
+        bottom: win_top + (dip.bottom * s).ceil() as i32,
+    }
+}
+
+/// Batas `SetWindowRgn` (piksel relatif jendela, setengah terbuka `[left, top, right, bottom)`)
+/// agar area deteksi strip garis tipis selalu tercakup saat `CollapsedLine` atau `line_hover`.
+pub fn window_region_bounds_px(
+    style: IslandStyle,
+    mode: Mode,
+    line_hover: bool,
+    w_value: f32,
+    h_value: f32,
+    y_value: f32,
+    scale: f32,
+) -> (i32, i32, i32, i32) {
+    let s = scale.max(1.0);
+    let cx = ISLAND_WIN_WIDTH / 2.0;
+    let base_pad_x = match style {
+        IslandStyle::Notch => ISLAND_EAR + 4.0,
+        IslandStyle::Capsule => 4.0,
+    };
+    let strip = collapsed_line_watch_dip(style);
+    let strip_half_with_margin = (strip.right - strip.left) / 2.0 + COLLAPSED_LINE_REGION_MARGIN;
+    let line_active = mode == Mode::CollapsedLine || line_hover;
+    let half = if line_active {
+        (w_value / 2.0 + base_pad_x).max(strip_half_with_margin)
+    } else {
+        w_value / 2.0 + base_pad_x
+    };
+    let mut bottom = (h_value + y_value + 10.0).max(1.0);
+    if line_active {
+        bottom = bottom.max(strip.bottom + COLLAPSED_LINE_REGION_MARGIN);
+    }
+    let bottom_px = (bottom * s).ceil() as i32;
+    let top_px = match style {
+        IslandStyle::Notch => 0,
+        IslandStyle::Capsule => {
+            if line_active {
+                0
+            } else {
+                (((y_value - 4.0).max(0.0) * s) as i32).min((bottom_px - 1).max(0))
+            }
+        }
+    };
+    (
+        ((cx - half) * s) as i32,
+        top_px,
+        ((cx + half) * s).ceil() as i32,
+        bottom_px,
+    )
+}
+
+/// Batas piksel layar inklusif untuk mempertahankan `line_hover` sebelum `TrackMouseEvent` aktif:
+/// gabungan kotak deteksi strip dan region jendela pulau yang sedang terbuka.
+pub fn line_hover_watch_px(
+    style: IslandStyle,
+    win_left: i32,
+    win_top: i32,
+    region_bounds: (i32, i32, i32, i32),
+    scale: f32,
+) -> PxRect {
+    let strip = collapsed_line_watch_px(style, win_left, win_top, scale);
+    let region = PxRect {
+        left: win_left + region_bounds.0,
+        top: win_top + region_bounds.1,
+        right: win_left + (region_bounds.2 - 1).max(region_bounds.0),
+        bottom: win_top + (region_bounds.3 - 1).max(region_bounds.1),
+    };
+    strip.union(region)
+}
 
 /// Posisi vertikal `y.target` pulau sesuai gaya (`Notch` di y=0 atau `Capsule` mengambang).
 pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
@@ -625,5 +762,106 @@ mod tests {
         m.assistant.state = AssistantState::Listening;
         assert_eq!(pick(&m, Normal), Mode::Compact);
         assert_eq!(pick(&m, Fullscreen), Mode::Compact);
+    }
+
+    #[test]
+    fn collapsed_line_watch_is_always_inside_window_region() {
+        let win_left = 420;
+        let win_top = 0;
+        for style in [IslandStyle::Notch, IslandStyle::Capsule] {
+            let line_y = target_y(style, Mode::CollapsedLine, COLLAPSED_LINE_HEIGHT);
+            let idle_y = target_y(style, Mode::Idle, 28.0);
+            for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.5] {
+                let watch = collapsed_line_watch_px(style, win_left, win_top, scale);
+                for (mode, line_hover, w, h, y) in [
+                    (
+                        Mode::CollapsedLine,
+                        false,
+                        COLLAPSED_LINE_WIDTH,
+                        COLLAPSED_LINE_HEIGHT,
+                        line_y,
+                    ),
+                    (
+                        Mode::CollapsedLine,
+                        false,
+                        COLLAPSED_LINE_WIDTH,
+                        COLLAPSED_LINE_HEIGHT,
+                        -66.0,
+                    ),
+                    (
+                        Mode::Idle,
+                        true,
+                        COLLAPSED_LINE_WIDTH,
+                        COLLAPSED_LINE_HEIGHT,
+                        line_y,
+                    ),
+                    (Mode::Idle, true, 88.0, 28.0, idle_y),
+                    (Mode::Player, true, PLAYER_WIDTH, 104.0, idle_y),
+                ] {
+                    let (rl, rt, rr, rb) =
+                        window_region_bounds_px(style, mode, line_hover, w, h, y, scale);
+                    assert!(
+                        watch.left >= win_left + rl,
+                        "style={style:?} scale={scale} mode={mode:?}: watch.left {} < region {}",
+                        watch.left,
+                        win_left + rl
+                    );
+                    assert!(
+                        watch.right < win_left + rr,
+                        "style={style:?} scale={scale} mode={mode:?}: watch.right {} >= region {}",
+                        watch.right,
+                        win_left + rr
+                    );
+                    assert!(
+                        watch.top >= win_top + rt,
+                        "style={style:?} scale={scale} mode={mode:?}: watch.top {} < region {}",
+                        watch.top,
+                        win_top + rt
+                    );
+                    assert!(
+                        watch.bottom < win_top + rb,
+                        "style={style:?} scale={scale} mode={mode:?}: watch.bottom {} >= region {}",
+                        watch.bottom,
+                        win_top + rb
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn non_hover_capsule_keeps_tight_padding_and_top_gap() {
+        let (l, t, r, b) = window_region_bounds_px(
+            IslandStyle::Capsule,
+            Mode::Idle,
+            false,
+            PLAYER_WIDTH,
+            104.0,
+            CAPSULE_TOP_GAP,
+            1.0,
+        );
+        // x0 = 100, x1 = 500, pad_x = 4 => [96, 504), top = 8 - 4 = 4, bottom = 104 + 8 + 10 = 122.
+        assert_eq!((l, t, r, b), (96, 4, 504, 122));
+    }
+
+    #[test]
+    fn line_hover_watch_px_unions_strip_and_open_island_region() {
+        let win_left = 100;
+        let win_top = 0;
+        let region = window_region_bounds_px(
+            IslandStyle::Capsule,
+            Mode::Player,
+            true,
+            PLAYER_WIDTH,
+            104.0,
+            CAPSULE_TOP_GAP,
+            1.0,
+        );
+        let box_px = line_hover_watch_px(IslandStyle::Capsule, win_left, win_top, region, 1.0);
+        // Strip mencakup top=0, sedangkan Player melebar ke [96..503, 0..121].
+        assert!(box_px.contains(win_left + 300, 0));
+        assert!(box_px.contains(win_left + 100, 100));
+        assert!(!box_px.contains(win_left + 95, 100));
+        assert!(!box_px.contains(win_left + 300, 122));
     }
 }

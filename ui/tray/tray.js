@@ -9,11 +9,17 @@ let request = 0;
 function applyStatus(st) {
   mute.setAttribute("aria-pressed", String(st.muted));
   muteLabel.textContent = st.muted ? "Aktifkan mikrofon" : "Bisukan mikrofon";
-  if (st.update_version) {
-    updateLabel.textContent = `Perbarui ke v${st.update_version}`;
+  const ver =
+    typeof st.update_version === "string"
+      ? st.update_version.trim().replace(/^v/i, "")
+      : "";
+  if (ver) {
+    updateLabel.textContent = `Perbarui ke v${ver}`;
     updateBtn.hidden = false;
+    updateBtn.disabled = false;
   } else {
     updateBtn.hidden = true;
+    updateBtn.disabled = true;
   }
 }
 
@@ -30,7 +36,11 @@ async function act(action) {
 }
 
 mute.addEventListener("click", () => act("toggle_mute"));
-updateBtn.addEventListener("click", () => act("update"));
+updateBtn.addEventListener("click", () => {
+  if (updateBtn.hidden) return;
+  updateBtn.disabled = true;
+  act("update");
+});
 document.getElementById("settings").addEventListener("click", () => act("settings"));
 document.getElementById("exit").addEventListener("click", () => act("exit"));
 listen("tray://status", (event) => applyStatus(event.payload));

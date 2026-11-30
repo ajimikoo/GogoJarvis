@@ -348,12 +348,14 @@ pub fn tray_action(window: WebviewWindow, action: Action) -> Result<TrayStatus, 
         Action::ToggleMute => toggle_mute(app)?,
         Action::Update => {
             hide_panel(&window).map_err(|e| e.to_string())?;
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = crate::updater::install(&app).await {
-                    log::warn!("pembaruan dari tray gagal: {e}");
-                }
-            });
+            if crate::updater::available_version().is_some() {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::updater::install(&app).await {
+                        log::warn!("pembaruan dari tray gagal: {e}");
+                    }
+                });
+            }
         }
         Action::Settings => {
             hide_panel(&window).map_err(|e| e.to_string())?;

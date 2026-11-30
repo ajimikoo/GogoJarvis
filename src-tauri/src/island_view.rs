@@ -47,7 +47,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_CANCEL, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -55,25 +57,28 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    idle_dimensions, mini_max_text_width, mini_right_layout, mini_width, mode_with_display,
-    ms_until_next_minute, player_reveal, shape_corner_radius, target_y, update_line_width, wave,
-    MiniRightLayout, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_LEFT_PAD,
-    MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    collapsed_line_watch_px, idle_dimensions, line_hover_watch_px, mini_max_text_width,
+    mini_right_layout, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
+    shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
+    MiniRightLayout, Mode, PxRect, Smooth, WindowMode, ANIMATION_MS, COLLAPSED_LINE_HEIGHT,
+    COLLAPSED_LINE_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH,
+    NOTIFY_WIDTH, PLAYER_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
 use crate::settings::IslandStyle;
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
-const WIN_W: f32 = 600.0;
+const WIN_W: f32 = ISLAND_WIN_WIDTH;
 const WIN_H: f32 = 300.0;
 /// Jari-jari "telinga" cekung yang menyambung pulau ke tepi layar.
-const EAR: f32 = 14.0;
+const EAR: f32 = ISLAND_EAR;
 const WM_MODEL: u32 = WM_APP + 1;
 const WM_REPOSITION: u32 = WM_APP + 2;
 const WM_WINDOW_MODE: u32 = WM_APP + 3;
 const WM_CURSOR_LINE_ENTER: u32 = WM_APP + 4;
 const WM_CURSOR_GAZE: u32 = WM_APP + 5;
+const WM_CURSOR_LINE_LEAVE: u32 = WM_APP + 6;
 const WM_DROPFILES_MSG: u32 = 0x0233;
 /// Radius zona tatap kursor di sekitar pulau siaga (dalam DIP).
 const NEAR_ZONE: f32 = 360.0;
@@ -84,8 +89,6 @@ const MINI_HEIGHT: f32 = 36.0;
 const BATTERY_REFRESH_MS: u32 = 15_000;
 const TIMER_WIDTH: f32 = 250.0;
 const CARD_WIDTH: f32 = 480.0;
-const COLLAPSED_LINE_WIDTH: f32 = 80.0;
-const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 /// Teks baris satu (mendengar, sapaan) mulai setelah maskot 28 px.
 const COMPACT_TEXT_X: f32 = 46.0;
 /// Jarak teks kepala kartu dari tepi dalam kartu (maskot 26 px di depannya).
@@ -133,12 +136,9 @@ enum WatchMode {
     /// Tidur / tersembunyi / mode selain garis atau siaga-bangun: 0% CPU.
     Parked,
     /// Memantau tepi atas saat garis layar penuh tembus klik (`WS_EX_TRANSPARENT`).
-    CollapsedLine {
-        left_px: i32,
-        top_px: i32,
-        right_px: i32,
-        bottom_px: i32,
-    },
+    CollapsedLine(PxRect),
+    /// Memantau kursor keluar saat garis sudah terbuka sebelum `TrackMouseEvent` aktif.
+    CollapsedLineLeave(PxRect),
     /// Memantau kursor di sekitar pulau siaga yang sedang bangun untuk tatapan mata maskot.
     IdleGaze {
         center_x_px: i32,
@@ -188,6 +188,7 @@ impl CursorWatch {
     fn loop_bg(hwnd_raw: isize, shared: &(Mutex<WatchShared>, Condvar)) {
         let mut last_pt = POINT::default();
         let mut in_strip = false;
+        let mut sent_line_leave = false;
         let mut in_near = false;
         let mut prev_mode = WatchMode::Parked;
 
@@ -198,7 +199,9 @@ impl CursorWatch {
                 };
                 while !guard.stop && matches!(guard.mode, WatchMode::Parked) {
                     in_strip = false;
+                    sent_line_leave = false;
                     in_near = false;
+                    prev_mode = WatchMode::Parked;
                     guard = match shared.1.wait(guard) {
                         Ok(g) => g,
                         Err(e) => e.into_inner(),
@@ -213,6 +216,7 @@ impl CursorWatch {
             if mode != prev_mode {
                 prev_mode = mode;
                 in_strip = false;
+                sent_line_leave = false;
                 in_near = false;
                 last_pt = POINT {
                     x: i32::MIN,
@@ -226,16 +230,8 @@ impl CursorWatch {
             if ok {
                 match mode {
                     WatchMode::Parked => {}
-                    WatchMode::CollapsedLine {
-                        left_px,
-                        top_px,
-                        right_px,
-                        bottom_px,
-                    } => {
-                        let inside = pt.x >= left_px
-                            && pt.x <= right_px
-                            && pt.y >= top_px
-                            && pt.y <= bottom_px;
+                    WatchMode::CollapsedLine(rect) => {
+                        let inside = rect.contains(pt.x, pt.y);
                         if inside && !in_strip {
                             in_strip = true;
                             // SAFETY: post asinkron ke jendela overlay milik thread `pulau`.
@@ -249,6 +245,23 @@ impl CursorWatch {
                             }
                         } else if !inside {
                             in_strip = false;
+                        }
+                    }
+                    WatchMode::CollapsedLineLeave(rect) => {
+                        let inside = rect.contains(pt.x, pt.y);
+                        if !inside && !sent_line_leave {
+                            sent_line_leave = true;
+                            // SAFETY: post asinkron ke jendela overlay milik thread `pulau`.
+                            unsafe {
+                                let _ = PostMessageW(
+                                    Some(HWND(hwnd_raw as _)),
+                                    WM_CURSOR_LINE_LEAVE,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                        } else if inside {
+                            sent_line_leave = false;
                         }
                     }
                     WatchMode::IdleGaze {
@@ -281,7 +294,9 @@ impl CursorWatch {
             }
 
             let interval = match mode {
-                WatchMode::CollapsedLine { .. } => Duration::from_millis(60),
+                WatchMode::CollapsedLine(_) | WatchMode::CollapsedLineLeave(_) => {
+                    Duration::from_millis(60)
+                }
                 WatchMode::IdleGaze { .. } => Duration::from_millis(50),
                 WatchMode::Parked => continue,
             };
@@ -680,6 +695,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_WINDOW_MODE
             | WM_CURSOR_LINE_ENTER
             | WM_CURSOR_GAZE
+            | WM_CURSOR_LINE_LEAVE
             | WM_DROPFILES_MSG
             | WM_TIMER
             | WM_POWERBROADCAST
@@ -718,15 +734,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::CollapsedLine && !view.line_hover {
                 view.line_hover = true;
                 view.on_model();
-                if !view.transparent && !view.tracking {
-                    let mut tme = TRACKMOUSEEVENT {
-                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    // SAFETY: struktur lengkap untuk jendela ini.
-                    view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+            }
+            LRESULT(0)
+        }
+        WM_CURSOR_LINE_LEAVE => {
+            if view.line_hover && !view.tracking {
+                let mut pt = POINT::default();
+                let mut wr = RECT::default();
+                // SAFETY: struct `POINT` dan `RECT` valid di stack; `hwnd` milik thread ini.
+                let still_inside = unsafe {
+                    GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut wr).is_ok()
+                } && view.line_hover_watch_bounds(wr).contains(pt.x, pt.y);
+                if still_inside {
+                    view.sync_cursor_watch();
+                } else {
+                    view.line_hover = false;
+                    view.hover = false;
+                    view.hover_btn = None;
+                    view.idle_hover = false;
+                    view.on_model();
                 }
             }
             LRESULT(0)
@@ -802,6 +828,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 };
                 // SAFETY: struktur lengkap untuk jendela ini.
                 view.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+                if view.tracking {
+                    view.sync_cursor_watch();
+                }
             }
             let scale = view.scale();
             let x = (lp.0 & 0xffff) as i16 as f32 / scale;
@@ -935,6 +964,31 @@ impl View {
         }
     }
 
+    fn expected_region_bounds(&self) -> (i32, i32, i32, i32) {
+        window_region_bounds_px(
+            self.scene.model.style,
+            self.scene.mode,
+            self.line_hover,
+            self.w.value,
+            self.h.value,
+            self.y.value,
+            self.scale(),
+        )
+    }
+
+    fn line_hover_watch_bounds(&self, wr: RECT) -> PxRect {
+        let region_bounds = self
+            .region_pixels
+            .unwrap_or_else(|| self.expected_region_bounds());
+        line_hover_watch_px(
+            self.scene.model.style,
+            wr.left,
+            wr.top,
+            region_bounds,
+            self.scale(),
+        )
+    }
+
     fn sync_cursor_watch(&self) {
         if !self.shown || self.scene.mode == Mode::None {
             self.cursor_watch.set(WatchMode::Parked);
@@ -947,22 +1001,21 @@ impl View {
             return;
         }
         let s = self.scale();
+        if self.line_hover && !self.tracking {
+            self.cursor_watch.set(WatchMode::CollapsedLineLeave(
+                self.line_hover_watch_bounds(wr),
+            ));
+            return;
+        }
         match self.scene.mode {
             Mode::CollapsedLine => {
-                let cx = WIN_W / 2.0;
-                let half_w = COLLAPSED_LINE_WIDTH / 2.0 + 10.0;
-                let strip_bottom = target_y(
-                    self.scene.model.style,
-                    Mode::CollapsedLine,
-                    COLLAPSED_LINE_HEIGHT,
-                ) + COLLAPSED_LINE_HEIGHT
-                    + 6.0;
-                self.cursor_watch.set(WatchMode::CollapsedLine {
-                    left_px: wr.left + ((cx - half_w) * s) as i32,
-                    top_px: wr.top,
-                    right_px: wr.left + ((cx + half_w) * s).ceil() as i32,
-                    bottom_px: wr.top + (strip_bottom * s).ceil() as i32,
-                });
+                self.cursor_watch
+                    .set(WatchMode::CollapsedLine(collapsed_line_watch_px(
+                        self.scene.model.style,
+                        wr.left,
+                        wr.top,
+                        s,
+                    )));
             }
             Mode::Idle if self.mascot.target_mood() != Mood::Sleep => {
                 let cx = WIN_W / 2.0;
@@ -1101,6 +1154,9 @@ impl View {
                 | Mode::UpdateLine
         ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
+        if mode != Mode::None {
+            self.region();
+        }
         self.retarget_mascot(was, now);
         self.sync_cursor_watch();
         self.schedule(ANIMATION_MS);
@@ -1267,6 +1323,16 @@ impl View {
         self.transparent = on;
         // SAFETY: hanya mengubah satu bit gaya jendela milik thread ini dan status DragAcceptFiles.
         unsafe {
+            if on && self.tracking {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE | TME_CANCEL,
+                    hwndTrack: self.hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut tme);
+                self.tracking = false;
+            }
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let bit = WS_EX_TRANSPARENT.0 as isize;
             SetWindowLongPtrW(
@@ -1275,6 +1341,15 @@ impl View {
                 if on { ex | bit } else { ex & !bit },
             );
             DragAcceptFiles(self.hwnd, !on);
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
         }
     }
 
@@ -1658,32 +1733,7 @@ impl View {
     /// Potong region jendela seukuran pulau (+ telinga dan bayangan): di luar itu klik
     /// tembus ke jendela di bawahnya.
     fn region(&mut self) {
-        let s = self.scale();
-        let cx = WIN_W / 2.0;
-        let style = self.scene.model.style;
-        let pad_x = match style {
-            IslandStyle::Notch => EAR + 4.0,
-            IslandStyle::Capsule => 4.0,
-        };
-        let half = self.w.value / 2.0 + pad_x;
-        let bottom = (self.h.value + self.y.value + 10.0).max(1.0);
-        let bottom_px = (bottom * s).ceil() as i32;
-        let top_px = match style {
-            IslandStyle::Notch => 0,
-            IslandStyle::Capsule => {
-                if self.scene.mode == Mode::CollapsedLine || self.line_hover {
-                    0
-                } else {
-                    (((self.y.value - 4.0).max(0.0) * s) as i32).min((bottom_px - 1).max(0))
-                }
-            }
-        };
-        let bounds = (
-            ((cx - half) * s) as i32,
-            top_px,
-            ((cx + half) * s).ceil() as i32,
-            bottom_px,
-        );
+        let bounds = self.expected_region_bounds();
         if self.region_pixels == Some(bounds) {
             return;
         }
@@ -1693,6 +1743,9 @@ impl View {
             if !rgn.is_invalid() {
                 if SetWindowRgn(self.hwnd, Some(rgn), false) != 0 {
                     self.region_pixels = Some(bounds);
+                    if self.line_hover && !self.tracking {
+                        self.sync_cursor_watch();
+                    }
                 } else {
                     let _ = DeleteObject(rgn.into());
                 }

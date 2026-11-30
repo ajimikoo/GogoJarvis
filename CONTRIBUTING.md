@@ -35,7 +35,7 @@ Beberapa aturan lain:
 
 - **Jangan ubah nomor versi** di `package.json`, `tauri.conf.json`, atau `Cargo.toml`. CI menentukan versi setiap kali build di `main`.
 - **Penentuan versi oleh maintainer saat merge.** Gunakan judul PR yang jelas (format Conventional Commits seperti `fix:`, `feat:`, atau `feat!:` didukung otomatis; judul biasa dianggap patch). Maintainer dapat menyesuaikan penanda `[minor]`, `[major]`, atau `[skip release]` saat merge. Penandanya tidak ikut masuk catatan rilis.
-- **Changelog:** kalau perubahanmu terasa oleh pengguna, tambahkan satu baris di `CHANGELOG.md` bagian *Belum dirilis*. Tulis dari sudut pandang pengguna, dalam Bahasa Indonesia. Baris ini menjadi catatan rilis.
+- **Changelog:** catatan perubahan di aplikasi dan rilis disusun otomatis oleh CI dari judul PR (dikelompokkan ke *Baru*, *Perbaikan*, dan *Bug fix*). Kalau perlu catatan khusus tulisan tangan untuk versi tertentu, tulis di `CHANGELOG.md` di bawah `## X.Y.Z` dengan subjudul `### Baru`, `### Perbaikan`, atau `### Bug fix` dalam Bahasa Indonesia.
 - **Satu PR, satu topik.** PR kecil lebih cepat direview.
 - **Privasi:** fitur yang mengirim data ke luar PC harus bisa dimatikan dan dicatat di [PRIVACY.md](PRIVACY.md).
 - **Tetap ringan saat diam.** GogoJarvis menyala terus di latar belakang, jadi hindari kerja berat yang berjalan tanpa dipanggil.
