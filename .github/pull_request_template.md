@@ -1,12 +1,3 @@
-## Jenis versi
-
-<!-- Pilih satu, lalu tulis penandanya di awal judul PR. Judul tanpa penanda dianggap patch.
-     Contoh judul: "[minor] Tambah fitur alarm" -->
-
-- [ ] **Patch** (tanpa penanda): perbaikan bug atau perubahan kecil, 0.6.40 → 0.6.41
-- [ ] **Minor** `[minor]`: fitur baru yang tidak merusak yang lama, 0.6.40 → 0.7.0
-- [ ] **Major** `[major]`: perubahan besar atau yang merusak kebiasaan lama, 0.6.40 → 1.0.0
-
 ## Apa yang berubah
 
 <!-- Jelaskan singkat perubahannya dan alasannya. Tulis "Closes #123" kalau menutup issue. -->
