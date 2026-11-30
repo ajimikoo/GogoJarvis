@@ -2360,8 +2360,8 @@ impl Painter<'_> {
         show_pct: bool,
     ) -> Result<()> {
         // Garis lebih tebal; radius dikurangi separuh selisihnya agar tepi luar tetap.
-        // Cincin kecil (mode ringkas) pakai garis lebih tipis agar tidak dominan.
-        let ring_w: f32 = if r < 8.5 { 2.2 } else { 2.6 };
+        // Cincin kecil (mode ringkas): ukuran kecil tapi garis tebal.
+        let ring_w: f32 = if r < 8.5 { 3.2 } else { 2.6 };
         let r = r - (ring_w - 2.0) / 2.0;
         let pct = info.percent.map(|p| p.min(100));
         // Putih netral; merah hanya saat kritis, Amber saat rendah.
