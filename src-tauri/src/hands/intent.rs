@@ -480,17 +480,19 @@ fn split_prefix_whatsapp_recipient(body: &str, explicit_wa: bool) -> Option<(Str
             return Some((strip_msg_connector(cursor).to_string(), name));
         }
     }
-    if cursor.is_empty() && !name_words.is_empty() && name_words.len() <= 3 {
-        // Mis. "kirim pesan ke Alvin" (nama kontak saja, belum menyebut isi pesan).
-        let name = clean_recipient_name(&name_words.join(" "))?;
-        return Some((String::new(), name));
-    }
     if explicit_wa && name_words.len() >= 2 {
         // Mis. "kirim WA ke Budi halo" (tanpa tanda baca / kata penghubung → nama 1 kata).
         let first_end = a1.find(|c: char| !c.is_alphanumeric()).unwrap_or(a1.len());
         let name = clean_recipient_name(&a1[..first_end])?;
         let rest = a1[first_end..].trim();
         return Some((strip_msg_connector(rest).to_string(), name));
+    }
+    if cursor.is_empty() && name_words.len() == 1 {
+        // Mis. "kirim pesan ke Alvin" (1 kata nama kontak saja, belum menyebut isi pesan).
+        // Untuk 2+ kata tanpa pemisah (mis. "kirim pesan ke Alvin Ti ada apa"), biarkan
+        // `resolve_contact_in_message` mencocokkan batas nama kontak tersimpan di Pengaturan.
+        let name = clean_recipient_name(name_words[0])?;
+        return Some((String::new(), name));
     }
     None
 }
@@ -1932,6 +1934,7 @@ mod tests {
             p("kirim WA ke Mama bilang aku sudah pulang"),
             msg("aku sudah pulang", Some("Mama"))
         );
+        assert_eq!(p("kirim WA ke Budi halo"), msg("halo", Some("Budi")));
         assert_eq!(
             p("Kirim pesan ke Alvin, ada apa?"),
             msg("ada apa?", Some("Alvin"))
@@ -1940,10 +1943,7 @@ mod tests {
             p("kirim pesan ke Alvin bilang bentar lagi sampai"),
             msg("bentar lagi sampai", Some("Alvin"))
         );
-        assert_eq!(
-            p("kirim ke Alvin, halo bos"),
-            msg("halo bos", Some("Alvin"))
-        );
+        assert_eq!(p("kirim ke Alvin, halo bos"), msg("halo bos", Some("Alvin")));
         assert_eq!(p("kirim pesan ke Alvin"), msg("", Some("Alvin")));
         assert_eq!(p("kirim pesan"), msg("", None));
         assert_eq!(p("kirim email ke bos"), Intent::Unknown);

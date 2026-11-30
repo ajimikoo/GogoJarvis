@@ -121,6 +121,50 @@ pub fn has_open_composer(hwnd: isize) -> bool {
     imp::composer_name(hwnd).is_some()
 }
 
+fn word_spans(s: &str) -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    let mut start = None;
+    for (i, c) in s.char_indices() {
+        if c.is_whitespace() {
+            if let Some(st) = start.take() {
+                v.push((st, i));
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start {
+        v.push((st, s.len()));
+    }
+    v
+}
+
+/// Cocokkan kandidat nama kontak pada batas kata tanpa memakan teks pesan sesudahnya
+/// (tidak mengizinkan `query.starts_with(alias)` yang terlalu panjang).
+fn match_contact_token<'a>(query: &str, contacts: &'a [ContactAlias]) -> Option<&'a ContactAlias> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(exact) = contacts.iter().find(|c| c.name.trim().to_lowercase() == q) {
+        return Some(exact);
+    }
+    if let Some(prefix) = contacts.iter().find(|c| {
+        let name = c.name.trim().to_lowercase();
+        !name.is_empty() && name.starts_with(&q)
+    }) {
+        return Some(prefix);
+    }
+    contacts
+        .iter()
+        .filter_map(|c| {
+            let score = jaro_winkler(&q, &c.name.trim().to_lowercase());
+            (score >= 0.88).then_some((score, c))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, c)| c)
+}
+
 /// Ekstrak nama kontak tersimpan di Pengaturan dari isi pesan jika pengguna tidak menyebut
 /// "di WhatsApp" (mis. `"ke Alvin Ti ada apa"` atau `"ada apa ke Alvin"`).
 pub fn resolve_contact_in_message(
@@ -131,74 +175,62 @@ pub fn resolve_contact_in_message(
         return None;
     }
     let trimmed = text.trim();
-    let lower = trimmed.to_lowercase();
+    let spans = word_spans(trimmed);
+    if spans.len() < 2 {
+        return None;
+    }
 
     // 1. Awalan "ke <alias>[,|:|;| bilang| isinya] <pesan>" atau "to <alias> <pesan>".
-    for prefix in ["ke ", "to "] {
-        if lower.starts_with(prefix) {
-            let after = trimmed[prefix.len()..].trim();
-            if after.is_empty() {
-                continue;
-            }
-            // Coba kecocokan seluruh teks dulu ("kirim pesan ke Alvin").
-            if let Some(alias) = match_contact_alias(after, contacts) {
-                return Some((String::new(), alias.name.clone()));
-            }
-            // Coba 3, 2, lalu 1 kata pertama sebagai nama kontak (utamakan nama lengkap).
-            let spans: Vec<(usize, usize)> = {
-                let mut v = Vec::new();
-                let mut start = None;
-                for (i, c) in after.char_indices() {
-                    if c.is_whitespace() {
-                        if let Some(s) = start.take() {
-                            v.push((s, i));
-                        }
-                    } else if start.is_none() {
-                        start = Some(i);
+    let first_word = &trimmed[spans[0].0..spans[0].1];
+    if first_word.eq_ignore_ascii_case("ke") || first_word.eq_ignore_ascii_case("to") {
+        let after = trimmed[spans[0].1..].trim_start();
+        let after_spans = word_spans(after);
+        let max_words = after_spans.len().min(3);
+        // Pilih kecocokan alias terpanjang pada batas kata, lalu simpan sisa teks sebagai pesan.
+        for count in (1..=max_words).rev() {
+            let end = after_spans[count - 1].1;
+            let cand = after[..end].trim_matches(|c: char| !c.is_alphanumeric());
+            if let Some(alias) = match_contact_token(cand, contacts) {
+                let mut rest = after[end..].trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-')
+                });
+                let rest_spans = word_spans(rest);
+                if let Some(&(s0, e0)) = rest_spans.first() {
+                    let conn = rest[s0..e0].to_ascii_lowercase();
+                    if matches!(
+                        conn.as_str(),
+                        "bilang"
+                            | "bahwa"
+                            | "dengan"
+                            | "isinya"
+                            | "isi"
+                            | "pesan"
+                            | "saying"
+                            | "that"
+                            | "with"
+                    ) && rest_spans.len() >= 2
+                    {
+                        rest = rest[e0..].trim_start();
                     }
                 }
-                if let Some(s) = start {
-                    v.push((s, after.len()));
-                }
-                v
-            };
-            let max_words = spans.len().min(3);
-            for count in (1..=max_words).rev() {
-                let end = spans[count - 1].1;
-                let cand = after[..end].trim_matches(|c: char| !c.is_alphanumeric());
-                if let Some(alias) = match_contact_alias(cand, contacts) {
-                    let mut rest = after[end..].trim_start_matches(|c: char| {
-                        c.is_whitespace() || matches!(c, ',' | ':' | ';' | '-')
-                    });
-                    let rest_lower = rest.to_lowercase();
-                    for conn in [
-                        "bilang ", "bahwa ", "dengan ", "isinya ", "isi ", "pesan ", "saying ",
-                        "that ", "with ",
-                    ] {
-                        if rest_lower.starts_with(conn) {
-                            rest = rest[conn.len()..].trim_start();
-                            break;
-                        }
-                    }
-                    return Some((rest.trim().to_string(), alias.name.clone()));
-                }
+                return Some((rest.trim().to_string(), alias.name.clone()));
             }
         }
     }
 
-    // 2. Akhiran "<pesan> ke <alias>" atau "<pesan> to <alias>".
+    // 2. Akhiran "<pesan> ke <alias>" atau "<pesan> to <alias>" (pakai offset asli UTF-8).
     let clean_end = trimmed.trim_end_matches(['.', '!', '?']).trim_end();
-    let lower_end = clean_end.to_lowercase();
-    if let Some((pos, sep_len)) = lower_end
-        .rfind(" ke ")
-        .map(|p| (p, 4))
-        .or_else(|| lower_end.rfind(" to ").map(|p| (p, 4)))
-    {
-        let cand = clean_end[pos + sep_len..]
+    let end_spans = word_spans(clean_end);
+    for idx in (1..end_spans.len().saturating_sub(1)).rev() {
+        let w = &clean_end[end_spans[idx].0..end_spans[idx].1];
+        if !w.eq_ignore_ascii_case("ke") && !w.eq_ignore_ascii_case("to") {
+            continue;
+        }
+        let cand = clean_end[end_spans[idx].1..]
             .trim()
             .trim_matches(|c: char| !c.is_alphanumeric());
-        if let Some(alias) = match_contact_alias(cand, contacts) {
-            let msg = clean_end[..pos]
+        if let Some(alias) = match_contact_token(cand, contacts) {
+            let msg = clean_end[..end_spans[idx].0]
                 .trim()
                 .trim_end_matches([',', ':', ';'])
                 .trim();
@@ -519,7 +551,9 @@ fn verify_window_still_active(
             "Tab atau jendela {expected_app} sudah berpindah, pengiriman dibatalkan."
         ));
     };
-    let expected_title = expected_identity.split('|').next().unwrap_or("");
+    let expected_title = expected_identity
+        .rsplit_once('|')
+        .map_or(expected_identity, |(title, _)| title);
     if app != expected_app || normalize_chat_title(&active.title) != expected_title {
         return Err(format!(
             "Ruang chat di {expected_app} sudah berubah sejak konfirmasi. Ulangi perintah untuk mengirim."
@@ -578,7 +612,7 @@ pub fn send_to_window(
     }
     // Verifikasi ulang sebelum mengetik dan sebelum menekan Enter agar keystroke tidak
     // pernah jatuh ke jendela lain yang merebut fokus.
-    verify_window_still_active(hwnd, expected_app, expected_identity)?;
+    verify_target_active(hwnd, expected_app, expected_identity)?;
     system::type_text(&clean)?;
     std::thread::sleep(std::time::Duration::from_millis(80));
     verify_window_still_active(hwnd, expected_app, expected_identity)?;
@@ -1470,6 +1504,14 @@ mod tests {
         assert_eq!(
             resolve_contact_in_message("ke Alvin", &contacts),
             Some((String::new(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("ke Alvin Ti", &contacts),
+            Some((String::new(), "Alvin Ti".into()))
+        );
+        assert_eq!(
+            resolve_contact_in_message("İ ke Alvin", &contacts),
+            Some(("İ".into(), "Alvin Ti".into()))
         );
         assert_eq!(
             resolve_contact_in_message("aku mau pergi ke pasar", &contacts),

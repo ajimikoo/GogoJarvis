@@ -132,18 +132,13 @@ pub fn handle(
     {
         match compound(text, settings) {
             Some(steps) if steps == [Intent::Unknown] => {
-                // Hanya batalkan intent lokal jika bentuk aslinya rentan menelan kalimat
-                // majemuk (seperti Open/Search/Play); untuk perintah spesifik seperti
-                // kecerahan ("naik dan kecerahan 10" akibat salah dengar "naikkan"), pertahankan.
-                if matches!(
+                // Pertahankan hanya untuk perbaikan salah dengar kecerahan lokal
+                // (mis. Whisper memecah "naikkan kecerahan 10" menjadi "naik dan kecerahan 10").
+                let brightness_repair = matches!(
                     intent,
-                    Intent::Open(_)
-                        | Intent::Close(_)
-                        | Intent::Search(_)
-                        | Intent::PlayYouTube(_)
-                        | Intent::PlaySpotify(_)
-                        | Intent::PlayLocal(_)
-                ) {
+                    Intent::BrightnessUp(_) | Intent::BrightnessDown(_) | Intent::BrightnessSet(_)
+                );
+                if !brightness_repair {
                     intent = Intent::Unknown;
                 }
             }
