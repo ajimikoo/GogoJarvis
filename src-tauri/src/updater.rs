@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,11 @@ const LINE_FOR: Duration = Duration::from_secs(4);
 const INSTALLING_FOR: Duration = Duration::from_millis(1500);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
+static OFFERED_VERSION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn offered_slot() -> &'static Mutex<Option<String>> {
+    OFFERED_VERSION.get_or_init(|| Mutex::new(None))
+}
 
 #[derive(Default)]
 pub struct Updater {
@@ -75,7 +80,8 @@ fn base(app: &AppHandle) -> Status {
     }
 }
 
-/// Cek versi terbaru tanpa memasang.
+/// Cek versi terbaru tanpa memasang. Jika pembaruan otomatis mati, tawarkan versi baru
+/// di Dynamic Island sekali per siklus (termasuk saat dicek manual dari Pengaturan).
 pub async fn check(app: &AppHandle) -> Status {
     let mut st = base(app);
     if !st.enabled {
@@ -85,6 +91,9 @@ pub async fn check(app: &AppHandle) -> Status {
         Ok(Some(u)) => {
             st.available = Some(u.version.clone());
             st.notes = u.body.clone();
+            if !app.state::<SettingsStore>().get().auto_update {
+                offer(app, u.version, st.current.clone());
+            }
         }
         Ok(None) => {}
         Err(e) => st.error = Some(e),
@@ -212,7 +221,13 @@ pub fn start(app: &AppHandle) {
         loop {
             let st = check(&app).await;
             if let Some(v) = &st.available {
-                let auto = app.state::<SettingsStore>().get().auto_update;
+                let mut auto = app.state::<SettingsStore>().get().auto_update;
+                if auto && !is_idle(&app) {
+                    // Jika pada cek awal Jarvis sedang sibuk (mis. mengunduh model), tunggu hingga
+                    // diam alih-alih melewatkan pembaruan otomatis selama 6 jam.
+                    let _ = wait_until_idle(&app, 900).await;
+                    auto = app.state::<SettingsStore>().get().auto_update;
+                }
                 if auto && is_idle(&app) {
                     log::info!("versi {v} tersedia, memasang otomatis");
                     if let Err(e) = install_with_mode(&app, true).await {
@@ -228,6 +243,7 @@ pub fn start(app: &AppHandle) {
                 log::warn!("cek pembaruan: {e}");
             }
             tokio::time::sleep(EVERY).await;
+            *offered_slot().lock().unwrap() = None;
         }
     });
 }
@@ -237,6 +253,16 @@ fn is_idle(app: &AppHandle) -> bool {
     !crate::setup::is_running(app)
         && !app.state::<crate::voice::Voice>().is_playing()
         && !app.state::<crate::assistant::Assistant>().is_busy()
+}
+
+async fn wait_until_idle(app: &AppHandle, max_steps: u32) -> bool {
+    for _ in 0..max_steps {
+        if is_idle(app) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    is_idle(app)
 }
 
 // ---- Kabar di Dynamic Island ----
@@ -257,42 +283,65 @@ fn clear_if(still: impl Fn(&UpdateNotice) -> bool) {
     overlay::clear_update_if(still);
 }
 
-/// Tampilkan kabar singkat lalu hilangkan setelah `LINE_FOR`.
+/// Hitung durasi tampil hanya saat kartu/baris pembaruan benar-benar terlihat di pulau,
+/// supaya tidak hangus ketika tertahan notifikasi Windows atau layar penuh.
+async fn wait_notice_visible(notice: &UpdateNotice, visible_for: Duration) {
+    let mut shown = Duration::ZERO;
+    let mut waited = Duration::ZERO;
+    let step = Duration::from_millis(200);
+    let max_wait = visible_for.saturating_mul(10).max(Duration::from_secs(60));
+    while waited < max_wait {
+        if overlay::current_update().as_ref() != Some(notice) {
+            return;
+        }
+        if overlay::is_update_visible() {
+            shown += step;
+            if shown >= visible_for {
+                return;
+            }
+        }
+        tokio::time::sleep(step).await;
+        waited += step;
+    }
+}
+
+/// Tampilkan kabar singkat lalu hilangkan setelah `LINE_FOR` detik terlihat.
 fn flash(app: &AppHandle, notice: UpdateNotice) {
     if !island_enabled(app) {
         return;
     }
     overlay::set_update(Some(notice.clone()));
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(LINE_FOR).await;
+        wait_notice_visible(&notice, LINE_FOR).await;
         clear_if(|n| *n == notice);
     });
 }
 
-/// Tawarkan versi baru lewat kartu di pulau, sekali per versi kecuali ditutup sendiri.
+/// Tawarkan versi baru lewat kartu di pulau, sekali per siklus kecuali ditekan Nanti.
 /// Menunggu Jarvis diam supaya tidak memotong percakapan.
 fn offer(app: &AppHandle, version: String, current: String) {
     if !island_enabled(app) || UpdateState::load(app).skipped == version {
         return;
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        for _ in 0..900 {
-            if is_idle(&app) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-        if !island_enabled(&app) || app.state::<SettingsStore>().get().auto_update {
+    {
+        let mut guard = offered_slot().lock().unwrap();
+        if guard.as_deref() == Some(version.as_str()) {
             return;
         }
-        // Jangan menimpa kabar unduhan/pemasangan yang sedang berjalan.
-        if app.state::<Updater>().busy.load(Ordering::SeqCst) {
+        *guard = Some(version.clone());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = wait_until_idle(&app, 900).await;
+        if !island_enabled(&app)
+            || app.state::<SettingsStore>().get().auto_update
+            || app.state::<Updater>().busy.load(Ordering::SeqCst)
+        {
             return;
         }
         let notice = UpdateNotice::Available { version, current };
         overlay::set_update(Some(notice.clone()));
-        tokio::time::sleep(CARD_FOR).await;
+        wait_notice_visible(&notice, CARD_FOR).await;
         clear_if(|n| *n == notice);
     });
 }
@@ -335,8 +384,8 @@ async fn announce_new_version(app: AppHandle) {
         state.save(app);
     }
     if upgraded {
-        // Beri waktu pulau muncul dulu setelah Jarvis mulai.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Beri waktu ~4 detik setelah Jarvis mulai agar pulau siap sebelum mengabari.
+        tokio::time::sleep(Duration::from_secs(4)).await;
         flash(app, UpdateNotice::Done { version: current });
     }
 }

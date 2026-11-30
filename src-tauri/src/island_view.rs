@@ -51,9 +51,10 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    bar_scales, idle_blink, idle_dimensions, mini_width, mode_with_display, ms_until_next_minute,
-    player_reveal, update_line_width, wave, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH,
-    MINI_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    bar_scales, idle_blink, idle_dimensions, mini_max_text_width, mini_right_layout, mini_width,
+    mode_with_display, ms_until_next_minute, player_reveal, update_line_width, wave,
+    MiniRightLayout, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_LEFT_PAD,
+    MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
 };
 use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
 
@@ -843,6 +844,7 @@ impl View {
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
+        let clock_now = Local::now();
         let battery = if self.scene.model.battery {
             read_battery_status()
         } else {
@@ -874,11 +876,13 @@ impl View {
                     .map_or(300.0, update_line_width);
                 self.target_size(width, MINI_HEIGHT, 18.0)
             }
-            Mode::Mini => self.target_size(
-                mini_width(self.scene.model.clock, show_battery),
-                MINI_HEIGHT,
-                18.0,
-            ),
+            Mode::Mini => {
+                let media_pos = self.scene.position_at(now);
+                let width = self
+                    .measure_mini_width(clock_now, show_battery, media_pos)
+                    .unwrap_or(MINI_MIN_WIDTH);
+                self.target_size(width, MINI_HEIGHT, 18.0);
+            }
             Mode::Player => {
                 let has_timeline = self
                     .scene
@@ -919,6 +923,7 @@ impl View {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
+            overlay::set_update_visible(false);
             self.painted_notify_id = None;
             self.pressed_notify_id = None;
             self.outgoing.clear();
@@ -926,19 +931,22 @@ impl View {
             return;
         }
 
-        let clock_now = Local::now();
         let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
             Ok(None) => {}
             Err(e) => {
                 log::warn!("pulau: gagal menggambar: {e}");
+                overlay::set_update_visible(false);
                 self.drop_graphics();
                 self.hit = PlayerHit::default();
                 self.schedule(GRAPHICS_RETRY_MS);
                 return;
             }
         }
+        overlay::set_update_visible(
+            self.shown && matches!(self.scene.mode, Mode::UpdateCard | Mode::UpdateLine),
+        );
 
         // Berapa sering frame berikutnya diperlukan; 0 = semuanya diam.
         let busy = [self.w, self.h, self.r, self.y, self.opacity]
@@ -1168,11 +1176,47 @@ impl View {
         }
     }
 
-    /// Gambar satu frame. Kartu mengembalikan tinggi kontennya.
-    fn draw(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
+    fn ensure_gfx(&mut self) -> Result<&mut Gfx> {
         if self.gfx.is_none() {
             self.gfx = Some(Gfx::new(self.hwnd, self.window_dpi())?);
         }
+        Ok(self.gfx.as_mut().expect("gfx"))
+    }
+
+    fn measure_mini_width(
+        &mut self,
+        clock_now: DateTime<Local>,
+        show_battery: bool,
+        media_pos: u64,
+    ) -> Option<f32> {
+        self.scene.model.media.as_ref()?;
+        if self.ensure_gfx().is_err() {
+            return None;
+        }
+        let gfx = self.gfx.as_mut()?;
+        let media = self.scene.model.media.as_ref()?;
+        let active_lyric = self
+            .scene
+            .model
+            .lyrics
+            .as_ref()
+            .and_then(|l| crate::lyrics::active_window(&l.lines, media_pos))
+            .map(|(_, cur, _)| cur);
+        gfx.prepare_mini_metrics(
+            media,
+            active_lyric,
+            self.scene.model.clock,
+            clock_now,
+            show_battery,
+            &mut self.scene.text,
+        )
+        .ok()
+        .map(|(w, _)| w)
+    }
+
+    /// Gambar satu frame. Kartu mengembalikan tinggi kontennya.
+    fn draw(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
+        self.ensure_gfx()?;
         // Samakan region dengan skala perangkat grafis sebelum menyajikan frame.
         self.region();
         self.draw_inner(frame)
@@ -1354,11 +1398,27 @@ impl Gfx {
             .filter(|_| scene.mode == Mode::Notify);
         self.load_notify_icon(notify_icon.as_ref());
         let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
+        let lyric_win = media.and_then(|_| {
+            scene
+                .model
+                .lyrics
+                .as_ref()
+                .and_then(|l| crate::lyrics::active_window(&l.lines, frame.media_position))
+        });
+        let mut mini_metrics = None;
         if let Some(media) = media {
             // Cover dipakai juga oleh mode ringkas (22 px).
             self.load_cover(media.artwork.as_ref());
             if reveal < 1.0 {
-                self.load_mini_label(media)?;
+                let show_batt = frame.battery.filter(|_| scene.model.battery).is_some();
+                mini_metrics = Some(self.prepare_mini_metrics(
+                    media,
+                    lyric_win.map(|(_, cur, _)| cur),
+                    scene.model.clock,
+                    frame.clock_now,
+                    show_batt,
+                    &mut scene.text,
+                )?);
             }
         }
         let p = Painter {
@@ -1460,13 +1520,9 @@ impl Gfx {
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
                 let has_lyrics = scene.model.lyrics.is_some();
-                let lyric_win = scene
-                    .model
-                    .lyrics
-                    .as_ref()
-                    .and_then(|l| crate::lyrics::active_window(&l.lines, frame.media_position));
                 // Kedua layout media tetap pada posisi masing-masing saat hover berbalik.
                 if reveal < 1.0 {
+                    let (mini_w, mini_right) = mini_metrics.expect("ukuran mini");
                     let mini = Painter {
                         opacity: frame.opacity * (1.0 - reveal),
                         ..p
@@ -1474,7 +1530,10 @@ impl Gfx {
                     mini.mini(
                         &media,
                         self.mini_label.as_ref().expect("label"),
+                        mini_w,
+                        mini_right,
                         lyric_win.map(|(_, cur, _)| cur),
+                        &mut scene.text.mini_lyric,
                         scene.model.clock,
                         frame.clock_now,
                         &mut scene.text.clock,
@@ -1530,12 +1589,60 @@ impl Gfx {
         Ok(None)
     }
 
-    fn load_mini_label(&mut self, media: &NowPlaying) -> Result<()> {
-        if self
-            .mini_label
-            .as_ref()
-            .is_some_and(|label| label.title == media.title && label.artist == media.artist)
-        {
+    fn prepare_mini_metrics(
+        &mut self,
+        media: &NowPlaying,
+        active_lyric: Option<&str>,
+        show_clock: bool,
+        clock_now: DateTime<Local>,
+        show_battery: bool,
+        text: &mut AssistantLayouts,
+    ) -> Result<(f32, MiniRightLayout)> {
+        let clock_w = if show_clock {
+            let now_txt = clock_now.format("%H:%M").to_string();
+            Some(
+                text.clock
+                    .get(
+                        &self.dw,
+                        &now_txt,
+                        12.0,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        56.0,
+                        false,
+                    )?
+                    .text
+                    .w,
+            )
+        } else {
+            None
+        };
+        let right = mini_right_layout(clock_w, show_battery, !media.playing);
+        let max_text_w = mini_max_text_width(right);
+        self.load_mini_label(media, max_text_w)?;
+        let content_w = if let Some(line) = active_lyric {
+            text.mini_lyric
+                .get(
+                    &self.dw,
+                    line,
+                    12.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    max_text_w,
+                    false,
+                )?
+                .text
+                .w
+        } else {
+            self.mini_label.as_ref().expect("label").text.w
+        };
+        Ok((mini_width(content_w, right), right))
+    }
+
+    fn load_mini_label(&mut self, media: &NowPlaying, max_w: f32) -> Result<()> {
+        if self.mini_label.as_ref().is_some_and(|label| {
+            label.title == media.title
+                && label.artist == media.artist
+                && (label.max_w - max_w).abs() < 0.5
+        }) {
             return Ok(());
         }
         let p = Painter {
@@ -1545,7 +1652,7 @@ impl Gfx {
             icon: None,
             opacity: 1.0,
         };
-        self.mini_label = Some(MiniLabel::new(media, &p)?);
+        self.mini_label = Some(MiniLabel::new(media, max_w, &p)?);
         Ok(())
     }
 
@@ -1704,6 +1811,7 @@ struct AssistantLayouts {
     action: LayoutSlot,
     clock: LayoutSlot,
     battery_pct: LayoutSlot,
+    mini_lyric: LayoutSlot,
     notify_app: LayoutSlot,
     notify_title: LayoutSlot,
     notify_body: LayoutSlot,
@@ -1819,25 +1927,20 @@ fn update_dim_range(
 struct MiniLabel {
     title: String,
     artist: String,
+    max_w: f32,
     text: Text,
     note: Text,
     artist_brush: Option<ID2D1SolidColorBrush>,
 }
 
 impl MiniLabel {
-    fn new(media: &NowPlaying, p: &Painter<'_>) -> Result<Self> {
+    fn new(media: &NowPlaying, max_w: f32, p: &Painter<'_>) -> Result<Self> {
         let line = if media.artist.is_empty() {
             media.title.clone()
         } else {
             format!("{} · {}", media.title, media.artist)
         };
-        let text = p.text(
-            &line,
-            13.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            MINI_WIDTH - 84.0,
-            false,
-        )?;
+        let text = p.text(&line, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, max_w, false)?;
         let note = p.text("♪", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
         let artist_brush = if media.artist.is_empty() {
             None
@@ -1859,6 +1962,7 @@ impl MiniLabel {
         Ok(Self {
             title: media.title.clone(),
             artist: media.artist.clone(),
+            max_w,
             text,
             note,
             artist_brush,
@@ -2752,15 +2856,16 @@ impl Painter<'_> {
         &self,
         np: &NowPlaying,
         label: &MiniLabel,
+        w: f32,
+        right: MiniRightLayout,
         active_lyric: Option<&str>,
+        lyric_slot: &mut LayoutSlot,
         show_clock: bool,
         clock_now: DateTime<Local>,
         clock_slot: &mut LayoutSlot,
         battery: Option<BatteryInfo>,
         battery_slot: &mut LayoutSlot,
     ) -> Result<()> {
-        let has_batt = battery.is_some();
-        let w = mini_width(show_clock, has_batt);
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let cy = MINI_HEIGHT / 2.0;
@@ -2787,18 +2892,13 @@ impl Painter<'_> {
                 0.7,
             )?;
         }
-        let tx = x0 + 40.0;
+        let tx = x0 + MINI_LEFT_PAD;
         if let Some(line) = active_lyric {
-            let mut right_reserve = 38.0;
-            if show_clock {
-                right_reserve += 48.0;
-            }
-            if has_batt {
-                right_reserve += 28.0;
-            }
-            let max_w = (x1 - right_reserve - tx).max(24.0);
-            let lyric = self.text(line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?;
-            self.draw_text(&lyric, tx, cy - lyric.h / 2.0, WHITE, 0.94)?;
+            let max_w = mini_max_text_width(right);
+            let lyric = &lyric_slot
+                .get(self.dw, line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?
+                .text;
+            self.draw_text(lyric, tx, cy - lyric.h / 2.0, WHITE, 0.94)?;
         } else {
             if let Some(brush) = &label.artist_brush {
                 // SAFETY: brush milik device context ini, masih dipakai oleh layout.
@@ -2808,25 +2908,26 @@ impl Painter<'_> {
             self.draw_text(&label.text, tx, cy - label.text.h / 2.0, WHITE, a)?;
         }
         if show_clock {
-            let now_txt = clock_now.format("%H:%M").to_string();
-            let clk = &clock_slot
-                .get(
-                    self.dw,
-                    &now_txt,
-                    12.0,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    56.0,
-                    false,
-                )?
-                .text;
-            let right_offset = if has_batt { 66.0 } else { 44.0 };
-            self.draw_text(clk, x1 - right_offset - clk.w, cy - clk.h / 2.0, WHITE, 0.7)?;
+            if let Some(right_offset) = right.clock_right_offset {
+                let now_txt = clock_now.format("%H:%M").to_string();
+                let clk = &clock_slot
+                    .get(
+                        self.dw,
+                        &now_txt,
+                        12.0,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        56.0,
+                        false,
+                    )?
+                    .text;
+                self.draw_text(clk, x1 - right_offset - clk.w, cy - clk.h / 2.0, WHITE, 0.7)?;
+            }
         }
-        if let Some(info) = battery {
-            self.battery_ring(x1 - 46.0, cy, 8.0, info, battery_slot, false)?;
+        if let (Some(info), Some(batt_offset)) = (battery, right.battery_center_offset) {
+            self.battery_ring(x1 - batt_offset, cy, 8.0, info, battery_slot, false)?;
         }
-        if !np.playing {
-            self.paused_dots(x1 - 24.0, cy)?;
+        if let Some(dots_offset) = right.paused_center_offset {
+            self.paused_dots(x1 - dots_offset, cy)?;
         }
         Ok(())
     }
@@ -3008,12 +3109,12 @@ impl Painter<'_> {
         let x1 = x0 + NOTIFY_WIDTH;
         let (pad, top, tile) = (16.0, 12.0, 36.0);
 
-        // Badge: kotak abu netral dengan logo J-Wave diam di tengah.
+        // Badge: kotak abu netral (#1c1d20 di mockup) dengan logo J-Wave diam di tengah.
         self.fill_round(
             [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
             10.0,
-            WHITE,
-            0.08,
+            0x1c1d20,
+            1.0,
         )?;
         let logo_h = 22.0;
         let logo_w = logo_h * 50.0 / 56.0;
