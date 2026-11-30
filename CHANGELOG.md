@@ -3,7 +3,7 @@
 Catatan perubahan GogoJarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
-## Belum dirilis
+## 0.11.0
 - Mengganti nama aplikasi menjadi **GogoJarvis** (berikut migrasi installer lama dan shortcut saat auto-update) dengan maskot **Gogo-Sprout** bernuansa **Cobalt** (`#3B82F6` / `#2563EB` terang, `#60A5FA` gelap) di ikon aplikasi, tray, Pengaturan, dan Dynamic Island, serta memperbaiki jadwal fps maskot, sapaan layar penuh, bangun siaga segar, dan pergeseran baterai di Dynamic Island.
 
 ## 0.10.0
