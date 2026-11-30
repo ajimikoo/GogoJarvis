@@ -1106,7 +1106,6 @@ impl View {
             return;
         }
         if self.scene.mode != Mode::Player {
-            log::debug!("pulau: klik diabaikan, mode bukan Player");
             return;
         }
         if let Some((r, duration)) = self.hit.seek_area {
@@ -1122,14 +1121,7 @@ impl View {
             }
         }
         let hit = self.button_at(x, y);
-        if hit.is_none() {
-            log::debug!(
-                "pulau: klik di ({x:.0}, {y:.0}) tidak kena tombol ({} terdaftar)",
-                self.hit.buttons.len()
-            );
-        }
         if let Some(action) = hit {
-            log::debug!("pulau: tombol {action}");
             match island::media_control(action.to_string()) {
                 Ok(()) if action == "toggle" => overlay::toggled_locally(),
                 Ok(()) => {}
@@ -1454,7 +1446,7 @@ impl Gfx {
                         &mut hit.seek_area,
                         frame.hover_btn,
                     )?;
-                    if scene.mode != Mode::Player || frame.opacity * reveal < 0.5 {
+                    if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
                         hit.buttons.clear();
                         hit.seek_area = None;
                     }
