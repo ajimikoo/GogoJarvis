@@ -65,6 +65,11 @@ pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 pub const COLLAPSED_LINE_HOVER_PAD_X: f32 = 10.0;
 pub const COLLAPSED_LINE_HOVER_PAD_BOTTOM: f32 = 6.0;
 pub const COLLAPSED_LINE_REGION_MARGIN: f32 = 2.0;
+/// Ukuran pulau saat file diseret di atasnya.
+pub const DROP_WIDTH: f32 = 272.0;
+pub const DROP_HEIGHT: f32 = 64.0;
+/// Jarak dari pulau (DIP) tempat file yang diseret mulai ditangkap.
+pub const DROP_REACH: f32 = 110.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DipRect {
@@ -213,6 +218,12 @@ pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
     }
 }
 
+/// Opasitas latar hitam pulau menurut tingginya: penuh mulai 16 DIP, habis di tinggi garis
+/// (`CollapsedLine`), jadi garis tipis tampil sendiri tanpa balok hitam di belakangnya.
+pub fn backdrop_alpha(h: f32) -> f32 {
+    ((h - COLLAPSED_LINE_HEIGHT) / 12.0).clamp(0.0, 1.0)
+}
+
 /// Radius sudut bentuk pulau; pada `Capsule` kartu tinggi dibatasi 22 px agar sudut atas tidak
 /// memotong ikon aplikasi, sementara pil pendek membulat penuh.
 pub fn shape_corner_radius(style: IslandStyle, h: f32, r: f32) -> f32 {
@@ -299,7 +310,7 @@ pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) 
         (true, true) => (168.0, 28.0, 14.0),
         (true, false) => (136.0, 28.0, 14.0),
         (false, true) => (116.0, 28.0, 14.0),
-        (false, false) => (88.0, 28.0, 14.0),
+        (false, false) => (52.0, 28.0, 14.0),
     }
 }
 
@@ -334,6 +345,8 @@ pub enum Mode {
     UpdateLine,
     /// Sapaan singkat maskot saat aplikasi dibuka ("Siang, Kak!").
     Greet,
+    /// File sedang diseret di atas pulau: "Lepas di sini" atau alasan ditolak.
+    Drop,
 }
 
 impl Mode {
@@ -586,7 +599,7 @@ mod tests {
 
     #[test]
     fn idle_and_mini_sizes_adapt_to_clock_and_battery() {
-        assert_eq!(idle_dimensions(false, false), (88.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(false, false), (52.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(true, false), (136.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(false, true), (116.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(true, true), (168.0, 28.0, 14.0));
@@ -795,7 +808,7 @@ mod tests {
                         COLLAPSED_LINE_HEIGHT,
                         line_y,
                     ),
-                    (Mode::Idle, true, 88.0, 28.0, idle_y),
+                    (Mode::Idle, true, 52.0, 28.0, idle_y),
                     (Mode::Player, true, PLAYER_WIDTH, 104.0, idle_y),
                 ] {
                     let (rl, rt, rr, rb) =
@@ -863,5 +876,13 @@ mod tests {
         assert!(box_px.contains(win_left + 100, 100));
         assert!(!box_px.contains(win_left + 95, 100));
         assert!(!box_px.contains(win_left + 300, 122));
+    }
+
+    #[test]
+    fn backdrop_fades_out_into_collapsed_line() {
+        assert_eq!(backdrop_alpha(COLLAPSED_LINE_HEIGHT), 0.0);
+        assert_eq!(backdrop_alpha(10.0), 0.5);
+        assert_eq!(backdrop_alpha(16.0), 1.0);
+        assert_eq!(backdrop_alpha(28.0), 1.0);
     }
 }
