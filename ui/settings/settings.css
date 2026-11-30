@@ -10,9 +10,9 @@ button, input, select { font: inherit; color: inherit; }
 
 .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: 100%; }
 .side { border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 2px; background: var(--bg-muted); }
-.brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; }
+.brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px 14px; }
 .brand b { font-size: 17px; font-weight: 600; }
-.logo { width: 24px; height: 24px; display: block; }
+.logo { width: 34px; height: 34px; flex: none; display: block; }
 .nav { height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-inner); background: transparent; cursor: pointer; text-align: left; color: var(--text-2); font-weight: 500; }
 .nav:hover { background: var(--hover); }
 .nav[aria-selected="true"] { background: var(--bg-surface); color: var(--text-1); box-shadow: 0 0 0 1px var(--border); }
