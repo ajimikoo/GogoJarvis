@@ -444,49 +444,53 @@ fn split_prefix_whatsapp_recipient(body: &str, explicit_wa: bool) -> Option<(Str
             }
         }
     }
-    if explicit_wa {
-        // Mis. "kirim WA ke Mama: aku sudah pulang" atau "kirim WA ke Budi bilang oke siap".
-        let mut cursor = a1;
-        let mut name_words: Vec<&str> = Vec::new();
-        for _ in 0..4 {
-            let (word, has_sep, after) = next_word_sep(cursor);
-            if word.is_empty() {
-                break;
-            }
-            if !name_words.is_empty()
-                && matches!(
-                    word.as_str(),
-                    "bilang"
-                        | "bahwa"
-                        | "dengan"
-                        | "isi"
-                        | "isinya"
-                        | "pesan"
-                        | "saying"
-                        | "that"
-                        | "with"
-                )
-            {
-                let name = clean_recipient_name(&name_words.join(" "))?;
-                return Some((after.trim().to_string(), name));
-            }
-            let raw_end = cursor
-                .find(|c: char| !c.is_alphanumeric())
-                .unwrap_or(cursor.len());
-            name_words.push(&cursor[..raw_end]);
-            cursor = after;
-            if has_sep {
-                let name = clean_recipient_name(&name_words.join(" "))?;
-                return Some((cursor.trim().to_string(), name));
-            }
+    // Pola "ke <nama>, <isi>", "ke <nama>: <isi>", "ke <nama> bilang <isi>", atau
+    // "kirim pesan ke <nama>" (tanpa isi pesan) berlaku baik dengan maupun tanpa "di WA".
+    let mut cursor = a1;
+    let mut name_words: Vec<&str> = Vec::new();
+    for _ in 0..4 {
+        let (word, has_sep, after) = next_word_sep(cursor);
+        if word.is_empty() {
+            break;
         }
+        if !name_words.is_empty()
+            && matches!(
+                word.as_str(),
+                "bilang"
+                    | "bahwa"
+                    | "dengan"
+                    | "isi"
+                    | "isinya"
+                    | "pesan"
+                    | "saying"
+                    | "that"
+                    | "with"
+            )
+        {
+            let name = clean_recipient_name(&name_words.join(" "))?;
+            return Some((after.trim().to_string(), name));
+        }
+        let raw_end = cursor
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(cursor.len());
+        name_words.push(&cursor[..raw_end]);
+        cursor = after;
+        if has_sep {
+            let name = clean_recipient_name(&name_words.join(" "))?;
+            return Some((strip_msg_connector(cursor).to_string(), name));
+        }
+    }
+    if cursor.is_empty() && !name_words.is_empty() && name_words.len() <= 3 {
+        // Mis. "kirim pesan ke Alvin" (nama kontak saja, belum menyebut isi pesan).
+        let name = clean_recipient_name(&name_words.join(" "))?;
+        return Some((String::new(), name));
+    }
+    if explicit_wa && name_words.len() >= 2 {
         // Mis. "kirim WA ke Budi halo" (tanpa tanda baca / kata penghubung → nama 1 kata).
-        if name_words.len() >= 2 {
-            let first_end = a1.find(|c: char| !c.is_alphanumeric()).unwrap_or(a1.len());
-            let name = clean_recipient_name(&a1[..first_end])?;
-            let rest = a1[first_end..].trim();
-            return Some((strip_msg_connector(rest).to_string(), name));
-        }
+        let first_end = a1.find(|c: char| !c.is_alphanumeric()).unwrap_or(a1.len());
+        let name = clean_recipient_name(&a1[..first_end])?;
+        let rest = a1[first_end..].trim();
+        return Some((strip_msg_connector(rest).to_string(), name));
     }
     None
 }
@@ -532,14 +536,13 @@ fn parse_send_message(text: &str) -> Option<(String, Option<String>)> {
                 if matches!(dest.as_str(), "whatsapp" | "wa" | "discord" | "chat") {
                     explicit_wa = matches!(dest.as_str(), "whatsapp" | "wa");
                     (after_dest, dest_sep)
+                } else if next == "ke"
+                    && split_prefix_whatsapp_recipient(after_verb, false).is_some()
+                {
+                    // Pola "kirim ke Budi di WhatsApp ..." atau "kirim ke Alvin, ada apa?"
+                    (after_verb, verb_sep)
                 } else {
-                    // Cek pola "kirim ke Budi di WhatsApp ..."
-                    let lower_tail = after_verb.to_lowercase();
-                    if lower_tail.contains(" di whatsapp") || lower_tail.contains(" di wa") {
-                        (after_verb, verb_sep)
-                    } else {
-                        return None;
-                    }
+                    return None;
                 }
             } else if matches!(next.as_str(), "whatsapp" | "wa" | "discord") {
                 explicit_wa = matches!(next.as_str(), "whatsapp" | "wa");
@@ -1929,6 +1932,19 @@ mod tests {
             p("kirim WA ke Mama bilang aku sudah pulang"),
             msg("aku sudah pulang", Some("Mama"))
         );
+        assert_eq!(
+            p("Kirim pesan ke Alvin, ada apa?"),
+            msg("ada apa?", Some("Alvin"))
+        );
+        assert_eq!(
+            p("kirim pesan ke Alvin bilang bentar lagi sampai"),
+            msg("bentar lagi sampai", Some("Alvin"))
+        );
+        assert_eq!(
+            p("kirim ke Alvin, halo bos"),
+            msg("halo bos", Some("Alvin"))
+        );
+        assert_eq!(p("kirim pesan ke Alvin"), msg("", Some("Alvin")));
         assert_eq!(p("kirim pesan"), msg("", None));
         assert_eq!(p("kirim email ke bos"), Intent::Unknown);
         assert_eq!(p("kirim file laporan"), Intent::Unknown);

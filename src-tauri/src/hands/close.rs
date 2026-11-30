@@ -365,9 +365,19 @@ mod imp {
     /// Fokuskan jendela target dan pastikan benar-benar menjadi jendela foreground.
     pub fn focus_window(id: isize) -> Result<(), String> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetAncestor, GetForegroundWindow, IsWindow, GA_ROOTOWNER,
+            GetAncestor, GetForegroundWindow, IsWindow, GA_ROOT, GA_ROOTOWNER,
         };
         let hwnd = id as HWND;
+        let is_target_fg = |fg: HWND| -> bool {
+            if fg.is_null() {
+                return false;
+            }
+            if fg == hwnd {
+                return true;
+            }
+            // SAFETY: `GetAncestor` baca-saja terhadap handle jendela valid.
+            unsafe { GetAncestor(fg, GA_ROOT) == hwnd || GetAncestor(fg, GA_ROOTOWNER) == hwnd }
+        };
         // SAFETY: memvalidasi handle lalu memfokuskan jendela milik pengguna.
         unsafe {
             if IsWindow(hwnd) == 0 {
@@ -375,36 +385,21 @@ mod imp {
             }
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
+                std::thread::sleep(std::time::Duration::from_millis(80));
             }
-            let fg = GetForegroundWindow();
-            let fg_root = if fg.is_null() {
-                fg
-            } else {
-                let r = GetAncestor(fg, GA_ROOTOWNER);
-                if r.is_null() {
-                    fg
-                } else {
-                    r
-                }
-            };
-            if fg != hwnd && fg_root != hwnd {
+            if !is_target_fg(GetForegroundWindow()) {
+                // Coba SetForegroundWindow langsung dulu tanpa menekan Alt agar tidak
+                // memicu menu bar / melepas fokus kotak ketik di aplikasi WebView2.
+                let _ = SetForegroundWindow(hwnd);
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            if !is_target_fg(GetForegroundWindow()) {
                 keybd_event(0x12, 0, 0, 0);
                 let _ = SetForegroundWindow(hwnd);
                 keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
                 std::thread::sleep(std::time::Duration::from_millis(90));
             }
-            let now_fg = GetForegroundWindow();
-            let now_root = if now_fg.is_null() {
-                now_fg
-            } else {
-                let r = GetAncestor(now_fg, GA_ROOTOWNER);
-                if r.is_null() {
-                    now_fg
-                } else {
-                    r
-                }
-            };
-            if now_fg == hwnd || now_root == hwnd {
+            if is_target_fg(GetForegroundWindow()) {
                 Ok(())
             } else {
                 Err("Jendela chat tidak bisa difokuskan.".into())
@@ -415,7 +410,7 @@ mod imp {
     /// Jendela di depan lengkap dengan HWND, judul, dan nama program (`None` kalau Jarvis sendiri).
     pub fn active_win() -> Option<Win> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetAncestor, GetForegroundWindow, GA_ROOTOWNER,
+            GetAncestor, GetForegroundWindow, GA_ROOT, GA_ROOTOWNER,
         };
         // SAFETY: hanya membaca judul dan pemilik jendela.
         unsafe {
@@ -423,8 +418,15 @@ mod imp {
             if hwnd.is_null() {
                 return None;
             }
-            let root = GetAncestor(hwnd, GA_ROOTOWNER);
-            let target = if root.is_null() { hwnd } else { root };
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let owner = GetAncestor(hwnd, GA_ROOTOWNER);
+            let target = if !owner.is_null() {
+                owner
+            } else if !root.is_null() {
+                root
+            } else {
+                hwnd
+            };
             let mut pid = 0u32;
             GetWindowThreadProcessId(target, &mut pid);
             if pid == std::process::id() {
