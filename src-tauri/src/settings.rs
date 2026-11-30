@@ -24,6 +24,18 @@ pub enum IslandStyle {
     Capsule,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IslandVisibility {
+    /// Selalu tampil di atas aplikasi normal/maximize (senyap saat siaga di layar penuh).
+    #[default]
+    Always,
+    /// Ringkas menjadi garis tipis saat jendela di-maximize atau layar penuh.
+    CollapseOnMaximize,
+    /// Sembunyi saat ada aplikasi terbuka; muncul di desktop, saat dipanggil, atau saat ada notif/HUD.
+    HideOnApp,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Acceleration {
@@ -186,7 +198,10 @@ pub struct Settings {
     /// Rapikan tanda baca & kapitalisasi hasil dikte dengan AI sebelum ditempel.
     pub dictation_cleanup: bool,
     /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
+    /// Dipertahankan untuk kompatibilitas konfigurasi lama; sumber utama kini `island_visibility`.
     pub island_fullscreen_line: bool,
+    /// Perilaku visibilitas Dynamic Island saat membuka aplikasi.
+    pub island_visibility: IslandVisibility,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
@@ -281,6 +296,7 @@ impl Default for Settings {
             dictation_hotkey: "RightCtrl".into(),
             dictation_cleanup: false,
             island_fullscreen_line: true,
+            island_visibility: IslandVisibility::CollapseOnMaximize,
             glass_opacity: 40,
             hide_after_secs: 4,
             prefix: "Hey Jarvis".into(),
@@ -321,14 +337,46 @@ impl Settings {
         &self,
         patch: serde_json::Map<String, serde_json::Value>,
     ) -> Result<Self, String> {
+        let has_vis = patch.contains_key("island_visibility");
+        let has_line = patch.contains_key("island_fullscreen_line");
         let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         value
             .as_object_mut()
             .expect("Settings serializes as an object")
             .extend(patch);
-        serde_json::from_value::<Self>(value)
+        let mut next = serde_json::from_value::<Self>(value)
             .map(Self::sanitized)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        if has_vis && !has_line {
+            next.island_fullscreen_line =
+                next.island_visibility == IslandVisibility::CollapseOnMaximize;
+        } else if has_line && !has_vis {
+            next.island_visibility = if next.island_fullscreen_line {
+                IslandVisibility::CollapseOnMaximize
+            } else {
+                IslandVisibility::Always
+            };
+        }
+        Ok(next)
+    }
+
+    /// Baca konfigurasi TOML sekaligus migrasi opsi lama `island_fullscreen_line`.
+    pub fn from_toml(raw: &str) -> Option<Self> {
+        let has_vis = toml::from_str::<toml::Table>(raw)
+            .ok()
+            .is_some_and(|t| t.contains_key("island_visibility"));
+        let mut parsed = toml::from_str::<Self>(raw).ok()?;
+        if !has_vis {
+            parsed.island_visibility = if parsed.island_fullscreen_line {
+                IslandVisibility::CollapseOnMaximize
+            } else {
+                IslandVisibility::Always
+            };
+        } else {
+            parsed.island_fullscreen_line =
+                parsed.island_visibility == IslandVisibility::CollapseOnMaximize;
+        }
+        Some(parsed.sanitized())
     }
 
     pub fn sanitized(mut self) -> Self {
@@ -483,7 +531,7 @@ impl SettingsStore {
         let path = dir.join("config.toml");
         let current = fs::read_to_string(&path)
             .ok()
-            .and_then(|s| toml::from_str::<Settings>(&s).ok())
+            .and_then(|s| Settings::from_toml(&s))
             .unwrap_or_default()
             .sanitized();
         Self {
@@ -569,6 +617,33 @@ mod tests {
             .unwrap()
             .sanitized();
         assert_eq!(fallback.dictation_hotkey, "RightCtrl");
+    }
+
+    #[test]
+    fn island_visibility_migrates_legacy_fullscreen_line_and_syncs_patch() {
+        let legacy_off = Settings::from_toml("island_fullscreen_line = false").unwrap();
+        assert_eq!(legacy_off.island_visibility, IslandVisibility::Always);
+        assert!(!legacy_off.island_fullscreen_line);
+
+        let legacy_on = Settings::from_toml("island_media = true").unwrap();
+        assert_eq!(
+            legacy_on.island_visibility,
+            IslandVisibility::CollapseOnMaximize
+        );
+        assert!(legacy_on.island_fullscreen_line);
+
+        let hide = Settings::from_toml("island_visibility = \"hide_on_app\"").unwrap();
+        assert_eq!(hide.island_visibility, IslandVisibility::HideOnApp);
+        assert!(!hide.island_fullscreen_line);
+
+        let patched = Settings::default()
+            .with_patch(
+                serde_json::from_value(serde_json::json!({"island_visibility": "hide_on_app"}))
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(patched.island_visibility, IslandVisibility::HideOnApp);
+        assert!(!patched.island_fullscreen_line);
     }
 
     #[test]

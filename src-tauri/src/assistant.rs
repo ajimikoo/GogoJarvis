@@ -471,10 +471,65 @@ fn decide(
     };
     let local_miss = outcome.unknown;
     let prediction = outcome.guess.take();
+    let remainder = outcome.remainder.take();
     if alive() && outcome.unknown && ai && !asked_ai {
         log::info!("perintah tidak dikenal lokal, tanya AI");
         asked_ai = true;
         outcome = brain::ask_streaming(app, command, settings, on_sentence, alive);
+    } else if let Some(rem) = remainder {
+        if alive() && ai && !asked_ai {
+            log::info!("perintah beruntun campuran: teruskan sisa ke AI");
+            let local_reply = outcome.reply.trim().to_string();
+            let local_action = outcome.action.take();
+            if !local_reply.is_empty() {
+                on_sentence(&local_reply);
+            }
+            asked_ai = true;
+            let ai_out = brain::ask_streaming(app, &rem, settings, on_sentence, alive);
+            let join = |a: &str, b: &str| match (a.trim(), b.trim()) {
+                ("", y) => y.to_string(),
+                (x, "") => x.to_string(),
+                (x, y) => format!("{x} {y}"),
+            };
+            if ai_out.ai_failed && settings.offline_fallback {
+                if let Some(answer) = wiki::answer(&rem, &settings.language, true) {
+                    outcome.reply = join(&local_reply, &answer);
+                    outcome.streamed = local_reply;
+                    outcome.action = match local_action {
+                        Some(a) => Some(format!("{a} · Wikipedia")),
+                        None => Some("Wikipedia".into()),
+                    };
+                    asked_ai = false;
+                } else {
+                    outcome.reply = join(&local_reply, &ai_out.reply);
+                    outcome.streamed = join(&local_reply, &ai_out.streamed);
+                    outcome.action = local_action;
+                }
+            } else {
+                outcome.reply = join(&local_reply, &ai_out.reply);
+                outcome.streamed = join(&local_reply, &ai_out.streamed);
+                outcome.action = match (local_action, ai_out.action) {
+                    (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+                    (a, b) => a.or(b),
+                };
+                outcome.asks = ai_out.asks;
+            }
+            outcome.ai_failed = false;
+            outcome.skip_remember = false;
+        } else if alive() && settings.offline_fallback {
+            if let Some(answer) = wiki::answer(&rem, &settings.language, false) {
+                let local_reply = outcome.reply.trim();
+                outcome.reply = if local_reply.is_empty() {
+                    answer
+                } else {
+                    format!("{local_reply} {answer}")
+                };
+                outcome.action = match outcome.action.take() {
+                    Some(a) => Some(format!("{a} · Wikipedia")),
+                    None => Some("Wikipedia".into()),
+                };
+            }
+        }
     }
     // Cadangan offline: AI tidak ada atau gagal → pertanyaan dijawab dari Wikipedia.
     let mut via = if asked_ai && !outcome.ai_failed {

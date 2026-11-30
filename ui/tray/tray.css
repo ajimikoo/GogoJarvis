@@ -38,3 +38,8 @@ hr { margin: 4px 5px; border: 0; border-top: 1px solid var(--border); }
   border-top: 1px solid currentColor;
   transform: rotate(-45deg);
 }
+
+/* Pastikan menu popup tray tidak pernah memunculkan scrollbar di skala DPI mana pun. */
+html, body, main { overflow: hidden; }
+body { user-select: none; }
+main { height: 100%; }

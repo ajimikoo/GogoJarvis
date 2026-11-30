@@ -15,7 +15,7 @@ use tauri::AppHandle;
 use crate::assistant::StatePayload;
 use crate::island::NowPlaying;
 use crate::lyrics::SyncedLyrics;
-use crate::settings::IslandStyle;
+use crate::settings::{IslandStyle, IslandVisibility};
 
 /// HUD volume singkat (~1,8 detik) saat volume atau status bisu Windows berubah.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +82,8 @@ pub struct Model {
     /// Tampilkan ikon baterai melingkar (dengan petir saat terhubung ke daya) di pulau.
     pub battery: bool,
     pub fullscreen_line: bool,
+    /// Perilaku visibilitas Dynamic Island terhadap jendela aplikasi.
+    pub visibility: IslandVisibility,
     /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
     pub timer: Option<IslandTimer>,
     /// Kabar pembaruan yang sedang tampil.
@@ -93,6 +95,23 @@ pub struct Model {
     pub mascot_expressive: bool,
     /// Bentuk fisik Dynamic Island ("notch" atau "capsule").
     pub style: IslandStyle,
+}
+
+impl Model {
+    /// Mode visibilitas efektif; tetap menghormati `fullscreen_line` untuk kompatibilitas tes/config lama.
+    pub fn effective_visibility(&self) -> IslandVisibility {
+        match self.visibility {
+            IslandVisibility::HideOnApp => IslandVisibility::HideOnApp,
+            IslandVisibility::CollapseOnMaximize => IslandVisibility::CollapseOnMaximize,
+            IslandVisibility::Always => {
+                if self.fullscreen_line {
+                    IslandVisibility::CollapseOnMaximize
+                } else {
+                    IslandVisibility::Always
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,13 +171,14 @@ pub fn update(change: impl FnOnce(&mut Model)) {
 
 pub fn setup(
     app: &AppHandle,
-    fullscreen_line: bool,
+    visibility: IslandVisibility,
     clock: bool,
     battery: bool,
     style: IslandStyle,
 ) {
     update(|m| {
-        m.fullscreen_line = fullscreen_line;
+        m.visibility = visibility;
+        m.fullscreen_line = visibility == IslandVisibility::CollapseOnMaximize;
         m.clock = clock;
         m.battery = battery;
         m.style = style;
@@ -173,8 +193,20 @@ pub fn set_style(style: IslandStyle) {
     update(|m| m.style = style);
 }
 
+pub fn set_visibility(visibility: IslandVisibility) {
+    update(|m| {
+        m.visibility = visibility;
+        m.fullscreen_line = visibility == IslandVisibility::CollapseOnMaximize;
+    });
+}
+
+#[allow(dead_code)]
 pub fn set_fullscreen_line(enabled: bool) {
-    update(|m| m.fullscreen_line = enabled);
+    set_visibility(if enabled {
+        IslandVisibility::CollapseOnMaximize
+    } else {
+        IslandVisibility::Always
+    });
 }
 
 pub fn set_clock(enabled: bool) {

@@ -4,7 +4,7 @@
 
 use crate::assistant::AssistantState;
 use crate::overlay::{Model, UpdateNotice};
-use crate::settings::IslandStyle;
+use crate::settings::{IslandStyle, IslandVisibility};
 
 pub const ANIMATION_MS: u32 = 16;
 
@@ -360,14 +360,20 @@ impl Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowMode {
+    Desktop,
     Normal,
     Maximized,
     Fullscreen,
 }
 
 impl WindowMode {
-    pub fn shows_line(self, enabled: bool) -> bool {
-        enabled && self != Self::Normal
+    pub fn shows_line(self, vis: IslandVisibility) -> bool {
+        vis == IslandVisibility::CollapseOnMaximize
+            && matches!(self, Self::Maximized | Self::Fullscreen)
+    }
+
+    pub fn has_app(self) -> bool {
+        self != Self::Desktop
     }
 }
 
@@ -377,7 +383,8 @@ pub fn mode_with_display(
     window: WindowMode,
     line_hover: bool,
 ) -> Mode {
-    let line = window.shows_line(m.fullscreen_line);
+    let vis = m.effective_visibility();
+    let line = window.shows_line(vis);
     // Sapaan pembuka tidak pernah muncul di atas aplikasi layar penuh, termasuk saat garis disorot.
     let greet = window != WindowMode::Fullscreen;
     let mode = pick_mode(m, media_hover || (line && line_hover), greet);
@@ -392,6 +399,28 @@ pub fn mode_with_display(
             mode
         } else {
             Mode::CollapsedLine
+        }
+    } else if vis == IslandVisibility::HideOnApp && window.has_app() {
+        let keep = if window == WindowMode::Fullscreen {
+            matches!(
+                mode,
+                Mode::Compact | Mode::Card | Mode::Notify | Mode::UpdateCard
+            )
+        } else {
+            matches!(
+                mode,
+                Mode::Compact
+                    | Mode::Card
+                    | Mode::Notify
+                    | Mode::HudPeek
+                    | Mode::UpdateCard
+                    | Mode::UpdateLine
+            )
+        };
+        if keep {
+            mode
+        } else {
+            Mode::None
         }
     } else if window == WindowMode::Fullscreen
         && !line
@@ -698,6 +727,41 @@ mod tests {
         assert_eq!(shape_corner_radius(IslandStyle::Notch, 100.0, 28.0), 28.0);
         assert_eq!(shape_corner_radius(IslandStyle::Capsule, 100.0, 28.0), 22.0);
         assert_eq!(shape_corner_radius(IslandStyle::Capsule, 36.0, 18.0), 18.0);
+    }
+
+    #[test]
+    fn hide_on_app_shows_only_on_desktop_or_active_events() {
+        let mut m = Model {
+            visibility: IslandVisibility::HideOnApp,
+            ..Model::default()
+        };
+        use WindowMode::{Desktop, Fullscreen, Maximized, Normal};
+        let pick = |m: &Model, w| mode_with_display(m, false, w, false);
+        assert_eq!(pick(&m, Desktop), Mode::Idle);
+        assert_eq!(pick(&m, Normal), Mode::None);
+        assert_eq!(pick(&m, Maximized), Mode::None);
+        assert_eq!(pick(&m, Fullscreen), Mode::None);
+
+        m.media = Some(NowPlaying::default());
+        assert_eq!(pick(&m, Desktop), Mode::Mini);
+        assert_eq!(pick(&m, Normal), Mode::None);
+
+        m.notification = Some(crate::overlay::NotificationBanner {
+            id: 2,
+            app: "WhatsApp".into(),
+            title: "Pesan".into(),
+            body: "Halo".into(),
+            accent: 0x25d366,
+            icon: None,
+        });
+        assert_eq!(pick(&m, Normal), Mode::Notify);
+        assert_eq!(pick(&m, Maximized), Mode::Notify);
+
+        m.notification = None;
+        m.active = true;
+        m.assistant.state = AssistantState::Listening;
+        assert_eq!(pick(&m, Normal), Mode::Compact);
+        assert_eq!(pick(&m, Fullscreen), Mode::Compact);
     }
 
     #[test]

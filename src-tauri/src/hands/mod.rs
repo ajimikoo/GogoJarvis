@@ -75,6 +75,8 @@ pub struct Outcome {
     pub guess: Option<guess::Prediction>,
     /// Jangan simpan balasan ini sebagai "jawaban terakhir" (mis. perintah salin).
     pub skip_remember: bool,
+    /// Sisa kalimat dari perintah beruntun campuran yang belum dikenal lokal (diteruskan ke AI).
+    pub remainder: Option<String>,
 }
 
 impl Outcome {
@@ -154,12 +156,21 @@ pub fn handle(
             _ => false,
         };
         match compound(text, settings) {
-            Some(steps) if steps == [Intent::Unknown] => {
+            Some(CompoundPlan::Unknown) => {
                 if !keep_single {
                     intent = Intent::Unknown;
                 }
             }
-            Some(steps) => return run_steps(steps, settings, alive),
+            Some(CompoundPlan::All(steps)) => return run_steps(steps, settings, alive),
+            Some(CompoundPlan::Mixed { local, remainder }) => {
+                if !keep_single {
+                    let mut out = run_steps(local, settings, alive);
+                    if out.confirm.is_none() && out.after.is_none() {
+                        out.remainder = Some(remainder);
+                    }
+                    return out;
+                }
+            }
             None => {}
         }
     }
@@ -227,31 +238,96 @@ fn has_sequence_joiner(text: &str) -> bool {
     [
         " lalu ",
         " terus ",
+        " trus ",
         " kemudian ",
         " habis itu ",
+        " abis itu ",
         " setelah itu ",
+        " udah gitu ",
+        " sudah gitu ",
+        " sekalian ",
+        " sambil ",
+        " and then ",
         " then ",
     ]
     .iter()
     .any(|j| padded.contains(j))
 }
 
-/// Kata penyambung antar langkah.
+/// Kata penyambung antar langkah (urutan dari frasa panjang agar tidak terpotong di tengah).
 const JOINERS: &[&str] = &[
-    " dan ",
-    " lalu ",
-    " terus ",
-    " kemudian ",
-    " habis itu ",
     " setelah itu ",
-    " and ",
+    " habis itu ",
+    " abis itu ",
+    " udah gitu ",
+    " sudah gitu ",
+    " and then ",
+    " kemudian ",
+    " sekalian ",
+    " sambil ",
+    " terus ",
+    " trus ",
+    " lalu ",
+    " sama ",
     " then ",
+    " dan ",
+    " and ",
+    " & ",
     ", ",
 ];
 
-/// `Some` hanya kalau kalimat terdiri dari 2+ langkah yang semuanya dikenal.
-/// `Some(vec![])`-nya tidak pernah terjadi; kalimat satu langkah → `None`.
-fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
+#[derive(Debug, PartialEq)]
+enum CompoundPlan {
+    /// Semua langkah dikenal lokal (2+ langkah).
+    All(Vec<Intent>),
+    /// Sebagian langkah dikenal lokal, sisanya diserahkan ke AI bila tersedia.
+    Mixed {
+        local: Vec<Intent>,
+        remainder: String,
+    },
+    /// Ada bagian tidak dikenal dan tidak ada langkah lokal yang aman dijalankan terpisah.
+    Unknown,
+}
+
+fn is_conceptual_lead(text: &str) -> bool {
+    let low = text.trim().to_lowercase();
+    [
+        "apa itu ",
+        "jelaskan ",
+        "jelasin ",
+        "ceritakan ",
+        "ceritain ",
+        "siapa ",
+        "kenapa ",
+        "mengapa ",
+        "what is ",
+        "explain ",
+        "who ",
+        "why ",
+    ]
+    .iter()
+    .any(|p| low.starts_with(p))
+}
+
+/// Jika langkah sebelumnya adalah `Intent::Open(_)` dan potongan berikutnya menyebut aplikasi/situs
+/// yang dikenal (mis. "buka Chrome, Notepad, sama Spotify"), wariskan aksi bukanya.
+fn inherit_open_target(part: &str) -> Option<Intent> {
+    let norm = intent::normalize(part);
+    if norm.is_empty() {
+        return None;
+    }
+    if is_spotify_target(&norm)
+        || lookup(ALIASES, &norm).is_some()
+        || lookup(SITES, &norm).is_some()
+    {
+        return Some(Intent::Open(norm));
+    }
+    None
+}
+
+/// Analisis kalimat majemuk menjadi langkah lokal murni (`All`), campuran lokal + AI (`Mixed`),
+/// atau `Unknown`. Kalimat satu langkah → `None`.
+fn compound(text: &str, settings: &Settings) -> Option<CompoundPlan> {
     let mut parts = vec![format!(
         " {} ",
         text.to_lowercase().replace([',', ';'], ", ")
@@ -275,18 +351,34 @@ fn compound(text: &str, settings: &Settings) -> Option<Vec<Intent>> {
     if parts.len() < 2 {
         return None;
     }
-    let steps: Vec<Intent> = parts
-        .iter()
-        .map(|p| intent::parse(p, &settings.commands))
-        .collect();
-    if steps
-        .iter()
-        .any(|i| matches!(i, Intent::Unknown | Intent::Yes | Intent::No))
-    {
-        // Ada bagian yang tidak dikenal: tandai lewat `parse` utuh = Unknown agar ke AI.
-        return Some(vec![Intent::Unknown]);
+    let mut local: Vec<Intent> = Vec::new();
+    let mut unknown_parts: Vec<&str> = Vec::new();
+    let mut prev_was_open = false;
+    for part in &parts {
+        let mut step = intent::parse(part, &settings.commands);
+        if step == Intent::Unknown && prev_was_open {
+            if let Some(inherited) = inherit_open_target(part) {
+                step = inherited;
+            }
+        }
+        if matches!(step, Intent::Unknown | Intent::Yes | Intent::No) {
+            unknown_parts.push(part);
+            prev_was_open = false;
+        } else {
+            prev_was_open = matches!(step, Intent::Open(_));
+            local.push(step);
+        }
     }
-    Some(steps)
+    if unknown_parts.is_empty() {
+        return Some(CompoundPlan::All(local));
+    }
+    if local.is_empty() || is_conceptual_lead(text) || local.iter().any(Intent::is_risky) {
+        return Some(CompoundPlan::Unknown);
+    }
+    Some(CompoundPlan::Mixed {
+        local,
+        remainder: unknown_parts.join(", "),
+    })
 }
 
 /// Gabungkan "buka X" + "putar" jadi satu langkah yang tahu harus memutar di mana.
@@ -992,6 +1084,16 @@ fn is_spotify_target(name: &str) -> bool {
     matches!(name, "spotify" | "spotifai" | "spotify music")
 }
 
+/// Browser yang bila sudah terbuka cukup difokuskan jendelanya (tidak membuka jendela/tab baru).
+fn browser_exe(lower: &str) -> Option<(&'static str, &'static str)> {
+    match lower {
+        "chrome" | "google chrome" | "krom" => Some(("chrome.exe", "Google Chrome")),
+        "edge" | "microsoft edge" | "msedge" => Some(("msedge.exe", "Microsoft Edge")),
+        "firefox" | "mozilla firefox" => Some(("firefox.exe", "Firefox")),
+        _ => None,
+    }
+}
+
 fn open(name: &str, l: &Lang) -> Outcome {
     let opening = l.t("Membuka", "Opening");
     let ok =
@@ -1004,6 +1106,11 @@ fn open(name: &str, l: &Lang) -> Outcome {
         };
     }
     let lower = name.trim().to_lowercase();
+    if let Some((exe, label)) = browser_exe(&lower) {
+        if close::focus_process(exe) {
+            return ok(label);
+        }
+    }
     if is_spotify_target(&lower) {
         match system::open_spotify() {
             system::SpotifyLaunch::Opened => return ok("Spotify"),
@@ -1227,36 +1334,86 @@ mod tests {
     #[test]
     fn compound_commands() {
         let s = Settings::default();
+        let all = |text: &str| match compound(text, &s) {
+            Some(CompoundPlan::All(steps)) => Some(steps),
+            _ => None,
+        };
         assert_eq!(
-            compound("buka Spotify dan play music", &s),
+            all("buka Spotify dan play music"),
             Some(vec![Intent::Open("spotify".into()), Intent::PlayPause])
         );
         assert_eq!(
-            fuse(compound("buka Spotify dan play music", &s).unwrap()),
+            fuse(all("buka Spotify dan play music").unwrap()),
             vec![Intent::PlaySpotify(None)]
         );
         assert_eq!(
-            fuse(compound("open YouTube dan play video pertama", &s).unwrap()),
+            fuse(all("open YouTube dan play video pertama").unwrap()),
             vec![Intent::Open("youtube".into()), Intent::PlayYouTube(None)]
         );
         assert_eq!(
-            fuse(compound("buka YouTube lalu putar video lofi", &s).unwrap()),
+            fuse(all("buka YouTube lalu putar video lofi").unwrap()),
             vec![Intent::PlayYouTube(Some("lofi".into()))]
         );
         assert_eq!(
-            compound("Buka Chrome, lalu naikkan volume.", &s),
+            all("Buka Chrome, lalu naikkan volume."),
             Some(vec![Intent::Open("chrome".into()), Intent::VolumeUp(10)])
+        );
+        // 3+ langkah dengan kata sambung santai & pewarisan kata kerja "buka".
+        assert_eq!(
+            all("buka Chrome, Notepad, sama Spotify"),
+            Some(vec![
+                Intent::Open("chrome".into()),
+                Intent::Open("notepad".into()),
+                Intent::Open("spotify".into()),
+            ])
+        );
+        assert_eq!(
+            all("kecilkan volume 20 persen trus cek baterai sekalian buka YouTube"),
+            Some(vec![
+                Intent::VolumeDown(20),
+                Intent::Battery,
+                Intent::Open("youtube".into()),
+            ])
         );
         assert_eq!(compound("buka Spotify", &s), None);
         // Koma dari pengenalan suara di sekitar kata pengisi bukan perintah majemuk.
         assert_eq!(compound("Oke, buka Chrome.", &s), None);
         assert_eq!(compound("Tolong, buka Chrome.", &s), None);
         assert_eq!(compound("Buka Chrome, ya.", &s), None);
-        // Bagian yang tidak dikenal: seluruh kalimat ke AI, bukan jadi nama aplikasi.
+        // Campuran langkah lokal + pertanyaan untuk AI.
         assert_eq!(
             compound("buka Spotify dan ceritakan lelucon", &s),
-            Some(vec![Intent::Unknown])
+            Some(CompoundPlan::Mixed {
+                local: vec![Intent::Open("spotify".into())],
+                remainder: "ceritakan lelucon".into(),
+            })
         );
+        // Aksi berisiko bercampur bagian tak dikenal tidak dijalankan sebagian.
+        assert_eq!(
+            compound("matikan komputer lalu ceritakan lelucon", &s),
+            Some(CompoundPlan::Unknown)
+        );
+        // Pertanyaan konseptual dengan kata "baterai"/"cuaca" tetap utuh ke AI.
+        assert_eq!(
+            compound("apa itu baterai dan panel surya", &s),
+            Some(CompoundPlan::Unknown)
+        );
+        // Pencarian dengan "sama" tetap satu pencarian tunggal.
+        assert_eq!(
+            intent::parse("cari nasi goreng sama mie goreng", &s.commands),
+            Intent::Search("nasi goreng sama mie goreng".into())
+        );
+    }
+
+    #[test]
+    fn maps_browsers_for_existing_window_focus() {
+        let b = browser_exe;
+        assert_eq!(b("chrome"), Some(("chrome.exe", "Google Chrome")));
+        assert_eq!(b("google chrome"), Some(("chrome.exe", "Google Chrome")));
+        assert_eq!(b("edge"), Some(("msedge.exe", "Microsoft Edge")));
+        assert_eq!(b("firefox"), Some(("firefox.exe", "Firefox")));
+        assert_eq!(b("youtube"), None);
+        assert_eq!(b("notepad"), None);
     }
 
     #[test]

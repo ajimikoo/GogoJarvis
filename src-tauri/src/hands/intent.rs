@@ -1207,6 +1207,25 @@ const UNSUPPORTED_DATES: &[&str] = &[
     "month",
 ];
 
+fn is_conceptual_question(w: &[&str]) -> bool {
+    let joined = w.join(" ");
+    joined.starts_with("apa itu ")
+        || joined.starts_with("what is ")
+        || has_any(
+            w,
+            &[
+                "jelaskan",
+                "jelasin",
+                "ceritakan",
+                "ceritain",
+                "pengertian",
+                "definisi",
+                "explain",
+                "define",
+            ],
+        )
+}
+
 fn is_open_or_close(w: &[&str]) -> bool {
     w.iter()
         .copied()
@@ -1215,7 +1234,7 @@ fn is_open_or_close(w: &[&str]) -> bool {
 }
 
 fn parse_weather(w: &[&str]) -> Option<Intent> {
-    if is_open_or_close(w) || has_any(w, UNSUPPORTED_DATES) {
+    if is_open_or_close(w) || is_conceptual_question(w) || has_any(w, UNSUPPORTED_DATES) {
         return None;
     }
     let asks_weather = has_any(w, &["cuaca", "weather", "forecast", "prakiraan", "ramalan"])
@@ -1279,7 +1298,7 @@ fn parse_schedule(w: &[&str]) -> Option<Intent> {
 }
 
 fn parse_battery(w: &[&str]) -> Option<Intent> {
-    if is_open_or_close(w) {
+    if is_open_or_close(w) || is_conceptual_question(w) {
         return None;
     }
     if has_any(w, &["baterai", "batre", "batere", "battery"])

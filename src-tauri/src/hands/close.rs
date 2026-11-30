@@ -155,6 +155,16 @@ pub fn focus_window(id: isize) -> Result<(), String> {
     imp::focus_window(id)
 }
 
+/// Fokuskan jendela utama milik proses `exe_name` (mis. `"chrome.exe"`) bila sudah terbuka.
+/// Mengembalikan `true` kalau jendela yang ada berhasil dibawa ke depan tanpa meluncurkan ulang.
+pub fn focus_process(exe_name: &str) -> bool {
+    let wins = imp::top_windows();
+    let Some(win) = wins.iter().find(|w| w.exe.eq_ignore_ascii_case(exe_name)) else {
+        return false;
+    };
+    imp::focus_window(win.id).is_ok()
+}
+
 /// Jalankan: cari jendela, lalu tutup. Mengembalikan nama yang ditutup.
 /// Jendela utama yang terlihat (dipakai juga untuk menyetir aplikasi Spotify).
 pub fn windows() -> Vec<Win> {

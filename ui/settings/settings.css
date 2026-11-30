@@ -26,7 +26,7 @@ button, input, select { font: inherit; color: inherit; }
 .side-foot b { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-1); }
 .dot { width: 7px; height: 7px; border-radius: 9999px; background: var(--success); display: inline-block; }
 
-.main { padding: 24px 28px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
+.main { padding: 24px 28px; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 18px; }
 .panel { display: flex; flex-direction: column; gap: 18px; max-width: 780px; }
 .p-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 780px; }
 .p-head > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
@@ -76,7 +76,7 @@ button, input, select { font: inherit; color: inherit; }
 .cselect-opt-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cselect-check { width: 14px; height: 14px; flex: none; }
 
-.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-el); background: var(--bg-surface); border: 1px solid var(--border); }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--r-el); background: var(--bg-surface); border: 1px solid var(--border); }
 .seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-weight: 500; color: var(--text-2); }
 .seg button:hover { background: var(--hover); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
@@ -185,3 +185,20 @@ button, input, select { font: inherit; color: inherit; }
 .fact span { flex: 1; min-width: 0; }
 .fact .count { flex: none; font-size: 12px; color: var(--text-2); }
 #persona_list:empty, #memory_list:empty, #miss_list:empty { display: none; }
+
+/* Scrollbar ramping dan adaptif tema terang/gelap di panel Pengaturan. */
+.side { overflow-y: auto; }
+.main, .side, .cselect-menu { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.main::-webkit-scrollbar, .side::-webkit-scrollbar, .cselect-menu::-webkit-scrollbar { width: 8px; height: 8px; }
+.main::-webkit-scrollbar-track, .side::-webkit-scrollbar-track, .cselect-menu::-webkit-scrollbar-track { background: transparent; }
+.main::-webkit-scrollbar-thumb, .side::-webkit-scrollbar-thumb, .cselect-menu::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.main::-webkit-scrollbar-thumb:hover, .side::-webkit-scrollbar-thumb:hover, .cselect-menu::-webkit-scrollbar-thumb:hover {
+  background: var(--text-2);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
