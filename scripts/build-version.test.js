@@ -207,4 +207,74 @@ test("bagian Belum dirilis dipindahkan ke heading versi terbaru saat build rilis
   const fromTitle = read("CHANGELOG.md").replace(/\r\n/g, "\n");
   assert.doesNotMatch(fromTitle, /## Belum dirilis/);
   assert.equal(fromTitle, "# Changelog\n\n## 0.7.0\n- Fitur baru\n\n## 0.6.17\n- Versi awal.\n");
+
+  // Mode --rotate-changelog memindahkan Belum dirilis secara langsung untuk publish-release.sh.
+  write("CHANGELOG.md", "# Changelog\n\n## Belum dirilis\n- Catatan rilis 0.7.0.\n\n## 0.6.17\n- Versi awal.\n");
+  execFileSync(process.execPath, ["scripts/build-version.js", "--rotate-changelog", "0.7.0"], {
+    cwd: repo, stdio: "pipe",
+  });
+  assert.equal(
+    read("CHANGELOG.md").replace(/\r\n/g, "\n"),
+    "# Changelog\n\n## 0.7.0\n- Catatan rilis 0.7.0.\n\n## 0.6.17\n- Versi awal.\n",
+  );
+});
+
+test("versi berjangkar pada tag rilis terakhir dan menghormati [skip release]", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "jarvis-build-tag-anchor-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+  const write = (file, content) => writeFileSync(join(repo, file), content);
+  const output = join(repo, ".git", "version-output");
+  const build = (ref = "refs/heads/main") => {
+    writeFileSync(output, "");
+    execFileSync(process.execPath, ["scripts/build-version.js"], {
+      cwd: repo, env: { ...process.env, GITHUB_REF: ref, GITHUB_OUTPUT: output }, stdio: "pipe",
+    });
+    git("restore", "--", "package.json", "src-tauri", "CHANGELOG.md");
+    return readFileSync(output, "utf8").trim();
+  };
+
+  git("init", "-b", "main");
+  git("config", "user.name", "Jarvis CI");
+  git("config", "user.email", "ci@example.invalid");
+  for (const dir of ["scripts", "src-tauri"]) mkdirSync(join(repo, dir));
+  write("package.json", '{"version":"0.6.16"}\n');
+  write("src-tauri/tauri.conf.json", '{"version":"0.6.16"}\n');
+  write("src-tauri/Cargo.toml", '[package]\nversion = "0.6.16"\n');
+  write("src-tauri/Cargo.lock", '[[package]]\nname = "gogojarvis"\nversion = "0.6.16"\n');
+  write("CHANGELOG.md", "# Changelog\n\n## 0.7.0\n- Rilis besar.\n");
+  copyFileSync(join(__dirname, "build-version.js"), join(repo, "scripts", "build-version.js"));
+  git("add", ".");
+  git("commit", "-m", "Rilis 0.7.0");
+  git("tag", "v0.7.0");
+
+  // Build ulang commit yang sudah punya tag selalu memakai versi tag-nya.
+  assert.equal(build(), "version=0.7.0");
+
+  // Commit dengan [skip release] tidak menaikkan versi.
+  write("app.txt", "refactor internal\n");
+  git("add", "app.txt");
+  git("commit", "-m", "Rapikan struktur [skip release]");
+  assert.equal(build(), "version=0.7.0");
+
+  // Commit biasa naik patch dari 0.7.0 -> 0.7.1.
+  write("app.txt", "perbaikan bug\n");
+  git("add", "app.txt");
+  git("commit", "-m", "Perbaiki bug mic");
+  assert.equal(build(), "version=0.7.1");
+
+  // Commit [minor] naik ke 0.8.0.
+  write("app.txt", "fitur v2\n");
+  git("add", "app.txt");
+  git("commit", "-m", "[minor] Tambah WakeWord v2");
+  assert.equal(build(), "version=0.8.0");
+});
+
+test("daftar pengecualian build-version.js sinkron dengan paths-ignore di ci.yml", () => {
+  const { IGNORED_PATHS } = require("./build-version.js");
+  const ci = readFileSync(join(__dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
+  const block = ci.match(/paths-ignore:\r?\n((?:[ \t]+-[ \t]+"[^"]+"\r?\n)+)/);
+  assert.ok(block, "paths-ignore harus ada di .github/workflows/ci.yml");
+  const ciPaths = [...block[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(IGNORED_PATHS, ciPaths);
 });

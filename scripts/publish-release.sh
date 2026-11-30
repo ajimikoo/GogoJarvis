@@ -124,3 +124,17 @@ fi
 if [[ "$latest" == true ]]; then
   gh release delete terbaru --cleanup-tag -y 2>/dev/null || true
 fi
+
+# Rotasi otomatis "## Belum dirilis" -> "## <versi>" di main agar catatan tidak menumpuk di PR berikutnya.
+if [[ "$GITHUB_REF" == "refs/heads/main" && "$latest" == true && -n "${GH_TOKEN:-}" ]]; then
+  node scripts/build-version.js --rotate-changelog "$version"
+  if ! git diff --quiet -- CHANGELOG.md; then
+    git config user.name "github-actions[bot]"
+    git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+    git add CHANGELOG.md
+    git commit -m "chore(changelog): catat rilis v$version [skip ci]"
+    if ! git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main; then
+      echo "::notice::Rotasi otomatis CHANGELOG.md dilewati (branch main mungkin dilindungi)."
+    fi
+  fi
+fi

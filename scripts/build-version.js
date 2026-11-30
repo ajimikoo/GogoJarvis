@@ -7,39 +7,65 @@ const firstRelease = "0.6.17";
 const mainRef = "refs/heads/main";
 const tagPrefix = "refs/tags/v";
 
+// Harus sama persis dengan push.paths-ignore di .github/workflows/ci.yml (diuji otomatis).
+const IGNORED_PATHS = [
+  "README.md",
+  "PRIVACY.md",
+  "LICENSE",
+  "SECURITY.md",
+  "CONTRIBUTING.md",
+  "CODE_OF_CONDUCT.md",
+  "ACCESSIBILITY.md",
+  "docs/**",
+  ".github/ISSUE_TEMPLATE/**",
+  ".github/pull_request_template.md",
+];
+
+function gitPathExcludes() {
+  return IGNORED_PATHS.map((p) => (p.includes("*") ? `:(exclude,glob)${p}` : `:(exclude)${p}`));
+}
+
 function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 }
 
-function buildVersion(ref, manifestVersion) {
-  const isTag = ref.startsWith(tagPrefix);
-  if (ref !== mainRef && !isTag) return { version: manifestVersion, commits: [] };
-
-  const commit = git("rev-parse", "HEAD");
-  const onMain = ref === mainRef ||
-    git("rev-list", "--first-parent", "refs/remotes/origin/main").split(/\r?\n/).includes(commit);
-  let version = manifestVersion;
-  let commits = [];
-  if (onMain) {
-    // Versi pertama jatuh pada merge yang memasukkan skrip ini ke main.
-    const firstCommit = git(
-      "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
-      "--reverse", "--no-patch", "--format=%H", commit, "--", "scripts/build-version.js",
-    ).split(/\r?\n/, 1)[0];
-    if (!firstCommit) throw new Error("Commit awal versi otomatis tidak ditemukan.");
-    // Samakan pengecualian ini dengan push.paths-ignore di .github/workflows/ci.yml.
-    const laterCommits = git(
-      "rev-list", "--first-parent", "--reverse", firstCommit + ".." + commit, "--", ".",
-      ":(exclude)README.md", ":(exclude)PRIVACY.md", ":(exclude)LICENSE", ":(exclude,glob)docs/**",
-    );
-    commits = numberCommits([firstCommit, ...laterCommits.split(/\r?\n/).filter(Boolean)]);
-    version = commits.at(-1).version;
+function tryGit(...args) {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
   }
+}
 
-  if (isTag && ref !== tagPrefix + version) {
-    throw new Error("Tag " + ref.slice("refs/tags/".length) + " harus cocok dengan versi installer v" + version + ".");
+function compareSemver(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
   }
-  return { version, commits };
+  return 0;
+}
+
+function parseSemverTag(tag) {
+  const match = tag.match(/^v(\d+\.\d+\.\d+)$/);
+  return match ? match[1] : null;
+}
+
+// Cari tag vX.Y.Z tepat di commit ini (build ulang dari commit yang sudah rilis).
+function tagAtCommit(commit) {
+  const tags = tryGit("tag", "--points-at", commit, "--list", "v[0-9]*.[0-9]*.[0-9]*")
+    .split(/\r?\n/)
+    .map(parseSemverTag)
+    .filter(Boolean)
+    .sort(compareSemver);
+  return tags.at(-1) ?? null;
+}
+
+// Cari tag rilis vX.Y.Z terbaru yang bisa dicapai dari riwayat first-parent.
+function latestReachableTag(commit) {
+  const tag = tryGit("describe", "--tags", "--first-parent", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", commit);
+  const version = parseSemverTag(tag);
+  return version ? { tag, version } : null;
 }
 
 // Judul PR tersimpan di baris pertama body merge commit ("Merge pull request #N from ...").
@@ -52,31 +78,93 @@ function commitTitle(commit) {
 }
 
 // Penanda [major] / [minor] / [patch] di judul PR menentukan bagian versi yang naik.
+// Penanda [skip release] / [no release] / [skip ci] tidak menaikkan versi.
 // Tanpa penanda dianggap patch. Penanda dibuang dari catatan changelog.
 const bumpMarker = /\[(major|minor|patch)\]/i;
+const skipReleaseMarker = /\[(skip release|no release|skip ci)\]/i;
 
 function bumpKind(title) {
+  if (skipReleaseMarker.test(title)) return "none";
   return title.match(bumpMarker)?.[1].toLowerCase() ?? "patch";
 }
 
 function cleanTitle(title) {
-  return title.replace(bumpMarker, " ").replace(/\s+/g, " ").trim();
+  return title.replace(bumpMarker, " ").replace(skipReleaseMarker, " ").replace(/\s+/g, " ").trim();
 }
 
-// Versi dihitung ulang dari riwayat git saja: commit pertama = firstRelease,
-// lalu tiap commit berikutnya menaikkan versi sesuai penanda di judulnya.
-function numberCommits(commits) {
-  let [major, minor, patch] = firstRelease.split(".").map(Number);
-  return commits.map((commit, index) => {
+function stepVersion(current, kind) {
+  let [major, minor, patch] = current.split(".").map(Number);
+  if (kind === "major") [major, minor, patch] = [major + 1, 0, 0];
+  else if (kind === "minor") [minor, patch] = [minor + 1, 0];
+  else if (kind === "patch") patch += 1;
+  if (major > 255 || minor > 255 || patch > 65535) {
+    throw new Error("Nomor versi melebihi batas versi MSI Windows.");
+  }
+  return [major, minor, patch].join(".");
+}
+
+// Hitung versi maju dari baseVersion untuk tiap commit baru sesudah tag/commit dasar.
+function advanceCommits(baseVersion, commits) {
+  let current = baseVersion;
+  const out = [];
+  for (const commit of commits) {
     const title = commitTitle(commit);
-    if (index > 0) {
-      const kind = bumpKind(title);
-      if (kind === "major") [major, minor, patch] = [major + 1, 0, 0];
-      else if (kind === "minor") [minor, patch] = [minor + 1, 0];
-      else patch += 1;
+    const kind = bumpKind(title);
+    if (kind === "none") continue;
+    current = stepVersion(current, kind);
+    out.push({ commit, title: cleanTitle(title), version: current });
+  }
+  return out;
+}
+
+// Fallback untuk repo tanpa tag vX.Y.Z: hitung dari commit pertama yang menambah skrip ini.
+function numberFromFirstCommit(commit) {
+  const firstCommit = git(
+    "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
+    "--reverse", "--no-patch", "--format=%H", commit, "--", "scripts/build-version.js",
+  ).split(/\r?\n/, 1)[0];
+  if (!firstCommit) throw new Error("Commit awal versi otomatis tidak ditemukan.");
+  const laterCommits = git(
+    "rev-list", "--first-parent", "--reverse", firstCommit + ".." + commit, "--", ".", ...gitPathExcludes(),
+  ).split(/\r?\n/).filter(Boolean);
+  const firstEntry = { commit: firstCommit, title: cleanTitle(commitTitle(firstCommit)), version: firstRelease };
+  return [firstEntry, ...advanceCommits(firstRelease, laterCommits)];
+}
+
+function buildVersion(ref, manifestVersion) {
+  const isTag = ref.startsWith(tagPrefix);
+  if (ref !== mainRef && !isTag) return { version: manifestVersion, commits: [] };
+
+  const commit = git("rev-parse", "HEAD");
+  const onMain = ref === mainRef ||
+    tryGit("rev-list", "--first-parent", "refs/remotes/origin/main").split(/\r?\n/).includes(commit);
+  let version = manifestVersion;
+  let commits = [];
+
+  if (onMain) {
+    const exact = tagAtCommit(commit);
+    if (exact) {
+      version = exact;
+      commits = [{ commit, title: cleanTitle(commitTitle(commit)), version: exact }];
+    } else {
+      const base = latestReachableTag(commit);
+      if (base) {
+        const laterCommits = git(
+          "rev-list", "--first-parent", "--reverse", base.tag + ".." + commit, "--", ".", ...gitPathExcludes(),
+        ).split(/\r?\n/).filter(Boolean);
+        commits = advanceCommits(base.version, laterCommits);
+        version = commits.length ? commits.at(-1).version : base.version;
+      } else {
+        commits = numberFromFirstCommit(commit);
+        version = commits.at(-1).version;
+      }
     }
-    return { commit, title: cleanTitle(title), version: [major, minor, patch].join(".") };
-  });
+  }
+
+  if (isTag && ref !== tagPrefix + version) {
+    throw new Error("Tag " + ref.slice("refs/tags/".length) + " harus cocok dengan versi installer v" + version + ".");
+  }
+  return { version, commits };
 }
 
 // Pindahkan bagian "## Belum dirilis" ke heading versi rilis terbaru saat build rilis.
@@ -98,6 +186,20 @@ function promoteUnreleased(text, latestVersion, existing) {
   if (existing.has(latestVersion)) return text;
   existing.add(latestVersion);
   return text.slice(0, start) + "## " + latestVersion + text.slice(afterHeading);
+}
+
+// Rotasi CHANGELOG.md secara permanen setelah rilis diterbitkan (dipanggil publish-release.sh).
+function rotateChangelogFile(targetVersion) {
+  const path = resolve(root, "CHANGELOG.md");
+  const original = readFileSync(path, "utf8");
+  const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
+  const existing = new Set([...original.matchAll(heading)].map((match) => match[1]));
+  const updated = promoteUnreleased(original, targetVersion, existing);
+  if (updated !== original) {
+    writeFileSync(path, updated);
+    return true;
+  }
+  return false;
 }
 
 // Use the same commits that determine the installer version. Handwritten notes win.
@@ -127,27 +229,47 @@ function fillChangelog(commits) {
     : updated);
 }
 
-const sourceVersion = require("../src-tauri/tauri.conf.json").version;
-const { version, commits } = buildVersion(process.env.GITHUB_REF, sourceVersion);
-const versionFields = [
-  ["package.json", /("version"\s*:\s*")([^"]+)(")/],
-  ["src-tauri/tauri.conf.json", /("version"\s*:\s*")([^"]+)(")/],
-  ["src-tauri/Cargo.toml", /^(version\s*=\s*")([^"]+)(")/m],
-  ["src-tauri/Cargo.lock", /(^name = "gogojarvis"\r?\nversion = ")([^"]+)(")/m],
-];
-const manifestUpdates = versionFields.map(([file, pattern]) => {
-  const path = resolve(root, file);
-  const contents = readFileSync(path, "utf8");
-  if (contents.match(pattern)?.[2] !== sourceVersion) {
-    throw new Error("Versi " + file + " tidak sama dengan versi tauri.conf.json.");
+function main() {
+  if (process.argv[2] === "--rotate-changelog") {
+    const targetVersion = process.argv[3];
+    if (!targetVersion || !/^\d+\.\d+\.\d+$/.test(targetVersion)) {
+      throw new Error("Pemakaian: node scripts/build-version.js --rotate-changelog <X.Y.Z>");
+    }
+    const changed = rotateChangelogFile(targetVersion);
+    console.log(changed ? "CHANGELOG dipindahkan ke " + targetVersion : "CHANGELOG tidak berubah");
+    return;
   }
-  return [path, contents.replace(pattern, (_match, prefix, _previous, suffix) => prefix + version + suffix)];
-});
-fillChangelog(commits);
-if (version !== sourceVersion) {
-  for (const [path, contents] of manifestUpdates) {
-    writeFileSync(path, contents);
+
+  const sourceVersion = require("../src-tauri/tauri.conf.json").version;
+  const { version, commits } = buildVersion(process.env.GITHUB_REF || "", sourceVersion);
+  const versionFields = [
+    ["package.json", /("version"\s*:\s*")([^"]+)(")/],
+    ["src-tauri/tauri.conf.json", /("version"\s*:\s*")([^"]+)(")/],
+    ["src-tauri/Cargo.toml", /^(version\s*=\s*")([^"]+)(")/m],
+    ["src-tauri/Cargo.lock", /(^name = "gogojarvis"\r?\nversion = ")([^"]+)(")/m],
+  ];
+  const manifestUpdates = versionFields.map(([file, pattern]) => {
+    const path = resolve(root, file);
+    const contents = readFileSync(path, "utf8");
+    if (contents.match(pattern)?.[2] !== sourceVersion) {
+      throw new Error("Versi " + file + " tidak sama dengan versi tauri.conf.json.");
+    }
+    return [path, contents.replace(pattern, (_match, prefix, _previous, suffix) => prefix + version + suffix)];
+  });
+  fillChangelog(commits);
+  if (version !== sourceVersion) {
+    for (const [path, contents] of manifestUpdates) {
+      writeFileSync(path, contents);
+    }
   }
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, "version=" + version + "\n");
+  }
+  console.log("Versi installer " + version);
 }
-appendFileSync(process.env.GITHUB_OUTPUT, "version=" + version + "\n");
-console.log("Versi installer " + version);
+
+module.exports = { IGNORED_PATHS, bumpKind, cleanTitle, promoteUnreleased, stepVersion };
+
+if (require.main === module) {
+  main();
+}
