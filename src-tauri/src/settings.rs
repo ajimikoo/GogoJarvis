@@ -82,16 +82,6 @@ pub fn default_personas() -> Vec<Persona> {
             100,
             "Sopan, jelas, dan to the point seperti asisten rumah yang efisien.",
         ),
-        p(
-            "Mycroft",
-            100,
-            "Tenang, cermat, dan sedikit analitis, menjawab ringkas dengan nada bersahabat.",
-        ),
-        p(
-            "Rhasspy",
-            100,
-            "Santai dan praktis, menjawab singkat seperti teman yang cekatan.",
-        ),
     ]
 }
 

@@ -67,7 +67,7 @@ pub fn is_prebuilt_wake(key: &str) -> bool {
     WAKE_WORDS.iter().any(|m| m.key == key)
 }
 
-pub const WAKE_WORDS: [ModelSpec; 5] = [
+pub const WAKE_WORDS: [ModelSpec; 3] = [
     ModelSpec {
         key: HEY_JARVIS,
         file: "wake-hey-jarvis.onnx",
@@ -84,18 +84,6 @@ pub const WAKE_WORDS: [ModelSpec; 5] = [
         key: "wake-alexa",
         file: "wake-alexa.onnx",
         url: "alexa_v0.1.onnx",
-        approx_mb: 1,
-    },
-    ModelSpec {
-        key: "wake-hey-mycroft",
-        file: "wake-hey-mycroft.onnx",
-        url: "hey_mycroft_v0.1.onnx",
-        approx_mb: 1,
-    },
-    ModelSpec {
-        key: "wake-hey-rhasspy",
-        file: "wake-hey-rhasspy.onnx",
-        url: "hey_rhasspy_v0.1.onnx",
         approx_mb: 1,
     },
 ];
@@ -505,7 +493,8 @@ mod tests {
         assert!(is_prebuilt_wake(HEY_LUNA));
         assert!(is_prebuilt_wake("wake-alexa"));
         assert!(!is_prebuilt_wake("wake-friday"));
-        assert_eq!(wake_key("Hey Mycroft"), "wake-hey-mycroft");
+        assert!(!is_prebuilt_wake("wake-hey-mycroft"));
+        assert!(!is_prebuilt_wake("wake-hey-rhasspy"));
         assert_eq!(spec(HEY_LUNA).file, "wake-hey-luna.onnx");
         assert_eq!(expected_bytes(HEY_LUNA), Some(206_975));
     }
