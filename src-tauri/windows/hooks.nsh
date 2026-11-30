@@ -11,10 +11,13 @@
 Var GogoMigrasi
 ; 1 kalau versi lama punya shortcut di desktop.
 Var GogoDesktop
+; 1 kalau versi lama ikut autostart Windows.
+Var GogoAutostart
 
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $GogoMigrasi 0
   StrCpy $GogoDesktop 0
+  StrCpy $GogoAutostart 0
   Push $R0
   Push $R1
   Push $R2
@@ -37,14 +40,34 @@ Var GogoDesktop
   IfFileExists "$R0\uninstall.exe" 0 jarvis_lama_selesai
 
   DetailPrint "Mencopot versi lama (Jarvis) di $R0"
-  StrCpy $GogoMigrasi 1
+  ; Catat dulu sebelum uninstaller lama menghapusnya.
   IfFileExists "$DESKTOP\Jarvis.lnk" 0 +2
     StrCpy $GogoDesktop 1
+  ClearErrors
+  ReadRegStr $R2 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Jarvis"
+  ${If} ${Errors}
+  ${OrIf} $R2 == ""
+    StrCpy $GogoAutostart 0
+  ${Else}
+    StrCpy $GogoAutostart 1
+  ${EndIf}
+
   ; _?= menjalankan uninstaller di tempat supaya ExecWait benar-benar menunggu.
-  ExecWait '"$R0\uninstall.exe" /S _?=$R0'
+  ClearErrors
+  ExecWait '"$R0\uninstall.exe" /S _?=$R0' $R2
+  ${If} ${Errors}
+  ${OrIf} $R2 <> 0
+    ; Gagal: biarkan instalasi lama utuh (uninstall.exe tetap ada) supaya masih bisa dicopot manual.
+    DetailPrint "Gagal mencopot versi lama (kode $R2), dibiarkan terpasang"
+    StrCpy $GogoDesktop 0
+    StrCpy $GogoAutostart 0
+    Goto jarvis_lama_selesai
+  ${EndIf}
+
+  StrCpy $GogoMigrasi 1
   Delete "$R0\uninstall.exe"
   RMDir "$R0"
-  ; Jaga-jaga kalau uninstaller lama gagal: jangan biarkan autostart menjalankan exe lama.
+  ; Uninstaller lama biasanya sudah menghapusnya; pastikan exe lama tidak ikut autostart.
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Jarvis"
 
   jarvis_lama_selesai:
@@ -66,6 +89,11 @@ Var GogoDesktop
       !ifmacrodef SetLnkAppUserModelId
         !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
       !endif
+    ${EndIf}
+    ; Ganti entri autostart "Jarvis" yang sudah dihapus dengan entri baru, sama seperti
+    ; yang ditulis tauri-plugin-autostart (nama = productName, argumen --tray).
+    ${If} $GogoAutostart = 1
+      WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe" --tray'
     ${EndIf}
   ${EndIf}
 !macroend
