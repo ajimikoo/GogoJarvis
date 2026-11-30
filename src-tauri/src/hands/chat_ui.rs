@@ -992,7 +992,10 @@ mod imp {
         // SAFETY: baca-saja terhadap elemen fokus dan induk terdekatnya di pohon UIA.
         unsafe {
             let focused = uia.GetFocusedElement().ok()?;
-            let walker = uia.ControlViewWalker().or_else(|_| uia.RawViewWalker()).ok();
+            let walker = uia
+                .ControlViewWalker()
+                .or_else(|_| uia.RawViewWalker())
+                .ok();
             let win_h = win_rect.bottom - win_rect.top;
             let mut cur = focused;
             for hop in 0..6 {
