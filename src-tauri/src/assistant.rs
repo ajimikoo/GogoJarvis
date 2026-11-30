@@ -64,6 +64,7 @@ pub struct Assistant {
     /// Naik setiap ada sesi baru, sehingga tugas berjangka sesi lama berhenti sendiri.
     generation: AtomicU64,
     muted: AtomicBool,
+    dictating: AtomicBool,
     current: Mutex<AssistantState>,
     /// Aksi berisiko yang menunggu jawaban "ya" (berlaku 15 detik).
     pending: Mutex<Option<(Intent, Instant)>>,
@@ -157,7 +158,9 @@ pub fn talk_now(app: &AppHandle) {
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
 pub fn listening(app: &AppHandle, heard: &str) {
-    app.state::<Assistant>().next_generation();
+    let assistant = app.state::<Assistant>();
+    assistant.dictating.store(false, Ordering::SeqCst);
+    assistant.next_generation();
     emit(
         app,
         &StatePayload {
@@ -169,9 +172,110 @@ pub fn listening(app: &AppHandle, heard: &str) {
     overlay::show(app);
 }
 
+/// Overlay saat pengguna menahan tombol dikte cepat.
+pub fn dictating(app: &AppHandle, label: &str) {
+    let assistant = app.state::<Assistant>();
+    assistant.dictating.store(true, Ordering::SeqCst);
+    assistant.next_generation();
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Listening,
+            partial: label.to_string(),
+            ..Default::default()
+        },
+    );
+    overlay::show(app);
+}
+
+/// Overlay saat audio dikte cepat sedang dikirim ke STT / dirapikan.
+pub fn dictating_busy(app: &AppHandle) {
+    let assistant = app.state::<Assistant>();
+    if !assistant.dictating.load(Ordering::SeqCst) {
+        return;
+    }
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Thinking,
+            partial: "Memproses dikte…".into(),
+            ..Default::default()
+        },
+    );
+}
+
+pub fn cancel_if_dictating(app: &AppHandle) {
+    if app
+        .state::<Assistant>()
+        .dictating
+        .swap(false, Ordering::SeqCst)
+    {
+        app.state::<Assistant>().next_generation();
+        finish(app);
+    }
+}
+
+/// Konfirmasi visual singkat bahwa hasil dikte telah ditempel ke kursor aktif (tanpa suara TTS).
+pub fn finish_dictation_done(app: &AppHandle, pasted_text: &str) {
+    let assistant = app.state::<Assistant>();
+    if !assistant.dictating.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let gen = assistant.next_generation();
+    let preview: String = pasted_text.chars().take(72).collect();
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Speaking,
+            partial: preview,
+            reply: "Dikte ditempel.".into(),
+            reply_shown: "Dikte ditempel.".chars().count(),
+            action: Some("Dikte".into()),
+            ..Default::default()
+        },
+    );
+    overlay::show(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(900));
+        if app.state::<Assistant>().is_current(gen) {
+            finish(&app);
+        }
+    });
+}
+
+/// Analisis file yang dijatuhkan pengguna ke Dynamic Island.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn drop_files(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let assistant = app.state::<Assistant>();
+    assistant.dictating.store(false, Ordering::SeqCst);
+    let gen = assistant.next_generation();
+    let names = paths
+        .iter()
+        .take(3)
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let label = if names.is_empty() {
+        "File dijatuhkan".to_string()
+    } else {
+        names
+    };
+    spawn_response(app, label, gen, move |app, settings, on_sentence, alive| {
+        (
+            brain::ask_with_files(app, &paths, settings, on_sentence, alive),
+            false,
+        )
+    });
+}
+
 /// Perintah lengkap sudah terdengar: jalankan, tampilkan balasan, lalu ucapkan dengan Piper.
 pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
     let assistant = app.state::<Assistant>();
+    assistant.dictating.store(false, Ordering::SeqCst);
     let gen = session.wrapping_add(1);
     if assistant.is_muted()
         || assistant
@@ -182,17 +286,38 @@ pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
         return;
     }
     app.state::<Ear>().disarm();
+    let command = command.to_string();
+    spawn_response(
+        app,
+        heard.to_string(),
+        gen,
+        move |app, settings, on_sentence, alive| {
+            decide(app, &command, settings, on_sentence, alive)
+        },
+    );
+}
+
+fn spawn_response<F>(app: &AppHandle, heard: String, gen: u64, work: F)
+where
+    F: FnOnce(
+            &AppHandle,
+            &crate::settings::Settings,
+            &dyn Fn(&str),
+            &dyn Fn() -> bool,
+        ) -> (Outcome, bool)
+        + Send
+        + 'static,
+{
     let started = Instant::now();
     let mut p = StatePayload {
         state: AssistantState::Thinking,
-        partial: heard.to_string(),
+        partial: heard,
         ..Default::default()
     };
     emit(app, &p);
     overlay::show(app);
 
     let app = app.clone();
-    let command = command.to_string();
     std::thread::spawn(move || {
         let alive = || {
             let assistant = app.state::<Assistant>();
@@ -225,7 +350,7 @@ pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
                 live.latency_ms = Some(started.elapsed().as_millis() as u32);
                 emit(&app, &live);
             };
-            let (outcome, asked_ai) = decide(&app, &command, &settings, &on_sentence, &alive);
+            let (outcome, asked_ai) = work(&app, &settings, &on_sentence, &alive);
             if !alive() {
                 drop(tx);
                 let _ = speaker.join();
@@ -450,9 +575,12 @@ fn finish_say(app: &AppHandle, gen: u64, reply: &str) {
 
 /// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
-    app.state::<Assistant>().next_generation();
-    app.state::<Assistant>().take_pending();
-    app.state::<Assistant>().take_followup();
+    let assistant = app.state::<Assistant>();
+    assistant.dictating.store(false, Ordering::SeqCst);
+    assistant.next_generation();
+    assistant.take_pending();
+    assistant.take_followup();
+    app.state::<Ear>().cancel_dictation();
     app.state::<Ear>().disarm();
     finish(app);
 }

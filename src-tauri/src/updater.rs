@@ -36,9 +36,22 @@ const INSTALLING_FOR: Duration = Duration::from_millis(1500);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static OFFERED_VERSION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static AVAILABLE_VERSION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn offered_slot() -> &'static Mutex<Option<String>> {
     OFFERED_VERSION.get_or_init(|| Mutex::new(None))
+}
+
+fn available_slot() -> &'static Mutex<Option<String>> {
+    AVAILABLE_VERSION.get_or_init(|| Mutex::new(None))
+}
+
+/// Versi terbaru yang siap dipasang (jika cek terakhir menemukan update).
+pub fn available_version() -> Option<String> {
+    available_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[derive(Default)]
@@ -89,13 +102,18 @@ pub async fn check(app: &AppHandle) -> Status {
     }
     match fetch(app).await {
         Ok(Some(u)) => {
+            *available_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(u.version.clone());
+            crate::tray::reflect_update(app, Some(&u.version));
             st.available = Some(u.version.clone());
             st.notes = u.body.clone();
             if !app.state::<SettingsStore>().get().auto_update {
                 offer(app, u.version, st.current.clone());
             }
         }
-        Ok(None) => {}
+        Ok(None) => {
+            *available_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
+            crate::tray::reflect_update(app, None);
+        }
         Err(e) => st.error = Some(e),
     }
     let _ = app.emit(EVENT, &st);

@@ -232,7 +232,7 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
             .state::<SettingsStore>()
             .get()
             .hide_after_secs
-            .clamp(3, 8) as u64;
+            .clamp(2, 15) as u64;
         let full_duration = Duration::from_secs(show_secs);
 
         let timeout = showing.map(|(_, shown_at)| {

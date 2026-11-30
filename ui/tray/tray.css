@@ -26,6 +26,7 @@ button {
 button:hover { background: var(--hover); }
 /* Mikrofon dibisukan: tandai lewat ikon merah, bukan latar (latar hanya untuk hover). */
 #mute[aria-pressed="true"] .icon { color: var(--error); }
+#update .icon { color: var(--accent); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 hr { margin: 4px 5px; border: 0; border-top: 1px solid var(--border); }
 .icon { position: relative; font: 16px "Segoe Fluent Icons", "Segoe MDL2 Assets"; color: var(--text-2); }

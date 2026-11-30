@@ -130,19 +130,27 @@ impl Vad {
         }
     }
 
+    #[cfg(test)]
     pub fn push(&mut self, samples: &[f32]) -> Vec<VadEvent> {
+        self.push_mode(samples, true)
+    }
+
+    /// Proses potongan audio dengan opsi `detect`: jika `false` (wake word aktif dan belum
+    /// dipanggil), hanya perbarui level meter dan lantai derau tanpa menjalankan Silero ONNX
+    /// maupun menumpuk buffer segmen.
+    pub fn push_mode(&mut self, samples: &[f32], detect: bool) -> Vec<VadEvent> {
         let mut events = Vec::new();
         self.pending.extend_from_slice(samples);
         while self.pending.len() >= FRAME {
             let frame: Vec<f32> = self.pending.drain(..FRAME).collect();
-            if let Some(e) = self.frame(frame) {
+            if let Some(e) = self.frame(frame, detect) {
                 events.push(e);
             }
         }
         events
     }
 
-    fn frame(&mut self, frame: Vec<f32>) -> Option<VadEvent> {
+    fn frame(&mut self, frame: Vec<f32>, detect: bool) -> Option<VadEvent> {
         let rms = (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt();
         let db = 20.0 * rms.max(1e-6).log10();
         self.level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
@@ -153,6 +161,16 @@ impl Vad {
             } else {
                 self.noise_db + (db - self.noise_db) * 0.3
             };
+            return None;
+        }
+        if !detect && !self.in_speech {
+            let rate = if db < self.noise_db { 0.2 } else { 0.02 };
+            self.noise_db += (db - self.noise_db) * rate;
+            self.pre_roll.push_back(frame);
+            if self.pre_roll.len() > PRE_ROLL_FRAMES {
+                self.pre_roll.pop_front();
+            }
+            self.loud_run = 0;
             return None;
         }
         let loud = self.is_speech(&frame, db);
@@ -263,6 +281,19 @@ mod tests {
         assert!(!vad.in_speech());
         assert!(vad.current_segment().is_empty());
         assert_eq!(vad.level(), 0.0);
+    }
+
+    #[test]
+    fn push_mode_false_updates_level_without_speech_detection() {
+        let mut vad = Vad::new(6, 700, None);
+        assert!(vad.push_mode(&noise(0.6, 0.002), false).is_empty());
+        assert!(vad.push_mode(&tone(0.6, 0.3), false).is_empty());
+        assert!(!vad.in_speech());
+        assert!(vad.current_segment().is_empty());
+        assert!(vad.level() > 0.01);
+
+        let events = vad.push_mode(&tone(0.6, 0.3), true);
+        assert!(events.contains(&VadEvent::SpeechStart));
     }
 
     /// Uji dengan model asli: `JARVIS_SILERO` = silero_vad.onnx,
