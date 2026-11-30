@@ -21,10 +21,6 @@ pub const CANVAS: f32 = 166.0;
 pub const COBALT: u32 = 0x3b82f6;
 pub const COBALT_DEEP: u32 = 0x2563eb;
 pub const COBALT_LIGHT: u32 = 0x60a5fa;
-pub const COBALT_SOFT: u32 = 0x93c5fd;
-pub const VEIN: u32 = 0xdbeafe;
-pub const BODY: u32 = 0xf6f8fc;
-pub const INK: u32 = 0x181b22;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eyes {
@@ -623,6 +619,8 @@ impl Glide {
 // ------------------------------------------------------------------ geometri
 
 /// Sudut ayunan daun kembar puncak kepala (derajat), berputar di sekitar pangkal daun.
+/// Pulau kini hanya menggambar mata; dipertahankan untuk tes kurva pose.
+#[cfg(test)]
 pub fn leaf_angle(amp: f32, ph: f32) -> f32 {
     amp.max(0.0) * ph.sin()
 }

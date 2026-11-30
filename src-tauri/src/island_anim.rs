@@ -299,7 +299,7 @@ pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) 
         (true, true) => (168.0, 28.0, 14.0),
         (true, false) => (136.0, 28.0, 14.0),
         (false, true) => (116.0, 28.0, 14.0),
-        (false, false) => (88.0, 28.0, 14.0),
+        (false, false) => (52.0, 28.0, 14.0),
     }
 }
 
@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn idle_and_mini_sizes_adapt_to_clock_and_battery() {
-        assert_eq!(idle_dimensions(false, false), (88.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(false, false), (52.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(true, false), (136.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(false, true), (116.0, 28.0, 14.0));
         assert_eq!(idle_dimensions(true, true), (168.0, 28.0, 14.0));
@@ -795,7 +795,7 @@ mod tests {
                         COLLAPSED_LINE_HEIGHT,
                         line_y,
                     ),
-                    (Mode::Idle, true, 88.0, 28.0, idle_y),
+                    (Mode::Idle, true, 52.0, 28.0, idle_y),
                     (Mode::Player, true, PLAYER_WIDTH, 104.0, idle_y),
                 ] {
                     let (rl, rt, rr, rb) =

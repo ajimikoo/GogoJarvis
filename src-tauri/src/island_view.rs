@@ -19,7 +19,7 @@ use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
     D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
@@ -2894,7 +2894,7 @@ impl Painter<'_> {
         })
     }
 
-    /// Maskot Gogo-Sprout (model 4C) berpusat di (cx, cy) selebar `size` DIP.
+    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 × 10 DIP.
     fn mascot(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
         let (ox, oy) = mascot::CENTER;
         let k = size / mascot::CANVAS;
@@ -2912,309 +2912,129 @@ impl Painter<'_> {
             * base;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe { self.dc.SetTransform(&local) };
-        let drawn = self.mascot_shapes(pose, alpha, &local, size);
+        let drawn = self.mascot_shapes(pose, alpha);
         // SAFETY: kembalikan transform semula apa pun hasilnya.
         unsafe { self.dc.SetTransform(&base) };
         drawn
     }
 
-    fn mascot_shapes(&self, pose: &Pose, alpha: f32, body_xf: &Matrix3x2, size: f32) -> Result<()> {
+    /// Gogo versi pulau: sepasang mata kapsul Cobalt. Satuan desain `u` = 1 DIP saat `size` 24,
+    /// jadi mata 6 × 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
+    fn mascot_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
         let pt = |x: f32, y: f32| Vector2 { X: x, Y: y };
-        let bez = |s: &ID2D1GeometrySink, a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
-            // SAFETY: sink terbuka.
-            unsafe {
-                s.AddBezier(&D2D1_BEZIER_SEGMENT {
-                    point1: pt(a.0, a.1),
-                    point2: pt(b.0, b.1),
-                    point3: pt(c.0, c.1),
-                })
-            }
-        };
-
-        let bud = self.path(|s| {
-            // SAFETY: sink terbuka.
-            unsafe { s.BeginFigure(pt(98.0, 70.0), D2D1_FIGURE_BEGIN_FILLED) };
-            bez(s, (91.0, 56.0), (78.0, 46.0), (65.0, 50.0));
-            bez(s, (59.0, 53.0), (62.0, 63.0), (75.0, 65.0));
-            bez(s, (85.0, 67.0), (93.0, 66.0), (96.0, 71.0));
-            // SAFETY: sink terbuka.
-            unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
-        })?;
-        let wave_leaf = self.path(|s| {
-            // SAFETY: sink terbuka.
-            unsafe { s.BeginFigure(pt(99.0, 70.0), D2D1_FIGURE_BEGIN_FILLED) };
-            bez(s, (95.0, 51.0), (101.0, 33.0), (123.0, 29.0));
-            bez(s, (139.0, 26.0), (149.0, 37.0), (141.0, 49.0));
-            bez(s, (135.0, 58.0), (119.0, 55.0), (111.0, 64.0));
-            bez(s, (108.0, 67.0), (107.0, 69.0), (106.0, 71.0));
-            // SAFETY: sink terbuka.
-            unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
-        })?;
-        let vein = self.path(|s| {
-            // SAFETY: sink terbuka.
-            unsafe {
-                s.BeginFigure(pt(107.0, 59.0), D2D1_FIGURE_BEGIN_HOLLOW);
-                s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                    point1: pt(117.0, 45.0),
-                    point2: pt(131.0, 40.0),
-                });
-                s.EndFigure(D2D1_FIGURE_END_OPEN);
-            }
-        })?;
-        let body = self.path(|s| {
-            // SAFETY: sink terbuka.
-            unsafe { s.BeginFigure(pt(100.0, 68.0), D2D1_FIGURE_BEGIN_FILLED) };
-            bez(s, (127.0, 68.0), (142.0, 84.0), (151.0, 106.0));
-            bez(s, (162.0, 134.0), (156.0, 172.0), (100.0, 172.0));
-            bez(s, (44.0, 172.0), (38.0, 134.0), (49.0, 106.0));
-            bez(s, (58.0, 84.0), (73.0, 68.0), (100.0, 68.0));
-            // SAFETY: sink terbuka.
-            unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
-        })?;
-
+        let u = mascot::CANVAS / 24.0;
+        let (cx, cy) = mascot::CENTER;
+        let (gx, gy) = (pose.ex * 0.32 * u, pose.ey * 0.28 * u);
         let stroke = self.stroke()?;
-        let ink = |a: f32| self.brush(mascot::INK, a * alpha);
-        let cobalt = |a: f32| self.brush(mascot::COBALT_DEEP, a * alpha);
-        let leaf_deg = mascot::leaf_angle(pose.amp, pose.ph);
-        let leaf_xf = Matrix3x2::translation(-100.0, -69.0)
-            * Matrix3x2::rotation(leaf_deg)
-            * Matrix3x2::translation(100.0, 69.0)
-            * *body_xf;
-        let leaf_brush = self.brush(mascot::COBALT, alpha)?;
-        let leaf_ink = ink(1.0)?;
-        let vein_brush = if size >= 25.0 {
-            Some(self.brush(mascot::VEIN, alpha)?)
-        } else {
-            None
-        };
-        let body_brush = self.brush(mascot::BODY, alpha)?;
-
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw; transform bodi dipulihkan sebelum keluar.
-        unsafe {
-            self.dc.SetTransform(&leaf_xf);
-            self.dc.FillGeometry(&bud, &leaf_brush, None);
-            self.dc.DrawGeometry(&bud, &leaf_ink, 6.8, &stroke);
-            self.dc.FillGeometry(&wave_leaf, &leaf_brush, None);
-            self.dc.DrawGeometry(&wave_leaf, &leaf_ink, 7.0, &stroke);
-            if let Some(ref vb) = vein_brush {
-                self.dc.DrawGeometry(&vein, vb, 2.6, &stroke);
-            }
-            self.dc.SetTransform(body_xf);
-            self.dc.FillGeometry(&body, &body_brush, None);
-            self.dc.DrawGeometry(&body, &leaf_ink, 9.0, &stroke);
-        }
-
-        // Pipi merona, diletakkan sebelum mata agar tidak menutupi kontur mata.
-        if pose.blush > 0.01 {
-            let b = self.brush(mascot::COBALT_SOFT, 0.72 * pose.blush * alpha)?;
-            for x in [66.0_f32, 134.0] {
-                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-                unsafe {
-                    self.dc.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: pt(x + pose.ex * 0.6, 134.0 + pose.ey * 0.4),
-                            radiusX: 8.5,
-                            radiusY: 4.8,
-                        },
-                        &b,
-                    )
-                };
-            }
-        }
-
-        // Mata dan mulut: bentuk lama memudar keluar, bentuk baru memudar masuk.
-        let (ex, ey) = (pose.ex, pose.ey);
-        let (lx, rx, eye_y) = (80.0 + ex, 120.0 + ex, 121.0 + ey);
-        let (erx, ery, rrx) = (10.0, 13.0, 9.4);
-        let gloss = self.brush(mascot::BODY, alpha)?;
-        let eye = |x: f32, rr: f32, happy: bool, a: f32| -> Result<()> {
-            if a <= 0.0 {
-                return Ok(());
-            }
-            let b = ink(a)?;
-            if happy {
-                let arc = self.path(|s| {
-                    // SAFETY: sink terbuka.
-                    unsafe {
-                        s.BeginFigure(pt(x - rr - 1.0, eye_y + 2.5), D2D1_FIGURE_BEGIN_HOLLOW);
-                        s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                            point1: pt(x, eye_y - ery - 1.5),
-                            point2: pt(x + rr + 1.0, eye_y + 2.5),
-                        });
-                        s.EndFigure(D2D1_FIGURE_END_OPEN);
-                    }
-                })?;
-                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-                unsafe { self.dc.DrawGeometry(&arc, &b, 7.2, &stroke) };
-            } else {
-                let scale_y = (1.0 - pose.blink).max(0.12);
-                let ry = (ery * scale_y).max(1.5);
-                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-                unsafe {
-                    self.dc.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: pt(x, eye_y),
-                            radiusX: rr,
-                            radiusY: ry,
-                        },
-                        &b,
-                    );
-                    if size >= 25.0 && scale_y > 0.55 {
-                        self.dc.FillEllipse(
-                            &D2D1_ELLIPSE {
-                                point: pt(x + 3.0, eye_y - 3.2 * scale_y),
-                                radiusX: 2.7,
-                                radiusY: 2.7,
-                            },
-                            &gloss,
-                        );
+        let mix = pose.mix.clamp(0.0, 1.0);
+        let oops = pose.sweat.clamp(0.0, 1.0);
+        // Bobot tiap bentuk mata (crossfade dari bentuk lama ke baru), dikurangi bobot mata "maaf".
+        let weight = |kind: Eyes| -> f32 {
+            let w = match pose.eyes_from {
+                Some(old) if old != pose.eyes => {
+                    if kind == pose.eyes {
+                        mix
+                    } else if kind == old {
+                        1.0 - mix
+                    } else {
+                        0.0
                     }
                 }
-            }
-            Ok(())
-        };
-        let eyes = |kind: Eyes, a: f32| -> Result<()> {
-            let (left, right) = match kind {
-                Eyes::Open => (false, false),
-                Eyes::Happy => (true, true),
-                Eyes::Wink => (false, true),
+                _ => f32::from(u8::from(kind == pose.eyes)),
             };
-            eye(lx, erx, left, a)?;
-            eye(rx, rrx, right, a)
+            w * (1.0 - oops)
         };
-        let (mx, my) = (100.0 + ex * 0.6, 140.0 + ey * 0.4);
-        let mouth = |kind: Mouth, a: f32| -> Result<()> {
-            if a <= 0.0 {
+        let capsule = |x: f32, a: f32| -> Result<()> {
+            if a <= 0.01 {
                 return Ok(());
             }
-            let mb = cobalt(a)?;
-            let flat_b = ink(a)?;
-            let curve = |x0: f32, y0: f32, cxp: f32, cyp: f32, x1: f32, y1: f32, closed: bool| {
-                self.path(|s| {
-                    // SAFETY: sink terbuka.
-                    unsafe {
-                        s.BeginFigure(
-                            pt(x0, y0),
-                            if closed {
-                                D2D1_FIGURE_BEGIN_FILLED
-                            } else {
-                                D2D1_FIGURE_BEGIN_HOLLOW
-                            },
-                        );
-                        s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                            point1: pt(cxp, cyp),
-                            point2: pt(x1, y1),
-                        });
-                        s.EndFigure(if closed {
-                            D2D1_FIGURE_END_CLOSED
-                        } else {
-                            D2D1_FIGURE_END_OPEN
-                        });
-                    }
-                })
-            };
+            let listen = pose.mouth == Mouth::O;
+            let w = if listen { 6.4 } else { 6.0 } * u;
+            let mut h = 10.0 * u * (1.0 - pose.blink).max(0.0);
+            if listen {
+                h += pose.open * 2.4 * u;
+            }
+            if pose.mouth == Mouth::Flat {
+                h *= 0.7;
+            }
+            let h = h.max(2.2 * u);
+            let r = w.min(h) / 2.0;
+            let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
-                match kind {
-                    Mouth::Smile => {
-                        let g = curve(mx - 9.0, my - 1.5, mx, my + 7.5, mx + 9.0, my - 1.5, false)?;
-                        self.dc.DrawGeometry(&g, &mb, 5.8, &stroke);
-                    }
-                    Mouth::Grin => {
-                        let g = curve(
-                            mx - 10.5,
-                            my - 2.5,
-                            mx,
-                            my + 10.5,
-                            mx + 10.5,
-                            my - 2.5,
-                            true,
-                        )?;
-                        self.dc.FillGeometry(&g, &mb, None);
-                        self.dc.DrawGeometry(&g, &mb, 5.0, &stroke);
-                    }
-                    Mouth::Flat => {
-                        self.dc
-                            .DrawLine(pt(mx - 6.5, my), pt(mx + 6.5, my), &flat_b, 5.8, &stroke);
-                    }
-                    Mouth::O | Mouth::Talk => {
-                        let o = kind == Mouth::O;
-                        let h = if o {
-                            2.8 + pose.open * 4.2
-                        } else {
-                            2.2 + pose.open * 6.5
-                        };
-                        self.dc.FillEllipse(
-                            &D2D1_ELLIPSE {
-                                point: pt(mx, my + 0.5),
-                                radiusX: if o { 5.4 } else { 7.2 },
-                                radiusY: h,
-                            },
-                            &mb,
-                        );
-                    }
-                }
-            }
+                self.dc.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: x + gx - w / 2.0,
+                            top: cy + gy - h / 2.0,
+                            right: x + gx + w / 2.0,
+                            bottom: cy + gy + h / 2.0,
+                        },
+                        radiusX: r,
+                        radiusY: r,
+                    },
+                    &b,
+                )
+            };
             Ok(())
         };
-        let mix = pose.mix.clamp(0.0, 1.0);
-        match pose.eyes_from {
-            Some(old) if old != pose.eyes => {
-                eyes(old, 1.0 - mix)?;
-                eyes(pose.eyes, mix)?;
+        // Mata melengkung (senang); naik-turun mengikuti suara saat bicara.
+        let arc = |x: f32, a: f32| -> Result<()> {
+            if a <= 0.01 {
+                return Ok(());
             }
-            _ => eyes(pose.eyes, 1.0)?,
-        }
-        match pose.mouth_from {
-            Some(old) if old != pose.mouth => {
-                mouth(old, 1.0 - mix)?;
-                mouth(pose.mouth, mix)?;
-            }
-            _ => mouth(pose.mouth, 1.0)?,
-        }
-
-        // Keringat kecil dan "zz" tidur.
-        if pose.sweat > 0.01 {
-            let drop = self.path(|s| {
+            let lift = if pose.mouth == Mouth::Talk {
+                -pose.open * 1.4 * u
+            } else {
+                0.0
+            };
+            let (x, y) = (x + gx, cy + gy + u + lift);
+            let g = self.path(|s| {
                 // SAFETY: sink terbuka.
                 unsafe {
-                    s.BeginFigure(pt(152.0, 78.0), D2D1_FIGURE_BEGIN_FILLED);
-                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
-                        point1: pt(160.0, 90.0),
-                        point2: pt(164.0, 98.0),
-                        point3: pt(152.0, 102.0),
+                    s.BeginFigure(pt(x - 3.4 * u, y), D2D1_FIGURE_BEGIN_HOLLOW);
+                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                        point1: pt(x, y - 5.4 * u),
+                        point2: pt(x + 3.4 * u, y),
                     });
-                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
-                        point1: pt(140.0, 98.0),
-                        point2: pt(144.0, 90.0),
-                        point3: pt(152.0, 78.0),
-                    });
-                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
                 }
             })?;
+            let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
+            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+            unsafe { self.dc.DrawGeometry(&g, &b, 2.6 * u, &stroke) };
+            Ok(())
+        };
+        // Mata "maaf": kapsul pendek mendatar yang sedikit miring.
+        let droop = |x: f32, side: f32, a: f32| -> Result<()> {
+            if a <= 0.01 {
+                return Ok(());
+            }
+            let (c, sn) = (
+                16.0_f32.to_radians().cos(),
+                (side * 16.0).to_radians().sin(),
+            );
+            let (dx, dy) = (1.9 * u * c, 1.9 * u * sn);
+            let (x, y) = (x + gx, cy + gy + 2.2 * u);
+            let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
                 self.dc
-                    .FillGeometry(&drop, &self.brush(mascot::VEIN, pose.sweat * alpha)?, None);
-                self.dc.DrawGeometry(&drop, &ink(pose.sweat)?, 4.5, &stroke);
-            }
-        }
-        if pose.zzz > 0.01 {
-            let b = self.brush(COBALT_TEXT, pose.zzz * alpha)?;
-            for (x, y, z) in [(148.0, 34.0, 13.0), (166.0, 18.0, 9.5)] {
-                let zig = self.path(|s| {
-                    // SAFETY: sink terbuka.
-                    unsafe { s.BeginFigure(pt(x, y), D2D1_FIGURE_BEGIN_HOLLOW) };
-                    Self::line(s, x + z, y);
-                    Self::line(s, x, y + z);
-                    Self::line(s, x + z, y + z);
-                    // SAFETY: sink terbuka.
-                    unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
-                })?;
-                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-                unsafe { self.dc.DrawGeometry(&zig, &b, 4.2, &stroke) };
-            }
-        }
+                    .DrawLine(pt(x - dx, y - dy), pt(x + dx, y + dy), &b, 3.6 * u, &stroke)
+            };
+            Ok(())
+        };
+
+        let (lx, rx) = (cx - 6.6 * u, cx + 6.6 * u);
+        let open = weight(Eyes::Open);
+        let happy = weight(Eyes::Happy);
+        let wink = weight(Eyes::Wink);
+        capsule(lx, open + wink)?;
+        capsule(rx, open)?;
+        arc(lx, happy)?;
+        arc(rx, happy + wink)?;
+        droop(lx, -1.0, oops)?;
+        droop(rx, 1.0, oops)?;
         Ok(())
     }
 
@@ -4535,7 +4355,7 @@ fn idle_place(clock: bool, show_battery: bool) -> Place {
     Place {
         dx: if clock || show_battery { 23.0 } else { w / 2.0 },
         cy: h / 2.0,
-        size: 22.0,
+        size: 24.0,
         alpha: 1.0,
     }
 }
