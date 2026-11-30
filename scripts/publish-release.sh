@@ -59,6 +59,11 @@ if [[ -n "$release" ]]; then
     echo "Publikasi $tag dilewati. Rilis sudah mencatat commit $previous_commit."
     exit 0
   fi
+  if [[ -z "$pending_sha" && "$draft" != true && "$previous_commit" != "$GITHUB_SHA" ]]; then
+    # Satu versi hanya boleh berisi build dari commit yang tercatat di rilisnya.
+    echo "Publikasi $tag dilewati. Rilis sudah memuat build commit $previous_commit, bukan $GITHUB_SHA."
+    exit 0
+  fi
   previous_notes=$(sed -E '/^<!-- jarvis-pending-build: [0-9a-f]{40} -->$/d' <<< "$previous_notes")
 fi
 
@@ -72,7 +77,13 @@ if [[ -f dist/latest.json && $(jq -r '.version' dist/latest.json) != "$version" 
 fi
 notes_file=$(mktemp)
 trap 'rm -f "$notes_file"' EXIT
-node scripts/changelog-notes.js "$version" > "$notes_file"
+# Bagian "Belum dirilis" hanya dipakai untuk build main, karena hanya build itulah yang
+# memindahkannya ke heading versi. Tag di luar riwayat main memakai catatan versinya saja.
+unreleased_flag=""
+if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+  unreleased_flag="--unreleased"
+fi
+node scripts/changelog-notes.js "$version" $unreleased_flag > "$notes_file"
 if [[ ! -s "$notes_file" ]]; then
   if [[ -n "$release" ]]; then
     sed -E '/^<!-- jarvis-build: [0-9a-f]{40} -->$/d' <<< "$previous_notes" > "$notes_file"

@@ -1,6 +1,6 @@
 // Ambil catatan satu versi dari CHANGELOG.md untuk catatan rilis GitHub.
-// Kalau heading versi belum ditulis di git, ambil dari bagian "Belum dirilis".
-// Pemakaian: node scripts/changelog-notes.js 0.6.10 > notes.md
+// Dengan --unreleased, heading versi yang belum ada diganti isi "## Belum dirilis".
+// Pemakaian: node scripts/changelog-notes.js 0.6.10 [--unreleased] > notes.md
 const fs = require("fs");
 const path = require("path");
 
@@ -13,8 +13,9 @@ function section(lines, heading) {
 }
 
 const version = process.argv[2];
+const allowUnreleased = process.argv.includes("--unreleased");
 const text = fs.readFileSync(path.join(__dirname, "..", "CHANGELOG.md"), "utf8");
 const lines = text.split(/\r?\n/);
-const notes = section(lines, `## ${version}`) || section(lines, "## Belum dirilis");
+const notes = section(lines, `## ${version}`) || (allowUnreleased ? section(lines, "## Belum dirilis") : "");
 if (!notes) process.exit(0);
 process.stdout.write(notes + "\n");

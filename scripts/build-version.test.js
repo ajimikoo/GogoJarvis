@@ -56,7 +56,7 @@ test("versi installer mengikuti merge dan stabil ketika build dijalankan ulang",
   git("commit", "-m", "Documentation only");
   git("switch", "main");
   git("merge", "--no-ff", "documentation", "-m", "Merge docs");
-  assert.equal(build(main), "version=0.6.17");
+  assert.equal(build(main), "version=0.6.17\nrelease=false");
   git("restore", "--", "package.json", "src-tauri");
 
   git("switch", "-c", "feature");
@@ -189,10 +189,15 @@ test("bagian Belum dirilis dipindahkan ke heading versi terbaru saat build rilis
   git("switch", "-q", "main");
   git("merge", "--no-ff", "fitur-v2", "-m", "Merge pull request #59 from jarvis/fitur-v2", "-m", "[minor] Fitur baru");
   // changelog-notes.js mengambil dari Belum dirilis sebelum build-version.js dijalankan (kasus job publish-release).
-  const releaseNotes = execFileSync(process.execPath, ["scripts/changelog-notes.js", "0.7.0"], {
+  const releaseNotes = execFileSync(process.execPath, ["scripts/changelog-notes.js", "0.7.0", "--unreleased"], {
     cwd: repo, encoding: "utf8",
   });
   assert.equal(releaseNotes, "- Catatan manual fitur baru.\n");
+  // Tanpa --unreleased (build tag di luar main) bagian Belum dirilis tidak ikut terbit.
+  const tagNotes = execFileSync(process.execPath, ["scripts/changelog-notes.js", "0.7.0"], {
+    cwd: repo, encoding: "utf8",
+  });
+  assert.equal(tagNotes, "");
 
   // Saat build rilis di main, Belum dirilis diganti jadi ## 0.7.0 tanpa duplikasi judul commit.
   assert.equal(build("refs/heads/main"), "version=0.7.0");
@@ -255,7 +260,7 @@ test("versi berjangkar pada tag rilis terakhir dan menghormati [skip release]", 
   write("app.txt", "refactor internal\n");
   git("add", "app.txt");
   git("commit", "-m", "Rapikan struktur [skip release]");
-  assert.equal(build(), "version=0.7.0");
+  assert.equal(build(), "version=0.7.0\nrelease=false");
 
   // Commit biasa naik patch dari 0.7.0 -> 0.7.1.
   write("app.txt", "perbaikan bug\n");
@@ -268,6 +273,19 @@ test("versi berjangkar pada tag rilis terakhir dan menghormati [skip release]", 
   git("add", "app.txt");
   git("commit", "-m", "[minor] Tambah WakeWord v2");
   assert.equal(build(), "version=0.8.0");
+
+  // Tag pra-rilis (v0.9.0-beta.1) bukan tag rilis: pencarian tetap berjangkar pada v0.7.0.
+  git("tag", "v0.9.0-beta.1");
+  write("app.txt", "patch setelah beta\n");
+  git("add", "app.txt");
+  git("commit", "-m", "Perbaiki setelah beta");
+  assert.equal(build(), "version=0.8.1");
+
+  // [skip release] sesudah commit yang menaikkan versi juga tidak boleh menerbitkan ulang.
+  write("app.txt", "rapikan lagi\n");
+  git("add", "app.txt");
+  git("commit", "-m", "Rapikan lagi [skip release]");
+  assert.equal(build(), "version=0.8.1\nrelease=false");
 });
 
 test("daftar pengecualian build-version.js sinkron dengan paths-ignore di ci.yml", () => {

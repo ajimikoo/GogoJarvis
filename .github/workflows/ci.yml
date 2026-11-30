@@ -82,6 +82,8 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.build-version.outputs.version }}
+      # Bernilai "false" untuk commit [skip release]: versinya sudah terbit, jangan ditimpa.
+      release: ${{ steps.build-version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,7 +142,7 @@ jobs:
   publish-release:
     name: Publikasikan rilis
     needs: [cek, installer]
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && needs.installer.outputs.release != 'false'
     # Pakai grup lama agar publikasi juga menunggu workflow lama yang masih aktif.
     concurrency:
       group: ci-windows-installer

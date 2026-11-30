@@ -61,11 +61,31 @@ function tagAtCommit(commit) {
   return tags.at(-1) ?? null;
 }
 
+// Indeks semua tag rilis vX.Y.Z yang valid: commit -> tag dengan versi tertinggi di commit itu.
+// Tag lain seperti v0.8.0-beta.1 diabaikan di sini, bukan menggagalkan pencarian.
+function releaseTagIndex() {
+  const out = tryGit("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags");
+  const index = new Map();
+  for (const line of out.split(/\r?\n/).filter(Boolean)) {
+    const [tag, object, peeled] = line.split(" ");
+    const version = parseSemverTag(tag);
+    if (!version) continue;
+    const sha = peeled || object;
+    const current = index.get(sha);
+    if (!current || compareSemver(version, current.version) > 0) index.set(sha, { tag, version });
+  }
+  return index;
+}
+
 // Cari tag rilis vX.Y.Z terbaru yang bisa dicapai dari riwayat first-parent.
 function latestReachableTag(commit) {
-  const tag = tryGit("describe", "--tags", "--first-parent", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", commit);
-  const version = parseSemverTag(tag);
-  return version ? { tag, version } : null;
+  const index = releaseTagIndex();
+  if (!index.size) return null;
+  for (const sha of git("rev-list", "--first-parent", commit).split(/\r?\n/)) {
+    const hit = index.get(sha);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 // Judul PR tersimpan di baris pertama body merge commit ("Merge pull request #N from ...").
@@ -133,13 +153,16 @@ function numberFromFirstCommit(commit) {
 
 function buildVersion(ref, manifestVersion) {
   const isTag = ref.startsWith(tagPrefix);
-  if (ref !== mainRef && !isTag) return { version: manifestVersion, commits: [] };
+  if (ref !== mainRef && !isTag) return { version: manifestVersion, commits: [], release: true };
 
   const commit = git("rev-parse", "HEAD");
   const onMain = ref === mainRef ||
     tryGit("rev-list", "--first-parent", "refs/remotes/origin/main").split(/\r?\n/).includes(commit);
   let version = manifestVersion;
   let commits = [];
+  // Hanya commit yang benar-benar menaikkan versi (atau sudah bertag) boleh menerbitkan rilis.
+  // Commit [skip release] memakai nomor versi lama dan tidak boleh menimpa installer-nya.
+  let release = true;
 
   if (onMain) {
     const exact = tagAtCommit(commit);
@@ -158,13 +181,14 @@ function buildVersion(ref, manifestVersion) {
         commits = numberFromFirstCommit(commit);
         version = commits.at(-1).version;
       }
+      release = commits.at(-1)?.commit === commit;
     }
   }
 
   if (isTag && ref !== tagPrefix + version) {
     throw new Error("Tag " + ref.slice("refs/tags/".length) + " harus cocok dengan versi installer v" + version + ".");
   }
-  return { version, commits };
+  return { version, commits, release };
 }
 
 // Pindahkan bagian "## Belum dirilis" ke heading versi rilis terbaru saat build rilis.
@@ -241,7 +265,7 @@ function main() {
   }
 
   const sourceVersion = require("../src-tauri/tauri.conf.json").version;
-  const { version, commits } = buildVersion(process.env.GITHUB_REF || "", sourceVersion);
+  const { version, commits, release } = buildVersion(process.env.GITHUB_REF || "", sourceVersion);
   const versionFields = [
     ["package.json", /("version"\s*:\s*")([^"]+)(")/],
     ["src-tauri/tauri.conf.json", /("version"\s*:\s*")([^"]+)(")/],
@@ -256,7 +280,7 @@ function main() {
     }
     return [path, contents.replace(pattern, (_match, prefix, _previous, suffix) => prefix + version + suffix)];
   });
-  fillChangelog(commits);
+  if (release) fillChangelog(commits);
   if (version !== sourceVersion) {
     for (const [path, contents] of manifestUpdates) {
       writeFileSync(path, contents);
@@ -264,8 +288,10 @@ function main() {
   }
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, "version=" + version + "\n");
+    // Dibaca ci.yml: job publikasi dilewati supaya rilis lama tidak ditimpa build lain.
+    if (!release) appendFileSync(process.env.GITHUB_OUTPUT, "release=false\n");
   }
-  console.log("Versi installer " + version);
+  console.log("Versi installer " + version + (release ? "" : " (tanpa rilis baru)"));
 }
 
 module.exports = { IGNORED_PATHS, bumpKind, cleanTitle, promoteUnreleased, stepVersion };

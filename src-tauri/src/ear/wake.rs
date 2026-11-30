@@ -332,7 +332,9 @@ impl WakeWord {
         }
         best = best.max(v2.step(chunk)?);
         self.last_score = best;
-        if self.chunks_seen < WARMUP_CHUNKS || self.cooldown > 0 {
+        // V2::load sudah menjalankan 25 langkah hening, jadi tidak ada jeda pemanasan lagi
+        // di sini: frasa yang diucapkan tepat setelah stream mulai tetap bisa terdeteksi.
+        if self.cooldown > 0 {
             return Ok(false);
         }
         if best >= self.effective_threshold() {
