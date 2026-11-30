@@ -2360,9 +2360,11 @@ impl Painter<'_> {
         show_pct: bool,
     ) -> Result<()> {
         // Garis lebih tebal; radius dikurangi separuh selisihnya agar tepi luar tetap.
-        // Cincin kecil (mode ringkas): ukuran kecil tapi garis tebal.
-        let ring_w: f32 = if r < 8.5 { 3.2 } else { 2.6 };
-        let r = r - (ring_w - 2.0) / 2.0;
+        // Cincin kecil (mode ringkas) memakai ukuran dan garis yang sama dengan cincin
+        // "Menunggu jawaban" (jari-jari 8, garis 2,4); cincin besar tetap lebih tebal.
+        let small = r < 8.5;
+        let ring_w: f32 = if small { 2.4 } else { 2.6 };
+        let r = if small { r } else { r - (ring_w - 2.0) / 2.0 };
         let pct = info.percent.map(|p| p.min(100));
         // Putih netral; merah hanya saat kritis, Amber saat rendah.
         let (color, alpha) = if info.plugged_in {
@@ -2769,7 +2771,7 @@ impl Painter<'_> {
             self.draw_text(clk, x1 - right_offset - clk.w, cy - clk.h / 2.0, WHITE, 0.7)?;
         }
         if let Some(info) = battery {
-            self.battery_ring(x1 - 45.0, cy, 7.0, info, battery_slot, false)?;
+            self.battery_ring(x1 - 46.0, cy, 8.0, info, battery_slot, false)?;
         }
         if !np.playing {
             self.paused_dots(x1 - 24.0, cy)?;
