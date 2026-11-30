@@ -961,7 +961,7 @@ impl View {
                         blink
                     }
                 }
-                Mode::Notify | Mode::UpdateCard => self.clock_interval(clock_now),
+                Mode::Notify => self.clock_interval(clock_now),
                 // Bar equalizer bergerak selama lagu diputar (~30 fps); diam bila dijeda.
                 Mode::Mini if self.scene.model.media.as_ref().is_some_and(|m| m.playing) => 33,
                 Mode::Mini => self.mini_interval(status_refresh, frame.media_position),
@@ -973,6 +973,7 @@ impl View {
                 }),
                 // Hitung mundur: cukup sekali per detik.
                 Mode::Timer => 1000,
+                Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => self.player_interval(frame.media_position),
                 _ => 0,
             }
