@@ -179,6 +179,19 @@ async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
             version: update.version.clone(),
         }));
         tokio::time::sleep(INSTALLING_FOR).await;
+        if automatic {
+            // Selama jeda kabar, pengguna bisa mematikan pembaruan otomatis atau mulai bicara.
+            while app.state::<SettingsStore>().get().auto_update && !is_idle(app) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            if !app.state::<SettingsStore>().get().auto_update {
+                st.installing = false;
+                st.percent = None;
+                let _ = app.emit(EVENT, &st);
+                clear_if(|n| matches!(n, UpdateNotice::Installing { .. }));
+                return Ok(());
+            }
+        }
     }
     update.install(bytes).map_err(|e| e.to_string())?;
     // Di Windows `install` sudah keluar dari proses; ini untuk OS lain.
@@ -241,9 +254,7 @@ fn show(app: &AppHandle, notice: UpdateNotice) {
 
 /// Hapus kabar yang tampil hanya bila masih cocok (kabar baru tidak ikut terhapus).
 fn clear_if(still: impl Fn(&UpdateNotice) -> bool) {
-    if overlay::current_update().is_some_and(|n| still(&n)) {
-        overlay::set_update(None);
-    }
+    overlay::clear_update_if(still);
 }
 
 /// Tampilkan kabar singkat lalu hilangkan setelah `LINE_FOR`.
@@ -273,6 +284,10 @@ fn offer(app: &AppHandle, version: String, current: String) {
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
         if !island_enabled(&app) || app.state::<SettingsStore>().get().auto_update {
+            return;
+        }
+        // Jangan menimpa kabar unduhan/pemasangan yang sedang berjalan.
+        if app.state::<Updater>().busy.load(Ordering::SeqCst) {
             return;
         }
         let notice = UpdateNotice::Available { version, current };
