@@ -7,10 +7,12 @@ sebagai catatan rilis di GitHub.
 ### Perbaikan
 - Memperbesar ikon aplikasi di taskbar, menu tray, dan header **Pengaturan** agar sejajar dengan aplikasi lain.
 - Merapikan tampilan tab **Changelog** dengan kategori **Baru**, **Perbaikan**, dan **Bug fix** serta format teks yang lebih jelas.
+- Merombak menu **Pengaturan** menjadi kategori `Jarvis`, `Dynamic Island`, dan `Info & Log` lengkap dengan pencarian instan, judul grup, opsi bersyarat, dan dropdown bertema.
 
 ### Bug fix
 - Menyembunyikan tombol **Perbarui** di menu tray ketika aplikasi sudah memakai versi terbaru.
 - Memperbaiki respons sorot garis Dynamic Island saat jendela dimaksimalkan.
+- Menyelaraskan daftar **Persona per wake word** hanya ke prefix aktif (`Hey Jarvis`, `Hey Luna`, `Alexa`), menambah tombol reset bawaan, dan melengkapi balasan `Luna`/`Alexa`.
 
 ## 0.11.0
 ### Baru
