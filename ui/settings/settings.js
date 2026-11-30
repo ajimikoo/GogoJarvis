@@ -819,32 +819,106 @@ function wakeKey(prefix) {
   return `wake-${prefix.trim().split(/\s+/).join("-").toLowerCase()}`;
 }
 
-// Changelog: CHANGELOG.md yang ikut di dalam aplikasi, ditampilkan per versi.
+// Merender teks **tebal** dan `kode` via DOM secara aman (tanpa innerHTML).
+function appendFormattedText(parent, raw) {
+  const token = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  for (const match of raw.matchAll(token)) {
+    if (match.index > last) parent.append(document.createTextNode(raw.slice(last, match.index)));
+    const chunk = match[0];
+    const el = document.createElement(chunk.startsWith("`") ? "code" : "b");
+    el.textContent = chunk.startsWith("`") ? chunk.slice(1, -1) : chunk.slice(2, -2);
+    parent.append(el);
+    last = match.index + chunk.length;
+  }
+  if (last < raw.length) parent.append(document.createTextNode(raw.slice(last)));
+}
+
+function categoryMeta(label) {
+  const key = label.trim().toLowerCase();
+  if (key.includes("bug")) return { label: "Bug fix", kind: "bug" };
+  if (key === "baru" || key === "yang baru" || key === "new") return { label: "Baru", kind: "new" };
+  return { label: "Perbaikan", kind: "fix" };
+}
+
+function parseChangelogSections(text) {
+  const versions = [];
+  let current = null;
+  let bucket = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const version = rawLine.match(/^##\s+(.+)/);
+    const category = rawLine.match(/^###\s+(.+)/);
+    const item = rawLine.match(/^[-*]\s+(.+)/);
+    if (version) {
+      current = { version: version[1].trim(), categories: [], count: 0 };
+      bucket = null;
+      versions.push(current);
+    } else if (category && current) {
+      bucket = { ...categoryMeta(category[1]), items: [] };
+      current.categories.push(bucket);
+    } else if (item && current && item[1].trim()) {
+      if (!bucket) {
+        bucket = { label: null, kind: null, items: [] };
+        current.categories.push(bucket);
+      }
+      bucket.items.push(item[1].trim());
+      current.count += 1;
+    }
+  }
+  return versions.filter((v) => v.count > 0);
+}
+
+// Changelog: CHANGELOG.md yang ikut di dalam aplikasi, ditampilkan per versi & kategori.
 let changelogLoaded = false;
 async function loadChangelog() {
   if (changelogLoaded) return;
   const text = await invoke("changelog");
   const box = $("changelog");
   box.textContent = "";
-  let group = null;
-  let list = null;
-  for (const line of text.split("\n")) {
-    const version = line.match(/^##\s+(.+)/);
-    const item = line.match(/^[-*]\s+(.+)/);
-    if (version) {
-      group = document.createElement("div");
-      group.className = "group changelog";
-      const h = document.createElement("h2");
-      h.textContent = `Versi ${version[1].trim()}`;
-      list = document.createElement("ul");
-      group.append(h, list);
-    } else if (item && group && item[1].trim()) {
-      if (!list.childElementCount) box.append(group);
-      const li = document.createElement("li");
-      li.textContent = item[1];
-      list.append(li);
+  const versions = parseChangelogSections(text);
+  versions.forEach((v, idx) => {
+    const card = document.createElement("article");
+    card.className = idx === 0 ? "group changelog latest" : "group changelog";
+    const top = document.createElement("div");
+    top.className = "chg-top";
+    const h = document.createElement("h2");
+    h.textContent = `Versi ${v.version}`;
+    top.append(h);
+    if (idx === 0) {
+      const latest = document.createElement("span");
+      latest.className = "chg-latest";
+      latest.textContent = "Terbaru";
+      top.append(latest);
     }
-  }
+    const count = document.createElement("span");
+    count.className = "chg-count";
+    count.textContent = `${v.count} perubahan`;
+    top.append(count);
+    card.append(top);
+
+    for (const cat of v.categories) {
+      if (!cat.items.length) continue;
+      const ul = document.createElement("ul");
+      for (const line of cat.items) {
+        const li = document.createElement("li");
+        appendFormattedText(li, line);
+        ul.append(li);
+      }
+      if (cat.label) {
+        const wrap = document.createElement("div");
+        wrap.className = "chg-cat";
+        const badge = document.createElement("span");
+        badge.className = `chg-tag ${cat.kind}`;
+        badge.textContent = cat.label;
+        wrap.append(badge, ul);
+        card.append(wrap);
+      } else {
+        ul.className = "uncategorized";
+        card.append(ul);
+      }
+    }
+    box.append(card);
+  });
   changelogLoaded = true;
 }
 

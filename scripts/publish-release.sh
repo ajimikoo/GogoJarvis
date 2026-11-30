@@ -77,13 +77,7 @@ if [[ -f dist/latest.json && $(jq -r '.version' dist/latest.json) != "$version" 
 fi
 notes_file=$(mktemp)
 trap 'rm -f "$notes_file"' EXIT
-# Bagian "Belum dirilis" hanya dipakai untuk build main, karena hanya build itulah yang
-# memindahkannya ke heading versi. Tag di luar riwayat main memakai catatan versinya saja.
-unreleased_flag=""
-if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-  unreleased_flag="--unreleased"
-fi
-node scripts/changelog-notes.js "$version" $unreleased_flag > "$notes_file"
+node scripts/changelog-notes.js "$version" > "$notes_file"
 if [[ ! -s "$notes_file" ]]; then
   if [[ -n "$release" ]]; then
     sed -E '/^<!-- jarvis-build: [0-9a-f]{40} -->$/d' <<< "$previous_notes" > "$notes_file"
@@ -134,33 +128,4 @@ fi
 # Pra-rilis lama "terbaru" diganti rilis bernomor versi.
 if [[ "$latest" == true ]]; then
   gh release delete terbaru --cleanup-tag -y 2>/dev/null || true
-fi
-
-# Rotasi otomatis "## Belum dirilis" -> "## <versi>" di main agar catatan tidak menumpuk di PR berikutnya.
-# Jika main bergerak selama build/upload, ambil ulang HEAD main terbaru (maks 3 kali) tanpa force-push.
-if [[ "$GITHUB_REF" == "refs/heads/main" && "$latest" == true && -n "${GH_TOKEN:-}" ]]; then
-  git config user.name "github-actions[bot]"
-  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-  rotated=false
-  for attempt in 1 2 3; do
-    if ! git fetch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main; then
-      break
-    fi
-    git checkout -B rotate-changelog FETCH_HEAD >/dev/null 2>&1
-    node scripts/build-version.js --rotate-changelog "$version"
-    if git diff --quiet -- CHANGELOG.md; then
-      rotated=true
-      break
-    fi
-    git add CHANGELOG.md
-    git commit -m "chore(changelog): catat rilis v$version [skip ci]"
-    if git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main; then
-      rotated=true
-      break
-    fi
-    sleep "$attempt"
-  done
-  if [[ "$rotated" != true ]]; then
-    echo "::notice::Rotasi otomatis CHANGELOG.md dilewati (konflik push atau branch main dilindungi)."
-  fi
 fi

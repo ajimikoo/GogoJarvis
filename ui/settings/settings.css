@@ -104,11 +104,38 @@ button, input, select { font: inherit; color: inherit; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; font-size: 12px; }
 
 .heard { margin: 8px 2px 0; font-size: 13px; }
-#changelog { display: grid; gap: 12px; }
-.changelog { padding: 14px 16px; }
-.changelog h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
-.changelog ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
-.changelog li { color: var(--text-2); line-height: 1.45; }
+#changelog {
+  --chg-new-bg: #2563eb1a; --chg-new-fg: #1d4ed8;
+  --chg-fix-bg: #1113170f; --chg-fix-fg: #374151;
+  --chg-bug-bg: #c9303a1a; --chg-bug-fg: #b4232c;
+  --chg-code-bg: #1113170f;
+  display: grid; gap: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  #changelog {
+    --chg-new-bg: #60a5fa24; --chg-new-fg: #93c5fd;
+    --chg-fix-bg: #f4f5f614; --chg-fix-fg: #cbd5e1;
+    --chg-bug-bg: #ff705d24; --chg-bug-fg: #fca5a5;
+    --chg-code-bg: #f4f5f614;
+  }
+}
+.changelog { padding: 16px 18px; }
+.changelog.latest { border-color: var(--border-strong); }
+.chg-top { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.chg-top h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.chg-latest { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--chg-new-bg); color: var(--chg-new-fg); }
+.chg-count { margin-left: auto; font-size: 12px; color: var(--text-3); }
+.chg-cat { padding-top: 12px; }
+.chg-cat + .chg-cat { margin-top: 12px; border-top: 1px dashed var(--border); }
+.chg-tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; padding: 2px 8px; border-radius: 6px; margin-bottom: 8px; }
+.chg-tag.new { background: var(--chg-new-bg); color: var(--chg-new-fg); }
+.chg-tag.fix { background: var(--chg-fix-bg); color: var(--chg-fix-fg); }
+.chg-tag.bug { background: var(--chg-bug-bg); color: var(--chg-bug-fg); }
+.changelog ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.changelog ul.uncategorized { margin-top: 12px; }
+.changelog li { color: var(--text-2); line-height: 1.5; }
+.changelog li b { color: var(--text-1); font-weight: 600; }
+.changelog li code { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--chg-code-bg); color: var(--text-1); }
 
 /* Persona, memori, dan perintah yang sering tidak dikenali. */
 .persona { display: grid; grid-template-columns: 80px 170px 110px minmax(0, 1fr); gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
