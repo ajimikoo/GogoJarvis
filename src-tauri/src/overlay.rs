@@ -85,6 +85,17 @@ pub struct Model {
     pub timer: Option<IslandTimer>,
     /// Kabar pembaruan yang sedang tampil.
     pub update: Option<UpdateNotice>,
+    /// Sapaan singkat maskot saat aplikasi dibuka, tampil sampai `until`.
+    pub greeting: Option<Greeting>,
+    /// Setelan maskot: fps animasi (15/30/60) dan mode ekspresif.
+    pub mascot_fps: u8,
+    pub mascot_expressive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Greeting {
+    pub text: String,
+    pub until: std::time::Instant,
 }
 
 /// Hitung mundur di pulau.
@@ -156,6 +167,33 @@ pub fn set_clock(enabled: bool) {
 
 pub fn set_battery(enabled: bool) {
     update(|m| m.battery = enabled);
+}
+
+pub fn set_mascot(fps: u8, expressive: bool) {
+    update(|m| {
+        m.mascot_fps = fps;
+        m.mascot_expressive = expressive;
+    });
+}
+
+/// Sapaan maskot (~1,8 detik) saat aplikasi dibuka.
+pub fn greet(text: &str) {
+    let text = text.to_string();
+    update(|m| {
+        m.greeting = Some(Greeting {
+            text,
+            until: std::time::Instant::now() + std::time::Duration::from_millis(1800),
+        })
+    });
+}
+
+/// Dipanggil pulau setelah sapaan habis.
+pub fn clear_expired_greeting(now: std::time::Instant) {
+    update(|m| {
+        if m.greeting.as_ref().is_some_and(|g| g.until <= now) {
+            m.greeting = None;
+        }
+    });
 }
 
 /// Tampilkan (atau hilangkan bila `None`) kabar pembaruan di pulau.

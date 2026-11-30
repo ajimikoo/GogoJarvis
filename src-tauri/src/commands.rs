@@ -42,6 +42,9 @@ pub fn save_settings(
     if saved.island_battery != old.island_battery {
         crate::overlay::set_battery(saved.island_battery);
     }
+    if saved.mascot_fps != old.mascot_fps || saved.mascot_expressive != old.mascot_expressive {
+        crate::overlay::set_mascot(saved.mascot_fps, saved.mascot_expressive);
+    }
     if saved.island_notifications != old.island_notifications
         || saved.island_hide_windows_banner != old.island_hide_windows_banner
         || saved.read_incoming_messages != old.read_incoming_messages

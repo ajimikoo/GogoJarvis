@@ -16,7 +16,7 @@ use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
     D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
@@ -51,11 +51,11 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    bar_scales, idle_blink, idle_dimensions, mini_max_text_width, mini_right_layout, mini_width,
-    mode_with_display, ms_until_next_minute, player_reveal, update_line_width, wave,
-    MiniRightLayout, Mode, Smooth, WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_LEFT_PAD,
-    MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    idle_dimensions, mini_max_text_width, mini_right_layout, mini_width, mode_with_display,
+    ms_until_next_minute, player_reveal, update_line_width, wave, MiniRightLayout, Mode, Smooth,
+    WindowMode, ANIMATION_MS, HUD_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
 };
+use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
 
 /// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
@@ -75,6 +75,19 @@ const TIMER_WIDTH: f32 = 250.0;
 const CARD_WIDTH: f32 = 480.0;
 const COLLAPSED_LINE_WIDTH: f32 = 80.0;
 const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
+/// Teks baris satu (mendengar, sapaan) mulai setelah maskot 28 px.
+const COMPACT_TEXT_X: f32 = 46.0;
+/// Jarak teks kepala kartu dari tepi dalam kartu (maskot 26 px di depannya).
+const CARD_TEXT_LEAD: f32 = 34.0;
+/// Maskot tak tampil (mode lagu, notifikasi, dll.).
+const HIDDEN_PLACE: Place = Place {
+    dx: 23.0,
+    cy: 14.0,
+    size: 22.0,
+    alpha: 0.0,
+};
+/// Tidur setelah sekian lama siaga tanpa disentuh.
+const SLEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
 const MOUSE_LEAVE: u32 = 0x02A3;
 
@@ -115,9 +128,9 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
 
 const ISL: u32 = 0x0b0c0e;
 const WHITE: u32 = 0xffffff;
-const AMBER: u32 = 0xf0a030;
+/// Aksen Peach maskot Mochi.
+const PEACH: u32 = 0xff7a48;
 const SIGNAL_RED: u32 = 0xe5483b;
-const J_BONE: u32 = 0xede7db;
 
 // ---------------------------------------------------------------- tampilan
 
@@ -165,6 +178,11 @@ struct View {
     region_pixels: Option<(i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
+    /// Maskot Mochi: satu objek untuk semua mode (pose + letak yang meluncur).
+    mascot: Animator,
+    place: Glide,
+    pose: Pose,
+    place_now: Place,
     hit: PlayerHit,
     painted_notify_id: Option<u64>,
     pressed_notify_id: Option<u64>,
@@ -177,7 +195,6 @@ struct Scene {
     model: Model,
     mode: Mode,
     player_open: Smooth,
-    from_idle: bool,
     text: AssistantLayouts,
     /// Hitung mundur menunggu jawaban dimulai kapan (kunci: balasan + detik).
     wait_key: String,
@@ -216,10 +233,7 @@ fn read_battery_status() -> Option<BatteryInfo> {
 struct SceneFrame {
     width: f32,
     time: f32,
-    gaze: (f32, f32),
-    eyes_open: f32,
     opacity: f32,
-    mark_progress: f32,
     player_reveal: f32,
     media_position: u64,
     clock_now: DateTime<Local>,
@@ -285,7 +299,6 @@ fn run() -> Result<()> {
                 model: Model::default(),
                 mode: Mode::None,
                 player_open: Smooth::new(0.0),
-                from_idle: false,
                 text: AssistantLayouts::default(),
                 wait_key: String::new(),
                 wait_since: now,
@@ -310,6 +323,10 @@ fn run() -> Result<()> {
             region_pixels: None,
             idle_since: now,
             gaze: [Smooth::new(0.0); 2],
+            mascot: Animator::new(now),
+            place: Glide::new(HIDDEN_PLACE, now),
+            pose: mascot::preset(Mood::Idle),
+            place_now: HIDDEN_PLACE,
             hit: PlayerHit::default(),
             painted_notify_id: None,
             pressed_notify_id: None,
@@ -514,11 +531,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
                 let show_batt = view.scene.model.battery && read_battery_status().is_some();
                 let (w, h, _) = idle_dimensions(view.scene.model.clock, show_batt);
-                let (mx, my) = if view.scene.model.clock || show_batt {
-                    ((WIN_W - w) / 2.0 + 28.0, h / 2.0)
-                } else {
-                    (WIN_W / 2.0, 14.0)
-                };
+                let _ = h;
+                let (mx, my) = ((WIN_W - w) / 2.0 + view.place_now.dx, view.place_now.cy);
+                if view.mascot.mood() == Mood::Sleep {
+                    // Kursor mendekat: bangun.
+                    view.idle_since = Instant::now();
+                    view.mascot.set_mood(Mood::Idle, Instant::now());
+                    view.schedule(ANIMATION_MS);
+                }
                 view.update_gaze([
                     ((x - mx) / 9.0).clamp(-5.0, 5.0),
                     ((y - my) / 5.0).clamp(-2.0, 2.0),
@@ -652,7 +672,6 @@ impl View {
                     model,
                     mode,
                     player_open: Smooth::new(mode.player_target()),
-                    from_idle: was == Mode::Idle && matches!(mode, Mode::Compact | Mode::Card),
                     text: AssistantLayouts::default(),
                     media_at,
                     wait_key: String::new(),
@@ -717,7 +736,97 @@ impl View {
             Mode::Compact | Mode::Card | Mode::Timer | Mode::HudPeek | Mode::UpdateLine
         ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
+        self.retarget_mascot(was, now);
         self.schedule(ANIMATION_MS);
+    }
+
+    /// Letak dan suasana maskot untuk mode sekarang. Maskot satu objek: berpindah mode
+    /// berarti meluncur ke letak baru sambil berganti ekspresi, bukan diganti.
+    fn retarget_mascot(&mut self, was: Mode, now: Instant) {
+        let model = &self.scene.model;
+        let mode = self.scene.mode;
+        let show_batt = model.battery && read_battery_status().is_some();
+        let place = match mode {
+            Mode::Idle => {
+                let (w, h, _) = idle_dimensions(model.clock, show_batt);
+                let dx = if model.clock || show_batt {
+                    23.0
+                } else {
+                    w / 2.0
+                };
+                Place {
+                    dx,
+                    cy: h / 2.0,
+                    size: 22.0,
+                    alpha: 1.0,
+                }
+            }
+            Mode::Compact | Mode::Greet => Place {
+                dx: 24.0,
+                cy: MINI_HEIGHT / 2.0,
+                size: 28.0,
+                alpha: 1.0,
+            },
+            Mode::Card => Place {
+                dx: 28.0,
+                cy: 24.0,
+                size: 26.0,
+                alpha: 1.0,
+            },
+            _ => Place {
+                alpha: 0.0,
+                ..self.place.target()
+            },
+        };
+        if was == Mode::None || self.place_now.alpha <= 0.01 && place.alpha > 0.0 {
+            // Muncul dari luar layar / dari mode tanpa maskot: langsung di tempatnya.
+            self.place.jump(
+                Place {
+                    alpha: 0.0,
+                    ..place
+                },
+                now,
+            );
+        }
+        self.place.set(place, now);
+
+        let a = &model.assistant;
+        let expressive = model.mascot_expressive;
+        let mood = match mode {
+            Mode::Compact => Mood::Listen,
+            Mode::Card => match a.state {
+                AssistantState::Thinking => Mood::Think,
+                AssistantState::Listening => Mood::Listen,
+                _ if expressive && mascot::is_thanks(&a.partial) => Mood::Thanks,
+                _ if expressive && mascot::is_apology(&a.reply) => Mood::Oops,
+                _ => Mood::Speak,
+            },
+            Mode::Greet => Mood::Idle,
+            _ => self.resting_mood(),
+        };
+        let fresh = !matches!(was, Mode::Compact | Mode::Card | Mode::Greet);
+        if mode == Mode::Greet && was != Mode::Greet {
+            self.mascot.greet_then(Mood::Idle, now);
+        } else if mode == Mode::Compact && fresh {
+            // Dipanggil (wake word/pintasan): sapa singkat lalu mendengar.
+            self.mascot.greet_then(Mood::Listen, now);
+        } else {
+            self.mascot.set_mood(mood, now);
+        }
+    }
+
+    /// Suasana siaga: tidur kalau lama tak disentuh, sayu kalau larut malam.
+    fn resting_mood(&self) -> Mood {
+        if !self.scene.model.mascot_expressive {
+            return Mood::Idle;
+        }
+        if self.mascot.mood() == Mood::Sleep || self.idle_since.elapsed() >= SLEEP_AFTER {
+            Mood::Sleep
+        } else if mascot::is_late(Local::now().hour()) {
+            Mood::Late
+        } else {
+            Mood::Idle
+        }
     }
 
     /// Tampilkan jendela di layar utama, mulai dari luar layar (turun).
@@ -841,6 +950,18 @@ impl View {
             self.on_model();
             return;
         }
+        if mode == Mode::Greet
+            && self
+                .scene
+                .model
+                .greeting
+                .as_ref()
+                .map_or(true, |g| g.until <= now)
+        {
+            overlay::clear_expired_greeting(now);
+            self.on_model();
+            return;
+        }
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
@@ -861,6 +982,10 @@ impl View {
                 self.target_size(w, h, r)
             }
             Mode::Compact => self.target_size(self.scene.compact_width(), MINI_HEIGHT, 18.0),
+            Mode::Greet => {
+                let width = self.greet_width();
+                self.target_size(width, MINI_HEIGHT, 18.0)
+            }
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
             Mode::HudPeek => self.target_size(HUD_WIDTH, MINI_HEIGHT, 18.0),
@@ -931,6 +1056,7 @@ impl View {
             return;
         }
 
+        let mascot_next = self.step_mascot(now);
         let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
@@ -960,14 +1086,32 @@ impl View {
         } else {
             let status_refresh = self.status_interval(clock_now);
             match mode {
-                Mode::Compact | Mode::Card => 33,
+                // Kartu: titik berpikir, hitung mundur, teks yang sedang diucapkan.
+                Mode::Card => 33,
+                // Baris mendengar hanya bergerak lewat maskot (sesuai setelan fps).
+                Mode::Compact => 0,
+                Mode::Greet => self.scene.model.greeting.as_ref().map_or(0, |g| {
+                    g.until
+                        .saturating_duration_since(now)
+                        .as_millis()
+                        .clamp(16, 2000) as u32
+                }),
                 Mode::Idle => {
-                    let blink = idle_blink(self.idle_since.elapsed()).1;
-                    if status_refresh > 0 {
-                        blink.min(status_refresh)
+                    let sleep_in = if self.scene.model.mascot_expressive
+                        && self.mascot.mood() != Mood::Sleep
+                    {
+                        SLEEP_AFTER
+                            .saturating_sub(self.idle_since.elapsed())
+                            .as_millis()
+                            .clamp(1, u32::MAX as u128) as u32
                     } else {
-                        blink
-                    }
+                        0
+                    };
+                    [status_refresh, sleep_in]
+                        .into_iter()
+                        .filter(|&ms| ms > 0)
+                        .min()
+                        .unwrap_or(0)
                 }
                 Mode::Notify => self.clock_interval(clock_now),
                 Mode::Mini => self.mini_interval(status_refresh, frame.media_position),
@@ -984,7 +1128,73 @@ impl View {
                 _ => 0,
             }
         };
+        // Maskot butuh frame sendiri (transisi, kedip, level suara) sesuai setelan fps.
+        let next = match (next, mascot_next) {
+            (0, m) => m,
+            (n, 0) => n,
+            (n, m) => n.min(m),
+        };
         self.schedule(next);
+    }
+
+    /// Majukan maskot satu frame; kembalikan selang frame berikutnya yang ia butuhkan.
+    fn step_mascot(&mut self, now: Instant) -> u32 {
+        let model = &self.scene.model;
+        if self.scene.mode == Mode::Idle {
+            let want = self.resting_mood();
+            if want != self.mascot.target_mood() {
+                self.mascot.set_mood(want, now);
+            }
+        }
+        let listening = self.mascot.target_mood() == Mood::Listen;
+        let level = if listening {
+            mascot::mic_level()
+        } else {
+            mascot::speaker_level()
+        };
+        let (pose, next) = self.mascot.update(
+            now,
+            Inputs {
+                gaze: (self.gaze[0].value * 1.4, self.gaze[1].value * 2.0),
+                level,
+                expressive: model.mascot_expressive,
+                fps: u32::from(model.mascot_fps),
+            },
+        );
+        self.pose = pose;
+        self.place_now = self.place.at(now);
+        let gliding = if self.place.moving(now) {
+            ANIMATION_MS
+        } else {
+            0
+        };
+        if gliding == 0 && self.place.target().alpha <= 0.0 {
+            // Maskot tidak tampil (lagu, notifikasi, dll.): jangan minta frame untuk kedip.
+            return 0;
+        }
+        match (next, gliding) {
+            (0, g) => g,
+            (n, 0) => n,
+            (n, g) => n.min(g),
+        }
+    }
+
+    fn greet_width(&mut self) -> f32 {
+        let Some(text) = self.scene.model.greeting.as_ref().map(|g| g.text.clone()) else {
+            return 200.0;
+        };
+        let Ok(g) = self.ensure_gfx() else {
+            return 200.0;
+        };
+        let style = LayoutStyle {
+            size: 14.0,
+            weight: DWRITE_FONT_WEIGHT_NORMAL,
+            width: 360.0,
+            wrap: false,
+        };
+        Text::new(&g.dw, &text, &style).map_or(200.0, |t| {
+            (COMPACT_TEXT_X + t.w + 18.0).ceil().clamp(140.0, 400.0)
+        })
     }
 
     fn clock_interval(&self, now: DateTime<Local>) -> u32 {
@@ -1151,6 +1361,15 @@ impl View {
             // Tekan dimulai di kartu/banner yang sudah hilang: jangan jatuh ke kontrol pemutar.
             return;
         }
+        if self.scene.mode == Mode::Idle {
+            if self.scene.model.mascot_expressive {
+                // Disentuh: goyang senang sebentar (atau bangun dari tidur).
+                self.idle_since = Instant::now();
+                self.mascot.poke(Instant::now());
+                self.schedule(ANIMATION_MS);
+            }
+            return;
+        }
         if self.scene.mode != Mode::Player {
             return;
         }
@@ -1239,14 +1458,7 @@ impl View {
         SceneFrame {
             width: self.w.value,
             time: now.duration_since(self.started).as_secs_f32(),
-            gaze: (self.gaze[0].value, self.gaze[1].value),
-            eyes_open: idle_blink(now.duration_since(self.idle_since)).0,
             opacity: self.opacity.value,
-            mark_progress: if self.scene.from_idle {
-                self.opacity.value
-            } else {
-                1.0
-            },
             player_reveal: player_reveal(self.scene.player_open.value),
             media_position: self.scene.position_at(now),
             clock_now,
@@ -1267,6 +1479,7 @@ impl View {
             opacity: 1.0,
         };
         let (w, h, r) = (self.w.value, self.h.value, self.r.value);
+        let (pose, place) = (self.pose, self.place_now);
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let size = (w, h, r);
@@ -1307,7 +1520,7 @@ impl View {
         self.hit.buttons.clear();
         self.hit.seek_area = None;
         self.hit.update.clear();
-        let draw = (|| {
+        let draw = (|| -> Result<Option<f32>> {
             let mut ignored = PlayerHit::default();
             for previous in &mut self.outgoing {
                 let frame = SceneFrame {
@@ -1316,7 +1529,18 @@ impl View {
                 };
                 g.draw_scene(&mut previous.scene, frame, &mut ignored)?;
             }
-            g.draw_scene(&mut self.scene, frame, &mut self.hit)
+            let want = g.draw_scene(&mut self.scene, frame, &mut self.hit)?;
+            if place.alpha > 0.01 {
+                let p = Painter {
+                    dc: &dc,
+                    dw: &g.dw,
+                    cover: None,
+                    icon: None,
+                    opacity: 1.0,
+                };
+                p.mochi(&pose, x0 + place.dx, place.cy, place.size, place.alpha)?;
+            }
+            Ok(want)
         })();
         // SAFETY: klip dan sesi gambar ditutup, termasuk bila salah satu scene gagal.
         unsafe {
@@ -1429,10 +1653,6 @@ impl Gfx {
             opacity: frame.opacity,
         };
         let t = frame.time;
-        let mark_x = |dest: f32, size: f32| {
-            let origin = (WIN_W - size) / 2.0;
-            origin + (dest - origin) * frame.mark_progress
-        };
         match scene.mode {
             Mode::CollapsedLine => p.fill_round(
                 [
@@ -1454,7 +1674,6 @@ impl Gfx {
                     let x0 = (WIN_W - w) / 2.0;
                     let x1 = x0 + w;
                     let cy = h / 2.0;
-                    p.mascot_at(x0 + 28.0, cy, frame.gaze, frame.eyes_open, 1.0)?;
                     if show_clock {
                         let now_txt = frame.clock_now.format("%H:%M").to_string();
                         let clk = &scene
@@ -1489,8 +1708,6 @@ impl Gfx {
                             frame.idle_hover,
                         )?;
                     }
-                } else {
-                    p.mascot(WIN_W / 2.0, frame.gaze, frame.eyes_open, 1.0)?;
                 }
             }
             Mode::Notify => {
@@ -1505,17 +1722,31 @@ impl Gfx {
             }
             Mode::Card => {
                 let x = (WIN_W - frame.width.min(CARD_WIDTH)) / 2.0;
-                if scene.model.assistant.state != AssistantState::Listening {
-                    p.logo(
-                        mark_x(x + 18.0, 20.0),
-                        12.0,
-                        20.0,
-                        scene.model.assistant.state,
-                        t,
+                return p.card(scene, x, t).map(Some);
+            }
+            Mode::Greet => {
+                if let Some(g) = scene.model.greeting.as_ref() {
+                    let x = (WIN_W - frame.width) / 2.0;
+                    let text = &scene
+                        .text
+                        .heard
+                        .get(
+                            &self.dw,
+                            &g.text,
+                            14.0,
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            (frame.width - COMPACT_TEXT_X - 16.0).max(1.0),
+                            false,
+                        )?
+                        .text;
+                    p.draw_text(
+                        text,
+                        x + COMPACT_TEXT_X,
+                        (MINI_HEIGHT - text.h) / 2.0,
+                        WHITE,
                         1.0,
                     )?;
                 }
-                return p.card(scene, x, t).map(Some);
             }
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
@@ -2156,106 +2387,290 @@ impl Painter<'_> {
         })
     }
 
-    fn mascot(&self, center: f32, gaze: (f32, f32), scale: f32, alpha: f32) -> Result<()> {
-        self.mascot_at(center, 14.0, gaze, scale, alpha)
+    /// Maskot Mochi (master optik 176) berpusat di (cx, cy) selebar `size` DIP.
+    fn mochi(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
+        let (ox, oy) = mascot::CENTER;
+        let k = size / mascot::CANVAS;
+        // SAFETY: transform device context dipulihkan sebelum fungsi selesai.
+        let base = unsafe {
+            let mut m = Matrix3x2::default();
+            self.dc.GetTransform(&mut m);
+            m
+        };
+        let local = Matrix3x2::translation(-ox, -oy)
+            * Matrix3x2::rotation(pose.tilt)
+            * Matrix3x2::translation(0.0, -pose.hop)
+            * Matrix3x2::scale(k, k)
+            * Matrix3x2::translation(cx, cy)
+            * base;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe { self.dc.SetTransform(&local) };
+        let drawn = self.mochi_shapes(pose, alpha);
+        // SAFETY: kembalikan transform semula apa pun hasilnya.
+        unsafe { self.dc.SetTransform(&base) };
+        drawn
     }
 
-    fn mascot_at(
-        &self,
-        center: f32,
-        cy: f32,
-        gaze: (f32, f32),
-        scale: f32,
-        alpha: f32,
-    ) -> Result<()> {
-        let (x, y) = (center + gaze.0, cy + gaze.1);
-        for offset in [-6.0, 6.0] {
-            let eye = x + offset;
-            self.fill_round(
-                [eye - 2.5, y - 4.0 * scale, eye + 2.5, y + 4.0 * scale],
-                2.0,
-                J_BONE,
-                alpha,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Logo J-Wave (viewBox 5 0 50 56) setinggi `size` di (x, y): tiga bar amber bergerak
-    /// sesuai status, titik merah saat mikrofon mendengarkan.
-    fn logo(
-        &self,
-        x: f32,
-        y: f32,
-        size: f32,
-        state: AssistantState,
-        t: f32,
-        alpha: f32,
-    ) -> Result<()> {
-        let k = size / 56.0;
-        let px = |vx: f32| x + (vx - 5.0) * k;
-        let py = |vy: f32| y + vy * k;
-        let scales = bar_scales(state, t);
-        let bars = [(10.0, 26.0, 38.0), (21.0, 16.0, 46.0), (32.0, 22.0, 32.0)];
+    fn mochi_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
+        let pt = |x: f32, y: f32| Vector2 { X: x, Y: y };
+        let body = self.path(|s| {
+            let bez = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: pt(a.0, a.1),
+                        point2: pt(b.0, b.1),
+                        point3: pt(c.0, c.1),
+                    })
+                }
+            };
+            // SAFETY: sink terbuka.
+            unsafe { s.BeginFigure(pt(64.0, 44.0), D2D1_FIGURE_BEGIN_FILLED) };
+            Self::line(s, 136.0, 44.0);
+            bez((168.0, 44.0), (180.0, 56.0), (180.0, 88.0));
+            Self::line(s, 180.0, 120.0);
+            bez((180.0, 152.0), (168.0, 164.0), (136.0, 164.0));
+            Self::line(s, 64.0, 164.0);
+            bez((32.0, 164.0), (20.0, 152.0), (20.0, 120.0));
+            Self::line(s, 20.0, 88.0);
+            bez((20.0, 56.0), (32.0, 44.0), (64.0, 44.0));
+            // SAFETY: sink terbuka.
+            unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
+        })?;
+        let seam = mascot::seam_points(mascot::optical_amp(pose.amp), pose.ph);
+        let cap = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe { s.BeginFigure(pt(seam[0].0, seam[0].1), D2D1_FIGURE_BEGIN_FILLED) };
+            for &(x, y) in &seam[1..] {
+                Self::line(s, x, y);
+            }
+            Self::line(s, 190.0, 0.0);
+            Self::line(s, 10.0, 0.0);
+            // SAFETY: sink terbuka.
+            unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
+        })?;
         let stroke = self.stroke()?;
-        // Glow tipis: garis amber transparan yang sedikit lebih lebar di bawah bar.
-        let glow = self.brush(AMBER, 0.16 * alpha)?;
-        let amber = self.brush(AMBER, alpha)?;
-        for ((bx, top, bottom), s) in bars.into_iter().zip(scales) {
-            let mid = (top + bottom) / 2.0;
-            let half = (bottom - top) / 2.0 * s;
-            let (a, b) = (
-                Vector2 {
-                    X: px(bx),
-                    Y: py(mid - half),
+        let ink = |a: f32| self.brush(mascot::INK, a * alpha);
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw; layer dilepas di blok yang sama.
+        unsafe {
+            self.dc
+                .FillGeometry(&body, &self.brush(mascot::CREAM, alpha)?, None);
+            let mut layer = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: 200.0,
+                    bottom: 200.0,
                 },
-                Vector2 {
-                    X: px(bx),
-                    Y: py(mid + half),
-                },
-            );
+                geometricMask: std::mem::ManuallyDrop::new(Some(body.cast()?)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            self.dc.PushLayer(&layer, None::<&ID2D1Layer>);
+            self.dc
+                .FillGeometry(&cap, &self.brush(mascot::PEACH, alpha)?, None);
+            self.dc.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
+            self.dc.DrawGeometry(&body, &ink(1.0)?, 10.0, &stroke);
+        }
+
+        // Mata dan mulut: bentuk lama memudar keluar, bentuk baru memudar masuk.
+        let (ex, ey) = (pose.ex, pose.ey);
+        let (lx, rx, eye_y) = (99.0 + ex, 146.0 + ex, 110.0 + ey);
+        let (erx, ery, rrx) = (10.5, 15.0, 9.5);
+        let eye = |x: f32, rr: f32, happy: bool, a: f32| -> Result<()> {
+            if a <= 0.0 {
+                return Ok(());
+            }
+            let b = ink(a)?;
+            if happy {
+                let arc = self.path(|s| {
+                    // SAFETY: sink terbuka.
+                    unsafe {
+                        s.BeginFigure(pt(x - rr - 1.0, eye_y + 3.0), D2D1_FIGURE_BEGIN_HOLLOW);
+                        s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                            point1: pt(x, eye_y - ery - 2.0),
+                            point2: pt(x + rr + 1.0, eye_y + 3.0),
+                        });
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                })?;
+                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                unsafe { self.dc.DrawGeometry(&arc, &b, 8.0, &stroke) };
+            } else {
+                let ry = (ery * (1.0 - pose.blink)).max(1.5);
+                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                unsafe {
+                    self.dc.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(x, eye_y),
+                            radiusX: rr,
+                            radiusY: ry,
+                        },
+                        &b,
+                    )
+                };
+            }
+            Ok(())
+        };
+        let eyes = |kind: Eyes, a: f32| -> Result<()> {
+            let (left, right) = match kind {
+                Eyes::Open => (false, false),
+                Eyes::Happy => (true, true),
+                Eyes::Wink => (false, true),
+            };
+            eye(lx, erx, left, a)?;
+            eye(rx, rrx, right, a)
+        };
+        let (mx, my) = (123.0 + ex * 0.6, 136.0 + ey * 0.4);
+        let mouth = |kind: Mouth, a: f32| -> Result<()> {
+            if a <= 0.0 {
+                return Ok(());
+            }
+            let b = ink(a)?;
+            let curve = |x0: f32, y0: f32, cxp: f32, cyp: f32, x1: f32, y1: f32, closed: bool| {
+                self.path(|s| {
+                    // SAFETY: sink terbuka.
+                    unsafe {
+                        s.BeginFigure(
+                            pt(x0, y0),
+                            if closed {
+                                D2D1_FIGURE_BEGIN_FILLED
+                            } else {
+                                D2D1_FIGURE_BEGIN_HOLLOW
+                            },
+                        );
+                        s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                            point1: pt(cxp, cyp),
+                            point2: pt(x1, y1),
+                        });
+                        s.EndFigure(if closed {
+                            D2D1_FIGURE_END_CLOSED
+                        } else {
+                            D2D1_FIGURE_END_OPEN
+                        });
+                    }
+                })
+            };
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
-                self.dc.DrawLine(a, b, &glow, 10.0 * k, &stroke);
-                self.dc.DrawLine(a, b, &amber, 6.0 * k, &stroke);
+                match kind {
+                    Mouth::Smile => {
+                        let g = curve(mx - 9.0, my - 2.0, mx, my + 7.0, mx + 9.0, my - 2.0, false)?;
+                        self.dc.DrawGeometry(&g, &b, 7.0, &stroke);
+                    }
+                    Mouth::Grin => {
+                        let g = curve(
+                            mx - 11.0,
+                            my - 3.0,
+                            mx,
+                            my + 11.0,
+                            mx + 11.0,
+                            my - 3.0,
+                            true,
+                        )?;
+                        self.dc.FillGeometry(&g, &b, None);
+                        self.dc.DrawGeometry(&g, &b, 5.6, &stroke);
+                    }
+                    Mouth::Flat => {
+                        self.dc
+                            .DrawLine(pt(mx - 6.0, my), pt(mx + 7.0, my), &b, 7.0, &stroke);
+                    }
+                    Mouth::O | Mouth::Talk => {
+                        let o = kind == Mouth::O;
+                        let h = if o {
+                            3.0 + pose.open * 4.0
+                        } else {
+                            2.0 + pose.open * 7.0
+                        };
+                        self.dc.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: pt(mx, my + 1.0),
+                                radiusX: if o { 5.5 } else { 7.0 },
+                                radiusY: h,
+                            },
+                            &b,
+                        );
+                    }
+                }
+            }
+            Ok(())
+        };
+        let mix = pose.mix.clamp(0.0, 1.0);
+        match pose.eyes_from {
+            Some(old) if old != pose.eyes => {
+                eyes(old, 1.0 - mix)?;
+                eyes(pose.eyes, mix)?;
+            }
+            _ => eyes(pose.eyes, 1.0)?,
+        }
+        match pose.mouth_from {
+            Some(old) if old != pose.mouth => {
+                mouth(old, 1.0 - mix)?;
+                mouth(pose.mouth, mix)?;
+            }
+            _ => mouth(pose.mouth, 1.0)?,
+        }
+
+        // Pipi merona, keringat kecil, dan "zz" tidur.
+        if pose.blush > 0.01 {
+            let b = self.brush(mascot::PEACH, 0.55 * pose.blush * alpha)?;
+            for (x, rxe) in [(84.0, 9.0), (158.0, 8.0)] {
+                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                unsafe {
+                    self.dc.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(x + ex, 130.0 + ey * 0.4),
+                            radiusX: rxe,
+                            radiusY: 5.0,
+                        },
+                        &b,
+                    )
+                };
             }
         }
-        let thinking = state == AssistantState::Thinking;
-        let j_alpha = if thinking {
-            0.75 + 0.25 * wave(t, 1.2, 0.0)
-        } else {
-            1.0
-        };
-        let j = self.path(|s| {
-            // SAFETY: sink terbuka.
+        if pose.sweat > 0.01 {
+            let drop = self.path(|s| {
+                // SAFETY: sink terbuka.
+                unsafe {
+                    s.BeginFigure(pt(190.0, 54.0), D2D1_FIGURE_BEGIN_FILLED);
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: pt(198.0, 66.0),
+                        point2: pt(202.0, 74.0),
+                        point3: pt(190.0, 78.0),
+                    });
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: pt(178.0, 74.0),
+                        point2: pt(182.0, 66.0),
+                        point3: pt(190.0, 54.0),
+                    });
+                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+            })?;
+            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe {
-                s.BeginFigure(
-                    Vector2 {
-                        X: px(50.0),
-                        Y: py(15.0),
-                    },
-                    D2D1_FIGURE_BEGIN_FILLED,
-                )
-            };
-            Self::line(s, px(50.0), py(42.0));
-            Self::arc(
-                s,
-                px(30.0),
-                py(42.0),
-                10.0 * k,
-                D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            );
-            Self::line(s, px(30.0), py(39.0));
-            // SAFETY: sink terbuka.
-            unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
-        })?;
-        let jb = self.brush(J_BONE, j_alpha * alpha)?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe { self.dc.DrawGeometry(&j, &jb, 6.0 * k, &stroke) };
-        if state == AssistantState::Listening {
-            let a = 0.7 + 0.3 * wave(t, 1.6, 0.0);
-            self.circle(px(50.0), py(5.5), 3.6 * k + 1.5, ISL, alpha)?;
-            self.circle(px(50.0), py(5.5), 3.6 * k, SIGNAL_RED, a * alpha)?;
+                self.dc
+                    .FillGeometry(&drop, &self.brush(0xddebfa, pose.sweat * alpha)?, None);
+                self.dc.DrawGeometry(&drop, &ink(pose.sweat)?, 5.0, &stroke);
+            }
+        }
+        if pose.zzz > 0.01 {
+            let b = self.brush(0xc2410c, pose.zzz * alpha)?;
+            for (x, y, z) in [(150.0, 26.0, 14.0), (170.0, 12.0, 10.0)] {
+                let zig = self.path(|s| {
+                    // SAFETY: sink terbuka.
+                    unsafe { s.BeginFigure(pt(x, y), D2D1_FIGURE_BEGIN_HOLLOW) };
+                    Self::line(s, x + z, y);
+                    Self::line(s, x, y + z);
+                    Self::line(s, x + z, y + z);
+                    // SAFETY: sink terbuka.
+                    unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
+                })?;
+                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                unsafe { self.dc.DrawGeometry(&zig, &b, 4.5, &stroke) };
+            }
         }
         Ok(())
     }
@@ -2283,10 +2698,8 @@ impl Painter<'_> {
     fn compact(&self, scene: &mut Scene, x0: f32, width: f32, t: f32) -> Result<()> {
         let h = MINI_HEIGHT;
         let cy = h / 2.0;
-        let pulse = 0.55 + 0.45 * wave(t, 1.6, 0.0);
-        self.circle(x0 + 16.0, cy, 3.5, SIGNAL_RED, pulse)?;
-        self.eq_bars(x0 + 36.0, cy, true, t)?;
-        let tx = x0 + 54.0;
+        let _ = (cy, t);
+        let tx = x0 + COMPACT_TEXT_X;
         let partial = scene.model.assistant.partial.trim();
         if partial.is_empty() {
             let label = &scene
@@ -2311,7 +2724,7 @@ impl Painter<'_> {
                     partial,
                     14.0,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (width - 16.0 - 54.0).max(1.0),
+                    (width - 16.0 - COMPACT_TEXT_X).max(1.0),
                     false,
                 )?
                 .text;
@@ -2332,18 +2745,8 @@ impl Painter<'_> {
         let partial = a.partial.trim();
 
         // Kepala: logo digambar pemanggil; saat menunggu jawaban ada titik mikrofon.
-        let lead = if asking {
-            self.circle(
-                x0 + pad + 5.0,
-                top + 12.0,
-                3.5,
-                SIGNAL_RED,
-                0.55 + 0.45 * wave(t, 1.6, 0.0),
-            )?;
-            20.0
-        } else {
-            30.0
-        };
+        // Maskot (digambar terpisah, meluncur antar-mode) menempati kepala kartu.
+        let lead = CARD_TEXT_LEAD;
         let countdown = match (asking, a.wait_secs) {
             (true, Some(secs)) if partial.is_empty() => Some(secs),
             _ => None,
@@ -2444,7 +2847,7 @@ impl Painter<'_> {
                     false,
                 )?
                 .text;
-            self.circle(x0 + pad + 3.0, y + chip.h / 2.0, 2.5, AMBER, 1.0)?;
+            self.circle(x0 + pad + 3.0, y + chip.h / 2.0, 2.5, PEACH, 1.0)?;
             self.draw_text(chip, x0 + pad + 14.0, y, WHITE, 0.7)?;
             y += chip.h;
         }
@@ -2454,7 +2857,7 @@ impl Painter<'_> {
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
         let r = 8.0;
         let bg = self.brush(WHITE, 0.14)?;
-        let fg = self.brush(AMBER, 1.0)?;
+        let fg = self.brush(PEACH, 1.0)?;
         let stroke = self.stroke()?;
         // SAFETY: menggambar di dalam BeginDraw/EndDraw.
         unsafe {
@@ -2528,7 +2931,7 @@ impl Painter<'_> {
         } else {
             match pct {
                 Some(p) if p <= 10 => (SIGNAL_RED, 1.0),
-                Some(p) if p <= 20 => (AMBER, 1.0),
+                Some(p) if p <= 20 => (PEACH, 1.0),
                 Some(_) => (WHITE, 0.85),
                 None => (WHITE, 0.4),
             }
@@ -2703,7 +3106,7 @@ impl Painter<'_> {
                     s.EndFigure(D2D1_FIGURE_END_OPEN);
                 }
             })?;
-            let accent = self.brush(AMBER, 1.0)?;
+            let accent = self.brush(PEACH, 1.0)?;
             let stroke = self.stroke()?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe { self.dc.DrawGeometry(&arc, &accent, 2.0, &stroke) };
@@ -2844,7 +3247,7 @@ impl Painter<'_> {
         };
         if frac > 0.0 {
             let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 5.0, bar_r);
-            self.fill_round([bar_l, cy - 2.5, fill_r, cy + 2.5], 2.5, AMBER, 1.0)?;
+            self.fill_round([bar_l, cy - 2.5, fill_r, cy + 2.5], 2.5, PEACH, 1.0)?;
         }
         Ok(())
     }
@@ -2933,27 +3336,6 @@ impl Painter<'_> {
     }
 
     /// Tiga bar equalizer yang naik-turun dari garis tengah (mode Mendengarkan).
-    fn eq_bars(&self, cx: f32, cy: f32, playing: bool, t: f32) -> Result<()> {
-        for (i, (period, delay)) in [(0.9, 0.0), (0.7, 0.2), (1.1, 0.45)]
-            .into_iter()
-            .enumerate()
-        {
-            let x = cx + (i as f32 - 1.0) * 6.0;
-            let (h, color, alpha) = if playing {
-                (4.0 + 10.0 * wave(t, period, delay), AMBER, 1.0)
-            } else {
-                (3.0, WHITE, 0.35)
-            };
-            self.fill_round(
-                [x - 1.5, cy - h / 2.0, x + 1.5, cy + h / 2.0],
-                1.5,
-                color,
-                alpha,
-            )?;
-        }
-        Ok(())
-    }
-
     /// Penanda statis saat lagu dijeda: tiga titik pendek abu. Saat diputar tidak ada
     /// animasi sama sekali (cover sudah menandai), jadi island tidak perlu digambar ulang.
     fn paused_dots(&self, cx: f32, cy: f32) -> Result<()> {
@@ -3109,21 +3491,12 @@ impl Painter<'_> {
         let x1 = x0 + NOTIFY_WIDTH;
         let (pad, top, tile) = (16.0, 12.0, 36.0);
 
-        // Badge: kotak abu netral (#1c1d20 di mockup) dengan logo J-Wave diam di tengah.
-        self.fill_round(
-            [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
-            10.0,
-            0x1c1d20,
-            1.0,
-        )?;
-        let logo_h = 22.0;
-        let logo_w = logo_h * 50.0 / 56.0;
-        self.logo(
-            x0 + pad + (tile - logo_w) / 2.0,
-            top + 2.0 + (tile - logo_h) / 2.0,
-            logo_h,
-            AssistantState::Idle,
-            0.0,
+        // Badge: maskot Mochi diam.
+        self.mochi(
+            &mascot::preset(Mood::Idle),
+            x0 + pad + tile / 2.0,
+            top + 2.0 + tile / 2.0,
+            tile,
             1.0,
         )?;
 
@@ -3178,7 +3551,7 @@ impl Painter<'_> {
             let rect = [bx, y, bx + bw, y + bh];
             let hovered = hover == Some(action);
             if primary {
-                self.fill_round(rect, bh / 2.0, AMBER, if hovered { 0.88 } else { 1.0 })?;
+                self.fill_round(rect, bh / 2.0, PEACH, if hovered { 0.88 } else { 1.0 })?;
                 self.draw_text(&t, bx + 14.0, y + (bh - t.h) / 2.0, 0x1a1205, 1.0)?;
             } else {
                 self.fill_round(rect, bh / 2.0, WHITE, if hovered { 0.16 } else { 0.1 })?;
@@ -3246,7 +3619,7 @@ impl Painter<'_> {
                 self.fill_round(
                     [bar_l, cy - 2.0, fill.max(bar_l + 4.0), cy + 2.0],
                     2.0,
-                    AMBER,
+                    PEACH,
                     1.0,
                 )?;
             }
@@ -3276,7 +3649,7 @@ impl Painter<'_> {
         let ring = if failed {
             self.brush(WHITE, 0.35)?
         } else {
-            self.brush(AMBER, 1.0)?
+            self.brush(PEACH, 1.0)?
         };
         let ink = self.brush(WHITE, if failed { 0.6 } else { 1.0 })?;
         let glyph = self.path(|s| {
@@ -3547,7 +3920,7 @@ impl Painter<'_> {
             self.fill_round(
                 [l, mid - 2.0, l + (r - l) * frac, mid + 2.0],
                 2.0,
-                AMBER,
+                PEACH,
                 1.0,
             )?;
         }
@@ -3568,7 +3941,7 @@ impl Painter<'_> {
                     &ct,
                     x0 + (PLAYER_WIDTH - ct.w) / 2.0,
                     ly + 14.0,
-                    AMBER,
+                    PEACH,
                     0.98,
                 )?;
                 if let Some(n_txt) = next {
@@ -3676,7 +4049,6 @@ mod timeline_tests {
             },
             mode: Mode::Player,
             player_open: Smooth::new(1.0),
-            from_idle: false,
             text: AssistantLayouts::default(),
             wait_key: String::new(),
             wait_since: now,
