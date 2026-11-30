@@ -22,13 +22,11 @@ function entry(dir, ext) {
 }
 
 const nsis = entry("nsis", ".exe");
-const msi = entry("msi", ".msi");
 const platforms = {};
 if (nsis) {
   platforms["windows-x86_64"] = nsis;
   platforms["windows-x86_64-nsis"] = nsis;
 }
-if (msi) platforms["windows-x86_64-msi"] = msi;
 
 console.log(
   JSON.stringify(
