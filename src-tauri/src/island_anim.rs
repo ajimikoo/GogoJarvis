@@ -53,7 +53,7 @@ pub const MINI_RIGHT_PAD: f32 = 16.0;
 pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 400.0;
-pub const MINI_MAX_WIDTH: f32 = PLAYER_WIDTH;
+pub const MINI_MAX_WIDTH: f32 = 280.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
 pub const CAPSULE_TOP_GAP: f32 = 8.0;
@@ -607,8 +607,10 @@ mod tests {
         assert_eq!(mini_width(120.0, play_clock), 222.0);
         // Judul sangat pendek dijaga minimal MINI_MIN_WIDTH.
         assert_eq!(mini_width(20.0, play_clock), MINI_MIN_WIDTH);
-        // Judul sangat panjang dibatasi MINI_MAX_WIDTH.
+        // Judul sangat panjang dibatasi MINI_MAX_WIDTH (lebih ramping daripada kartu Player penuh).
         assert_eq!(mini_width(500.0, play_clock), MINI_MAX_WIDTH);
+        assert_eq!(MINI_MAX_WIDTH, 280.0);
+        assert_eq!(mini_max_text_width(play_clock), 178.0);
 
         // Saat dijeda + jam + baterai, ruang sisi kanan bertambah secara berurutan tanpa bertumpuk.
         let paused_all = mini_right_layout(Some(32.0), true, true);
