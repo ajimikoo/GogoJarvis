@@ -11,8 +11,11 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
     Mutex,
 };
+use tauri::Emitter;
 
-use crate::{assistant, assistant::AssistantState, mic_mute, windows};
+use crate::{assistant, assistant::AssistantState, mic_mute, settings::SettingsStore, windows};
+
+pub const MUTE_EVENT: &str = "assistant://mute";
 
 pub const TRAY_ID: &str = "jarvis";
 
@@ -184,9 +187,13 @@ fn sync_menu_now(app: &AppHandle) {
     let Some(state) = app.try_state::<TrayMenu>() else {
         return;
     };
+    let jarvis_enabled = app.state::<SettingsStore>().get().jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
+    let _ = state.mute.set_enabled(jarvis_enabled);
     let _ = state.mute.set_text(mute_label(muted));
-    let _ = state.mute.set_icon(Some(mic_menu_icon(muted)));
+    let _ = state
+        .mute
+        .set_icon(Some(mic_menu_icon(muted || !jarvis_enabled)));
 
     let version = crate::updater::available_version();
     let mut visible = state
@@ -214,6 +221,7 @@ fn sync_menu(app: &AppHandle) {
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    let jarvis_enabled = app.state::<SettingsStore>().get().jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
     let update_version = crate::updater::available_version();
 
@@ -221,8 +229,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         app,
         MENU_MUTE,
         mute_label(muted),
-        true,
-        Some(mic_menu_icon(muted)),
+        jarvis_enabled,
+        Some(mic_menu_icon(muted || !jarvis_enabled)),
         None::<&str>,
     )?;
     let update_label = update_version
@@ -250,14 +258,23 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         update_visible: Mutex::new(update_version.is_some()),
     });
 
-    let icon = if muted { Icon::Muted } else { Icon::Idle };
+    let icon = if !jarvis_enabled || muted {
+        Icon::Muted
+    } else {
+        Icon::Idle
+    };
     CURRENT.store(icon as u8, Ordering::Relaxed);
     let light = light_taskbar();
     LIGHT.store(light, Ordering::Relaxed);
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(icon.bytes(light))?)
-        .tooltip(format_tooltip(muted, false, update_version.as_deref()))
+        .tooltip(format_tooltip_with_jarvis(
+            jarvis_enabled,
+            muted,
+            false,
+            update_version.as_deref(),
+        ))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -286,8 +303,14 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn toggle_mute(app: &AppHandle) -> Result<(), String> {
+    let muted = !app.state::<assistant::Assistant>().is_muted();
+    set_muted(app, muted)
+}
+
+/// Ubah status bisu mikrofon Jarvis, simpan ke disk, perbarui tray, pulau, dan UI Pengaturan.
+pub fn set_muted(app: &AppHandle, muted: bool) -> Result<(), String> {
     let assistant = app.state::<assistant::Assistant>();
-    let muted = !assistant.is_muted();
+    let s = app.state::<SettingsStore>().get();
     if muted {
         assistant.set_muted(true);
         assistant::cancel(app);
@@ -302,18 +325,63 @@ fn toggle_mute(app: &AppHandle) -> Result<(), String> {
         assistant.set_muted(false);
     }
     let tooltip = match saved {
-        Ok(()) => format_tooltip(muted, false, crate::updater::available_version().as_deref()),
+        Ok(()) => format_tooltip_with_jarvis(
+            s.jarvis_enabled,
+            muted,
+            false,
+            crate::updater::available_version().as_deref(),
+        ),
         Err(e) => {
             log::warn!("Status bisu mikrofon gagal disimpan: {e}");
             "GogoJarvis · mikrofon dibisukan sementara (gagal menyimpan)".to_string()
         }
     };
-    set_icon(app, if muted { Icon::Muted } else { Icon::Idle }, &tooltip);
+    let icon = if !s.jarvis_enabled || muted {
+        Icon::Muted
+    } else {
+        Icon::Idle
+    };
+    set_icon(app, icon, &tooltip);
+    crate::overlay::set_jarvis_status(s.jarvis_enabled, muted);
+    let _ = app.emit(MUTE_EVENT, muted);
     sync_menu(app);
     Ok(())
 }
 
+/// Sinkronkan tray dan overlay setelah status `jarvis_enabled` berubah.
+pub fn reflect_jarvis(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    let muted = app.state::<assistant::Assistant>().is_muted();
+    let icon = if !s.jarvis_enabled || muted {
+        Icon::Muted
+    } else {
+        Icon::Idle
+    };
+    let tip = format_tooltip_with_jarvis(
+        s.jarvis_enabled,
+        muted,
+        false,
+        crate::updater::available_version().as_deref(),
+    );
+    set_icon(app, icon, &tip);
+    crate::overlay::set_jarvis_status(s.jarvis_enabled, muted);
+    sync_menu(app);
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn format_tooltip(muted: bool, active: bool, update_version: Option<&str>) -> String {
+    format_tooltip_with_jarvis(true, muted, active, update_version)
+}
+
+fn format_tooltip_with_jarvis(
+    jarvis_enabled: bool,
+    muted: bool,
+    active: bool,
+    update_version: Option<&str>,
+) -> String {
+    if !jarvis_enabled {
+        return "GogoJarvis · asisten nonaktif".to_string();
+    }
     if muted {
         "GogoJarvis · mikrofon dibisukan".to_string()
     } else if active {
@@ -327,8 +395,9 @@ fn format_tooltip(muted: bool, active: bool, update_version: Option<&str>) -> St
 
 /// Perbarui tooltip dan menu tray saat ketersediaan update berubah.
 pub fn reflect_update(app: &AppHandle, version: Option<&str>) {
+    let enabled = app.state::<SettingsStore>().get().jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
-    let tip = format_tooltip(muted, false, version);
+    let tip = format_tooltip_with_jarvis(enabled, muted, false, version);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(tip));
     }
@@ -350,12 +419,15 @@ fn set_icon(app: &AppHandle, icon: Icon, tooltip: &str) {
 
 /// Warna ikon tray mengikuti status asisten.
 pub fn reflect_state(app: &AppHandle, state: AssistantState) {
-    if app.state::<assistant::Assistant>().is_muted() {
+    if !app.state::<SettingsStore>().get().jarvis_enabled
+        || app.state::<assistant::Assistant>().is_muted()
+    {
         return;
     }
     let active = !matches!(state, AssistantState::Idle);
     let icon = if active { Icon::Listening } else { Icon::Idle };
-    let tip = format_tooltip(
+    let tip = format_tooltip_with_jarvis(
+        true,
         false,
         active,
         crate::updater::available_version().as_deref(),

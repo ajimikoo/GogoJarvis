@@ -4,7 +4,7 @@
 
 use crate::assistant::AssistantState;
 use crate::overlay::{Model, UpdateNotice};
-use crate::settings::{IslandStyle, IslandVisibility};
+use crate::settings::{IslandPhysics, IslandStyle, IslandVisibility};
 
 pub const ANIMATION_MS: u32 = 16;
 
@@ -30,11 +30,12 @@ pub fn frame_interval_ms(fps: u8) -> u32 {
     }
 }
 
-/// Nilai yang bergerak halus menuju target (pegas teredam sederhana).
+/// Nilai yang bergerak halus menuju target (pegas teredam gaya Apple atau eksponensial).
 #[derive(Debug, Clone, Copy)]
 pub struct Smooth {
     pub value: f32,
     pub target: f32,
+    pub vel: f32,
 }
 
 impl Smooth {
@@ -42,17 +43,41 @@ impl Smooth {
         Self {
             value: v,
             target: v,
+            vel: 0.0,
         }
     }
 
     /// Maju `dt` detik; true kalau masih bergerak.
+    #[cfg(test)]
     pub fn step(&mut self, dt: f32) -> bool {
-        self.step_to(dt, 0.4)
+        self.step_with(dt, IslandPhysics::Smooth)
+    }
+
+    pub fn step_with(&mut self, dt: f32, physics: IslandPhysics) -> bool {
+        match physics {
+            IslandPhysics::Spring => {
+                let dt = dt.min(0.035);
+                let force = (self.target - self.value) * 240.0 - self.vel * 22.0;
+                self.vel += force * dt;
+                self.value += self.vel * dt;
+                if (self.target - self.value).abs() < 0.25 && self.vel.abs() < 0.8 {
+                    self.value = self.target;
+                    self.vel = 0.0;
+                    return false;
+                }
+                true
+            }
+            IslandPhysics::Smooth => {
+                self.vel = 0.0;
+                self.step_to(dt, 0.4)
+            }
+        }
     }
 
     pub fn step_to(&mut self, dt: f32, tolerance: f32) -> bool {
         let k = 1.0 - (-dt / 0.075).exp();
         self.value += (self.target - self.value) * k;
+        self.vel = 0.0;
         if (self.target - self.value).abs() < tolerance {
             self.value = self.target;
             return false;
@@ -76,13 +101,25 @@ pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 400.0;
 pub const MINI_MAX_WIDTH: f32 = 280.0;
-pub const NOTIFY_WIDTH: f32 = 380.0;
-pub const HUD_WIDTH: f32 = 228.0;
+pub const NOTIFY_WIDTH: f32 = 396.0;
+pub const HUD_WIDTH: f32 = 232.0;
+pub const BT_HUD_WIDTH: f32 = 296.0;
+pub const HUB_WIDTH: f32 = 344.0;
+pub const SHELF_WIDTH: f32 = 448.0;
+pub const CALENDAR_WIDTH: f32 = 292.0;
+pub const DOWNLOAD_WIDTH: f32 = 274.0;
+pub const TIMER_COMPACT_WIDTH: f32 = 244.0;
+pub const TIMER_EXPANDED_WIDTH: f32 = 344.0;
+pub const SPLIT_GAP: f32 = 6.0;
+pub const SPLIT_NOTCH_SIZE: f32 = 30.0;
+pub const SPLIT_CAPSULE_SIZE: f32 = 36.0;
+pub const DROP_WIDTH: f32 = 448.0;
+pub const DROP_REACH: f32 = 88.0;
 pub const CAPSULE_TOP_GAP: f32 = 8.0;
 pub const CAPSULE_LINE_GAP: f32 = 6.0;
 pub const ISLAND_WIN_WIDTH: f32 = 600.0;
 pub const ISLAND_EAR: f32 = 14.0;
-pub const COLLAPSED_LINE_WIDTH: f32 = 80.0;
+pub const COLLAPSED_LINE_WIDTH: f32 = 84.0;
 pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 pub const COLLAPSED_LINE_HOVER_PAD_X: f32 = 10.0;
 pub const COLLAPSED_LINE_HOVER_PAD_BOTTOM: f32 = 6.0;
@@ -197,6 +234,28 @@ pub fn window_region_bounds_px(
         ((cx + half) * s).ceil() as i32,
         bottom_px,
     )
+}
+
+/// Tinggi adaptif Drop Shelf hingga 3 baris (maks 234 DIP), sisanya di-scroll.
+pub fn shelf_target_height(file_count: usize) -> f32 {
+    if file_count == 0 {
+        return 108.0;
+    }
+    let rows = file_count.div_ceil(2).min(3) as f32;
+    (56.0 + rows * 52.0 + (rows - 1.0) * 8.0).min(234.0)
+}
+
+/// Zona piksel di atas layar tempat seretan file OLE dari Explorer membuka Drop Shelf.
+pub fn drop_drag_zone_px(win_left: i32, win_top: i32, scale: f32) -> PxRect {
+    let s = scale.max(1.0);
+    let cx = ISLAND_WIN_WIDTH / 2.0;
+    let half = DROP_WIDTH / 2.0 + 18.0;
+    PxRect {
+        left: win_left + ((cx - half) * s) as i32,
+        top: win_top,
+        right: win_left + ((cx + half) * s).ceil() as i32,
+        bottom: win_top + (DROP_REACH * s).ceil() as i32,
+    }
 }
 
 /// Batas piksel layar inklusif untuk mempertahankan `line_hover` sebelum `TrackMouseEvent` aktif:
@@ -321,6 +380,50 @@ pub fn update_line_width(n: &UpdateNotice) -> f32 {
     }
 }
 
+/// Ukuran dan posisi DIP trailing detached bubble saat Split Live Activity aktif.
+pub fn split_bubble_dip_rect(
+    style: IslandStyle,
+    w_value: f32,
+    y_value: f32,
+    split_both_priv: bool,
+) -> DipRect {
+    let base = if style == IslandStyle::Capsule {
+        SPLIT_CAPSULE_SIZE
+    } else {
+        SPLIT_NOTCH_SIZE
+    };
+    let bw = if split_both_priv { base + 12.0 } else { base };
+    let bh = base;
+    let bx0 = (ISLAND_WIN_WIDTH + w_value) / 2.0 + SPLIT_GAP;
+    let by0 = match style {
+        IslandStyle::Capsule => y_value,
+        IslandStyle::Notch => 3.0,
+    };
+    DipRect {
+        left: bx0,
+        top: by0,
+        right: bx0 + bw,
+        bottom: by0 + bh,
+    }
+}
+
+pub fn split_bubble_bounds_px(
+    style: IslandStyle,
+    w_value: f32,
+    y_value: f32,
+    split_both_priv: bool,
+    scale: f32,
+) -> (i32, i32, i32, i32) {
+    let s = scale.max(1.0);
+    let r = split_bubble_dip_rect(style, w_value, y_value, split_both_priv);
+    (
+        ((r.left - 3.0) * s) as i32,
+        ((r.top - 3.0).max(0.0) * s) as i32,
+        ((r.right + 3.0) * s).ceil() as i32,
+        ((r.bottom + 3.0) * s).ceil() as i32,
+    )
+}
+
 /// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
 pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
     match (show_clock, show_battery) {
@@ -329,6 +432,22 @@ pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) 
         (false, true) => (116.0, 28.0, 14.0),
         (false, false) => (52.0, 28.0, 14.0),
     }
+}
+
+/// Ukuran pulau siaga dengan dukungan ikon privasi langsung (kamera / mikrofon).
+pub fn idle_dimensions_with_privacy(
+    show_clock: bool,
+    show_battery: bool,
+    cam: bool,
+    mic: bool,
+) -> (f32, f32, f32) {
+    let (mut w, h, r) = idle_dimensions(show_clock, show_battery);
+    if cam && mic {
+        w += 36.0;
+    } else if cam || mic {
+        w += 18.0;
+    }
+    (w, h, r)
 }
 
 /// Milidetik hingga pergantian menit berikutnya (untuk memperbarui jam tanpa polling boros).
@@ -348,14 +467,19 @@ pub enum Mode {
     None,
     CollapsedLine,
     Idle,
+    Hub,
     Compact,
     Card,
     Notify,
     HudPeek,
     Mini,
     Player,
-    /// Hitung mundur alarm/timer (saat diam dan tidak ada lagu).
+    /// Hitung mundur alarm/timer.
     Timer,
+    Stopwatch,
+    Calendar,
+    Download,
+    Shelf,
     /// Kartu "Update tersedia" dengan tombol Pasang / Nanti.
     UpdateCard,
     /// Satu baris kabar pembaruan: mengunduh, memasang, selesai, gagal.
@@ -367,6 +491,10 @@ pub enum Mode {
 impl Mode {
     pub fn is_media(self) -> bool {
         matches!(self, Self::Mini | Self::Player)
+    }
+
+    pub fn is_timer_or_sw(self) -> bool {
+        matches!(self, Self::Timer | Self::Stopwatch)
     }
 
     pub fn player_target(self) -> f32 {
@@ -384,6 +512,35 @@ impl Mode {
             _ => (self, None),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitSecondary {
+    Timer,
+    Privacy,
+}
+
+pub fn split_secondary(m: &Model, mode: Mode) -> Option<SplitSecondary> {
+    if mode != Mode::Mini {
+        return None;
+    }
+    if m.timer.is_some() || m.stopwatch.active {
+        Some(SplitSecondary::Timer)
+    } else if m.privacy_enabled && m.privacy.any_visible() {
+        Some(SplitSecondary::Privacy)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UiHints {
+    pub media_hover: bool,
+    pub idle_hover: bool,
+    pub line_hover: bool,
+    pub hub_pinned: bool,
+    pub timer_focus: bool,
+    pub shelf_drag: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,23 +562,54 @@ impl WindowMode {
     }
 }
 
+#[cfg(test)]
 pub fn mode_with_display(
     m: &Model,
     media_hover: bool,
     window: WindowMode,
     line_hover: bool,
 ) -> Mode {
+    mode_with_hints(
+        m,
+        UiHints {
+            media_hover,
+            line_hover,
+            ..Default::default()
+        },
+        window,
+    )
+}
+
+pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
+    if !m.enabled {
+        return Mode::None;
+    }
     let vis = m.effective_visibility();
     let line = window.shows_line(vis);
-    // Sapaan pembuka tidak pernah muncul di atas aplikasi layar penuh, termasuk saat garis disorot.
     let greet = window != WindowMode::Fullscreen;
-    let mode = pick_mode(m, media_hover || (line && line_hover), greet);
-    if line && !line_hover {
-        // Saat jendela hanya di-maximize, notifikasi sementara dan kabar update tetap muncul.
+    let effective_media_hover = hints.media_hover || (line && hints.line_hover);
+    let mode = pick_mode_hints(
+        m,
+        UiHints {
+            media_hover: effective_media_hover,
+            ..hints
+        },
+        greet,
+    );
+    if hints.shelf_drag && m.shelf_enabled && window != WindowMode::Fullscreen {
+        return Mode::Shelf;
+    }
+    if line && !hints.line_hover {
         if window == WindowMode::Maximized
             && matches!(
                 mode,
-                Mode::Notify | Mode::UpdateCard | Mode::UpdateLine | Mode::HudPeek
+                Mode::Notify
+                    | Mode::UpdateCard
+                    | Mode::UpdateLine
+                    | Mode::HudPeek
+                    | Mode::Download
+                    | Mode::Shelf
+                    | Mode::Calendar
             )
         {
             mode
@@ -443,6 +631,9 @@ pub fn mode_with_display(
                     | Mode::HudPeek
                     | Mode::UpdateCard
                     | Mode::UpdateLine
+                    | Mode::Download
+                    | Mode::Shelf
+                    | Mode::Calendar
             )
         };
         if keep {
@@ -454,7 +645,16 @@ pub fn mode_with_display(
         && !line
         && (matches!(
             mode,
-            Mode::Idle | Mode::Timer | Mode::HudPeek | Mode::UpdateLine | Mode::Greet
+            Mode::Idle
+                | Mode::Hub
+                | Mode::Timer
+                | Mode::Stopwatch
+                | Mode::Calendar
+                | Mode::HudPeek
+                | Mode::Download
+                | Mode::Shelf
+                | Mode::UpdateLine
+                | Mode::Greet
         ) || mode.is_media())
     {
         Mode::None
@@ -465,10 +665,17 @@ pub fn mode_with_display(
 
 #[cfg(test)]
 pub fn mode_of(m: &Model, hover: bool) -> Mode {
-    pick_mode(m, hover, true)
+    pick_mode_hints(
+        m,
+        UiHints {
+            media_hover: hover,
+            ..Default::default()
+        },
+        true,
+    )
 }
 
-fn pick_mode(m: &Model, hover: bool, greet: bool) -> Mode {
+fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
     if m.active && m.assistant.state != AssistantState::Idle {
         let asking =
             m.assistant.state == AssistantState::Listening && !m.assistant.reply.is_empty();
@@ -477,6 +684,8 @@ fn pick_mode(m: &Model, hover: bool, greet: bool) -> Mode {
         } else {
             Mode::Card
         }
+    } else if hints.shelf_drag || (m.shelf_open && m.shelf_enabled) {
+        Mode::Shelf
     } else if greet
         && m.greeting
             .as_ref()
@@ -491,20 +700,36 @@ fn pick_mode(m: &Model, hover: bool, greet: bool) -> Mode {
         .is_some_and(|h| h.until > std::time::Instant::now())
     {
         Mode::HudPeek
+    } else if m.download.is_some() {
+        Mode::Download
     } else if let Some(update) = &m.update {
         if update.is_card() {
             Mode::UpdateCard
         } else {
             Mode::UpdateLine
         }
+    } else if hints.hub_pinned {
+        Mode::Hub
+    } else if hints.timer_focus && (m.timer.is_some() || m.stopwatch.active) {
+        if m.timer.is_some() {
+            Mode::Timer
+        } else {
+            Mode::Stopwatch
+        }
     } else if m.media.is_some() {
-        if hover {
+        if hints.media_hover {
             Mode::Player
         } else {
             Mode::Mini
         }
     } else if m.timer.is_some() {
         Mode::Timer
+    } else if m.stopwatch.active {
+        Mode::Stopwatch
+    } else if m.calendar_enabled && m.calendar.is_some() {
+        Mode::Calendar
+    } else if hints.idle_hover {
+        Mode::Hub
     } else {
         Mode::Idle
     }
@@ -551,6 +776,7 @@ mod tests {
         assert_eq!(mode_of(&m, true), Mode::Player);
         m.notification = Some(crate::overlay::NotificationBanner {
             id: 1,
+            primary_id: String::new(),
             app: "Discord".into(),
             title: "Pesan baru".into(),
             body: "Halo".into(),
@@ -565,8 +791,10 @@ mod tests {
         assert_eq!(mode_of(&m, false), Mode::Card);
         // Hitung mundur tampil hanya saat diam dan tanpa lagu.
         m.timer = Some(crate::overlay::IslandTimer {
+            id: Some(1),
             label: "rapat".into(),
             due: std::time::Instant::now(),
+            paused_left: None,
             total: std::time::Duration::from_secs(600),
         });
         assert_eq!(mode_of(&m, false), Mode::Card);
@@ -657,6 +885,7 @@ mod tests {
         assert_eq!(mode_with_display(&m, false, Fullscreen, true), Mode::Idle);
         m.notification = Some(crate::overlay::NotificationBanner {
             id: 1,
+            primary_id: String::new(),
             app: "Discord".into(),
             title: "Pesan baru".into(),
             body: "Halo".into(),
@@ -701,8 +930,10 @@ mod tests {
         // Hitung mundur ikut disembunyikan di layar penuh, atau jadi garis kalau diaktifkan.
         m.media = None;
         m.timer = Some(crate::overlay::IslandTimer {
+            id: Some(2),
             label: "teh".into(),
             due: std::time::Instant::now(),
+            paused_left: None,
             total: std::time::Duration::from_secs(60),
         });
         assert_eq!(select(&m, Fullscreen, false), Mode::None);
@@ -732,6 +963,7 @@ mod tests {
         assert_eq!(select(&m, Maximized, false), Mode::CollapsedLine);
         m.notification = Some(crate::overlay::NotificationBanner {
             id: 1,
+            primary_id: String::new(),
             app: "Jarvis".into(),
             title: "Hai".into(),
             body: String::new(),
@@ -778,6 +1010,7 @@ mod tests {
 
         m.notification = Some(crate::overlay::NotificationBanner {
             id: 2,
+            primary_id: String::new(),
             app: "WhatsApp".into(),
             title: "Pesan".into(),
             body: "Halo".into(),
@@ -918,5 +1151,54 @@ mod tests {
         assert_eq!(frame_interval_ms(60), 16);
         assert_eq!(frame_interval_ms(30), 33);
         assert_eq!(frame_interval_ms(15), 67);
+    }
+
+    #[test]
+    fn spring_physics_settles_and_split_hub_shelf_modes_work() {
+        let mut spring = Smooth::new(100.0);
+        spring.target = 340.0;
+        let mut frames = 0;
+        while spring.step_with(1.0 / 60.0, IslandPhysics::Spring) {
+            frames += 1;
+            assert!(frames < 120, "spring tidak kunjung stabil");
+        }
+        assert_eq!(spring.value, 340.0);
+
+        let mut m = Model::default();
+        let hub_hints = UiHints {
+            idle_hover: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            mode_with_hints(&m, hub_hints, WindowMode::Normal),
+            Mode::Hub
+        );
+
+        m.media = Some(NowPlaying::default());
+        m.privacy.mic_apps = vec!["Discord".into()];
+        assert_eq!(
+            split_secondary(&m, Mode::Mini),
+            Some(SplitSecondary::Privacy)
+        );
+        m.timer = Some(crate::overlay::IslandTimer {
+            id: Some(7),
+            label: "Fokus".into(),
+            due: std::time::Instant::now(),
+            paused_left: None,
+            total: std::time::Duration::from_secs(300),
+        });
+        assert_eq!(split_secondary(&m, Mode::Mini), Some(SplitSecondary::Timer));
+
+        m.shelf_open = true;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Shelf
+        );
+
+        m.enabled = false;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::None
+        );
     }
 }

@@ -156,16 +156,29 @@ fn emit(app: &AppHandle, payload: &StatePayload) {
 /// Kalau Jarvis sedang berpikir atau bicara, sesi itu langsung dipotong (barge-in):
 /// sesi baru membuat `alive()` sesi lama jadi false, jadi suaranya berhenti dalam ~30 ms.
 pub fn talk_now(app: &AppHandle) {
-    if app.state::<Assistant>().is_muted() {
+    let assistant = app.state::<Assistant>();
+    if !app.state::<SettingsStore>().get().jarvis_enabled || assistant.is_muted() {
         return;
     }
-    let interrupted = app.state::<Assistant>().is_busy();
+    let interrupted = assistant.is_busy();
     app.state::<Ear>().arm();
     listening(app, "");
     if interrupted {
         log::info!("pintasan ditekan saat GogoJarvis sibuk: sesi dipotong");
     }
     voice::chime(app);
+}
+
+/// Mulai sesi perintah suara langsung dari interaksi Dynamic Island (mengaktifkan mic bila sedang bisu).
+pub fn talk_from_island(app: &AppHandle) {
+    if !app.state::<SettingsStore>().get().jarvis_enabled {
+        crate::windows::show_settings(app);
+        return;
+    }
+    if app.state::<Assistant>().is_muted() && crate::tray::set_muted(app, false).is_err() {
+        return;
+    }
+    talk_now(app);
 }
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
@@ -279,6 +292,54 @@ pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
             decide(app, &command, settings, on_sentence, alive)
         },
     );
+}
+
+/// Kirim isi berkas dari Drop Shelf ke Jarvis AI untuk dirangkum, atau buka aman bila biner.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn ask_about_shelf_file(app: &AppHandle, path: std::path::PathBuf, name: String) {
+    let settings = app.state::<SettingsStore>().get();
+    let extracted = crate::shelf::extract_text_preview(&path);
+    match extracted {
+        Ok(Some(preview)) if settings.jarvis_enabled && brain::configured(&settings) => {
+            let assistant = app.state::<Assistant>();
+            assistant.dictating.store(false, Ordering::SeqCst);
+            let gen = assistant.next_generation();
+            let prompt = if settings.language == "en" {
+                format!(
+                    "Summarize the key points of the file \"{name}\" concisely in English:\n\n{preview}"
+                )
+            } else {
+                format!(
+                    "Ringkas poin utama isi berkas \"{name}\" secara singkat dan jelas dalam Bahasa Indonesia:\n\n{preview}"
+                )
+            };
+            spawn_response(
+                app,
+                format!("Drop Shelf: {name}"),
+                gen,
+                move |app, settings, on_sentence, alive| {
+                    let mut out = brain::ask_streaming(app, &prompt, settings, on_sentence, alive);
+                    out.action = Some(format!("Drop Shelf · {name}"));
+                    out.skip_remember = true;
+                    (out, false)
+                },
+            );
+        }
+        Ok(_) if crate::shelf::can_safe_open(&path) => {
+            if let Some(s) = path.to_str() {
+                if let Err(e) = crate::hands::system::shell_open(s) {
+                    say(app, &e);
+                }
+            }
+        }
+        Ok(_) => {
+            say(
+                app,
+                &format!("Berkas \"{name}\" butuh API key AI di Pengaturan untuk dirangkum."),
+            );
+        }
+        Err(msg) => say(app, &msg),
+    }
 }
 
 fn spawn_response<F>(app: &AppHandle, heard: String, gen: u64, work: F)

@@ -55,6 +55,8 @@ pub struct NowPlaying {
     pub source: String,
     /// Sumbernya Spotify (warna indikator di pulau).
     pub spotify: bool,
+    /// Warna aksen adaptif dari sampul album (RGB 24-bit, kontras aman di hitam).
+    pub accent: u32,
     pub title: String,
     pub artist: String,
     pub playing: bool,
@@ -66,10 +68,53 @@ pub struct NowPlaying {
     pub artwork: Option<Arc<Artwork>>,
 }
 
+/// Ekstrak warna aksen dominan yang cerah dan kontras dari piksel sampul album BGRA.
+pub fn dominant_accent(artwork: Option<&Artwork>, spotify: bool) -> u32 {
+    let fallback = if spotify { 0x30D158 } else { 0x6298EA };
+    let Some(art) = artwork else {
+        return fallback;
+    };
+    if art.pixels.len() < 4 {
+        return fallback;
+    }
+    let mut best: Option<(f32, u8, u8, u8)> = None;
+    let step = (art.pixels.len() / 4 / 256).max(1) * 4;
+    for px in art.pixels.chunks_exact(step) {
+        let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+        if a < 64 {
+            continue;
+        }
+        let max_c = r.max(g).max(b);
+        let min_c = r.min(g).min(b);
+        let chroma = f32::from(max_c - min_c);
+        if max_c < 35 {
+            continue;
+        }
+        let sat = chroma / f32::from(max_c.max(1));
+        let weight = chroma * (0.4 + sat);
+        if best.map_or(true, |(bw, ..)| weight > bw) {
+            best = Some((weight, r, g, b));
+        }
+    }
+    let Some((_, mut r, mut g, mut b)) = best else {
+        return fallback;
+    };
+    // Tingkatkan kecerahan agar tetap terbaca jelas di atas latar #000000.
+    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    if luma < 115.0 {
+        let boost = (132.0 / luma.max(24.0)).min(3.5);
+        r = (f32::from(r) * boost + 28.0).clamp(0.0, 255.0) as u8;
+        g = (f32::from(g) * boost + 28.0).clamp(0.0, 255.0) as u8;
+        b = (f32::from(b) * boost + 28.0).clamp(0.0, 255.0) as u8;
+    }
+    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
 impl NowPlaying {
     /// Sama secara tampilan (posisi lagu diabaikan, overlay menghitungnya sendiri).
     fn same_view(&self, other: &Self) -> bool {
         self.source == other.source
+            && self.accent == other.accent
             && self.title == other.title
             && self.artist == other.artist
             && self.playing == other.playing
@@ -90,7 +135,7 @@ pub fn start(app: &AppHandle) {
         let mut why = Wake::Settings;
         loop {
             let s = app.state::<SettingsStore>().get();
-            let enabled = s.island_media;
+            let enabled = s.island_enabled && s.island_media;
             if !enabled {
                 reader.stop();
             } else if matches!(why, Wake::Session | Wake::Settings) {
@@ -370,10 +415,12 @@ mod imp {
                 }
                 self.track = Some(track);
             }
+            let accent = super::dominant_accent(self.artwork.as_deref(), spotify);
             let (position_ms, duration_ms) = timeline(s, playing);
             Some(NowPlaying {
                 source,
                 spotify,
+                accent,
                 title,
                 artist,
                 playing,
@@ -641,5 +688,20 @@ mod tests {
         assert!(changed(Some(&last), Some(&next)));
         assert!(changed(Some(&last), None));
         assert!(!changed(None, None));
+    }
+
+    #[test]
+    fn extracts_bright_dominant_accent_or_fallback() {
+        assert_eq!(dominant_accent(None, true), 0x30D158);
+        assert_eq!(dominant_accent(None, false), 0x6298EA);
+        let red_dark = Artwork {
+            side: 2,
+            pixels: vec![
+                10, 12, 90, 255, 10, 12, 90, 255, 10, 12, 90, 255, 10, 12, 90, 255,
+            ],
+        };
+        let accent = dominant_accent(Some(&red_dark), false);
+        assert_ne!(accent, 0x6298EA);
+        assert!(((accent >> 16) & 0xff) > 150);
     }
 }

@@ -460,8 +460,97 @@ fn mark_today() {
     }
 }
 
+static CAL_WAKE: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<()>>> =
+    std::sync::OnceLock::new();
+
+pub fn wake_calendar_watch() {
+    if let Some(tx) = CAL_WAKE.get() {
+        let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(());
+    }
+}
+
+/// Pilih acara iCal terdekat hari ini yang mulai dalam 1..=15 menit ke depan.
+pub fn upcoming_calendar_event(
+    events: &[Event],
+    now: chrono::DateTime<Local>,
+) -> Option<crate::overlay::CalendarEvent> {
+    let today = now.date_naive();
+    let now_ts = now.timestamp();
+    let mut best: Option<(i64, String)> = None;
+    for ev in events {
+        let Some((h, m)) = ev.time else { continue };
+        let Some(naive) = today.and_hms_opt(h, m, 0) else {
+            continue;
+        };
+        let dt = Local
+            .from_local_datetime(&naive)
+            .earliest()
+            .or_else(|| Local.from_local_datetime(&naive).latest())?;
+        let ts = dt.timestamp();
+        let diff = ts - now_ts;
+        if (0..=900).contains(&diff) && best.as_ref().map_or(true, |(bts, _)| ts < *bts) {
+            best = Some((ts, ev.title.clone()));
+        }
+    }
+    best.map(|(starts_at_epoch, title)| crate::overlay::CalendarEvent {
+        title,
+        starts_at_epoch,
+    })
+}
+
+/// Pantau URL kalender iCal (bila diisi) dan tampilkan pengingat rapat 15 menit sebelumnya.
+pub fn start_calendar_watch(app: &AppHandle) {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let _ = CAL_WAKE.set(std::sync::Mutex::new(tx));
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("jarvis-calendar".into())
+        .spawn(move || {
+            let mut cached_url = String::new();
+            let mut cached_events: Vec<Event> = Vec::new();
+            let mut last_fetch: Option<std::time::Instant> = None;
+
+            loop {
+                let s = app.state::<SettingsStore>().get();
+                let url = s.briefing_calendar.trim().to_string();
+                let active = s.island_enabled && s.island_calendar && !url.is_empty();
+                if !active {
+                    cached_events.clear();
+                    last_fetch = None;
+                    crate::overlay::set_calendar(None);
+                    if rx.recv().is_err() {
+                        return;
+                    }
+                    while rx.try_recv().is_ok() {}
+                    continue;
+                }
+                let stale = url != cached_url
+                    || last_fetch.map_or(true, |t| t.elapsed() >= Duration::from_secs(900));
+                if stale {
+                    if let Some(ics) = tauri::async_runtime::block_on(get(&url)) {
+                        if ics.contains("BEGIN:VCALENDAR") {
+                            cached_events = events_on(&ics, Local::now().date_naive());
+                            cached_url = url;
+                            last_fetch = Some(std::time::Instant::now());
+                        }
+                    } else {
+                        last_fetch = Some(std::time::Instant::now());
+                    }
+                }
+                crate::overlay::set_calendar(upcoming_calendar_event(&cached_events, Local::now()));
+                match rx.recv_timeout(Duration::from_secs(30)) {
+                    Ok(()) => while rx.try_recv().is_ok() {},
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        })
+        .ok();
+}
+
 /// Cek tiap 5 menit; bacakan sekali sehari di pagi hari saat Jarvis sedang diam.
 pub fn start(app: &AppHandle) {
+    start_calendar_watch(app);
     let app = app.clone();
     std::thread::spawn(move || {
         // Beri waktu Windows dan Jarvis selesai menyala.
@@ -470,7 +559,8 @@ pub fn start(app: &AppHandle) {
             let s = app.state::<SettingsStore>().get();
             let hour = Local::now().hour();
             let a = app.state::<crate::assistant::Assistant>();
-            if s.briefing_auto
+            if s.jarvis_enabled
+                && s.briefing_auto
                 && (5..11).contains(&hour)
                 && !already_today()
                 && !a.is_muted()
