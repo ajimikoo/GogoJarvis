@@ -435,6 +435,15 @@ pub fn set_privacy_apps(cam_apps: Vec<String>, mic_apps: Vec<String>) {
     });
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn dismiss_privacy() {
+    update(|m| {
+        if m.privacy.any_visible() {
+            m.privacy.dismissed_sig = Some(m.privacy.signature());
+        }
+    });
+}
+
 pub fn set_download(notice: Option<DownloadNotice>) {
     let same = model().lock().unwrap().download == notice;
     if !same {

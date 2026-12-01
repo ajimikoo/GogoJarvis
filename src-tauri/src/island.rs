@@ -77,37 +77,63 @@ pub fn dominant_accent(artwork: Option<&Artwork>, spotify: bool) -> u32 {
     if art.pixels.len() < 4 {
         return fallback;
     }
-    let mut best: Option<(f32, u8, u8, u8)> = None;
+    let mut buckets = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 12];
     let step = (art.pixels.len() / 4 / 256).max(1) * 4;
     for px in art.pixels.chunks_exact(step) {
-        let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+        let a = px[3];
         if a < 64 {
             continue;
         }
+        let af = f32::from(a) / 255.0;
+        let r = (f32::from(px[2]) / af).min(255.0);
+        let g = (f32::from(px[1]) / af).min(255.0);
+        let b = (f32::from(px[0]) / af).min(255.0);
         let max_c = r.max(g).max(b);
         let min_c = r.min(g).min(b);
-        let chroma = f32::from(max_c - min_c);
-        if max_c < 35 {
+        let chroma = max_c - min_c;
+        if max_c < 32.0 || chroma < 18.0 {
             continue;
         }
-        let sat = chroma / f32::from(max_c.max(1));
-        let weight = chroma * (0.4 + sat);
-        if best.map_or(true, |(bw, ..)| weight > bw) {
-            best = Some((weight, r, g, b));
+        let mut hue = if (max_c - r).abs() < f32::EPSILON {
+            ((g - b) / chroma).rem_euclid(6.0)
+        } else if (max_c - g).abs() < f32::EPSILON {
+            (b - r) / chroma + 2.0
+        } else {
+            (r - g) / chroma + 4.0
+        };
+        if hue < 0.0 {
+            hue += 6.0;
         }
+        let idx = ((hue * 2.0).floor() as usize).min(11);
+        let sat = chroma / max_c.max(1.0);
+        let weight = chroma * (0.35 + sat);
+        let bkt = &mut buckets[idx];
+        bkt.0 += weight;
+        bkt.1 += r * weight;
+        bkt.2 += g * weight;
+        bkt.3 += b * weight;
     }
-    let Some((_, mut r, mut g, mut b)) = best else {
+    let Some(&(best_w, sr, sg, sb)) = buckets
+        .iter()
+        .filter(|b| b.0 > 0.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+    else {
         return fallback;
     };
+    let mut r = sr / best_w;
+    let mut g = sg / best_w;
+    let mut b = sb / best_w;
     // Tingkatkan kecerahan agar tetap terbaca jelas di atas latar #000000.
-    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
-    if luma < 115.0 {
-        let boost = (132.0 / luma.max(24.0)).min(3.5);
-        r = (f32::from(r) * boost + 28.0).clamp(0.0, 255.0) as u8;
-        g = (f32::from(g) * boost + 28.0).clamp(0.0, 255.0) as u8;
-        b = (f32::from(b) * boost + 28.0).clamp(0.0, 255.0) as u8;
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if luma < 120.0 {
+        let boost = (138.0 / luma.max(24.0)).min(3.5);
+        r = (r * boost + 24.0).clamp(0.0, 255.0);
+        g = (g * boost + 24.0).clamp(0.0, 255.0);
+        b = (b * boost + 24.0).clamp(0.0, 255.0);
     }
-    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+    (u32::from(r.round() as u8) << 16)
+        | (u32::from(g.round() as u8) << 8)
+        | u32::from(b.round() as u8)
 }
 
 impl NowPlaying {
@@ -703,5 +729,23 @@ mod tests {
         let accent = dominant_accent(Some(&red_dark), false);
         assert_ne!(accent, 0x6298EA);
         assert!(((accent >> 16) & 0xff) > 150);
+
+        // 1 piksel noise hijau tidak boleh mengalahkan mayoritas piksel biru.
+        let mut blue_with_noise = Vec::with_capacity(16 * 4);
+        for _ in 0..15 {
+            blue_with_noise.extend_from_slice(&[220, 110, 30, 255]);
+        }
+        blue_with_noise.extend_from_slice(&[20, 250, 20, 255]);
+        let mixed = Artwork {
+            side: 4,
+            pixels: blue_with_noise,
+        };
+        let mixed_accent = dominant_accent(Some(&mixed), false);
+        let mr = (mixed_accent >> 16) & 0xff;
+        let mb = mixed_accent & 0xff;
+        assert!(
+            mb > mr,
+            "expected blue dominant accent, got {mixed_accent:#08x}"
+        );
     }
 }
