@@ -162,16 +162,14 @@ pub fn handle(
                 }
             }
             Some(CompoundPlan::All(steps)) => return run_steps(steps, settings, alive),
-            Some(CompoundPlan::Mixed { local, remainder }) => {
-                if !keep_single {
-                    let mut out = run_steps(local, settings, alive);
-                    if out.confirm.is_none() && out.after.is_none() {
-                        out.remainder = Some(remainder);
-                    }
-                    return out;
+            Some(CompoundPlan::Mixed { local, remainder }) if !keep_single => {
+                let mut out = run_steps(local, settings, alive);
+                if out.confirm.is_none() && out.after.is_none() {
+                    out.remainder = Some(remainder);
                 }
+                return out;
             }
-            None => {}
+            Some(CompoundPlan::Mixed { .. }) | None => {}
         }
     }
 

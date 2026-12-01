@@ -9,26 +9,26 @@ button, input, select { font: inherit; color: inherit; }
 .muted { color: var(--text-2); }
 
 .app { display: grid; grid-template-columns: 244px minmax(0, 1fr); height: 100%; }
-.side { border-right: 1px solid var(--border); padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; background: var(--bg-muted); overflow: hidden; }
-.brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 6px; }
+.side { border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--bg-muted); overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 4px; }
 .brand b { font-size: 17px; font-weight: 600; }
-.logo { width: 34px; height: 34px; flex: none; display: block; }
+.logo { width: 30px; height: 30px; flex: none; display: block; }
 .search-wrap { padding: 0 2px; }
-.search-input { width: 100%; height: 34px; font-size: 13px; }
-.side-nav { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 4px; }
-.nav-section { display: flex; flex-direction: column; gap: 6px; }
-.nav-section.sep { padding-top: 14px; border-top: 1px solid var(--border); }
+.search-input { width: 100%; height: 32px; font-size: 13px; }
+.side-nav { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.nav-section { display: flex; flex-direction: column; gap: 4px; }
+.nav-section.sep { padding-top: 10px; border-top: 1px solid var(--border); }
 .nav-title { padding: 0 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-2); }
-.nav-list { display: flex; flex-direction: column; gap: 3px; margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--border); }
-.nav { position: relative; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-inner); background: transparent; cursor: pointer; text-align: left; color: var(--text-2); font-weight: 500; font-size: 13px; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.nav-list { display: flex; flex-direction: column; gap: 2px; margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--border); }
+.nav { position: relative; height: 29px; padding: 0 10px; border: 0; border-radius: var(--r-inner); background: transparent; cursor: pointer; text-align: left; color: var(--text-2); font-weight: 500; font-size: 13px; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
 .nav:hover { background: var(--hover); color: var(--text-1); }
 .nav[aria-selected="true"] { background: var(--bg-surface); color: var(--text-1); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border-strong); }
-.nav[aria-selected="true"]::before { content: ""; position: absolute; left: -11px; top: 7px; bottom: 7px; width: 2.5px; border-radius: 9999px; background: var(--accent); }
-.side-foot { margin-top: auto; padding: 10px; border-radius: var(--r-el); border: 1px solid var(--border); background: var(--bg-surface); display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.nav[aria-selected="true"]::before { content: ""; position: absolute; left: -11px; top: 6px; bottom: 6px; width: 2.5px; border-radius: 9999px; background: var(--accent); }
+.side-foot { margin-top: auto; padding: 8px 10px; border-radius: var(--r-el); border: 1px solid var(--border); background: var(--bg-surface); display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2); }
 .side-foot b { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-1); }
 .dot { width: 7px; height: 7px; border-radius: 9999px; background: var(--success); display: inline-block; }
 
-.main { padding: 24px 28px; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 18px; }
+.main { padding: 24px 28px; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; display: flex; flex-direction: column; gap: 18px; }
 .panel { display: flex; flex-direction: column; gap: 18px; max-width: 780px; }
 .p-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 780px; }
 .p-head > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }

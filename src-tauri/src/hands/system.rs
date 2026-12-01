@@ -975,12 +975,14 @@ fn with_primary_physical_monitor<T>(
             return Err("dxva2.dll tidak tersedia".into());
         }
         let result = (|| -> Result<T, String> {
-            let p_count =
-                GetProcAddress(lib, b"GetNumberOfPhysicalMonitorsFromHMONITOR\0".as_ptr())
-                    .ok_or("API monitor tidak ditemukan")?;
-            let p_list = GetProcAddress(lib, b"GetPhysicalMonitorsFromHMONITOR\0".as_ptr())
+            let p_count = GetProcAddress(
+                lib,
+                c"GetNumberOfPhysicalMonitorsFromHMONITOR".as_ptr().cast(),
+            )
+            .ok_or("API monitor tidak ditemukan")?;
+            let p_list = GetProcAddress(lib, c"GetPhysicalMonitorsFromHMONITOR".as_ptr().cast())
                 .ok_or("API monitor tidak ditemukan")?;
-            let p_destroy = GetProcAddress(lib, b"DestroyPhysicalMonitors\0".as_ptr())
+            let p_destroy = GetProcAddress(lib, c"DestroyPhysicalMonitors".as_ptr().cast())
                 .ok_or("API monitor tidak ditemukan")?;
             let get_count: GetCountFn =
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, GetCountFn>(p_count);
@@ -1019,7 +1021,7 @@ fn ddc_get_brightness() -> Result<u8, String> {
     type GetBrightnessFn = unsafe extern "system" fn(HANDLE, *mut u32, *mut u32, *mut u32) -> i32;
 
     with_primary_physical_monitor(|mon, lib| unsafe {
-        let proc = GetProcAddress(lib, b"GetMonitorBrightness\0".as_ptr())
+        let proc = GetProcAddress(lib, c"GetMonitorBrightness".as_ptr().cast())
             .ok_or("GetMonitorBrightness tidak ditemukan")?;
         let get_fn: GetBrightnessFn =
             std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBrightnessFn>(proc);
@@ -1040,9 +1042,9 @@ fn ddc_set_brightness(target: u8) -> Result<(), String> {
     type SetBrightnessFn = unsafe extern "system" fn(HANDLE, u32) -> i32;
 
     with_primary_physical_monitor(|mon, lib| unsafe {
-        let p_get = GetProcAddress(lib, b"GetMonitorBrightness\0".as_ptr())
+        let p_get = GetProcAddress(lib, c"GetMonitorBrightness".as_ptr().cast())
             .ok_or("GetMonitorBrightness tidak ditemukan")?;
-        let p_set = GetProcAddress(lib, b"SetMonitorBrightness\0".as_ptr())
+        let p_set = GetProcAddress(lib, c"SetMonitorBrightness".as_ptr().cast())
             .ok_or("SetMonitorBrightness tidak ditemukan")?;
         let get_fn: GetBrightnessFn =
             std::mem::transmute::<unsafe extern "system" fn() -> isize, GetBrightnessFn>(p_get);
