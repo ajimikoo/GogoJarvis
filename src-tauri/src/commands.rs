@@ -338,7 +338,7 @@ pub async fn briefing_now(app: AppHandle) -> Result<(), String> {
 
 // ---------- Nada dering alarm kustom ----------
 
-fn ringtones_dir() -> std::path::PathBuf {
+pub(crate) fn ringtones_dir() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)

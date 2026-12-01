@@ -960,6 +960,7 @@ document.querySelectorAll(".nav").forEach((n) =>
     $("settings_search").value = "";
     closeAllSelects();
     applyLayout();
+    $("main_content").scrollTop = 0;
     if (n.dataset.tab === "input") loadMics();
     if (n.dataset.tab === "voice") loadVoiceStatus();
     if (n.dataset.tab === "history") loadHistory();

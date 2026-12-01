@@ -395,7 +395,7 @@ fn play_mci_audio(path: &Path, volume_pct: u8, alive: &impl Fn() -> bool) -> boo
         if lib.is_null() {
             return false;
         }
-        let Some(proc) = GetProcAddress(lib, b"mciSendStringW\0".as_ptr()) else {
+        let Some(proc) = GetProcAddress(lib, c"mciSendStringW".as_ptr().cast()) else {
             let _ = FreeLibrary(lib);
             return false;
         };

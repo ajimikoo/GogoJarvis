@@ -23,13 +23,13 @@ pub const WHISPER_MODELS: [ModelSpec; 2] = [
     ModelSpec {
         key: "base",
         file: "ggml-base-q5_1.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
         approx_mb: 60,
     },
     ModelSpec {
         key: "small",
         file: "ggml-small-q5_1.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
         approx_mb: 190,
     },
 ];
@@ -110,7 +110,7 @@ pub const VOICES: [ModelSpec; 3] = [
     ModelSpec {
         key: "voice-id",
         file: "id_ID-news_tts-medium.onnx",
-        url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx",
+        url: "https://huggingface.co/rhasspy/piper-voices/resolve/a2a2ad2739cb8a08e4fca97d6d08cd635d8333b7/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx",
         approx_mb: 63,
     },
     ModelSpec {
@@ -222,19 +222,73 @@ pub fn is_installed(app: &AppHandle, key: &str) -> bool {
     true
 }
 
-/// Ukuran persis untuk rilis GitHub yang dipin, mencegah file korup/terpotong.
-fn expected_bytes(key: &str) -> Option<u64> {
-    match key {
-        "piper" => Some(22_477_236),
-        "oww-mel" => Some(1_087_958),
-        "oww-embed" => Some(1_326_578),
-        "wake-hey-jarvis" => Some(1_271_370),
-        "wake-hey-jarvis-v2" => Some(7_406_177),
-        "wake-hey-luna" => Some(206_975),
-        "wake-alexa" => Some(854_246),
-        "wake-hey-mycroft" => Some(857_691),
-        "wake-hey-rhasspy" => Some(204_081),
-        "silero-vad" => Some(1_250_932),
+/// Ukuran persis dan SHA-256 hex untuk semua aset model & konfigurasi yang dipin.
+fn expected_asset(key: &str, is_json: bool) -> Option<(u64, &'static str)> {
+    match (key, is_json) {
+        ("base", false) => Some((
+            59_707_625,
+            "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+        )),
+        ("small", false) => Some((
+            190_085_487,
+            "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        )),
+        ("piper", false) => Some((
+            22_477_236,
+            "f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea",
+        )),
+        ("oww-mel", false) => Some((
+            1_087_958,
+            "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+        )),
+        ("oww-embed", false) => Some((
+            1_326_578,
+            "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
+        )),
+        ("wake-hey-jarvis", false) => Some((
+            1_271_370,
+            "94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb",
+        )),
+        ("wake-hey-jarvis-v2", false) => Some((
+            7_406_177,
+            "8b554c50809888ac14f67fa21acc3bd85e58f5678ee4f2be5d0041f9a2e62843",
+        )),
+        ("wake-hey-luna", false) => Some((
+            206_975,
+            "e925e442c91e1d4db89951930a04cf8de9ede90eb634cbe1c3e9905db7db8013",
+        )),
+        ("wake-alexa", false) => Some((
+            854_246,
+            "6ff566a01d12670e8d9e3c59da32651db1575d17272a601b7f8a39283dfbae3e",
+        )),
+        ("silero-vad", false) => Some((
+            1_250_932,
+            "59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b",
+        )),
+        ("voice-id", false) => Some((
+            62_950_044,
+            "ed8f02aa593f7af6b19acbdb8142e0da0dd72f46194eb33d38e0eb10a52597e8",
+        )),
+        ("voice-id", true) => Some((
+            5_050,
+            "1ef677072668a5e172e0759b1d3871f129009d1167f093325a17607f7add5ad7",
+        )),
+        ("voice-en-gb", false) => Some((
+            63_201_294,
+            "0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330",
+        )),
+        ("voice-en-gb", true) => Some((
+            4_888,
+            "c0f0d124e5895c00e7c03b35dcc8287f319a6998a365b182deb5c8e752ee8c1e",
+        )),
+        ("voice-en-us", false) => Some((
+            63_201_294,
+            "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+        )),
+        ("voice-en-us", true) => Some((
+            4_885,
+            "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
+        )),
         _ => None,
     }
 }
@@ -311,9 +365,32 @@ async fn download_piper(app: AppHandle) -> Result<(), String> {
     let out = dir(&app);
     let zp = zip_path.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        const MAX_ENTRIES: usize = 1024;
+        const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+        const MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
         let file = std::fs::File::open(&zp).map_err(|e| e.to_string())?;
         let mut archive =
             zip::ZipArchive::new(file).map_err(|e| format!("Zip Piper rusak: {e}"))?;
+        if archive.len() > MAX_ENTRIES {
+            return Err("Arsip Piper melebihi batas jumlah berkas.".into());
+        }
+        let mut total_bytes: u64 = 0;
+        for idx in 0..archive.len() {
+            let entry = archive
+                .by_index(idx)
+                .map_err(|e| format!("Zip Piper rusak: {e}"))?;
+            if entry.enclosed_name().is_none() {
+                return Err("Path berkas zip Piper tidak aman.".into());
+            }
+            let sz = entry.size();
+            if sz > MAX_ENTRY_BYTES {
+                return Err("Berkas di dalam zip Piper terlalu besar.".into());
+            }
+            total_bytes = total_bytes.saturating_add(sz);
+            if total_bytes > MAX_TOTAL_BYTES {
+                return Err("Total ukuran ekstrak zip Piper melebihi batas aman.".into());
+            }
+        }
         archive
             .extract(&out)
             .map_err(|e| format!("Piper tidak bisa diekstrak: {e}"))
@@ -356,21 +433,43 @@ async fn fetch(
         );
     };
 
+    let is_sidecar_json = target.extension().is_some_and(|e| e == "json");
+    let expected = expected_asset(spec.key, is_sidecar_json);
+
     let mut attempt = 0;
     let result = loop {
         attempt += 1;
-        match fetch_once(from, &spec, &part, &emit).await {
+        match fetch_once(from, &spec, &part, expected.map(|(b, _)| b), &emit).await {
             Ok(downloaded) => {
-                // Pastikan ukuran cocok untuk berkas rilis yang dipin (tidak termasuk .json).
-                let is_sidecar_json = target.extension().is_some_and(|e| e == "json");
-                if !is_sidecar_json {
-                    if let Some(expected) = expected_bytes(spec.key) {
-                        if downloaded != expected {
+                if let Some((expected_size, expected_sha)) = expected {
+                    if downloaded != expected_size {
+                        break Err((
+                            format!(
+                                "Ukuran berkas {} tidak sesuai ({downloaded} != {expected_size} byte), kemungkinan unduhan korup.",
+                                spec.file
+                            ),
+                            false,
+                        ));
+                    }
+                    let verify_path = part.clone();
+                    let verify_res = tokio::task::spawn_blocking(move || sha256_file(&verify_path))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.map_err(|e| e.to_string()));
+                    match verify_res {
+                        Ok(actual_sha) if actual_sha == expected_sha => {}
+                        Ok(_) => {
                             break Err((
                                 format!(
-                                    "Ukuran berkas {} tidak sesuai ({downloaded} != {expected} byte), kemungkinan unduhan korup.",
+                                    "Checksum SHA-256 {} tidak cocok, unduhan korup atau dimodifikasi.",
                                     spec.file
                                 ),
+                                false,
+                            ));
+                        }
+                        Err(e) => {
+                            break Err((
+                                format!("Gagal memverifikasi SHA-256 {}: {e}", spec.file),
                                 false,
                             ));
                         }
@@ -412,6 +511,7 @@ async fn fetch_once(
     from: &str,
     spec: &ModelSpec,
     part: &std::path::Path,
+    expected_len: Option<u64>,
     emit: &impl Fn(u64, Option<u64>, bool, Option<String>),
 ) -> Result<u64, Fetch> {
     use std::time::{Duration, Instant};
@@ -420,10 +520,15 @@ async fn fetch_once(
             .await
             .map_err(|e| Fetch::Fatal(format!("Folder model tidak bisa dibuat: {e}")))?;
     }
-    let have = tokio::fs::metadata(part)
+    let raw_have = tokio::fs::metadata(part)
         .await
         .map(|m| m.len())
         .unwrap_or(0);
+    // Jika file `.part` sudah sama/melebihi ukuran target (mis. korup), mulai ulang dari nol.
+    let have = match expected_len {
+        Some(exp) if raw_have >= exp => 0,
+        _ => raw_have,
+    };
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
@@ -493,6 +598,146 @@ async fn fetch_once(
     Ok(downloaded)
 }
 
+/// Implementasi ringkas SHA-256 (FIPS 180-4) tanpa dependensi eksternal agar verifikasi integritas tetap jalan offline.
+struct Sha256 {
+    state: [u32; 8],
+    len_bits: u64,
+    buf: [u8; 64],
+    buf_len: usize,
+}
+
+impl Sha256 {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            len_bits: 0,
+            buf: [0; 64],
+            buf_len: 0,
+        }
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for (i, chunk) in block.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        for (&k, &word) in Self::K.iter().zip(w.iter()) {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        let next = [a, b, c, d, e, f, g, h];
+        for (acc, delta) in self.state.iter_mut().zip(next) {
+            *acc = acc.wrapping_add(delta);
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.len_bits = self.len_bits.wrapping_add((data.len() as u64) * 8);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            let take = need.min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                self.compress(&block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            self.compress(&block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let len_bits = self.len_bits;
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..].fill(0);
+            let block = self.buf;
+            self.compress(&block);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&len_bits.to_be_bytes());
+        let block = self.buf;
+        self.compress(&block);
+
+        let mut out = String::with_capacity(64);
+        for word in self.state {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{word:08x}");
+        }
+        out
+    }
+}
+
+fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +754,55 @@ mod tests {
         assert_eq!(spec(HEY_LUNA).file, "wake-hey-luna.onnx");
         assert!(is_prebuilt_wake(HEY_JARVIS_V2));
         assert_eq!(spec(HEY_JARVIS_V2).file, "wake-hey-jarvis-v2.onnx");
-        assert_eq!(expected_bytes(HEY_LUNA), Some(206_975));
+        assert_eq!(
+            expected_asset(HEY_LUNA, false).map(|(b, _)| b),
+            Some(206_975)
+        );
+    }
+
+    #[test]
+    fn sha256_matches_nist_vectors() {
+        let hash = |b: &[u8]| {
+            let mut h = Sha256::new();
+            h.update(b);
+            h.finalize_hex()
+        };
+        assert_eq!(
+            hash(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hash(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            hash(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn all_models_are_pinned_with_size_and_sha256() {
+        for m in all() {
+            let resolved = url(&m);
+            assert!(
+                !resolved.contains("/resolve/main/"),
+                "URL {} masih memakai branch mutable main",
+                m.key
+            );
+            let (bytes, sha) = expected_asset(m.key, false)
+                .unwrap_or_else(|| panic!("model {} belum punya ukuran & sha256", m.key));
+            assert!(bytes > 0);
+            assert_eq!(sha.len(), 64);
+            assert!(sha
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+            if m.key.starts_with("voice-") {
+                let (j_bytes, j_sha) = expected_asset(m.key, true)
+                    .unwrap_or_else(|| panic!("config json {} belum punya ukuran & sha256", m.key));
+                assert!(j_bytes > 0);
+                assert_eq!(j_sha.len(), 64);
+            }
+        }
     }
 }

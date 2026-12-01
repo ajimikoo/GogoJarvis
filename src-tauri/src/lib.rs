@@ -146,7 +146,6 @@ pub fn run() {
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
         })
-        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
@@ -187,7 +186,6 @@ pub fn run() {
             commands::alarm_add,
             commands::alarm_cancel,
             island::media_control,
-            tray::tray_action,
         ])
         .build(tauri::generate_context!())
         .expect("gagal menyiapkan GogoJarvis")

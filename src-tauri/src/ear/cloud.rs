@@ -97,6 +97,9 @@ async fn send_gemini(
             None => "gemini-3.8-flash".into(),
         }
     };
+    if !is_valid_gemini_model(&model) {
+        return Err("Nama model Gemini tidak valid.".into());
+    }
     let lang = match settings.language.as_str() {
         "en" => "bahasa Inggris",
         "id" => "Bahasa Indonesia",
@@ -297,6 +300,14 @@ fn wav(audio: &[f32]) -> Vec<u8> {
     out
 }
 
+fn is_valid_gemini_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 96
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +362,15 @@ mod tests {
         let v: Verbose =
             serde_json::from_str(r#"{"text":" Terima kasih.","segments":[]}"#).unwrap();
         assert_eq!(pick_text(v), "");
+    }
+
+    #[test]
+    fn validates_gemini_model_id_for_url() {
+        assert!(is_valid_gemini_model("gemini-2.5-flash"));
+        assert!(is_valid_gemini_model("gemini-3.8-flash:latest"));
+        assert!(!is_valid_gemini_model(""));
+        assert!(!is_valid_gemini_model("gemini/evil?key=x"));
+        assert!(!is_valid_gemini_model("gemini#frag"));
+        assert!(!is_valid_gemini_model("../models/evil"));
     }
 }

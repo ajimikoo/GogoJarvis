@@ -1817,7 +1817,6 @@ dependencies = [
  "tokio",
  "toml 0.8.2",
  "tract-onnx",
- "webview2-com",
  "whisper-rs",
  "windows",
  "windows-core",

@@ -101,7 +101,7 @@ Aksi berisiko seperti shutdown, restart, dan matikan layar selalu meminta konfir
 
 1. **Unduh dan pasang.** Ambil `GogoJarvis_x.y.z_x64-setup.exe` dari [Releases](https://github.com/ajimikoo/GogoJarvis/releases/latest). Installer berjalan di level pengguna, tidak butuh hak admin.
 2. **Biarkan GogoJarvis menyiapkan diri.** Saat pertama jalan, GogoJarvis langsung ke tray dan mengunduh model wake word dan Silero VAD. Suara Piper (sekitar 85 MB, sekali saja) hanya diunduh kalau suara Windows untuk bahasamu belum terpasang.
-3. **Isi satu API key (opsional).** Klik ikon tray, pilih *Pengaturan*, buka *Model AI*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
+3. **Isi satu API key (opsional).** Klik kanan ikon tray, pilih *Pengaturan*, buka *AI & Chat*, tempel key [Gemini](https://aistudio.google.com/apikey) atau [Groq](https://console.groq.com/keys), lalu *Tes koneksi*. Key yang sama dipakai untuk pengenalan suara cloud.
 
 Tanpa API key pun GogoJarvis tetap bisa menjalankan perintah Windows dan menjawab lewat Wikipedia. Untuk mode offline penuh, ganti pengenalan suara ke *Lokal* dan unduh model Whisper.
 
@@ -110,16 +110,18 @@ Tanpa API key pun GogoJarvis tetap bisa menjalankan perintah Windows dan menjawa
 
 ## Pengaturan
 
-| Tab | Isinya |
-| --- | --- |
-| **Umum** | Jalankan saat Windows menyala, pintasan, pemutar mini di pulau, notifikasi Windows di pulau, lirik lagu (opsional), briefing pagi, pembaruan otomatis |
-| **Prefix suara** | Wake word (Hey Jarvis, Hey Luna, Alexa; modelnya diunduh dari sini, plus model Hey Jarvis v2 BETA) dan pengenalan suara: *Otomatis* (Groq, lalu Gemini, lalu lokal), *Groq*, *Gemini*, atau *Lokal* (Whisper Base ~60 MB / Small ~190 MB) |
-| **Suara** | Mesin suara (Otomatis, Windows, atau Piper), pilihan suara (Indonesia, `Alan` dan `Lessac` Inggris), kecepatan, volume, bunyi siap, persona per wake word |
-| **Model AI** | Penyedia (Gemini bawaan `gemini-3.8-flash`, Groq bawaan `gpt-oss-120b`), API key di Windows Credential Manager, pilihan model, memori |
-| **Perintah & aplikasi** | Tabel perintah buatan sendiri, folder musik, dan daftar ucapan yang sering tidak dikenali |
-| **Timer & alarm** | Daftar timer dan alarm aktif, pasang atau batalkan manual |
-| **Riwayat** | 300 percakapan terakhir, tersimpan lokal |
-| **Changelog** | Catatan perubahan tiap versi |
+| Kategori | Tab | Isinya |
+| --- | --- | --- |
+| Jarvis | **General** | Jalankan saat Windows menyala, pintasan bicara, pembaruan otomatis, folder log, dan morning briefing |
+| Jarvis | **Mic & Dictation** | Wake word (Hey Jarvis, Hey Luna, Alexa, Hey Jarvis v2 BETA), pengenalan suara (*Otomatis*, *Groq*, *Gemini*, *Lokal* Whisper), mikrofon, sensitivitas, serta dikte cepat |
+| Jarvis | **TTS & Persona** | Mesin suara (*Otomatis*, *Windows*, *Piper*), pilihan suara, kecepatan, volume, bunyi siap, barge-in, dan persona per wake word |
+| Jarvis | **AI & Chat** | Penyedia (Gemini, Groq), API key di Windows Credential Manager, pilihan model, dan memori percakapan |
+| Jarvis | **Commands & Kontak** | Tabel perintah buatan sendiri, alias kontak WhatsApp, folder musik, dan daftar ucapan yang sering tidak dikenali |
+| Jarvis | **Timer & Alarm** | Timer/alarm aktif serta pilihan atau file nada dering kustom |
+| Dynamic Island | **Style & Widget** | Bentuk (*Notch* / *Capsule*), visibilitas saat buka app, kehalusan animasi (60/30/15 fps), pemutar mini, lirik (LRCLIB), HUD volume, jam & baterai |
+| Dynamic Island | **Gogo & Notif** | Maskot ekspresif, nama panggilan sapaan, notifikasi Windows di Dynamic Island, dan notif pembaruan |
+| Info & Log | **History** | 300 percakapan terakhir, tersimpan lokal |
+| Info & Log | **Changelog** | Catatan perubahan tiap versi |
 
 GogoJarvis mengecek rilis baru saat mulai dan setiap 6 jam. Kalau *Perbarui otomatis* aktif, versi baru dipasang saat GogoJarvis sedang diam.
 
