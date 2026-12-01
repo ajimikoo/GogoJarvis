@@ -1341,7 +1341,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::CollapsedLine {
                 view.line_hover = true;
                 view.on_model();
-            } else if view.scene.mode == Mode::Idle {
+            } else if matches!(view.scene.mode, Mode::Idle | Mode::Hub) {
                 if view.mascot.mood() == Mood::Sleep {
                     // Kursor mendekat: bangun.
                     view.idle_since = Instant::now();
@@ -2493,7 +2493,7 @@ impl View {
             .hit
             .split_rect
             .is_some_and(|r| Self::point_in_rect(x, ly, r));
-        let idle = self.scene.mode == Mode::Idle;
+        let idle = matches!(self.scene.mode, Mode::Idle | Mode::Hub);
         let changed_btn = btn != self.hover_btn || split_hover != self.split_hover;
         self.hover_btn = btn;
         self.split_hover = split_hover;
