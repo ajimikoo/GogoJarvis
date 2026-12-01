@@ -90,7 +90,7 @@ pub struct Model {
     pub update: Option<UpdateNotice>,
     /// Sapaan singkat maskot saat aplikasi dibuka, tampil sampai `until`.
     pub greeting: Option<Greeting>,
-    /// Setelan maskot: fps animasi (15/30/60) dan mode ekspresif.
+    /// Setelan Dynamic Island: fps animasi seluruh UI & maskot (15/30/60) dan mode ekspresif.
     pub mascot_fps: u8,
     pub mascot_expressive: bool,
     /// Bentuk fisik Dynamic Island ("notch" atau "capsule").

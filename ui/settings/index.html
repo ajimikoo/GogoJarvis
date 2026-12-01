@@ -395,6 +395,8 @@
               <div class="seg" id="island_visibility" role="group" aria-label="Visibilitas saat buka aplikasi"><button data-value="always">Selalu tampil</button><button data-value="collapse_on_maximize">Ringkas jadi garis</button><button data-value="hide_on_app">Sembunyi saat buka app</button></div></div>
             <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b><span>Lama kartu jawaban tampil di Dynamic Island saat balasan suara dimatikan.</span></div>
               <select class="select" id="hide_after_secs" aria-label="Sembunyikan overlay setelah"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
+            <div class="row"><div class="lbl"><b>Kehalusan animasi Dynamic Island</b><span>Atur frame rate seluruh tampilan dan animasi Dynamic Island (transisi ukuran, hover, pemutar musik, kartu asisten, dan maskot). Saat siaga penuh tetap diam agar hemat daya.</span></div>
+              <select class="select" id="mascot_fps" aria-label="Kehalusan animasi Dynamic Island"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
           </div>
         </section>
 
@@ -424,8 +426,6 @@
           <div class="group">
             <div class="row"><div class="lbl"><b>Maskot ekspresif</b><span>Maskot berkedip acak, melirik kursor, goyang saat pulau diklik, sayu saat larut malam, dan tertidur kalau lama tidak dipakai. Diam total saat siaga, tetap senyap saat layar penuh.</span></div>
               <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Maskot ekspresif"></button></div>
-            <div class="row"><div class="lbl"><b>Kehalusan animasi</b><span>Berlaku saat maskot mendengar, bicara, dan berganti mode. Saat siaga maskot tidak digambar ulang apa pun pilihannya.</span></div>
-              <select class="select" id="mascot_fps" aria-label="Kehalusan animasi"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
             <div class="row"><div class="lbl"><b>Nama panggilan</b><span>Dipakai maskot untuk menyapa saat GogoJarvis dibuka, mis. “Siang, Kak!”. Kosongkan kalau tidak perlu.</span></div>
               <input class="input" id="nickname" aria-label="Nama panggilan" spellcheck="false" maxlength="24" placeholder="Nama panggilan"></div>
           </div>

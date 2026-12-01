@@ -171,8 +171,9 @@ pub struct Settings {
     pub island_battery: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
     pub island_notifications: bool,
-    /// Kehalusan animasi maskot saat mendengar/bicara/transisi: 60, 30, atau 15 fps.
-    /// Saat siaga maskot tetap diam (0 fps) apa pun pilihannya.
+    /// Kehalusan animasi seluruh UI Dynamic Island (transisi, hover, kartu, maskot): 60, 30, atau 15 fps.
+    /// Saat siaga penuh tetap diam (0 fps) apa pun pilihannya.
+    #[serde(alias = "island_fps")]
     pub mascot_fps: u8,
     /// Maskot ekspresif: kedip acak, melirik kursor, goyang saat diklik, ikut jam, ngantuk.
     pub mascot_expressive: bool,

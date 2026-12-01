@@ -8,6 +8,28 @@ use crate::settings::{IslandStyle, IslandVisibility};
 
 pub const ANIMATION_MS: u32 = 16;
 
+/// Normalisasi setelan FPS UI Dynamic Island (`15`, `30`, atau `60`; default `60`).
+pub fn effective_island_fps(fps: u8) -> u8 {
+    match fps {
+        15 | 30 | 60 => fps,
+        _ => 60,
+    }
+}
+
+/// Selang frame dalam mikrodetik agar pace 60 / 30 / 15 fps tepat tanpa kuantisasi kasar.
+pub fn frame_interval_us(fps: u8) -> u32 {
+    1_000_000 / u32::from(effective_island_fps(fps))
+}
+
+/// Selang frame dalam milidetik (untuk batas minimal interval konten seperti timeline/lirik).
+pub fn frame_interval_ms(fps: u8) -> u32 {
+    match effective_island_fps(fps) {
+        15 => 67,
+        30 => 33,
+        _ => ANIMATION_MS,
+    }
+}
+
 /// Nilai yang bergerak halus menuju target (pegas teredam sederhana).
 #[derive(Debug, Clone, Copy)]
 pub struct Smooth {
@@ -53,7 +75,7 @@ pub const MINI_RIGHT_PAD: f32 = 16.0;
 pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 400.0;
-pub const MINI_MAX_WIDTH: f32 = PLAYER_WIDTH;
+pub const MINI_MAX_WIDTH: f32 = 280.0;
 pub const NOTIFY_WIDTH: f32 = 380.0;
 pub const HUD_WIDTH: f32 = 228.0;
 pub const CAPSULE_TOP_GAP: f32 = 8.0;
@@ -65,11 +87,6 @@ pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 pub const COLLAPSED_LINE_HOVER_PAD_X: f32 = 10.0;
 pub const COLLAPSED_LINE_HOVER_PAD_BOTTOM: f32 = 6.0;
 pub const COLLAPSED_LINE_REGION_MARGIN: f32 = 2.0;
-/// Ukuran pulau saat file diseret di atasnya.
-pub const DROP_WIDTH: f32 = 272.0;
-pub const DROP_HEIGHT: f32 = 64.0;
-/// Jarak dari pulau (DIP) tempat file yang diseret mulai ditangkap.
-pub const DROP_REACH: f32 = 110.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DipRect {
@@ -345,8 +362,6 @@ pub enum Mode {
     UpdateLine,
     /// Sapaan singkat maskot saat aplikasi dibuka ("Siang, Kak!").
     Greet,
-    /// File sedang diseret di atas pulau: "Lepas di sini" atau alasan ditolak.
-    Drop,
 }
 
 impl Mode {
@@ -614,8 +629,10 @@ mod tests {
         assert_eq!(mini_width(120.0, play_clock), 222.0);
         // Judul sangat pendek dijaga minimal MINI_MIN_WIDTH.
         assert_eq!(mini_width(20.0, play_clock), MINI_MIN_WIDTH);
-        // Judul sangat panjang dibatasi MINI_MAX_WIDTH.
+        // Judul sangat panjang dibatasi MINI_MAX_WIDTH (lebih ramping daripada kartu Player penuh).
         assert_eq!(mini_width(500.0, play_clock), MINI_MAX_WIDTH);
+        assert_eq!(MINI_MAX_WIDTH, 280.0);
+        assert_eq!(mini_max_text_width(play_clock), 178.0);
 
         // Saat dijeda + jam + baterai, ruang sisi kanan bertambah secara berurutan tanpa bertumpuk.
         let paused_all = mini_right_layout(Some(32.0), true, true);
@@ -884,5 +901,22 @@ mod tests {
         assert_eq!(backdrop_alpha(10.0), 0.5);
         assert_eq!(backdrop_alpha(16.0), 1.0);
         assert_eq!(backdrop_alpha(28.0), 1.0);
+    }
+
+    #[test]
+    fn island_fps_helpers_normalize_and_pace_cleanly() {
+        assert_eq!(effective_island_fps(0), 60);
+        assert_eq!(effective_island_fps(15), 15);
+        assert_eq!(effective_island_fps(30), 30);
+        assert_eq!(effective_island_fps(60), 60);
+        assert_eq!(effective_island_fps(99), 60);
+
+        assert_eq!(frame_interval_us(60), 16_666);
+        assert_eq!(frame_interval_us(30), 33_333);
+        assert_eq!(frame_interval_us(15), 66_666);
+
+        assert_eq!(frame_interval_ms(60), 16);
+        assert_eq!(frame_interval_ms(30), 33);
+        assert_eq!(frame_interval_ms(15), 67);
     }
 }

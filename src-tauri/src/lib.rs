@@ -17,7 +17,6 @@ mod context;
 mod crashlog;
 mod dictate;
 mod ear;
-mod filedrop;
 mod guesses;
 mod hands;
 mod history;

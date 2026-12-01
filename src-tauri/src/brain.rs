@@ -1062,24 +1062,6 @@ pub fn ask_streaming(
         None => text.to_string(),
     };
     messages.push(json!({"role": "user", "content": content}));
-    ask_messages(app, text, messages, s, true, true, on_sentence, alive)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ask_messages(
-    app: &AppHandle,
-    remember_user: &str,
-    messages: Vec<Value>,
-    s: &Settings,
-    with_tools: bool,
-    extract_memory: bool,
-    on_sentence: &dyn Fn(&str),
-    alive: &dyn Fn() -> bool,
-) -> Outcome {
-    if !alive() {
-        return Outcome::default();
-    }
-    let brain = app.state::<Brain>();
     let mut streamed = String::new();
     let mut buf = String::new();
     let mut on_text = |piece: &str, has_calls: bool| {
@@ -1109,7 +1091,7 @@ fn ask_messages(
         Ok(r) => Ok(r),
         Err(e) if streamed.is_empty() => {
             log::info!("streaming AI gagal ({e}); memakai permintaan biasa");
-            tauri::async_runtime::block_on(chat(s, messages, with_tools))
+            tauri::async_runtime::block_on(chat(s, messages, true))
         }
         // Sudah sempat bicara: pakai yang sudah ada daripada mengulang dari awal.
         Err(e) => {
@@ -1137,15 +1119,11 @@ fn ask_messages(
 
     // Jalankan aksi yang diminta AI lewat jalur yang sama dengan perintah suara
     // (termasuk "buka Spotify" + play_pause → putar di Spotify tanpa jeda).
-    let intents: Vec<Intent> = if with_tools {
-        reply
-            .calls
-            .iter()
-            .filter_map(|(name, args)| tool_intent(name, args, s))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let intents: Vec<Intent> = reply
+        .calls
+        .iter()
+        .filter_map(|(name, args)| tool_intent(name, args, s))
+        .collect();
     let had_calls = !intents.is_empty();
     let mut said = Vec::new();
     let mut combined = Outcome::default();
@@ -1203,10 +1181,8 @@ fn ask_messages(
     if !alive() {
         return Outcome::default();
     }
-    brain.remember(remember_user, &combined.reply);
-    if extract_memory {
-        crate::memory::extract_in_background(remember_user, s);
-    }
+    brain.remember(text, &combined.reply);
+    crate::memory::extract_in_background(text, s);
     combined
 }
 
@@ -1230,67 +1206,6 @@ pub fn clean_dictation(text: &str, s: &Settings) -> Option<String> {
             None
         }
     }
-}
-
-/// Isi pesan pengguna untuk file yang dijatuhkan ke Dynamic Island plus instruksinya.
-pub fn file_message(file: &crate::filedrop::Loaded, instruction: &str, en: bool) -> Value {
-    use crate::filedrop::Body;
-    let label = file.label(en);
-    let note = if file.truncated {
-        "\n(Isi file terlalu panjang; yang dikirim hanya bagian awalnya. Sebutkan itu kalau relevan.)"
-    } else {
-        ""
-    };
-    let intro = format!(
-        "Pengguna menjatuhkan file \"{label}\" ke Dynamic Island dan meminta: \"{instruction}\".\n\
-         Jawab permintaan itu berdasarkan isi file, singkat dan jelas, dalam bahasa yang sesuai \
-         dengan permintaannya (kecuali diminta menerjemahkan).{note}"
-    );
-    let Body::Text(text) = &file.body;
-    Value::String(format!("{intro}\n\n[Isi {}]\n{text}", file.name))
-}
-
-/// Jalankan instruksi pengguna atas file yang dijatuhkan ke Dynamic Island.
-pub fn ask_about_file(
-    app: &AppHandle,
-    file: &crate::filedrop::Loaded,
-    instruction: &str,
-    s: &Settings,
-    on_sentence: &dyn Fn(&str),
-    alive: &dyn Fn() -> bool,
-) -> Outcome {
-    let en = s.language == "en";
-    if !configured(s) {
-        let msg = if en {
-            "Add an AI provider and API key in Settings > AI Model to read files."
-        } else {
-            "Isi penyedia AI dan API key di Pengaturan > Model AI untuk membaca file."
-        };
-        return Outcome {
-            reply: msg.into(),
-            action: Some(file.name.clone()),
-            skip_remember: true,
-            ..Default::default()
-        };
-    }
-    let messages = vec![
-        json!({"role": "system", "content": system_prompt(s)}),
-        json!({"role": "user", "content": file_message(file, instruction, en)}),
-    ];
-    let mut out = ask_messages(
-        app,
-        &format!("{instruction} ({})", file.name),
-        messages,
-        s,
-        false,
-        false,
-        on_sentence,
-        alive,
-    );
-    if out.action.is_none() {
-        out.action = Some(file.label(en));
-    }
-    out
 }
 
 /// Permintaan chat streaming dengan model yang sama seperti `chat` (tanpa cadangan model;
@@ -1622,22 +1537,5 @@ mod tests {
         assert!(has_api_key(name));
         remember_key(name, false);
         assert!(!has_api_key(name));
-    }
-
-    #[test]
-    fn file_message_carries_instruction_and_text() {
-        let file = crate::filedrop::Loaded {
-            name: "Laporan.pdf".into(),
-            kind: crate::filedrop::Kind::Pdf,
-            body: crate::filedrop::Body::Text("Pendapatan naik 18%".into()),
-            parts: Some(2),
-            truncated: true,
-        };
-        let msg = file_message(&file, "terjemahin ke inggris", false);
-        let s = msg.as_str().unwrap();
-        assert!(s.contains("Laporan.pdf · 2 halaman"));
-        assert!(s.contains("terjemahin ke inggris"));
-        assert!(s.contains("Pendapatan naik 18%"));
-        assert!(s.contains("terlalu panjang"));
     }
 }

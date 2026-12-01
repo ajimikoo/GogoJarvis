@@ -8,16 +8,12 @@
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
 
-use std::ffi::OsString;
-use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
-use windows::Win32::Foundation::POINTL;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
@@ -45,33 +41,25 @@ use windows::Win32::Graphics::Gdi::{
     CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow,
     SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
-use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Ole::{
-    IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, ReleaseStgMedium, CF_HDROP,
-    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
-};
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_CANCEL, TME_LEAVE, TRACKMOUSEEVENT,
 };
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::assistant::AssistantState;
-use crate::filedrop::Hover;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    backdrop_alpha, collapsed_line_watch_px, idle_dimensions, line_hover_watch_px,
-    mini_max_text_width, mini_right_layout, mini_width, mode_with_display, ms_until_next_minute,
-    player_reveal, shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
-    MiniRightLayout, Mode, PxRect, Smooth, WindowMode, ANIMATION_MS, COLLAPSED_LINE_HEIGHT,
-    COLLAPSED_LINE_WIDTH, DROP_HEIGHT, DROP_REACH, DROP_WIDTH, HUD_WIDTH, ISLAND_EAR,
-    ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
+    backdrop_alpha, collapsed_line_watch_px, effective_island_fps, frame_interval_ms,
+    frame_interval_us, idle_dimensions, line_hover_watch_px, mini_max_text_width,
+    mini_right_layout, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
+    shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
+    MiniRightLayout, Mode, PxRect, Smooth, WindowMode, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
+    HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH, NOTIFY_WIDTH,
+    PLAYER_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
@@ -88,10 +76,6 @@ const WM_WINDOW_MODE: u32 = WM_APP + 3;
 const WM_CURSOR_LINE_ENTER: u32 = WM_APP + 4;
 const WM_CURSOR_GAZE: u32 = WM_APP + 5;
 const WM_CURSOR_LINE_LEAVE: u32 = WM_APP + 6;
-/// Tombol kiri ditahan di dekat pulau (WPARAM 1) atau sudah lepas/menjauh (0).
-const WM_DRAG_NEAR: u32 = WM_APP + 7;
-/// File diseret masuk/keluar pulau; LPARAM = `Box<Option<Hover>>`.
-const WM_DRAG_HOVER: u32 = WM_APP + 8;
 /// Radius zona tatap kursor di sekitar pulau siaga (dalam DIP).
 const NEAR_ZONE: f32 = 360.0;
 const FRAME_TIMER: usize = 1;
@@ -161,9 +145,6 @@ enum WatchMode {
 
 struct WatchShared {
     mode: WatchMode,
-    /// Area (piksel layar) tempat tombol kiri yang ditahan dianggap mungkin menyeret file
-    /// ke pulau. Dicek tiap ~90 ms selama pulau ada di layar.
-    drag_zone: Option<PxRect>,
     stop: bool,
 }
 
@@ -179,7 +160,6 @@ impl CursorWatch {
         let shared = Arc::new((
             Mutex::new(WatchShared {
                 mode: WatchMode::Parked,
-                drag_zone: None,
                 stop: false,
             }),
             Condvar::new(),
@@ -201,32 +181,19 @@ impl CursorWatch {
         }
     }
 
-    fn set_drag_zone(&self, zone: Option<PxRect>) {
-        if let Ok(mut guard) = self.shared.0.lock() {
-            if guard.drag_zone != zone {
-                guard.drag_zone = zone;
-                self.shared.1.notify_all();
-            }
-        }
-    }
-
     fn loop_bg(hwnd_raw: isize, shared: &(Mutex<WatchShared>, Condvar)) {
         let mut last_pt = POINT::default();
         let mut in_strip = false;
         let mut sent_line_leave = false;
         let mut in_near = false;
         let mut prev_mode = WatchMode::Parked;
-        let mut drag_near = false;
 
         loop {
-            let (mode, drag_zone) = {
+            let mode = {
                 let Ok(mut guard) = shared.0.lock() else {
                     return;
                 };
-                while !guard.stop
-                    && matches!(guard.mode, WatchMode::Parked)
-                    && guard.drag_zone.is_none()
-                {
+                while !guard.stop && matches!(guard.mode, WatchMode::Parked) {
                     in_strip = false;
                     sent_line_leave = false;
                     in_near = false;
@@ -239,7 +206,7 @@ impl CursorWatch {
                 if guard.stop {
                     return;
                 }
-                (guard.mode, guard.drag_zone)
+                guard.mode
             };
 
             if mode != prev_mode {
@@ -255,24 +222,7 @@ impl CursorWatch {
 
             let mut pt = POINT::default();
             // SAFETY: struct `POINT` valid di stack; hanya membaca koordinat kursor global.
-            let ok = unsafe { GetCursorPos(&mut pt) }.is_ok();
-            // Tombol kiri ditahan di dekat pulau: mungkin file sedang diseret ke sini.
-            // SAFETY: hanya membaca status tombol mouse.
-            let held = ok && unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
-            let near = held && drag_zone.is_some_and(|z| z.contains(pt.x, pt.y));
-            if near != drag_near {
-                drag_near = near;
-                // SAFETY: post asinkron ke jendela overlay milik thread `pulau`.
-                unsafe {
-                    let _ = PostMessageW(
-                        Some(HWND(hwnd_raw as _)),
-                        WM_DRAG_NEAR,
-                        WPARAM(usize::from(near)),
-                        LPARAM(0),
-                    );
-                }
-            }
-            if ok {
+            if unsafe { GetCursorPos(&mut pt) }.is_ok() {
                 match mode {
                     WatchMode::Parked => {}
                     WatchMode::CollapsedLine(rect) => {
@@ -343,10 +293,10 @@ impl CursorWatch {
                     Duration::from_millis(60)
                 }
                 WatchMode::IdleGaze { .. } => Duration::from_millis(50),
-                WatchMode::Parked => Duration::from_millis(90),
+                WatchMode::Parked => continue,
             };
             if let Ok(guard) = shared.0.lock() {
-                if !guard.stop && guard.mode == mode && guard.drag_zone == drag_zone {
+                if !guard.stop && guard.mode == mode {
                     let _ = shared.1.wait_timeout(guard, interval);
                 }
             }
@@ -363,159 +313,6 @@ impl Drop for CursorWatch {
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
-    }
-}
-
-// ---------------------------------------------------------------- seret-lepas file
-
-/// Target seret OLE untuk jendela pulau. Semua panggilan datang di thread `pulau`; isinya
-/// hanya diteruskan sebagai pesan supaya tidak menyentuh `View` di tengah pemrosesan lain.
-#[windows::core::implement(IDropTarget)]
-struct DropTarget {
-    hwnd: isize,
-    effect: std::cell::Cell<DROPEFFECT>,
-}
-
-impl DropTarget {
-    fn post_hover(&self, hover: Option<Hover>) {
-        let boxed = Box::into_raw(Box::new(hover));
-        // SAFETY: kepemilikan `boxed` berpindah ke penerima pesan (`WM_DRAG_HOVER`).
-        unsafe {
-            if PostMessageW(
-                Some(HWND(self.hwnd as _)),
-                WM_DRAG_HOVER,
-                WPARAM(0),
-                LPARAM(boxed as isize),
-            )
-            .is_err()
-            {
-                drop(Box::from_raw(boxed));
-            }
-        }
-    }
-}
-
-/// Path file dari data seret (`CF_HDROP`); kosong kalau yang diseret bukan file.
-fn dropped_paths(data: &IDataObject) -> Vec<PathBuf> {
-    let format = FORMATETC {
-        cfFormat: CF_HDROP.0,
-        ptd: std::ptr::null_mut(),
-        dwAspect: DVASPECT_CONTENT.0,
-        lindex: -1,
-        tymed: TYMED_HGLOBAL.0 as u32,
-    };
-    let mut paths = Vec::new();
-    // SAFETY: data dari OLE selama panggilan seret; medium selalu dilepas.
-    unsafe {
-        let Ok(mut medium) = data.GetData(&format) else {
-            return paths;
-        };
-        let hdrop = HDROP(medium.u.hGlobal.0);
-        let count = DragQueryFileW(hdrop, u32::MAX, None);
-        for index in 0..count.min(8) {
-            let len = DragQueryFileW(hdrop, index, None);
-            if len == 0 {
-                continue;
-            }
-            let mut buf = vec![0u16; len as usize + 1];
-            let written = DragQueryFileW(hdrop, index, Some(&mut buf));
-            if written > 0 {
-                paths.push(PathBuf::from(OsString::from_wide(&buf[..written as usize])));
-            }
-        }
-        ReleaseStgMedium(&mut medium);
-    }
-    paths
-}
-
-/// Tampilan pulau untuk file yang sedang diseret, sesuai pengaturan saat ini.
-fn hover_for(paths: &[PathBuf]) -> Hover {
-    use tauri::Manager;
-    let (ready, en) = match APP.get() {
-        Some(app) => {
-            let s = app.state::<crate::settings::SettingsStore>().get();
-            (
-                crate::filedrop::Ready {
-                    ai: crate::brain::configured(&s),
-                },
-                s.language == "en",
-            )
-        }
-        None => (crate::filedrop::Ready { ai: false }, false),
-    };
-    crate::filedrop::hover(paths, ready, en)
-}
-
-impl IDropTarget_Impl for DropTarget_Impl {
-    fn DragEnter(
-        &self,
-        pdataobj: windows::core::Ref<IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        pdweffect: *mut DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        let paths = pdataobj.as_ref().map(dropped_paths).unwrap_or_default();
-        let effect = if paths.is_empty() {
-            // Bukan file (mis. teks dari browser): pulau diam saja.
-            DROPEFFECT_NONE
-        } else {
-            let hover = hover_for(&paths);
-            let effect = if hover.ok {
-                DROPEFFECT_COPY
-            } else {
-                DROPEFFECT_NONE
-            };
-            self.post_hover(Some(hover));
-            effect
-        };
-        self.effect.set(effect);
-        if !pdweffect.is_null() {
-            // SAFETY: penunjuk keluaran dari OLE.
-            unsafe { *pdweffect = effect };
-        }
-        Ok(())
-    }
-
-    fn DragOver(
-        &self,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        pdweffect: *mut DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        if !pdweffect.is_null() {
-            // SAFETY: penunjuk keluaran dari OLE.
-            unsafe { *pdweffect = self.effect.get() };
-        }
-        Ok(())
-    }
-
-    fn DragLeave(&self) -> windows::core::Result<()> {
-        self.post_hover(None);
-        Ok(())
-    }
-
-    fn Drop(
-        &self,
-        pdataobj: windows::core::Ref<IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        pdweffect: *mut DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        self.post_hover(None);
-        let effect = self.effect.get();
-        if !pdweffect.is_null() {
-            // SAFETY: penunjuk keluaran dari OLE.
-            unsafe { *pdweffect = effect };
-        }
-        if effect == DROPEFFECT_COPY {
-            let paths = pdataobj.as_ref().map(dropped_paths).unwrap_or_default();
-            if let (false, Some(app)) = (paths.is_empty(), APP.get()) {
-                // Di luar thread pulau: alur asisten mengirim model baru ke jendela ini.
-                let app = app.clone();
-                std::thread::spawn(move || crate::assistant::drop_files(&app, paths));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -561,6 +358,117 @@ struct IslandShape {
     geometry: ID2D1PathGeometry,
 }
 
+struct FrameTimer {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    armed_until: Option<Instant>,
+    fallback_ms: u32,
+}
+
+impl FrameTimer {
+    fn new() -> Self {
+        use windows_sys::Win32::System::Threading::{
+            CreateWaitableTimerExW, CreateWaitableTimerW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_ALL_ACCESS,
+        };
+        // SAFETY: pembuatan timer waitable milik thread penggambar tanpa nama global.
+        let mut handle = unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        if handle.is_null() {
+            // Fallback untuk Windows lama yang belum mendukung HIGH_RESOLUTION.
+            // SAFETY: argumen null dan flag default valid.
+            handle = unsafe { CreateWaitableTimerW(std::ptr::null(), 0, std::ptr::null()) };
+        }
+        Self {
+            handle,
+            armed_until: None,
+            fallback_ms: 0,
+        }
+    }
+
+    fn wait_handle(&self) -> Option<windows_sys::Win32::Foundation::HANDLE> {
+        (!self.handle.is_null() && self.armed_until.is_some()).then_some(self.handle)
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        self.armed_until.is_some_and(|due| now >= due)
+    }
+
+    fn cancel(&mut self, hwnd: HWND) {
+        if !self.handle.is_null() {
+            if self.armed_until.take().is_some() {
+                // SAFETY: handle waitable timer masih hidup selama View aktif.
+                unsafe {
+                    windows_sys::Win32::System::Threading::CancelWaitableTimer(self.handle);
+                }
+            }
+            return;
+        }
+        if self.fallback_ms != 0 {
+            // SAFETY: timer milik jendela ini.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            }
+            self.fallback_ms = 0;
+        }
+        self.armed_until = None;
+    }
+
+    fn arm_until(&mut self, hwnd: HWND, due: Instant, now: Instant) {
+        if !self.handle.is_null() {
+            let wait_us = due
+                .saturating_duration_since(now)
+                .as_micros()
+                .clamp(100, (i64::MAX / 10) as u128) as i64;
+            // Nilai negatif = selang relatif dalam kelipatan 100 nanodetik.
+            let due_100ns = -(wait_us * 10);
+            // SAFETY: handle valid dan `due_100ns` berada di stack.
+            let ok = unsafe {
+                windows_sys::Win32::System::Threading::SetWaitableTimer(
+                    self.handle,
+                    &due_100ns,
+                    0,
+                    None,
+                    std::ptr::null(),
+                    0,
+                )
+            } != 0;
+            if ok {
+                self.armed_until = Some(due);
+                return;
+            }
+        }
+        let ms = due
+            .saturating_duration_since(now)
+            .as_millis()
+            .clamp(10, u32::MAX as u128) as u32;
+        if ms != self.fallback_ms {
+            // SAFETY: timer fallback milik jendela ini.
+            unsafe {
+                SetTimer(Some(hwnd), FRAME_TIMER, ms, None);
+            }
+            self.fallback_ms = ms;
+        }
+        self.armed_until = Some(due);
+    }
+}
+
+impl Drop for FrameTimer {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: handle waitable timer dimiliki eksklusif oleh FrameTimer.
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
 struct View {
     hwnd: HWND,
     gfx: Option<Gfx>,
@@ -581,7 +489,8 @@ struct View {
     tracking: bool,
     started: Instant,
     last_frame: Instant,
-    timer_ms: u32,
+    frame_timer: FrameTimer,
+    frame_anchor: Option<Instant>,
     region_pixels: Option<(i32, i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
@@ -597,13 +506,8 @@ struct View {
     pressed_notify_id: Option<u64>,
     /// Tombol mouse ditekan di atas kartu "Update tersedia".
     pressed_update: bool,
-    pressed_choice: Option<&'static str>,
     /// Tombol kiri ditekan di pulau (bukan di jendela lain lalu dilepas di sini).
     pressed_here: bool,
-    /// Tombol kiri ditahan di dekat pulau: pulau sementara menerima seretan file.
-    drag_near: bool,
-    /// File yang sedang diseret di atas pulau.
-    drop_hover: Option<Hover>,
     transparent: bool,
     cursor_watch: CursorWatch,
 }
@@ -618,8 +522,6 @@ struct Scene {
     wait_since: Instant,
     /// Lagu terakhir diterima (untuk memperkirakan posisi progres).
     media_at: Instant,
-    /// File yang sedang diseret di atas pulau (`Mode::Drop`).
-    drop: Option<Hover>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -676,20 +578,11 @@ struct PlayerHit {
     seek_area: Option<(D2D_RECT_F, u64)>,
     /// Tombol kartu "Update tersedia" (kotak, aksi) dalam DIP.
     update: Vec<(D2D_RECT_F, &'static str)>,
-    /// Pilihan cepat di kartu asisten (mis. "Ringkas" untuk file), dalam DIP.
-    choices: Vec<(D2D_RECT_F, &'static str)>,
 }
-
-/// Kunci hover/klik pilihan cepat kartu, sesuai urutan `StatePayload::choices`.
-const CHOICE_KEYS: [&str; 3] = ["choice0", "choice1", "choice2"];
 
 fn run() -> Result<()> {
     // SAFETY: semua panggilan Win32 di bawah memakai jendela milik thread ini.
     unsafe {
-        // Seret-lepas OLE butuh apartemen STA di thread jendela ini.
-        if let Err(e) = OleInitialize(None) {
-            log::warn!("pulau: OleInitialize gagal ({e}); seret-lepas file nonaktif");
-        }
         let instance = GetModuleHandleW(None)?;
         let class = w!("GogoJarvisIsland");
         let wc = WNDCLASSW {
@@ -731,7 +624,6 @@ fn run() -> Result<()> {
                 wait_key: String::new(),
                 wait_since: now,
                 media_at: now,
-                drop: None,
             },
             opacity: Smooth::new(0.0),
             outgoing: Vec::new(),
@@ -748,7 +640,8 @@ fn run() -> Result<()> {
             tracking: false,
             started: now,
             last_frame: now,
-            timer_ms: 0,
+            frame_timer: FrameTimer::new(),
+            frame_anchor: None,
             region_pixels: None,
             idle_since: now,
             gaze: [Smooth::new(0.0); 2],
@@ -761,10 +654,7 @@ fn run() -> Result<()> {
             painted_notify_id: None,
             pressed_notify_id: None,
             pressed_update: false,
-            pressed_choice: None,
             pressed_here: false,
-            drag_near: false,
-            drop_hover: None,
             transparent: true,
             cursor_watch: CursorWatch::start(hwnd),
         });
@@ -773,14 +663,6 @@ fn run() -> Result<()> {
         SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA)?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(view) as isize);
         HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
-        let target: IDropTarget = DropTarget {
-            hwnd: hwnd.0 as isize,
-            effect: std::cell::Cell::new(DROPEFFECT_NONE),
-        }
-        .into();
-        if let Err(e) = RegisterDragDrop(hwnd, &target) {
-            log::warn!("pulau: RegisterDragDrop gagal: {e}");
-        }
         // Model mungkin sudah berubah sebelum jendela siap.
         let _ = PostMessageW(Some(hwnd), WM_MODEL, WPARAM(0), LPARAM(0));
 
@@ -805,9 +687,41 @@ fn run() -> Result<()> {
         }
         let _ = PostMessageW(Some(hwnd), WM_WINDOW_MODE, WPARAM(0), LPARAM(0));
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        'msg_loop: loop {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    break 'msg_loop;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let wait_handle = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut View)
+                .as_mut()
+                .and_then(|v| {
+                    if v.frame_timer.is_due(Instant::now()) {
+                        v.on_waitable_timer();
+                    }
+                    v.frame_timer.wait_handle()
+                });
+            let (count, ptr) = match wait_handle.as_ref() {
+                Some(h) => (1, h as *const _),
+                None => (0, std::ptr::null()),
+            };
+            let res = windows_sys::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjectsEx(
+                count,
+                ptr,
+                windows_sys::Win32::System::Threading::INFINITE,
+                windows_sys::Win32::UI::WindowsAndMessaging::QS_ALLINPUT,
+                windows_sys::Win32::UI::WindowsAndMessaging::MWMO_INPUTAVAILABLE,
+            );
+            if res == windows_sys::Win32::Foundation::WAIT_FAILED {
+                break 'msg_loop;
+            }
+            if count == 1 && res == windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
+                if let Some(v) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut View).as_mut() {
+                    v.on_waitable_timer();
+                }
+            }
         }
         HWND_RAW.store(0, Ordering::SeqCst);
         let raw = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -925,8 +839,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_CURSOR_LINE_ENTER
             | WM_CURSOR_GAZE
             | WM_CURSOR_LINE_LEAVE
-            | WM_DRAG_NEAR
-            | WM_DRAG_HOVER
             | WM_TIMER
             | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
@@ -951,7 +863,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_REPOSITION => {
             if view.shown {
                 view.position_on_primary();
-                view.schedule(ANIMATION_MS);
+                view.schedule_anim();
             }
             view.refresh_window_mode();
             LRESULT(0)
@@ -1004,29 +916,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_DRAG_NEAR => {
-            let near = wp.0 != 0;
-            if view.drag_near != near {
-                view.drag_near = near;
-                if !near {
-                    view.drop_hover = None;
-                }
-                view.on_model();
-                view.region();
-            }
-            LRESULT(0)
-        }
-        WM_DRAG_HOVER => {
-            // SAFETY: dikirim `DropTarget::post_hover` dengan `Box::into_raw`.
-            let hover = unsafe { *Box::from_raw(lp.0 as *mut Option<Hover>) };
-            if view.drop_hover != hover {
-                view.drop_hover = hover;
-                view.on_model();
-            }
-            LRESULT(0)
-        }
         WM_TIMER if wp.0 == FRAME_TIMER => {
-            view.frame();
+            view.on_waitable_timer();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == WINDOW_MODE_FALLBACK_TIMER => {
@@ -1067,7 +958,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     view.mascot.set_mood(Mood::Idle, Instant::now());
                     view.mascot_due = Instant::now();
                     view.sync_cursor_watch();
-                    view.schedule(ANIMATION_MS);
+                    view.schedule_anim();
                 }
                 view.gaze_for_window_dip(x, y);
             } else if view.scene.mode == Mode::Mini {
@@ -1092,7 +983,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.hover_btn.is_some() || view.idle_hover {
                 view.hover_btn = None;
                 view.idle_hover = false;
-                view.schedule(ANIMATION_MS);
+                view.schedule_anim();
             }
             LRESULT(0)
         }
@@ -1145,7 +1036,7 @@ impl View {
             for (axis, value) in self.gaze.iter_mut().zip(target) {
                 axis.target = value;
             }
-            self.schedule(ANIMATION_MS);
+            self.schedule_anim();
         }
     }
 
@@ -1187,7 +1078,7 @@ impl View {
     }
 
     fn expected_region_bounds(&self) -> (i32, i32, i32, i32) {
-        let b = window_region_bounds_px(
+        window_region_bounds_px(
             self.scene.model.style,
             self.scene.mode,
             self.line_hover,
@@ -1195,29 +1086,7 @@ impl View {
             self.h.value,
             self.y.value,
             self.scale(),
-        );
-        if !self.drag_near {
-            return b;
-        }
-        // Tombol kiri ditahan di dekat pulau: perlebar area tangkap supaya file yang
-        // diseret sudah "masuk" sebelum kursor tepat di atas pulau.
-        let z = self.drag_zone_dip();
-        let s = self.scale();
-        (
-            b.0.min((z.0 * s) as i32),
-            0,
-            b.2.max((z.2 * s).ceil() as i32),
-            b.3.max((z.3 * s).ceil() as i32),
         )
-    }
-
-    /// Area tangkap seretan file relatif jendela (DIP): pulau + `DROP_REACH` ke samping
-    /// dan ke bawah, dibatasi ukuran jendela.
-    fn drag_zone_dip(&self) -> (f32, f32, f32, f32) {
-        let half = (self.w.target.max(DROP_WIDTH) / 2.0 + DROP_REACH).min(WIN_W / 2.0);
-        let bottom =
-            (self.y.target.max(0.0) + self.h.target.max(DROP_HEIGHT) + DROP_REACH).min(WIN_H);
-        (WIN_W / 2.0 - half, 0.0, WIN_W / 2.0 + half, bottom)
     }
 
     fn line_hover_watch_bounds(&self, wr: RECT) -> PxRect {
@@ -1234,7 +1103,6 @@ impl View {
     }
 
     fn sync_cursor_watch(&self) {
-        self.sync_drag_zone();
         if !self.shown || self.scene.mode == Mode::None {
             self.cursor_watch.set(WatchMode::Parked);
             return;
@@ -1276,24 +1144,6 @@ impl View {
         }
     }
 
-    /// Area (piksel layar) tempat tombol kiri yang ditahan membuat pulau siap menerima file.
-    fn sync_drag_zone(&self) {
-        let mut wr = RECT::default();
-        // SAFETY: `self.hwnd` valid di thread ini.
-        if unsafe { GetWindowRect(self.hwnd, &mut wr) }.is_err() {
-            self.cursor_watch.set_drag_zone(None);
-            return;
-        }
-        let s = self.scale();
-        let (l, t, r, b) = self.drag_zone_dip();
-        self.cursor_watch.set_drag_zone(Some(PxRect {
-            left: wr.left + (l * s) as i32,
-            top: wr.top + (t * s) as i32,
-            right: wr.left + (r * s).ceil() as i32,
-            bottom: wr.top + (b * s).ceil() as i32,
-        }));
-    }
-
     fn refresh_window_mode(&mut self) {
         let mode = window_mode_on_primary();
         if self.window_mode != mode {
@@ -1316,13 +1166,7 @@ impl View {
         if !can_reveal {
             self.line_hover = false;
         }
-        let mut mode = mode_with_display(&model, self.hover, self.window_mode, self.line_hover);
-        if self.drop_hover.is_some() {
-            mode = Mode::Drop;
-        } else if self.drag_near && matches!(mode, Mode::None | Mode::CollapsedLine) {
-            // File mungkin diseret ke sini: munculkan pulau sebagai target.
-            mode = Mode::Idle;
-        }
+        let mode = mode_with_display(&model, self.hover, self.window_mode, self.line_hover);
         if !mode.is_media() {
             self.hover = false;
         }
@@ -1338,7 +1182,6 @@ impl View {
             self.scene.mode = mode;
             self.scene.player_open.target = mode.player_target();
             self.scene.media_at = media_at;
-            self.scene.drop = self.drop_hover.clone();
             if mode == Mode::CollapsedLine {
                 return;
             }
@@ -1359,7 +1202,6 @@ impl View {
                     media_at,
                     wait_key: String::new(),
                     wait_since: now,
-                    drop: None,
                 },
             );
             // Ambil kembali opacity terakhir jika segera kembali ke tampilan sebelumnya.
@@ -1379,7 +1221,6 @@ impl View {
                     opacity,
                 });
             }
-            self.scene.drop = self.drop_hover.clone();
             self.opacity = Smooth::new(resume.as_ref().map_or(0.0, |old| old.opacity.value));
             self.opacity.target = if mode == Mode::None { 0.0 } else { 1.0 };
             if let Some(earlier) = resume {
@@ -1424,16 +1265,14 @@ impl View {
                 | Mode::Timer
                 | Mode::HudPeek
                 | Mode::UpdateLine
-        ) && !(can_reveal && self.line_hover)
-            && !(mode == Mode::Card && !self.scene.model.assistant.choices.is_empty())
-            && !self.drag_near;
+        ) && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         if mode != Mode::None {
             self.region();
         }
         self.retarget_mascot(was, now);
         self.sync_cursor_watch();
-        self.schedule(ANIMATION_MS);
+        self.schedule_anim();
     }
 
     /// Letak dan suasana maskot untuk mode sekarang. Maskot satu objek: berpindah mode
@@ -1454,13 +1293,6 @@ impl View {
             Mode::Card => Place {
                 dx: 28.0,
                 cy: 24.0,
-                size: 26.0,
-                alpha: 1.0,
-            },
-            // Mata Gogo di sisi kanan kotak "Lepas di sini".
-            Mode::Drop => Place {
-                dx: DROP_WIDTH - 30.0,
-                cy: DROP_HEIGHT / 2.0,
                 size: 26.0,
                 alpha: 1.0,
             },
@@ -1493,9 +1325,6 @@ impl View {
                 _ => Mood::Speak,
             },
             Mode::Greet => Mood::Idle,
-            // File bisa dilepas: mata membesar; ditolak: mata datar.
-            Mode::Drop if self.scene.drop.as_ref().is_some_and(|d| d.ok) => Mood::Listen,
-            Mode::Drop => Mood::Think,
             _ => self.resting_mood(),
         };
         let fresh = !matches!(was, Mode::Compact | Mode::Card | Mode::Greet);
@@ -1636,29 +1465,63 @@ impl View {
         }
     }
 
-    /// Nyalakan timer frame dengan selang `ms` (0 = matikan).
-    fn schedule(&mut self, ms: u32) {
-        if ms == self.timer_ms {
+    fn effective_fps(&self) -> u8 {
+        effective_island_fps(self.scene.model.mascot_fps)
+    }
+
+    fn frame_period(&self) -> Duration {
+        Duration::from_micros(u64::from(frame_interval_us(self.effective_fps())))
+    }
+
+    fn on_waitable_timer(&mut self) {
+        self.frame_timer.armed_until = None;
+        self.frame();
+    }
+
+    /// Jadwalkan frame animasi segera, tetap dibatasi sesuai FPS Dynamic Island.
+    fn schedule_anim(&mut self) {
+        let now = Instant::now();
+        if self.frame_anchor.is_some() && self.frame_timer.armed_until.is_some() {
             return;
         }
-        // SAFETY: timer milik jendela ini.
-        unsafe {
-            if ms == 0 {
-                let _ = KillTimer(Some(self.hwnd), FRAME_TIMER);
-            } else {
-                SetTimer(Some(self.hwnd), FRAME_TIMER, ms, None);
-            }
+        let period = self.frame_period();
+        let due = if now.saturating_duration_since(self.last_frame) >= period {
+            self.last_frame = now;
+            now
+        } else {
+            self.last_frame + period
+        };
+        self.frame_anchor = Some(due);
+        self.frame_timer.arm_until(self.hwnd, due, now);
+    }
+
+    /// Jadwalkan frame animasi berikutnya menjaga irama tepat tanpa drift.
+    fn schedule_next_frame(&mut self, now: Instant) {
+        let period = self.frame_period();
+        let base = self.frame_anchor.unwrap_or(now);
+        let mut due = base + period;
+        if due <= now {
+            due = now + period;
         }
-        if ms != 0 {
-            self.last_frame = Instant::now();
+        self.frame_anchor = Some(due);
+        self.frame_timer.arm_until(self.hwnd, due, now);
+    }
+
+    /// Matikan timer atau jadwalkan bangun lagi setelah jeda statis `ms`.
+    fn schedule_delay(&mut self, ms: u32, now: Instant) {
+        self.frame_anchor = None;
+        if ms == 0 {
+            self.frame_timer.cancel(self.hwnd);
+        } else {
+            let due = now + Duration::from_millis(u64::from(ms));
+            self.frame_timer.arm_until(self.hwnd, due, now);
         }
-        self.timer_ms = ms;
     }
 
     fn frame(&mut self) {
         let mode = self.scene.mode;
         if mode == Mode::None && !self.shown {
-            self.schedule(0);
+            self.schedule_delay(0, Instant::now());
             return;
         }
         let now = Instant::now();
@@ -1717,7 +1580,6 @@ impl View {
                 self.target_size(width, MINI_HEIGHT, 18.0)
             }
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
-            Mode::Drop => self.target_size(DROP_WIDTH, DROP_HEIGHT, 24.0),
             Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
             Mode::HudPeek => self.target_size(HUD_WIDTH, MINI_HEIGHT, 18.0),
             Mode::Notify | Mode::UpdateCard => {
@@ -1784,24 +1646,34 @@ impl View {
             self.painted_notify_id = None;
             self.pressed_notify_id = None;
             self.outgoing.clear();
-            self.schedule(0);
+            self.schedule_delay(0, now);
             return;
         }
 
-        // Maskot maju menurut jadwalnya sendiri (setelan fps), bukan tiap gambar ulang
-        // kartu; di antaranya pose terakhir dipakai ulang. Lirikan mata tetap halus.
+        // Maskot dan seluruh UI pulau maju menurut setelan fps; di antara frame aktif,
+        // pose terakhir dipakai ulang.
         if self.window_mode == WindowMode::Fullscreen {
             // Sapaan yang sedang memudar pun tidak boleh terlihat di atas layar penuh,
             // apa pun mode yang menggantikannya.
             self.outgoing.retain(|old| old.scene.mode != Mode::Greet);
         }
+        let fps = self.effective_fps();
+        let frame_ms = frame_interval_ms(fps);
+        let period = self.frame_period();
         let was_target_mood = self.mascot.target_mood();
         let mascot_next = if now >= self.mascot_due
             || self.gaze.iter().any(Smooth::moving)
             || (mode == Mode::Idle && self.resting_mood() != self.mascot.target_mood())
         {
             let next = self.step_mascot(now);
-            self.mascot_due = now + std::time::Duration::from_millis(u64::from(next.max(1)));
+            if next == 0 {
+                self.mascot_due = now;
+            } else if next <= frame_ms {
+                // Beri toleransi 2 ms agar jitter kecil tidak menunda update pose satu frame penuh.
+                self.mascot_due = now + period.saturating_sub(Duration::from_millis(2));
+            } else {
+                self.mascot_due = now + Duration::from_millis(u64::from(next));
+            }
             next
         } else {
             self.mascot_due
@@ -1821,7 +1693,7 @@ impl View {
                 overlay::set_update_visible(false);
                 self.drop_graphics();
                 self.hit = PlayerHit::default();
-                self.schedule(GRAPHICS_RETRY_MS);
+                self.schedule_delay(GRAPHICS_RETRY_MS, now);
                 return;
             }
         }
@@ -1835,16 +1707,13 @@ impl View {
             .any(Smooth::moving)
             || self.scene.player_open.moving()
             || self.gaze.iter().any(Smooth::moving)
+            || self.place.moving(now)
             || !self.outgoing.is_empty();
-        let next = if busy {
-            ANIMATION_MS
+        if busy || mode == Mode::Card || (mascot_next > 0 && mascot_next <= frame_ms) {
+            self.schedule_next_frame(now);
         } else {
             let status_refresh = self.status_interval(clock_now);
-            match mode {
-                // Kartu: titik berpikir, hitung mundur, teks yang sedang diucapkan.
-                Mode::Card => 33,
-                // Baris mendengar hanya bergerak lewat maskot (sesuai setelan fps).
-                Mode::Compact => 0,
+            let next = match mode {
                 Mode::Greet => self.scene.model.greeting.as_ref().map_or(0, |g| {
                     g.until
                         .saturating_duration_since(now)
@@ -1881,20 +1750,20 @@ impl View {
                 Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => self.player_interval(frame.media_position),
                 _ => 0,
-            }
-        };
-        // Maskot butuh frame sendiri (transisi, kedip, level suara) sesuai setelan fps.
-        let next = match (next, mascot_next) {
-            (0, m) => m,
-            (n, 0) => n,
-            (n, m) => n.min(m),
-        };
-        self.schedule(next);
+            };
+            let next = match (next, mascot_next) {
+                (0, m) => m,
+                (n, 0) => n,
+                (n, m) => n.min(m),
+            };
+            self.schedule_delay(next, now);
+        }
     }
 
     /// Majukan maskot satu frame; kembalikan selang frame berikutnya yang ia butuhkan.
     fn step_mascot(&mut self, now: Instant) -> u32 {
-        let model = &self.scene.model;
+        let fps = self.effective_fps();
+        let expressive = self.scene.model.mascot_expressive;
         if self.scene.mode == Mode::Idle {
             let want = self.resting_mood();
             if want != self.mascot.target_mood() {
@@ -1912,14 +1781,14 @@ impl View {
             Inputs {
                 gaze: (self.gaze[0].value * 1.4, self.gaze[1].value * 2.0),
                 level,
-                expressive: model.mascot_expressive,
-                fps: u32::from(model.mascot_fps),
+                expressive,
+                fps: u32::from(fps),
             },
         );
         self.pose = pose;
         self.place_now = self.place.at(now);
         let gliding = if self.place.moving(now) {
-            ANIMATION_MS
+            frame_interval_ms(fps)
         } else {
             0
         };
@@ -1984,8 +1853,11 @@ impl View {
             return 0;
         }
         let next_idx = lyrics.lines.partition_point(|l| l.time_ms <= position);
+        let min_ms = frame_interval_ms(self.effective_fps());
         lyrics.lines.get(next_idx).map_or(0, |l| {
-            l.time_ms.saturating_sub(position).clamp(33, 5000) as u32
+            l.time_ms
+                .saturating_sub(position)
+                .clamp(u64::from(min_ms), 5000) as u32
         })
     }
 
@@ -1998,8 +1870,9 @@ impl View {
     }
 
     fn player_interval(&self, position: u64) -> u32 {
+        let min_ms = frame_interval_ms(self.effective_fps());
         match (
-            self.scene.timeline_interval(position),
+            self.scene.timeline_interval(position, min_ms),
             self.lyric_interval(position),
         ) {
             (0, l) => l,
@@ -2037,15 +1910,6 @@ impl View {
         }
     }
 
-    /// Pilihan cepat kartu asisten di (x, y) dalam DIP.
-    fn choice_at(&self, x: f32, y: f32) -> Option<&'static str> {
-        self.hit
-            .choices
-            .iter()
-            .find(|(r, _)| (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y))
-            .map(|b| b.1)
-    }
-
     /// Tombol kartu "Update tersedia" di (x, y) dalam DIP.
     fn update_button_at(&self, x: f32, y: f32) -> Option<&'static str> {
         self.hit
@@ -2069,14 +1933,13 @@ impl View {
         let btn = match self.scene.mode {
             Mode::Player => self.button_at(x, y - self.y.value),
             Mode::UpdateCard => self.update_button_at(x, y - self.y.value),
-            Mode::Card => self.choice_at(x, y - self.y.value),
             _ => None,
         };
         let idle = self.scene.mode == Mode::Idle;
         if btn != self.hover_btn || idle != self.idle_hover {
             self.hover_btn = btn;
             self.idle_hover = idle;
-            self.schedule(ANIMATION_MS);
+            self.schedule_anim();
         }
     }
 
@@ -2091,35 +1954,17 @@ impl View {
             None
         };
         self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
-        self.pressed_choice = if self.scene.mode == Mode::Card {
-            self.choice_at(x, y)
-        } else {
-            None
-        };
     }
 
     fn click(&mut self, x: f32, y: f32) {
         let pressed = self.pressed_notify_id.take();
         let pressed_update = std::mem::take(&mut self.pressed_update);
-        let pressed_choice = self.pressed_choice.take();
         if !std::mem::take(&mut self.pressed_here) {
             // Lepas tanpa tekan di sini (mis. seretan dari jendela lain): bukan klik.
             return;
         }
         let y = y - self.y.value;
         if !(0.0..=self.h.value).contains(&y) {
-            return;
-        }
-        if self.scene.mode == Mode::Card {
-            if let Some(key) = pressed_choice.filter(|&k| self.choice_at(x, y) == Some(k)) {
-                if let (Some(index), Some(app)) =
-                    (CHOICE_KEYS.iter().position(|&k| k == key), APP.get())
-                {
-                    // Di luar thread pulau: alur asisten mengirim model baru ke jendela ini.
-                    let app = app.clone();
-                    std::thread::spawn(move || crate::assistant::file_choice(&app, index));
-                }
-            }
             return;
         }
         if self.scene.mode == Mode::UpdateCard {
@@ -2151,7 +1996,7 @@ impl View {
                 self.mascot.poke(Instant::now());
                 self.mascot_due = Instant::now();
                 self.sync_cursor_watch();
-                self.schedule(ANIMATION_MS);
+                self.schedule_anim();
             }
             return;
         }
@@ -2320,7 +2165,6 @@ impl View {
         self.hit.buttons.clear();
         self.hit.seek_area = None;
         self.hit.update.clear();
-        self.hit.choices.clear();
         let draw = (|| -> Result<Option<f32>> {
             let mut ignored = PlayerHit::default();
             for previous in &mut self.outgoing {
@@ -2353,7 +2197,9 @@ impl View {
             let end = dc.EndDraw(None, None);
             let want = draw?;
             end?;
-            g.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            // DirectComposition + FLIP_SEQUENTIAL sudah dikomposisikan DWM tanpa tearing;
+            // interval 0 mencegah tunggu VBlank ganda setelah waitable timer resolusi tinggi.
+            g.swap.Present(0, DXGI_PRESENT(0)).ok()?;
             self.painted_notify_id = (self.scene.mode == Mode::Notify)
                 .then(|| self.scene.model.notification.as_ref().map(|n| n.id))
                 .flatten();
@@ -2393,7 +2239,7 @@ impl Scene {
             .min(media.duration_ms)
     }
 
-    fn timeline_interval(&self, position: u64) -> u32 {
+    fn timeline_interval(&self, position: u64, min_ms: u32) -> u32 {
         let Some(media) = self
             .model
             .media
@@ -2406,7 +2252,7 @@ impl Scene {
             return 0;
         }
         // Hitung ulang ketika indikator bergeser kira-kira satu DIP, atau detik berubah.
-        (media.duration_ms / 300).clamp(33, 1000) as u32
+        (media.duration_ms / 300).clamp(u64::from(min_ms), 1000) as u32
     }
 }
 
@@ -2458,12 +2304,6 @@ impl Gfx {
         };
         let t = frame.time;
         match scene.mode {
-            Mode::Drop => {
-                if let Some(d) = scene.drop.as_ref() {
-                    let w = frame.width.min(DROP_WIDTH);
-                    p.drop_card(d, (WIN_W - w) / 2.0, w)?;
-                }
-            }
             Mode::CollapsedLine => p.fill_round(
                 [
                     (WIN_W - COLLAPSED_LINE_WIDTH) / 2.0 + 8.0,
@@ -2532,9 +2372,7 @@ impl Gfx {
             }
             Mode::Card => {
                 let x = (WIN_W - frame.width.min(CARD_WIDTH)) / 2.0;
-                return p
-                    .card(scene, x, t, frame.hover_btn, &mut hit.choices)
-                    .map(Some);
+                return p.card(scene, x, t).map(Some);
             }
             Mode::Greet => {
                 if let Some(g) = scene.model.greeting.as_ref() {
@@ -3444,17 +3282,8 @@ impl Painter<'_> {
 
     /// Kartu: memproses, bicara, atau menunggu jawaban (dengan hitung mundur). Ucapanmu
     /// satu baris kecil di kepala, jawaban Jarvis memakai seluruh lebar.
-    fn card(
-        &self,
-        scene: &mut Scene,
-        x0: f32,
-        t: f32,
-        hover: Option<&'static str>,
-        hits: &mut Vec<(D2D_RECT_F, &'static str)>,
-    ) -> Result<f32> {
+    fn card(&self, scene: &mut Scene, x0: f32, t: f32) -> Result<f32> {
         let a = &scene.model.assistant;
-        // Kartu dengan pilihan cepat (file yang dijatuhkan): kepala = nama file.
-        let file_label = a.action.as_deref().filter(|_| !a.choices.is_empty());
         let layouts = &mut scene.text;
         let x1 = x0 + CARD_WIDTH;
         let asking = a.state == AssistantState::Listening;
@@ -3482,12 +3311,12 @@ impl Painter<'_> {
         }
         let head_w = (text_w - lead - if countdown.is_some() { 30.0 } else { 0.0 }).max(1.0);
         if partial.is_empty() {
-            if asking || file_label.is_some() {
+            if asking {
                 let st = &layouts
                     .status
                     .get(
                         self.dw,
-                        file_label.unwrap_or("Giliranmu"),
+                        "Giliranmu",
                         12.5,
                         DWRITE_FONT_WEIGHT_NORMAL,
                         head_w,
@@ -3548,34 +3377,7 @@ impl Painter<'_> {
             y += reply.text.h;
         }
 
-        if !a.choices.is_empty() && a.state != AssistantState::Thinking {
-            // Pilihan cepat: pil abu yang bisa diklik.
-            y += 12.0;
-            let mut bx = x0 + pad;
-            for (i, label) in a.choices.iter().take(CHOICE_KEYS.len()).enumerate() {
-                let key = CHOICE_KEYS[i];
-                let t = self.text(label, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 140.0, false)?;
-                let (bw, bh) = (t.w + 22.0, 26.0);
-                if bx + bw > x1 - pad {
-                    break;
-                }
-                let rect = [bx, y, bx + bw, y + bh];
-                let hovered = hover == Some(key);
-                self.fill_round(rect, bh / 2.0, WHITE, if hovered { 0.18 } else { 0.1 })?;
-                self.draw_text(&t, bx + 11.0, y + (bh - t.h) / 2.0, WHITE, 0.9)?;
-                hits.push((
-                    D2D_RECT_F {
-                        left: rect[0],
-                        top: rect[1],
-                        right: rect[2],
-                        bottom: rect[3],
-                    },
-                    key,
-                ));
-                bx += bw + 6.0;
-            }
-            y += 26.0;
-        } else if let Some(action) = a
+        if let Some(action) = a
             .action
             .as_deref()
             .filter(|_| a.state == AssistantState::Speaking)
@@ -4322,68 +4124,6 @@ impl Painter<'_> {
         Ok((y + 14.0).max(top + tile + 14.0).ceil())
     }
 
-    /// Kotak seret file: lencana jenis file, judul ("Lepas di sini" / alasan ditolak), nama
-    /// file, dan garis Cobalt kalau file bisa dilepas (abu kalau tidak). Mata Gogo di kanan
-    /// digambar terpisah.
-    fn drop_card(&self, d: &Hover, x0: f32, w: f32) -> Result<()> {
-        let h = DROP_HEIGHT;
-        let inset = 1.5;
-        let border = if d.ok { mascot::COBALT_LIGHT } else { WHITE };
-        let br = self.brush(border, if d.ok { 1.0 } else { 0.22 })?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe {
-            self.dc.DrawRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: x0 + inset,
-                        top: inset,
-                        right: x0 + w - inset,
-                        bottom: h - inset,
-                    },
-                    radiusX: 22.0,
-                    radiusY: 22.0,
-                },
-                &br,
-                1.5,
-                None,
-            );
-        }
-        // Lencana file 26 x 32 dengan sudut kanan atas terlipat.
-        let (bx, by) = (x0 + 18.0, (h - 32.0) / 2.0);
-        let color = match d.badge {
-            "PDF" => 0xe5483b,
-            "DOC" => 0x2b6cd8,
-            "XLS" => 0x1f8f4e,
-            "PPT" => 0xd24726,
-            "IMG" => 0x7c3aed,
-            "TXT" => 0x5b6068,
-            _ => 0x3a3f46,
-        };
-        self.fill_round([bx, by, bx + 26.0, by + 32.0], 5.0, color, 1.0)?;
-        self.fill_round([bx + 18.0, by, bx + 26.0, by + 8.0], 2.0, WHITE, 0.35)?;
-        let badge = self.text(d.badge, 7.5, DWRITE_FONT_WEIGHT_BOLD, 26.0, false)?;
-        self.draw_text(
-            &badge,
-            bx + (26.0 - badge.w) / 2.0,
-            by + 32.0 - badge.h - 3.0,
-            WHITE,
-            1.0,
-        )?;
-
-        let tx = bx + 26.0 + 12.0;
-        let tw = (x0 + w - tx - 52.0).max(1.0);
-        let title = self.text(&d.title, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
-        let detail = self.text(&d.detail, 11.5, DWRITE_FONT_WEIGHT_NORMAL, tw, false)?;
-        let gap = if d.detail.is_empty() { 0.0 } else { 2.0 };
-        let total = title.h + gap + if d.detail.is_empty() { 0.0 } else { detail.h };
-        let ty = (h - total) / 2.0;
-        self.draw_text(&title, tx, ty, WHITE, 1.0)?;
-        if !d.detail.is_empty() {
-            self.draw_text(&detail, tx, ty + title.h + gap, WHITE, 0.6)?;
-        }
-        Ok(())
-    }
-
     /// Satu baris kabar pembaruan (36 px): ikon cincin, teks, dan bilah unduh Cobalt.
     fn update_line(&self, notice: &UpdateNotice) -> Result<()> {
         let w = update_line_width(notice);
@@ -4878,16 +4618,21 @@ mod timeline_tests {
             wait_key: String::new(),
             wait_since: now,
             media_at: now,
-            drop: None,
         };
         let before = scene.position_at(now);
         let after = scene.position_at(now + Duration::from_millis(1));
         assert_eq!(before, 179_999);
         assert_eq!(after, 180_000);
-        assert_eq!(scene.timeline_interval(before), 600);
-        assert_eq!(scene.timeline_interval(after), 0);
+        assert_eq!(scene.timeline_interval(before, 16), 600);
+        assert_eq!(scene.timeline_interval(after, 16), 0);
+
+        scene.model.media.as_mut().unwrap().duration_ms = 3_000;
+        scene.model.media.as_mut().unwrap().position_ms = 0;
+        assert_eq!(scene.timeline_interval(0, frame_interval_ms(60)), 16);
+        assert_eq!(scene.timeline_interval(0, frame_interval_ms(30)), 33);
+        assert_eq!(scene.timeline_interval(0, frame_interval_ms(15)), 67);
 
         scene.model.media.as_mut().unwrap().duration_ms = 0;
-        assert_eq!(scene.timeline_interval(scene.position_at(now)), 0);
+        assert_eq!(scene.timeline_interval(scene.position_at(now), 16), 0);
     }
 }
