@@ -2,7 +2,7 @@
 
 use tauri::{
     image::Image,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager, Wry,
 };
@@ -109,9 +109,58 @@ fn watch_theme(app: AppHandle) {
 
 struct TrayMenu {
     menu: Menu<Wry>,
-    mute: MenuItem<Wry>,
+    mute: IconMenuItem<Wry>,
     update: MenuItem<Wry>,
     update_visible: Mutex<bool>,
+}
+
+fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let (vx, vy) = (bx - ax, by - ay);
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 > 0.0 {
+        ((px - ax) * vx + (py - ay) * vy) / len2
+    } else {
+        0.0
+    }
+    .clamp(0.0, 1.0);
+    let (dx, dy) = (px - (ax + t * vx), py - (ay + t * vy));
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn cov(sdf: f32) -> f32 {
+    (0.6 - sdf).clamp(0.0, 1.0)
+}
+
+/// Ikon 16x16 untuk item status mikrofon pada menu klik-kanan tray.
+fn mic_menu_icon(muted: bool) -> Image<'static> {
+    const SIZE: u32 = 16;
+    let (r, g, b) = if muted { (239, 68, 68) } else { (34, 197, 94) };
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let capsule = seg_dist(px, py, 8.0, 3.2, 8.0, 7.8) - 2.05;
+            let arc = if py >= 7.3 {
+                ((px - 8.0).hypot(py - 7.6) - 3.7).abs() - 0.65
+            } else {
+                seg_dist(px, py, 4.3, 7.6, 11.7, 7.6).max(1.0)
+            };
+            let stem = seg_dist(px, py, 8.0, 11.3, 8.0, 13.7) - 0.65;
+            let base = seg_dist(px, py, 5.4, 13.8, 10.6, 13.8) - 0.65;
+            let mic_alpha = cov(capsule.min(arc).min(stem).min(base));
+
+            let alpha = if muted {
+                let slash_d = seg_dist(px, py, 2.3, 2.3, 13.7, 13.7);
+                let cut = cov(slash_d - 1.45);
+                let slash = cov(slash_d - 0.72);
+                (mic_alpha * (1.0 - cut)).max(slash)
+            } else {
+                mic_alpha
+            };
+            rgba.extend_from_slice(&[r, g, b, (alpha * 255.0).round() as u8]);
+        }
+    }
+    Image::new_owned(rgba, SIZE, SIZE)
 }
 
 fn mute_label(muted: bool) -> &'static str {
@@ -137,6 +186,7 @@ fn sync_menu_now(app: &AppHandle) {
     };
     let muted = app.state::<assistant::Assistant>().is_muted();
     let _ = state.mute.set_text(mute_label(muted));
+    let _ = state.mute.set_icon(Some(mic_menu_icon(muted)));
 
     let version = crate::updater::available_version();
     let mut visible = state
@@ -167,7 +217,14 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let muted = app.state::<assistant::Assistant>().is_muted();
     let update_version = crate::updater::available_version();
 
-    let mute_item = MenuItem::with_id(app, MENU_MUTE, mute_label(muted), true, None::<&str>)?;
+    let mute_item = IconMenuItem::with_id(
+        app,
+        MENU_MUTE,
+        mute_label(muted),
+        true,
+        Some(mic_menu_icon(muted)),
+        None::<&str>,
+    )?;
     let update_label = update_version
         .as_deref()
         .map(format_update_label)
@@ -334,5 +391,16 @@ mod tests {
             "GogoJarvis · aktif"
         );
         assert_eq!(format_tooltip(false, false, None), "GogoJarvis · siaga");
+    }
+
+    #[test]
+    fn mic_menu_icons_are_distinct_16x16_rgba() {
+        let on = mic_menu_icon(false);
+        let off = mic_menu_icon(true);
+        assert_eq!((on.width(), on.height()), (16, 16));
+        assert_eq!((off.width(), off.height()), (16, 16));
+        assert_ne!(on.rgba(), off.rgba());
+        assert!(on.rgba().chunks_exact(4).any(|p| p[3] > 200));
+        assert!(off.rgba().chunks_exact(4).any(|p| p[3] > 200));
     }
 }

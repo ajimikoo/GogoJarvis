@@ -9,23 +9,20 @@ use std::{
 pub const FILE_NAME: &str = "mic-muted";
 
 pub fn load(path: &Path) -> io::Result<bool> {
-    path.try_exists()
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text.trim() != "unmuted"),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn save(path: &Path, muted: bool) -> io::Result<()> {
-    if muted {
-        match fs::File::create_new(path) {
-            Ok(_) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-            Err(e) => Err(e),
-        }
-    } else {
-        match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
         }
     }
+    fs::write(path, if muted { "muted" } else { "unmuted" })
 }
 
 #[cfg(test)]
@@ -46,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn remembers_mute_until_microphone_is_enabled_again() {
+    fn defaults_to_muted_and_remembers_toggle_state() {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let dir = std::env::temp_dir().join(format!(
             "jarvis-mic-mute-test-{}-{}",
@@ -56,12 +53,13 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let dir = TestDir(dir);
         let path = dir.0.join(FILE_NAME);
+        assert!(load(&path).unwrap());
+        save(&path, false).unwrap();
         assert!(!load(&path).unwrap());
         save(&path, true).unwrap();
         assert!(load(&path).unwrap());
-        save(&path, true).unwrap();
-        save(&path, false).unwrap();
-        assert!(!load(&path).unwrap());
-        save(&path, false).unwrap();
+        // Kompatibel dengan file penanda 0-byte dari versi lama.
+        fs::write(&path, "").unwrap();
+        assert!(load(&path).unwrap());
     }
 }
