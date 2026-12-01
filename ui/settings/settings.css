@@ -90,6 +90,8 @@ button, input, select { font: inherit; color: inherit; }
 
 .btn { height: 32px; padding: 0 14px; border-radius: var(--r-el); border: 0; cursor: pointer; font-weight: 500; flex: none; }
 .btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.danger { color: var(--error); }
+.btn.danger:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--error); }
 .soon { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-box); border: 1px dashed var(--border-strong); color: var(--text-2); }
 .soon b { color: var(--text-1); font-weight: 600; }
 

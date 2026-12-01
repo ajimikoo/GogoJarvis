@@ -1,16 +1,14 @@
 //! File yang diseret ke Dynamic Island: cek format sebelum dilepas, lalu ambil isinya di PC
 //! (tanpa internet) supaya bisa ditanyakan ke AI.
 //!
-//! Format yang diterima: PDF, DOCX, XLSX, PPTX, file teks/kode, dan gambar (khusus Gemini).
-//! Format Office lama (DOC/XLS/PPT), PDF hasil scan, arsip, program, dan media ditolak.
+//! Format yang diterima: PDF, DOCX, XLSX, PPTX, dan file teks/kode.
+//! Gambar, format Office lama (DOC/XLS/PPT), PDF hasil scan, arsip, program, dan media ditolak.
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 /// Batas ukuran file yang diterima.
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
-/// Batas gambar yang dikirim ke Gemini.
-pub const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 /// Batas teks yang dikirim ke AI (karakter).
 pub const MAX_TEXT_CHARS: usize = 60_000;
 
@@ -28,7 +26,6 @@ pub enum Kind {
     Xlsx,
     Pptx,
     Text,
-    Image(&'static str),
 }
 
 impl Kind {
@@ -40,7 +37,6 @@ impl Kind {
             Kind::Xlsx => "XLS",
             Kind::Pptx => "PPT",
             Kind::Text => "TXT",
-            Kind::Image(_) => "IMG",
         }
     }
 }
@@ -57,9 +53,6 @@ pub fn kind(path: &Path) -> Option<Kind> {
         "docx" => Some(Kind::Docx),
         "xlsx" | "xlsm" => Some(Kind::Xlsx),
         "pptx" => Some(Kind::Pptx),
-        "png" => Some(Kind::Image("image/png")),
-        "jpg" | "jpeg" => Some(Kind::Image("image/jpeg")),
-        "webp" => Some(Kind::Image("image/webp")),
         e if TEXT_EXTS.contains(&e) => Some(Kind::Text),
         _ => None,
     }
@@ -81,8 +74,6 @@ pub struct Hover {
 pub struct Ready {
     /// Ada penyedia AI dengan API key.
     pub ai: bool,
-    /// Penyedia AI bisa membaca gambar (Gemini).
-    pub images: bool,
 }
 
 fn file_name(path: &Path) -> String {
@@ -152,12 +143,6 @@ pub fn hover(paths: &[PathBuf], ready: Ready, en: bool) -> Hover {
     } else if size > MAX_FILE_BYTES {
         out.ok = false;
         out.title = t("File lebih dari 20 MB", "File is over 20 MB");
-    } else if matches!(k, Kind::Image(_)) && !ready.images {
-        out.ok = false;
-        out.title = t("Gambar butuh Gemini", "Images need Gemini");
-    } else if matches!(k, Kind::Image(_)) && size > MAX_IMAGE_BYTES {
-        out.ok = false;
-        out.title = t("Gambar lebih dari 4 MB", "Image is over 4 MB");
     }
     out
 }
@@ -176,7 +161,6 @@ pub struct Loaded {
 #[derive(Debug, Clone)]
 pub enum Body {
     Text(String),
-    Image { mime: &'static str, base64: String },
 }
 
 impl Loaded {
@@ -235,24 +219,6 @@ pub fn load(path: &Path, en: bool) -> Result<Loaded, String> {
         )
     };
     let (text, parts) = match k {
-        Kind::Image(mime) => {
-            if bytes.len() as u64 > MAX_IMAGE_BYTES {
-                return Err(msg(
-                    format!("Gambar {name} lebih dari 4 MB."),
-                    format!("Image {name} is over 4 MB."),
-                ));
-            }
-            return Ok(Loaded {
-                name,
-                kind: k,
-                body: Body::Image {
-                    mime,
-                    base64: crate::brain::encode_base64(&bytes),
-                },
-                parts: None,
-                truncated: false,
-            });
-        }
         Kind::Text => {
             if bytes.iter().take(1024).any(|&b| b == 0) {
                 return Err(corrupt());
@@ -490,7 +456,8 @@ mod tests {
         assert_eq!(kind(Path::new("x.xlsx")), Some(Kind::Xlsx));
         assert_eq!(kind(Path::new("x.pptx")), Some(Kind::Pptx));
         assert_eq!(kind(Path::new("main.rs")), Some(Kind::Text));
-        assert_eq!(kind(Path::new("shot.jpg")), Some(Kind::Image("image/jpeg")));
+        assert_eq!(kind(Path::new("shot.jpg")), None);
+        assert_eq!(kind(Path::new("foto.png")), None);
         assert_eq!(kind(Path::new("lama.doc")), None);
         assert_eq!(kind(Path::new("backup.zip")), None);
         assert_eq!(kind(Path::new("setup.exe")), None);
@@ -499,10 +466,7 @@ mod tests {
 
     #[test]
     fn hover_messages() {
-        let ready = Ready {
-            ai: true,
-            images: false,
-        };
+        let ready = Ready { ai: true };
         let h = hover(&[PathBuf::from("backup.zip")], ready, false);
         assert!(!h.ok);
         assert_eq!(h.title, "Format ini belum bisa dibaca");
@@ -516,15 +480,12 @@ mod tests {
 
         let h = hover(&[PathBuf::from("a.png")], ready, false);
         assert!(!h.ok);
-        assert_eq!(h.title, "Gambar butuh Gemini");
+        assert_eq!(h.title, "Format ini belum bisa dibaca");
 
         let two = [PathBuf::from("a.pdf"), PathBuf::from("b.pdf")];
         assert!(!hover(&two, ready, false).ok);
 
-        let no_ai = Ready {
-            ai: false,
-            images: true,
-        };
+        let no_ai = Ready { ai: false };
         let h = hover(&[PathBuf::from("a.pdf")], no_ai, false);
         assert!(!h.ok);
         assert_eq!(h.title, "Isi API key dulu");
@@ -552,10 +513,8 @@ mod tests {
         )
         .unwrap();
         let loaded = load(&docx, false).unwrap();
-        match &loaded.body {
-            Body::Text(t) => assert_eq!(t.trim(), "Rapat jam 9"),
-            Body::Image { .. } => panic!("bukan gambar"),
-        }
+        let Body::Text(t) = &loaded.body;
+        assert_eq!(t.trim(), "Rapat jam 9");
         assert_eq!(loaded.label(false), "Notulen.docx");
 
         let pptx = dir.join("Pitch.pptx");
@@ -578,9 +537,7 @@ mod tests {
         )
         .unwrap();
         let loaded = load(&pptx, false).unwrap();
-        let Body::Text(t) = &loaded.body else {
-            panic!("bukan teks")
-        };
+        let Body::Text(t) = &loaded.body;
         assert_eq!(
             t,
             "[Slide 1]\nJudul\n\n[Slide 2]\nMasalah\n\n[Slide 10]\nPenutup"
