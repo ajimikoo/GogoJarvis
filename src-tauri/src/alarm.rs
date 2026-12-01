@@ -40,35 +40,66 @@ const ISLAND_WITHIN: i64 = 3600;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// Kabari Pengaturan dan pulau bahwa daftar alarm berubah.
-fn notify(alarms: &[Alarm]) {
+fn notify(alarms: &[Alarm], paused: &std::collections::HashMap<u64, u64>) {
     if let Some(app) = APP.get() {
         use tauri::Emitter;
         let _ = app.emit(CHANGED_EVENT, ());
     }
-    crate::overlay::set_timer(island_timer(alarms, Local::now().timestamp()));
+    crate::overlay::set_timer(island_timer_with_paused(
+        alarms,
+        paused,
+        Local::now().timestamp(),
+    ));
 }
 
-/// Hitung mundur untuk pulau: alarm terdekat yang tinggal kurang dari satu jam.
-pub fn island_timer(alarms: &[Alarm], now: i64) -> Option<crate::overlay::IslandTimer> {
-    let a = alarms
-        .iter()
-        .filter(|a| a.fire_at - now <= ISLAND_WITHIN)
-        .min_by_key(|a| a.fire_at)?;
-    let left = (a.fire_at - now).max(0) as u64;
+/// Hitung mundur untuk pulau: alarm terdekat yang tinggal kurang dari satu jam (atau dijeda).
+pub fn island_timer_with_paused(
+    alarms: &[Alarm],
+    paused: &std::collections::HashMap<u64, u64>,
+    now: i64,
+) -> Option<crate::overlay::IslandTimer> {
+    let mut best: Option<(&Alarm, u64, bool)> = None;
+    for a in alarms {
+        if let Some(&rem) = paused.get(&a.id) {
+            if rem <= ISLAND_WITHIN as u64
+                && best.as_ref().map_or(true, |(_, b_rem, _)| rem < *b_rem)
+            {
+                best = Some((a, rem, true));
+            }
+        } else {
+            let diff = a.fire_at - now;
+            if diff <= ISLAND_WITHIN {
+                let rem = diff.max(0) as u64;
+                if best.as_ref().map_or(true, |(_, b_rem, _)| rem < *b_rem) {
+                    best = Some((a, rem, false));
+                }
+            }
+        }
+    }
+    let (a, left, is_paused) = best?;
     let total = if a.created_at > 0 && a.created_at < a.fire_at {
         (a.fire_at - a.created_at) as u64
     } else {
         ISLAND_WITHIN as u64
     };
+    let rem_dur = Duration::from_secs(left);
     Some(crate::overlay::IslandTimer {
+        id: Some(a.id),
         label: if a.label.is_empty() {
             format!("Alarm {}", format_clock(a.fire_at, false))
         } else {
             a.label.clone()
         },
-        due: std::time::Instant::now() + Duration::from_secs(left),
+        due: std::time::Instant::now() + rem_dur,
+        paused_left: is_paused.then_some(rem_dur),
         total: Duration::from_secs(total.max(left)),
     })
+}
+
+/// Hitung mundur untuk pulau: alarm terdekat yang tinggal kurang dari satu jam.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn island_timer(alarms: &[Alarm], now: i64) -> Option<crate::overlay::IslandTimer> {
+    island_timer_with_paused(alarms, &std::collections::HashMap::new(), now)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +119,7 @@ struct Store {
     path: Option<PathBuf>,
     next_id: u64,
     alarms: Vec<Alarm>,
+    paused: std::collections::HashMap<u64, u64>,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -97,6 +129,7 @@ fn store() -> &'static Mutex<Store> {
             path: None,
             next_id: 1,
             alarms: Vec::new(),
+            paused: std::collections::HashMap::new(),
         })
     })
 }
@@ -200,7 +233,7 @@ pub fn add(fire_at: i64, label: String) -> Result<Alarm, String> {
         s.next_id = prev_id;
         return Err(e);
     }
-    notify(&s.alarms);
+    notify(&s.alarms, &s.paused);
     Ok(alarm)
 }
 
@@ -209,6 +242,7 @@ pub fn cancel_id(id: u64) -> Result<bool, String> {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     let prev_alarms = s.alarms.clone();
     s.alarms.retain(|a| a.id != id);
+    s.paused.remove(&id);
     if s.alarms.len() == prev_alarms.len() {
         return Ok(false);
     }
@@ -216,8 +250,40 @@ pub fn cancel_id(id: u64) -> Result<bool, String> {
         s.alarms = prev_alarms;
         return Err(e);
     }
-    notify(&s.alarms);
+    notify(&s.alarms, &s.paused);
     Ok(true)
+}
+
+/// Jeda atau lanjutkan hitung mundur timer tertentu dari Dynamic Island.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn toggle_pause_id(id: u64) {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let now = Local::now().timestamp();
+    if let Some(rem) = s.paused.remove(&id) {
+        if let Some(a) = s.alarms.iter_mut().find(|a| a.id == id) {
+            a.fire_at = now.saturating_add(rem as i64);
+        }
+        s.alarms.sort_by_key(|a| a.fire_at);
+        let _ = save(&s);
+    } else if let Some(a) = s.alarms.iter().find(|a| a.id == id) {
+        let rem = (a.fire_at - now).max(1) as u64;
+        s.paused.insert(id, rem);
+    }
+    notify(&s.alarms, &s.paused);
+}
+
+/// Tambah durasi timer aktif/terjeda (mis. +1 menit dari tombol pulau).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn add_seconds_id(id: u64, extra_secs: u64) {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(rem) = s.paused.get_mut(&id) {
+        *rem = rem.saturating_add(extra_secs);
+    } else if let Some(a) = s.alarms.iter_mut().find(|a| a.id == id) {
+        a.fire_at = a.fire_at.saturating_add(extra_secs as i64);
+        s.alarms.sort_by_key(|a| a.fire_at);
+        let _ = save(&s);
+    }
+    notify(&s.alarms, &s.paused);
 }
 
 /// Daftar alarm yang sedang aktif, diurutkan dari yang paling dekat.
@@ -232,16 +298,25 @@ pub fn cancel(filter: Option<&str>) -> Result<usize, String> {
     let prev_alarms = s.alarms.clone();
     let before = s.alarms.len();
     match filter.map(str::trim).filter(|q| !q.is_empty()) {
-        None => s.alarms.clear(),
+        None => {
+            s.alarms.clear();
+            s.paused.clear();
+        }
         Some(q) => {
             let needle = q.to_lowercase();
-            s.alarms.retain(|a| {
+            let s_ref = &mut *s;
+            let paused = &mut s_ref.paused;
+            s_ref.alarms.retain(|a| {
                 let time_id = format_clock(a.fire_at, false);
                 let time_colon = time_id.replace('.', ":");
                 let label = a.label.to_lowercase();
-                !label.contains(&needle)
+                let keep = !label.contains(&needle)
                     && !time_id.contains(&needle)
-                    && !time_colon.contains(&needle)
+                    && !time_colon.contains(&needle);
+                if !keep {
+                    paused.remove(&a.id);
+                }
+                keep
             });
         }
     }
@@ -253,7 +328,7 @@ pub fn cancel(filter: Option<&str>) -> Result<usize, String> {
         s.alarms = prev_alarms;
         return Err(e);
     }
-    notify(&s.alarms);
+    notify(&s.alarms, &s.paused);
     Ok(removed)
 }
 
@@ -273,11 +348,16 @@ pub fn format_clock(fire_at: i64, en: bool) -> String {
 /// Ambil semua alarm yang waktunya sudah tiba dan hapus dari penyimpanan.
 fn take_due(now: i64) -> Vec<Alarm> {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
-    let (due, keep): (Vec<Alarm>, Vec<Alarm>) = s.alarms.drain(..).partition(|a| a.fire_at <= now);
+    let s_ref = &mut *s;
+    let paused = &s_ref.paused;
+    let (due, keep): (Vec<Alarm>, Vec<Alarm>) = s_ref
+        .alarms
+        .drain(..)
+        .partition(|a| !paused.contains_key(&a.id) && a.fire_at <= now);
     s.alarms = keep;
     if !due.is_empty() {
         let _ = save(&s);
-        notify(&s.alarms);
+        notify(&s.alarms, &s.paused);
     }
     due
 }
@@ -289,7 +369,10 @@ pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     let app = app.clone();
     // Alarm dari alarms.json yang sudah dekat langsung tampil di pulau.
-    notify(&list());
+    {
+        let s = store().lock().unwrap_or_else(|e| e.into_inner());
+        notify(&s.alarms, &s.paused);
+    }
     std::thread::Builder::new()
         .name("jarvis-alarm".into())
         .spawn(move || loop {
@@ -299,7 +382,11 @@ pub fn start(app: &AppHandle) {
                 if Local::now().second() == 0 {
                     // Dipegang kuncinya supaya tidak menimpa hasil batal/tambah yang bersamaan.
                     let s = store().lock().unwrap_or_else(|e| e.into_inner());
-                    crate::overlay::set_timer(island_timer(&s.alarms, Local::now().timestamp()));
+                    crate::overlay::set_timer(island_timer_with_paused(
+                        &s.alarms,
+                        &s.paused,
+                        Local::now().timestamp(),
+                    ));
                 }
                 std::thread::sleep(Duration::from_secs(1));
                 continue;

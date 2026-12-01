@@ -15,10 +15,15 @@
         <input class="input search-input" id="settings_search" type="search" placeholder="Cari setting (baterai, dikte, alarm)..." aria-label="Cari pengaturan" spellcheck="false">
       </div>
       <nav class="side-nav" role="tablist" aria-label="Bagian pengaturan">
-        <div class="nav-section">
+        <div class="nav-section top-uncat">
+          <div class="nav-list uncat">
+            <button class="nav" role="tab" aria-selected="true" data-tab="overview">Utama</button>
+          </div>
+        </div>
+        <div class="nav-section sep">
           <div class="nav-title">Jarvis</div>
           <div class="nav-list">
-            <button class="nav" role="tab" aria-selected="true" data-tab="general">General</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="general">General</button>
             <button class="nav" role="tab" aria-selected="false" data-tab="input">Mic &amp; Dictation</button>
             <button class="nav" role="tab" aria-selected="false" data-tab="voice">TTS &amp; Persona</button>
             <button class="nav" role="tab" aria-selected="false" data-tab="ai">AI &amp; Chat</button>
@@ -59,8 +64,23 @@
         <button class="btn" id="search_clear" type="button">Reset pencarian</button>
       </div>
 
+      <!-- Utama (tanpa kategori) -->
+      <section class="panel" data-panel="overview" data-cat="" data-label="Utama">
+        <div class="p-head">
+          <div><h1>Utama</h1><p class="muted">Kontrol utama untuk menyalakan atau mematikan asisten suara Jarvis dan Dynamic Island kapan saja.</p></div>
+        </div>
+        <section class="group-sec" data-group-title="Kontrol Fitur">
+          <h2 class="group-title">Kontrol Fitur</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Aktifkan Jarvis</b><span>Menyalakan wake word, pintasan bicara, dikte cepat, dan jawaban AI. Jika dimatikan, mikrofon berhenti total.</span></div><button class="switch" role="switch" id="jarvis_enabled" aria-checked="true" aria-label="Aktifkan Jarvis"></button></div>
+            <div class="row child-row" data-parent="jarvis_enabled"><div class="lbl"><b>Mikrofon Jarvis aktif</b><span>Mendengarkan wake word di latar belakang. Tersinkron dengan menu tray dan Hub Dynamic Island.</span></div><button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Mikrofon Jarvis aktif"></button></div>
+            <div class="row"><div class="lbl"><b>Aktifkan Dynamic Island</b><span>Menampilkan Dynamic Island native di tepi atas layar (jam, baterai, musik, notifikasi, HUD, dan Drop Shelf).</span></div><button class="switch" role="switch" id="island_enabled" aria-checked="true" aria-label="Aktifkan Dynamic Island"></button></div>
+          </div>
+        </section>
+      </section>
+
       <!-- Jarvis > General -->
-      <section class="panel" data-panel="general" data-cat="Jarvis" data-label="General">
+      <section class="panel" data-panel="general" data-cat="Jarvis" data-label="General" hidden>
         <div class="p-head">
           <div><h1>General</h1><p class="muted">Startup Windows, pembaruan aplikasi, shortcut bicara, dan briefing harian. Tutup Pengaturan untuk kembali ke tray.</p></div>
           <button class="btn primary" id="try">Coba bicara</button>
@@ -397,6 +417,10 @@
           <div class="group">
             <div class="row"><div class="lbl"><b>Bentuk Dynamic Island</b><span>Pilih antara menempel ke tepi atas layar (Notch) atau pil melayang terpisah (Capsule).</span></div>
               <div class="seg" id="island_style" role="group" aria-label="Bentuk Dynamic Island"><button data-value="notch">Notch</button><button data-value="capsule">Capsule</button></div></div>
+            <div class="row"><div class="lbl"><b>Fisika animasi</b><span>Pegas Apple memberi pantulan halus saat pulau berubah ukuran.</span></div>
+              <div class="seg" id="island_physics" role="group" aria-label="Fisika animasi"><button data-value="spring">Spring Apple</button><button data-value="smooth">Smooth</button></div></div>
+            <div class="row"><div class="lbl"><b>Layar Dynamic Island</b><span>Pilih monitor tempat Dynamic Island tampil, atau ikuti layar tempat kursor berada.</span></div>
+              <div class="seg" id="island_monitor" role="group" aria-label="Layar Dynamic Island"><button data-value="primary">Utama</button><button data-value="secondary">Layar 2</button><button data-value="follow_cursor">Ikuti Kursor</button></div></div>
             <div class="row stack"><div class="lbl"><b>Visibilitas saat buka aplikasi</b><span>Atur apakah Dynamic Island selalu tampil, mengecil jadi garis saat jendela diperbesar, atau sembunyi saat ada aplikasi terbuka (tetap muncul saat dipanggil atau ada notifikasi).</span></div>
               <div class="seg" id="island_visibility" role="group" aria-label="Visibilitas saat buka aplikasi"><button data-value="always">Selalu tampil</button><button data-value="collapse_on_maximize">Ringkas jadi garis</button><button data-value="hide_on_app">Sembunyi saat buka app</button></div></div>
             <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b><span>Lama kartu jawaban tampil di Dynamic Island saat balasan suara dimatikan.</span></div>
@@ -409,12 +433,20 @@
         <section class="group-sec" data-group-title="Widgets">
           <h2 class="group-title">Widgets</h2>
           <div class="group">
-            <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat GogoJarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda. Kembali ke maskot siaga setelah musik dijeda.</span></div>
+            <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat GogoJarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda, pilih output audio, atau atur posisi lagu.</span></div>
               <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
-            <div class="row child-row" data-parent="island_media"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar (1 baris di pemutar mini, 3 baris saat kursor diarahkan) dan menyimpannya di cache lokal.</span></div>
+            <div class="row child-row" data-parent="island_media"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar dan menyimpannya di cache lokal.</span></div>
               <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
-            <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Otomatis senyap saat layar penuh.</span></div>
+            <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Gulir roda mouse di atas pulau untuk mengatur volume.</span></div>
               <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
+            <div class="row"><div class="lbl"><b>HUD perangkat keras</b><span>Menampilkan status singkat saat brightness, charger, baterai lemah, Bluetooth TWS, atau Caps Lock berubah.</span></div>
+              <button class="switch" role="switch" id="island_hardware_hud" aria-checked="true" aria-label="HUD perangkat keras"></button></div>
+            <div class="row"><div class="lbl"><b>Indikator privasi kamera &amp; mikrofon</b><span>Menampilkan ikon kamera hijau atau mikrofon amber secara langsung saat aplikasi lain mengaksesnya.</span></div>
+              <button class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Indikator privasi kamera dan mikrofon"></button></div>
+            <div class="row"><div class="lbl"><b>Drop Shelf seret file</b><span>Tarik file dari Explorer ke atas Dynamic Island untuk disimpan sementara dan ditanyakan ke Jarvis.</span></div>
+              <button class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drop Shelf seret file"></button></div>
+            <div class="row"><div class="lbl"><b>Pengingat jadwal kalender</b><span>Menampilkan hitung mundur acara iCal terdekat (15 menit sebelum mulai) ketika URL kalender diisi.</span></div>
+              <button class="switch" role="switch" id="island_calendar" aria-checked="true" aria-label="Pengingat jadwal kalender"></button></div>
             <div class="row stack"><div class="lbl"><b>Isi tampilan Dynamic Island</b><span>Pilih elemen yang tampil di samping maskot saat siaga dan pemutar mini (jam dan/atau ikon baterai).</span></div>
               <div class="seg" id="island_content" role="group" aria-label="Isi tampilan Dynamic Island"><button data-value="mascot">Maskot saja</button><button data-value="clock">Maskot + Jam</button><button data-value="battery">Maskot + Baterai</button><button data-value="all">Lengkap</button></div></div>
           </div>

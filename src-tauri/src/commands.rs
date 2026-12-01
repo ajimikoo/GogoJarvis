@@ -38,37 +38,51 @@ pub fn save_settings(
         ));
     }
     let saved = store.set(settings)?;
-    if saved.island_style != old.island_style {
-        crate::overlay::set_style(saved.island_style);
-    }
-    if saved.dictation_enabled != old.dictation_enabled
+    let mic_muted = app.state::<assistant::Assistant>().is_muted();
+    if saved.jarvis_enabled != old.jarvis_enabled {
+        if !saved.jarvis_enabled {
+            assistant::cancel(&app);
+        }
+        crate::tray::reflect_jarvis(&app);
+        crate::dictate::configure(
+            &app,
+            saved.jarvis_enabled && saved.dictation_enabled,
+            &saved.dictation_hotkey,
+        );
+        app.state::<Ear>().restart();
+    } else if saved.dictation_enabled != old.dictation_enabled
         || saved.dictation_hotkey != old.dictation_hotkey
     {
-        crate::dictate::configure(&app, saved.dictation_enabled, &saved.dictation_hotkey);
+        crate::dictate::configure(
+            &app,
+            saved.jarvis_enabled && saved.dictation_enabled,
+            &saved.dictation_hotkey,
+        );
     }
-    if saved.island_visibility != old.island_visibility {
-        crate::overlay::set_visibility(saved.island_visibility);
-    }
-    if saved.island_clock != old.island_clock {
-        crate::overlay::set_clock(saved.island_clock);
-    }
-    if saved.island_volume_hud != old.island_volume_hud {
-        crate::hud::set_enabled(saved.island_volume_hud);
-    }
-    if saved.island_battery != old.island_battery {
-        crate::overlay::set_battery(saved.island_battery);
-    }
-    if saved.mascot_fps != old.mascot_fps || saved.mascot_expressive != old.mascot_expressive {
-        crate::overlay::set_mascot(saved.mascot_fps, saved.mascot_expressive);
-    }
-    if saved.island_notifications != old.island_notifications
+
+    crate::overlay::apply_settings(&saved, mic_muted);
+    crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
+    crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);
+    if saved.island_enabled != old.island_enabled
+        || saved.island_notifications != old.island_notifications
         || saved.island_hide_windows_banner != old.island_hide_windows_banner
         || saved.read_incoming_messages != old.read_incoming_messages
     {
         crate::notifications::wake_settings();
     }
-    if !saved.island_update_notif && old.island_update_notif {
+    if (!saved.island_enabled || !saved.island_update_notif)
+        && (old.island_enabled && old.island_update_notif)
+    {
         crate::overlay::set_update(None);
+    }
+    if saved.island_enabled != old.island_enabled || saved.island_privacy != old.island_privacy {
+        crate::privacy::wake_settings();
+    }
+    if saved.island_calendar != old.island_calendar
+        || saved.briefing_calendar != old.briefing_calendar
+        || saved.island_enabled != old.island_enabled
+    {
+        crate::briefing::wake_calendar_watch();
     }
     crate::island::wake(crate::island::Wake::Settings);
     apply_autostart(&app, saved.launch_at_startup);
@@ -91,6 +105,17 @@ pub fn save_settings(
 #[tauri::command]
 pub fn talk_now(app: AppHandle) {
     assistant::talk_now(&app);
+}
+
+#[tauri::command]
+pub fn get_mic_muted(app: AppHandle) -> bool {
+    app.state::<assistant::Assistant>().is_muted()
+}
+
+#[tauri::command]
+pub fn set_mic_muted(app: AppHandle, muted: bool) -> Result<bool, String> {
+    crate::tray::set_muted(&app, muted)?;
+    Ok(app.state::<assistant::Assistant>().is_muted())
 }
 
 #[tauri::command]

@@ -911,14 +911,16 @@ mod imp {
 
         loop {
             let s = app.state::<SettingsStore>().get();
-            let watch_needed = s.island_notifications || s.read_incoming_messages;
-            let suppress = s.island_notifications && s.island_hide_windows_banner;
+            let island_notif = s.island_enabled && s.island_notifications;
+            let chat_read = s.jarvis_enabled && s.read_incoming_messages;
+            let watch_needed = island_notif || chat_read;
+            let suppress = island_notif && s.island_hide_windows_banner;
 
             set_windows_banner_suppression(suppress);
             // Cek kepemilikan profil QuietHours di setiap iterasi, tidak bergantung pada
             // keberhasilan membaca database notifikasi.
             let _ = is_jarvis_induced_alarms_only();
-            if !s.island_notifications {
+            if !island_notif {
                 let _ = queue_tx.send(QueueEvent::ClearAll);
             }
 
@@ -963,7 +965,9 @@ mod imp {
             std::thread::sleep(Duration::from_millis(60));
 
             let s = app.state::<SettingsStore>().get();
-            if !s.island_notifications && !s.read_incoming_messages {
+            let island_notif = s.island_enabled && s.island_notifications;
+            let chat_read = s.jarvis_enabled && s.read_incoming_messages;
+            if !island_notif && !chat_read {
                 continue;
             }
 
@@ -978,14 +982,14 @@ mod imp {
                     let Some(parsed) = parse_toast_xml(&raw.payload, &app_name) else {
                         continue;
                     };
-                    if let Some(speech) = (s.read_incoming_messages
+                    if let Some(speech) = (chat_read
                         && is_chat_notification(&raw.primary_id, &app_name))
                     .then(|| format_chat_announcement(&app_name, &parsed.title, &parsed.body, en))
                     .flatten()
                     {
                         enqueue_chat_speech(speech);
                     }
-                    if !s.island_notifications {
+                    if !island_notif {
                         continue;
                     }
                     let accent = accent_for_app(&app_name, &raw.primary_id);
@@ -997,13 +1001,15 @@ mod imp {
                         &raw.primary_id,
                         &app_name,
                     );
+                    let icon = crate::app_icon::icon_for(&raw.primary_id);
                     let banner = NotificationBanner {
                         id: raw.id.max(0) as u64,
+                        primary_id: raw.primary_id,
                         app: app_name,
                         title: parsed.title,
                         body: parsed.body,
                         accent,
-                        icon: crate::app_icon::icon_for(&raw.primary_id),
+                        icon,
                     };
                     let _ = queue_tx.send(QueueEvent::Push(QueuedBanner { banner, play_sound }));
                 }

@@ -8,13 +8,16 @@
 //! - Saat Jarvis aktif jendelanya tembus klik. Pemutar mini bisa diklik, dan region jendela
 //!   dipotong seukuran pulau supaya area di sekitarnya tetap bisa diklik seperti biasa.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Timelike};
-use windows::core::{w, Error, IUnknown, Interface, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use chrono::{DateTime, Datelike, Local, Timelike};
+use windows::core::{w, Error, IUnknown, Interface, Ref, Result, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
@@ -38,37 +41,46 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow,
-    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+    MonitorFromPoint, MonitorFromWindow, ScreenToClient, SetWindowRgn, HDC, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
+use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::{
+    IDropTarget, IDropTarget_Impl, OleInitialize, OleUninitialize, RegisterDragDrop,
+    ReleaseStgMedium, RevokeDragDrop, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
+};
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TrackMouseEvent, TME_CANCEL, TME_LEAVE, TRACKMOUSEEVENT,
+    GetAsyncKeyState, TrackMouseEvent, TME_CANCEL, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON,
 };
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    backdrop_alpha, collapsed_line_watch_px, effective_island_fps, frame_interval_ms,
-    frame_interval_us, idle_dimensions, line_hover_watch_px, mini_max_text_width,
-    mini_right_layout, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
-    shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
-    MiniRightLayout, Mode, PxRect, Smooth, WindowMode, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
-    HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH, NOTIFY_WIDTH,
-    PLAYER_WIDTH,
+    backdrop_alpha, collapsed_line_watch_px, drop_drag_zone_px, effective_island_fps,
+    frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
+    mini_max_text_width, mini_right_layout, mini_width, mode_with_hints, ms_until_next_minute,
+    player_reveal, shape_corner_radius, shelf_target_height, split_bubble_bounds_px,
+    split_bubble_dip_rect, split_secondary, target_y, update_line_width, wave,
+    window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, UiHints,
+    WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
+    DOWNLOAD_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD,
+    MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH,
+    TIMER_EXPANDED_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
-use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
-use crate::settings::IslandStyle;
+use crate::overlay::{self, HudKind, Model, NotificationBanner, UpdateNotice, VolumeHud};
+use crate::settings::{IslandMonitor, IslandStyle};
 
-/// Ukuran jendela (DIP). Pulau digambar di dalamnya, menempel di tepi atas.
 const WIN_W: f32 = ISLAND_WIN_WIDTH;
 const WIN_H: f32 = 300.0;
-/// Jari-jari "telinga" cekung yang menyambung pulau ke tepi layar.
 const EAR: f32 = ISLAND_EAR;
 const WM_MODEL: u32 = WM_APP + 1;
 const WM_REPOSITION: u32 = WM_APP + 2;
@@ -76,30 +88,26 @@ const WM_WINDOW_MODE: u32 = WM_APP + 3;
 const WM_CURSOR_LINE_ENTER: u32 = WM_APP + 4;
 const WM_CURSOR_GAZE: u32 = WM_APP + 5;
 const WM_CURSOR_LINE_LEAVE: u32 = WM_APP + 6;
-/// Radius zona tatap kursor di sekitar pulau siaga (dalam DIP).
+const WM_DRAG_NEAR: u32 = WM_APP + 7;
+const WM_DRAG_HOVER: u32 = WM_APP + 8;
 const NEAR_ZONE: f32 = 360.0;
 const FRAME_TIMER: usize = 1;
 const WINDOW_MODE_FALLBACK_TIMER: usize = 2;
 const GRAPHICS_RETRY_MS: u32 = 500;
 const MINI_HEIGHT: f32 = 36.0;
 const BATTERY_REFRESH_MS: u32 = 15_000;
-const TIMER_WIDTH: f32 = 250.0;
-const CARD_WIDTH: f32 = 480.0;
-/// Teks baris satu (mendengar, sapaan) mulai setelah maskot 28 px.
+const CARD_WIDTH: f32 = 452.0;
 const COMPACT_TEXT_X: f32 = 46.0;
-/// Jarak teks kepala kartu dari tepi dalam kartu (maskot 26 px di depannya).
 const CARD_TEXT_LEAD: f32 = 34.0;
-/// Maskot tak tampil (mode lagu, notifikasi, dll.).
 const HIDDEN_PLACE: Place = Place {
     dx: 23.0,
     cy: 14.0,
     size: 22.0,
     alpha: 0.0,
 };
-/// Tidur setelah sekian lama siaga tanpa disentuh.
 const SLEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-/// Kursor keluar dari jendela (dikirim setelah TrackMouseEvent).
 const MOUSE_LEAVE: u32 = 0x02A3;
+const WHEEL_DELTA_F: f32 = 120.0;
 
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -145,6 +153,8 @@ enum WatchMode {
 
 struct WatchShared {
     mode: WatchMode,
+    drag_zone: Option<PxRect>,
+    follow_monitor: bool,
     stop: bool,
 }
 
@@ -160,6 +170,8 @@ impl CursorWatch {
         let shared = Arc::new((
             Mutex::new(WatchShared {
                 mode: WatchMode::Parked,
+                drag_zone: None,
+                follow_monitor: false,
                 stop: false,
             }),
             Condvar::new(),
@@ -181,22 +193,50 @@ impl CursorWatch {
         }
     }
 
+    fn set_drag_and_follow(&self, drag_zone: Option<PxRect>, follow_monitor: bool) {
+        if let Ok(mut guard) = self.shared.0.lock() {
+            if guard.drag_zone != drag_zone || guard.follow_monitor != follow_monitor {
+                guard.drag_zone = drag_zone;
+                guard.follow_monitor = follow_monitor;
+                self.shared.1.notify_all();
+            }
+        }
+    }
+
     fn loop_bg(hwnd_raw: isize, shared: &(Mutex<WatchShared>, Condvar)) {
         let mut last_pt = POINT::default();
         let mut in_strip = false;
         let mut sent_line_leave = false;
         let mut in_near = false;
+        let mut was_drag_near = false;
+        let mut last_monitor: isize = 0;
         let mut prev_mode = WatchMode::Parked;
 
         loop {
-            let mode = {
+            let (mode, drag_zone, follow_monitor) = {
                 let Ok(mut guard) = shared.0.lock() else {
                     return;
                 };
-                while !guard.stop && matches!(guard.mode, WatchMode::Parked) {
+                while !guard.stop
+                    && matches!(guard.mode, WatchMode::Parked)
+                    && guard.drag_zone.is_none()
+                    && !guard.follow_monitor
+                {
                     in_strip = false;
                     sent_line_leave = false;
                     in_near = false;
+                    if was_drag_near {
+                        was_drag_near = false;
+                        // SAFETY: post asinkron ke jendela overlay milik thread UI.
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(hwnd_raw as _)),
+                                WM_DRAG_NEAR,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
                     prev_mode = WatchMode::Parked;
                     guard = match shared.1.wait(guard) {
                         Ok(g) => g,
@@ -206,7 +246,7 @@ impl CursorWatch {
                 if guard.stop {
                     return;
                 }
-                guard.mode
+                (guard.mode, guard.drag_zone, guard.follow_monitor)
             };
 
             if mode != prev_mode {
@@ -221,8 +261,58 @@ impl CursorWatch {
             }
 
             let mut pt = POINT::default();
-            // SAFETY: struct `POINT` valid di stack; hanya membaca koordinat kursor global.
+            // SAFETY: struct `POINT` valid di stack; hanya membaca koordinat kursor & status mouse global.
             if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                if let Some(zone) = drag_zone {
+                    let lbutton_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+                    let drag_inside = lbutton_down && zone.contains(pt.x, pt.y);
+                    if drag_inside != was_drag_near {
+                        was_drag_near = drag_inside;
+                        // SAFETY: post asinkron status drag ke thread overlay.
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(hwnd_raw as _)),
+                                WM_DRAG_NEAR,
+                                WPARAM(usize::from(drag_inside)),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                } else if was_drag_near {
+                    was_drag_near = false;
+                    // SAFETY: post pembatalan status drag ke thread overlay.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(hwnd_raw as _)),
+                            WM_DRAG_NEAR,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+
+                if follow_monitor {
+                    // SAFETY: `pt` koordinat layar valid.
+                    let mon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+                    if mon != 0 && mon != last_monitor {
+                        let first = last_monitor == 0;
+                        last_monitor = mon;
+                        if !first {
+                            // SAFETY: minta thread UI memindahkan pulau ke monitor aktif.
+                            unsafe {
+                                let _ = PostMessageW(
+                                    Some(HWND(hwnd_raw as _)),
+                                    WM_REPOSITION,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    last_monitor = 0;
+                }
+
                 match mode {
                     WatchMode::Parked => {}
                     WatchMode::CollapsedLine(rect) => {
@@ -289,14 +379,20 @@ impl CursorWatch {
             }
 
             let interval = match mode {
+                WatchMode::IdleGaze { .. } => Duration::from_millis(50),
                 WatchMode::CollapsedLine(_) | WatchMode::CollapsedLineLeave(_) => {
                     Duration::from_millis(60)
                 }
-                WatchMode::IdleGaze { .. } => Duration::from_millis(50),
+                WatchMode::Parked if drag_zone.is_some() => Duration::from_millis(75),
+                WatchMode::Parked if follow_monitor => Duration::from_millis(140),
                 WatchMode::Parked => continue,
             };
             if let Ok(guard) = shared.0.lock() {
-                if !guard.stop && guard.mode == mode {
+                if !guard.stop
+                    && guard.mode == mode
+                    && guard.drag_zone == drag_zone
+                    && guard.follow_monitor == follow_monitor
+                {
                     let _ = shared.1.wait_timeout(guard, interval);
                 }
             }
@@ -316,6 +412,132 @@ impl Drop for CursorWatch {
     }
 }
 
+#[windows::core::implement(IDropTarget)]
+struct DropTarget {
+    hwnd: HWND,
+    accepts_files: AtomicBool,
+}
+
+fn dropped_paths(data: &IDataObject) -> Vec<PathBuf> {
+    let fmt = FORMATETC {
+        cfFormat: CF_HDROP.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    // SAFETY: `GetData` mengembalikan `STGMEDIUM` HGLOBAL yang dilepas via `ReleaseStgMedium`.
+    let mut medium = match unsafe { data.GetData(&fmt) } {
+        Ok(m) => m,
+        Err(_) => return Vec::new(),
+    };
+    // SAFETY: `CF_HDROP` menyimpan handle `HDROP` di `medium.u.hGlobal`.
+    unsafe {
+        let hdrop = HDROP(medium.u.hGlobal.0);
+        let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+        let mut out = Vec::with_capacity((count as usize).min(24));
+        for i in 0..count.min(24) {
+            let len = DragQueryFileW(hdrop, i, None);
+            if len == 0 {
+                continue;
+            }
+            let mut buf = vec![0u16; len as usize + 1];
+            let got = DragQueryFileW(hdrop, i, Some(&mut buf));
+            if got > 0 {
+                out.push(PathBuf::from(OsString::from_wide(&buf[..got as usize])));
+            }
+        }
+        ReleaseStgMedium(&mut medium);
+        out
+    }
+}
+
+impl IDropTarget_Impl for DropTarget_Impl {
+    fn DragEnter(
+        &self,
+        pdataobj: Ref<'_, IDataObject>,
+        _grfkeystate: MODIFIERKEYS_FLAGS,
+        _pt: &POINTL,
+        pdweffect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let has_files = pdataobj
+            .as_ref()
+            .is_some_and(|d| !dropped_paths(d).is_empty());
+        self.accepts_files.store(has_files, Ordering::Relaxed);
+        // SAFETY: `pdweffect` disediakan oleh loop OLE selama valid.
+        unsafe {
+            if !pdweffect.is_null() {
+                *pdweffect = if has_files {
+                    DROPEFFECT_COPY
+                } else {
+                    DROPEFFECT_NONE
+                };
+            }
+            let _ = PostMessageW(
+                Some(self.hwnd),
+                WM_DRAG_HOVER,
+                WPARAM(usize::from(has_files)),
+                LPARAM(0),
+            );
+        }
+        Ok(())
+    }
+
+    fn DragOver(
+        &self,
+        _grfkeystate: MODIFIERKEYS_FLAGS,
+        _pt: &POINTL,
+        pdweffect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let ok = self.accepts_files.load(Ordering::Relaxed);
+        // SAFETY: `pdweffect` disuplai OLE.
+        unsafe {
+            if !pdweffect.is_null() {
+                *pdweffect = if ok { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+            }
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> Result<()> {
+        self.accepts_files.store(false, Ordering::Relaxed);
+        // SAFETY: beritahu thread overlay bahwa kursor drag keluar.
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd), WM_DRAG_HOVER, WPARAM(0), LPARAM(0));
+        }
+        Ok(())
+    }
+
+    fn Drop(
+        &self,
+        pdataobj: Ref<'_, IDataObject>,
+        _grfkeystate: MODIFIERKEYS_FLAGS,
+        _pt: &POINTL,
+        pdweffect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let paths = pdataobj.as_ref().map(dropped_paths).unwrap_or_default();
+        self.accepts_files.store(false, Ordering::Relaxed);
+        // SAFETY: `pdweffect` disuplai OLE; post ke thread UI untuk menutup status hover drag.
+        unsafe {
+            if !pdweffect.is_null() {
+                *pdweffect = if paths.is_empty() {
+                    DROPEFFECT_NONE
+                } else {
+                    DROPEFFECT_COPY
+                };
+            }
+            let _ = PostMessageW(Some(self.hwnd), WM_DRAG_HOVER, WPARAM(0), LPARAM(0));
+        }
+        if !paths.is_empty() {
+            let items = crate::shelf::build_shelf_items(&paths);
+            if !items.is_empty() {
+                overlay::add_shelf_items(items);
+            }
+        }
+        Ok(())
+    }
+}
+
 // ---------------------------------------------------------------- warna & animasi
 
 fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
@@ -327,14 +549,20 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     }
 }
 
-const ISL: u32 = 0x0b0c0e;
+const ISL: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
 /// Aksen Cobalt merek & maskot Gogo-Sprout.
 const COBALT: u32 = mascot::COBALT;
 const COBALT_PILL: u32 = mascot::COBALT_DEEP;
 const COBALT_TEXT: u32 = mascot::COBALT_LIGHT;
-const LOW_BATTERY_AMBER: u32 = 0xf59e0b;
-const SIGNAL_RED: u32 = 0xe5483b;
+const APPLE_GREEN: u32 = 0x30D158;
+const APPLE_AMBER: u32 = 0xFF9F0A;
+const APPLE_RED: u32 = 0xFF453A;
+const APPLE_YELLOW: u32 = 0xFFD60A;
+const APPLE_BLUE: u32 = 0x6298EA;
+const APPLE_SKY: u32 = 0x93C5FD;
+const LOW_BATTERY_AMBER: u32 = APPLE_AMBER;
+const SIGNAL_RED: u32 = APPLE_RED;
 
 // ---------------------------------------------------------------- tampilan
 
@@ -354,7 +582,7 @@ struct Gfx {
 }
 
 struct IslandShape {
-    size: (IslandStyle, f32, f32, f32),
+    size: (IslandStyle, f32, f32, f32, bool),
     geometry: ID2D1PathGeometry,
 }
 
@@ -485,13 +713,26 @@ struct View {
     window_mode: WindowMode,
     line_hover: bool,
     idle_hover: bool,
-    hover_btn: Option<&'static str>,
+    hub_pinned: bool,
+    timer_focus: bool,
+    split_hover: bool,
+    show_output_menu: bool,
+    output_devices: Vec<crate::audio_out::AudioDevice>,
+    shelf_scroll: f32,
+    shelf_max_scroll: f32,
+    drag_near: bool,
+    drag_files_over: bool,
+    prev_battery: Option<BatteryInfo>,
+    low_battery_warned: bool,
+    wheel_accum: i32,
+    hover_btn: Option<HitAction>,
     tracking: bool,
     started: Instant,
     last_frame: Instant,
     frame_timer: FrameTimer,
     frame_anchor: Option<Instant>,
     region_pixels: Option<(i32, i32, i32, i32)>,
+    region_split_pixels: Option<(i32, i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
     /// Maskot Gogo (Gogo-Sprout): satu objek untuk semua mode (pose + letak yang meluncur).
@@ -504,11 +745,13 @@ struct View {
     hit: PlayerHit,
     painted_notify_id: Option<u64>,
     pressed_notify_id: Option<u64>,
+    pressed_notify_close: bool,
     /// Tombol mouse ditekan di atas kartu "Update tersedia".
     pressed_update: bool,
     /// Tombol kiri ditekan di pulau (bukan di jendela lain lalu dilepas di sini).
     pressed_here: bool,
     transparent: bool,
+    current_monitor: isize,
     cursor_watch: CursorWatch,
 }
 
@@ -561,8 +804,11 @@ struct SceneFrame {
     battery: Option<BatteryInfo>,
     /// Kursor di atas pulau saat siaga: baterai menampilkan persennya.
     idle_hover: bool,
-    /// Tombol pemutar yang sedang di bawah kursor.
-    hover_btn: Option<&'static str>,
+    hover_btn: Option<HitAction>,
+    show_output_menu: bool,
+    shelf_scroll: f32,
+    drag_ready: bool,
+    drag_files_over: bool,
 }
 
 struct FadingScene {
@@ -571,18 +817,47 @@ struct FadingScene {
     opacity: Smooth,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HitAction {
+    MediaPrev,
+    MediaToggle,
+    MediaNext,
+    OutputMenu,
+    OutputDevice(usize),
+    HubMic,
+    HubTalk,
+    HubStopwatch,
+    HubShelf,
+    HubSettings,
+    HubGogo,
+    TimerToggle,
+    TimerPlus1m,
+    TimerStop,
+    SplitBubble,
+    ShelfClear,
+    ShelfClose,
+    ShelfAsk(usize),
+    ShelfDel(usize),
+    NotifyClose,
+    UpdateInstall,
+    UpdateLater,
+}
+
 #[derive(Default)]
 struct PlayerHit {
-    /// Tombol pemutar (x, y, ukuran, aksi) dalam DIP, dari frame terakhir.
-    buttons: Vec<(f32, f32, f32, &'static str)>,
+    /// Tombol bundar `(cx, cy, ukuran, aksi)` dalam DIP.
+    buttons: Vec<(f32, f32, f32, HitAction)>,
+    /// Area tombol persegi panjang `(rect, aksi)` dalam DIP.
+    rects: Vec<(D2D_RECT_F, HitAction)>,
     seek_area: Option<(D2D_RECT_F, u64)>,
-    /// Tombol kartu "Update tersedia" (kotak, aksi) dalam DIP.
-    update: Vec<(D2D_RECT_F, &'static str)>,
+    split_rect: Option<D2D_RECT_F>,
+    shelf_viewport: Option<(D2D_RECT_F, f32)>,
 }
 
 fn run() -> Result<()> {
-    // SAFETY: semua panggilan Win32 di bawah memakai jendela milik thread ini.
+    // SAFETY: semua panggilan Win32/OLE di bawah memakai jendela milik thread ini.
     unsafe {
+        let ole_ok = OleInitialize(None).is_ok();
         let instance = GetModuleHandleW(None)?;
         let class = w!("GogoJarvisIsland");
         let wc = WNDCLASSW {
@@ -612,7 +887,14 @@ fn run() -> Result<()> {
             Some(instance.into()),
             None,
         )?;
+        let drop_target: IDropTarget = DropTarget {
+            hwnd,
+            accepts_files: AtomicBool::new(false),
+        }
+        .into();
+        let drop_registered = ole_ok && RegisterDragDrop(hwnd, &drop_target).is_ok();
         let now = Instant::now();
+        let initial_mon = resolve_monitor(IslandMonitor::Primary);
         let view = Box::new(View {
             hwnd,
             gfx: None,
@@ -633,9 +915,21 @@ fn run() -> Result<()> {
             y: Smooth::new(-60.0),
             shown: false,
             hover: false,
-            window_mode: window_mode_on_primary(),
+            window_mode: window_mode_on_monitor(initial_mon),
             line_hover: false,
             idle_hover: false,
+            hub_pinned: false,
+            timer_focus: false,
+            split_hover: false,
+            show_output_menu: false,
+            output_devices: Vec::new(),
+            shelf_scroll: 0.0,
+            shelf_max_scroll: 0.0,
+            drag_near: false,
+            drag_files_over: false,
+            prev_battery: read_battery_status(),
+            low_battery_warned: false,
+            wheel_accum: 0,
             hover_btn: None,
             tracking: false,
             started: now,
@@ -643,6 +937,7 @@ fn run() -> Result<()> {
             frame_timer: FrameTimer::new(),
             frame_anchor: None,
             region_pixels: None,
+            region_split_pixels: None,
             idle_since: now,
             gaze: [Smooth::new(0.0); 2],
             mascot: Animator::new(now),
@@ -653,9 +948,11 @@ fn run() -> Result<()> {
             hit: PlayerHit::default(),
             painted_notify_id: None,
             pressed_notify_id: None,
+            pressed_notify_close: false,
             pressed_update: false,
             pressed_here: false,
             transparent: true,
+            current_monitor: initial_mon.0 as isize,
             cursor_watch: CursorWatch::start(hwnd),
         });
         // Jendela berlapis yang benar-benar tembus klik saat WS_EX_TRANSPARENT; isinya
@@ -724,12 +1021,18 @@ fn run() -> Result<()> {
             }
         }
         HWND_RAW.store(0, Ordering::SeqCst);
+        if drop_registered {
+            let _ = RevokeDragDrop(hwnd);
+        }
         let raw = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         if raw != 0 {
             drop(Box::from_raw(raw as *mut View));
         }
         for hook in hooks.into_iter().filter(|hook| !hook.is_invalid()) {
             let _ = UnhookWinEvent(hook);
+        }
+        if ole_ok {
+            OleUninitialize();
         }
     }
     Ok(())
@@ -772,12 +1075,66 @@ fn is_shell_desktop_window(hwnd: HWND) -> bool {
     )
 }
 
-fn window_mode_on_primary() -> WindowMode {
+fn resolve_monitor(choice: IslandMonitor) -> HMONITOR {
+    // SAFETY: hanya membaca handle monitor Windows via MonitorFromPoint / EnumDisplayMonitors.
+    unsafe {
+        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        match choice {
+            IslandMonitor::Primary => primary,
+            IslandMonitor::FollowCursor => {
+                let mut pt = POINT::default();
+                if GetCursorPos(&mut pt).is_ok() {
+                    MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+                } else {
+                    primary
+                }
+            }
+            IslandMonitor::Secondary => {
+                struct Pick {
+                    primary: HMONITOR,
+                    found: Option<HMONITOR>,
+                }
+                unsafe extern "system" fn cb(
+                    hmon: HMONITOR,
+                    _hdc: HDC,
+                    _rc: *mut RECT,
+                    data: LPARAM,
+                ) -> windows::core::BOOL {
+                    let pick = unsafe { &mut *(data.0 as *mut Pick) };
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if unsafe { GetMonitorInfoW(hmon, &mut info).as_bool() }
+                        && (info.dwFlags & MONITORINFOF_PRIMARY) == 0
+                        && hmon != pick.primary
+                    {
+                        pick.found = Some(hmon);
+                        return windows::core::BOOL(0);
+                    }
+                    windows::core::BOOL(1)
+                }
+                let mut pick = Pick {
+                    primary,
+                    found: None,
+                };
+                let _ = EnumDisplayMonitors(
+                    None,
+                    None,
+                    Some(cb),
+                    LPARAM(&mut pick as *mut Pick as isize),
+                );
+                pick.found.unwrap_or(primary)
+            }
+        }
+    }
+}
+
+fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
     // SAFETY: hanya membaca jendela foreground dan geometri monitor Windows.
     unsafe {
         let foreground = GetForegroundWindow();
         let self_raw = HWND_RAW.load(Ordering::Relaxed);
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
         if foreground.is_invalid()
             || (self_raw != 0 && foreground.0 as isize == self_raw)
             || foreground == GetDesktopWindow()
@@ -839,14 +1196,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_CURSOR_LINE_ENTER
             | WM_CURSOR_GAZE
             | WM_CURSOR_LINE_LEAVE
+            | WM_DRAG_NEAR
+            | WM_DRAG_HOVER
             | WM_TIMER
             | WM_POWERBROADCAST
             | WM_MOUSEACTIVATE
             | WM_MOUSEMOVE
+            | WM_MOUSEWHEEL
             | WM_SETCURSOR
             | MOUSE_LEAVE
             | WM_LBUTTONDOWN
             | WM_LBUTTONUP
+            | WM_RBUTTONUP
     ) {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
@@ -862,7 +1223,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_REPOSITION => {
             if view.shown {
-                view.position_on_primary();
+                view.position_on_target_monitor();
                 view.schedule_anim();
             }
             view.refresh_window_mode();
@@ -892,6 +1253,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 } else {
                     view.line_hover = false;
                     view.hover = false;
+                    view.timer_focus = false;
                     view.hover_btn = None;
                     view.idle_hover = false;
                     view.on_model();
@@ -916,6 +1278,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_DRAG_NEAR => {
+            let near = wp.0 != 0;
+            if view.drag_near != near {
+                view.drag_near = near;
+                if !near {
+                    view.drag_files_over = false;
+                }
+                view.on_model();
+            }
+            LRESULT(0)
+        }
+        WM_DRAG_HOVER => {
+            let over = wp.0 != 0;
+            if view.drag_files_over != over {
+                view.drag_files_over = over;
+                view.schedule_anim();
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == FRAME_TIMER => {
             view.on_waitable_timer();
             LRESULT(0)
@@ -925,10 +1306,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
+            view.check_battery_events();
             view.frame();
             LRESULT(1)
         }
-        // Klik di pemutar mini tidak boleh merebut fokus dari aplikasi yang sedang dipakai.
+        // Klik di pulau tidak boleh merebut fokus dari aplikasi yang sedang dipakai.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             if !view.tracking {
@@ -962,32 +1344,53 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 view.gaze_for_window_dip(x, y);
             } else if view.scene.mode == Mode::Mini {
-                view.hover = true;
+                // Jangan buka Player penuh jika hanya menunjuk Split Bubble sekunder.
+                if !view.split_hover {
+                    view.hover = true;
+                    view.on_model();
+                }
+            } else if view.scene.mode.is_timer_or_sw() && !view.timer_focus {
+                view.timer_focus = true;
                 view.on_model();
             }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) as i16) as i32;
+            let mut pt = POINT {
+                x: (lp.0 & 0xffff) as i16 as i32,
+                y: ((lp.0 >> 16) & 0xffff) as i16 as i32,
+            };
+            // SAFETY: `hwnd` milik thread ini; konversi koordinat layar ke client.
+            let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+            let scale = view.scale();
+            view.mouse_wheel(pt.x as f32 / scale, pt.y as f32 / scale, delta);
             LRESULT(0)
         }
         MOUSE_LEAVE => {
             view.tracking = false;
             view.pressed_notify_id = None;
+            view.pressed_notify_close = false;
             view.pressed_update = false;
             view.pressed_here = false;
+            view.split_hover = false;
             if view.scene.mode == Mode::Idle {
                 view.gaze_from_cursor_screen();
             }
-            if view.hover || view.line_hover {
+            if view.hover || view.line_hover || view.timer_focus {
                 view.hover = false;
                 view.line_hover = false;
+                view.timer_focus = false;
                 view.on_model();
             }
             if view.hover_btn.is_some() || view.idle_hover {
                 view.hover_btn = None;
                 view.idle_hover = false;
-                view.schedule_anim();
+                view.on_model();
             }
             LRESULT(0)
         }
-        // Kursor tangan saat di atas tombol pemutar.
+        // Kursor tangan saat di atas tombol interaktif.
         WM_SETCURSOR => {
             if view.hover_btn.is_some() && (lp.0 & 0xffff) == 1 {
                 // SAFETY: kursor sistem bawaan, tidak perlu dilepas.
@@ -1012,6 +1415,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let x = (lp.0 & 0xffff) as i16 as f32 / scale;
             let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
             view.click(x, y);
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            view.show_context_menu();
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -1045,7 +1452,15 @@ impl View {
             return;
         }
         let show_batt = self.scene.model.battery && read_battery_status().is_some();
-        let (w, _, _) = idle_dimensions(self.scene.model.clock, show_batt);
+        let (cam, mic) = if self.scene.model.privacy_enabled {
+            (
+                self.scene.model.privacy.visible_cam(),
+                self.scene.model.privacy.visible_mic(),
+            )
+        } else {
+            (false, false)
+        };
+        let (w, _, _) = idle_dimensions_with_privacy(self.scene.model.clock, show_batt, cam, mic);
         let (mx, my) = (
             (WIN_W - w) / 2.0 + self.place_now.dx,
             self.y.value + self.place_now.cy,
@@ -1105,15 +1520,23 @@ impl View {
     fn sync_cursor_watch(&self) {
         if !self.shown || self.scene.mode == Mode::None {
             self.cursor_watch.set(WatchMode::Parked);
+            self.cursor_watch.set_drag_and_follow(None, false);
             return;
         }
         let mut wr = RECT::default();
         // SAFETY: `self.hwnd` valid di thread ini.
         if unsafe { GetWindowRect(self.hwnd, &mut wr) }.is_err() {
             self.cursor_watch.set(WatchMode::Parked);
+            self.cursor_watch.set_drag_and_follow(None, false);
             return;
         }
         let s = self.scale();
+        let follow = self.scene.model.monitor == IslandMonitor::FollowCursor;
+        let drag_zone = (self.scene.model.shelf_enabled
+            && self.window_mode != WindowMode::Fullscreen)
+            .then(|| drop_drag_zone_px(wr.left, wr.top, s));
+        self.cursor_watch.set_drag_and_follow(drag_zone, follow);
+
         if self.line_hover && !self.tracking {
             self.cursor_watch.set(WatchMode::CollapsedLineLeave(
                 self.line_hover_watch_bounds(wr),
@@ -1145,13 +1568,19 @@ impl View {
     }
 
     fn refresh_window_mode(&mut self) {
-        let mode = window_mode_on_primary();
+        let mon = if self.current_monitor != 0 {
+            HMONITOR(self.current_monitor as _)
+        } else {
+            resolve_monitor(self.scene.model.monitor)
+        };
+        let mode = window_mode_on_monitor(mon);
         if self.window_mode != mode {
             if matches!(self.window_mode, WindowMode::Desktop | WindowMode::Normal)
                 || matches!(mode, WindowMode::Desktop | WindowMode::Normal)
             {
                 self.line_hover = false;
                 self.hover = false;
+                self.timer_focus = false;
             }
             self.window_mode = mode;
             self.on_model();
@@ -1166,9 +1595,31 @@ impl View {
         if !can_reveal {
             self.line_hover = false;
         }
-        let mode = mode_with_display(&model, self.hover, self.window_mode, self.line_hover);
+        if self.scene.model.monitor != model.monitor && self.shown {
+            self.position_on_target_monitor();
+        }
+        if model.shelf.len() != self.scene.model.shelf.len() {
+            self.shelf_scroll = self.shelf_scroll.min(self.shelf_max_scroll);
+        }
+        let hints = UiHints {
+            media_hover: self.hover,
+            idle_hover: self.idle_hover,
+            line_hover: self.line_hover,
+            hub_pinned: self.hub_pinned,
+            timer_focus: self.timer_focus,
+            shelf_drag: self.drag_near,
+        };
+        let mode = mode_with_hints(&model, hints, self.window_mode);
         if !mode.is_media() {
             self.hover = false;
+            self.show_output_menu = false;
+        }
+        if !mode.is_timer_or_sw() {
+            self.timer_focus = false;
+        }
+        if mode != Mode::Shelf {
+            self.shelf_scroll = 0.0;
+            self.drag_files_over = false;
         }
         let media_at = if model.media == self.scene.model.media {
             self.scene.media_at
@@ -1259,13 +1710,9 @@ impl View {
         }
         let click_through = matches!(
             mode,
-            Mode::CollapsedLine
-                | Mode::Compact
-                | Mode::Card
-                | Mode::Timer
-                | Mode::HudPeek
-                | Mode::UpdateLine
-        ) && !(can_reveal && self.line_hover);
+            Mode::CollapsedLine | Mode::Compact | Mode::Card | Mode::HudPeek | Mode::UpdateLine
+        ) && !self.drag_near
+            && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         if mode != Mode::None {
             self.region();
@@ -1282,8 +1729,19 @@ impl View {
         let model = &self.scene.model;
         let mode = self.scene.mode;
         let show_batt = model.battery && read_battery_status().is_some();
+        let (cam, mic) = if model.privacy_enabled {
+            (model.privacy.visible_cam(), model.privacy.visible_mic())
+        } else {
+            (false, false)
+        };
         let place = match mode {
-            Mode::Idle => idle_place(model.clock, show_batt),
+            Mode::Idle => idle_place(model.clock, show_batt, cam, mic),
+            Mode::Hub => Place {
+                dx: 36.0,
+                cy: 37.0,
+                size: 22.0,
+                alpha: 1.0,
+            },
             Mode::Compact | Mode::Greet => Place {
                 dx: 24.0,
                 cy: MINI_HEIGHT / 2.0,
@@ -1324,7 +1782,7 @@ impl View {
                 _ if expressive && mascot::is_apology(&a.reply) => Mood::Oops,
                 _ => Mood::Speak,
             },
-            Mode::Greet => Mood::Idle,
+            Mode::Greet | Mode::Hub => Mood::Idle,
             _ => self.resting_mood(),
         };
         let fresh = !matches!(was, Mode::Compact | Mode::Card | Mode::Greet);
@@ -1362,9 +1820,9 @@ impl View {
         }
     }
 
-    /// Tampilkan jendela di layar utama, mulai dari luar layar (turun).
+    /// Tampilkan jendela di monitor target, mulai dari luar layar (turun).
     fn appear(&mut self) {
-        self.position_on_primary();
+        self.position_on_target_monitor();
         self.y = Smooth::new(-(self.h.value + 30.0));
         self.region();
         // SAFETY: jendela milik thread ini.
@@ -1374,24 +1832,24 @@ impl View {
         self.shown = true;
     }
 
-    fn position_on_primary(&mut self) {
-        match self.place_on_primary() {
-            Ok(dpi) => {
+    fn position_on_target_monitor(&mut self) {
+        match self.place_on_target_monitor() {
+            Ok((dpi, mon)) => {
+                self.current_monitor = mon.0 as isize;
                 if self.gfx.as_ref().is_some_and(|g| g.dpi != dpi) {
                     self.drop_graphics();
                     self.hit = PlayerHit::default();
                 }
                 self.sync_cursor_watch();
             }
-            Err(e) => log::warn!("pulau: gagal memosisikan jendela di layar utama: {e}"),
+            Err(e) => log::warn!("pulau: gagal memosisikan jendela di monitor target: {e}"),
         }
     }
 
-    fn place_on_primary(&self) -> Result<u32> {
+    fn place_on_target_monitor(&self) -> Result<(u32, HMONITOR)> {
         // SAFETY: jendela milik thread ini.
         unsafe {
-            // Titik (0, 0) pada desktop virtual selalu berada di layar utama.
-            let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            let mon = resolve_monitor(self.scene.model.monitor);
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
@@ -1401,7 +1859,6 @@ impl View {
             }
             let rc = info.rcMonitor;
             if MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) != mon {
-                // Pindah dulu supaya DPI monitor tujuan terbaca.
                 SetWindowPos(
                     self.hwnd,
                     Some(HWND_TOPMOST),
@@ -1425,7 +1882,7 @@ impl View {
                 ph,
                 SWP_NOACTIVATE,
             )?;
-            Ok(dpi)
+            Ok((dpi, mon))
         }
     }
 
@@ -1553,37 +2010,68 @@ impl View {
         self.last_frame = now;
 
         let clock_now = Local::now();
+        self.check_battery_events();
         let battery = if self.scene.model.battery {
             read_battery_status()
         } else {
             None
         };
         let show_battery = battery.is_some();
+        let (cam_priv, mic_priv) = if self.scene.model.privacy_enabled {
+            (
+                self.scene.model.privacy.visible_cam(),
+                self.scene.model.privacy.visible_mic(),
+            )
+        } else {
+            (false, false)
+        };
 
         match mode {
             Mode::CollapsedLine => {
                 self.target_size(COLLAPSED_LINE_WIDTH, COLLAPSED_LINE_HEIGHT, 2.0)
             }
             Mode::Idle => {
-                let (w, h, r) = idle_dimensions(self.scene.model.clock, show_battery);
+                let (w, h, r) = idle_dimensions_with_privacy(
+                    self.scene.model.clock,
+                    show_battery,
+                    cam_priv,
+                    mic_priv,
+                );
                 self.target_size(w, h, r);
-                // Baterai bisa hilang/muncul lewat event daya tanpa on_model: ikut geser.
-                let place = idle_place(self.scene.model.clock, show_battery);
+                let place = idle_place(self.scene.model.clock, show_battery, cam_priv, mic_priv);
                 if self.place.target().alpha > 0.0 && place != self.place.target() {
                     self.place.set(place, now);
                     self.mascot_due = now;
                 }
             }
+            Mode::Hub => self.target_size(HUB_WIDTH, 74.0, 26.0),
             Mode::Compact => self.target_size(self.scene.compact_width(), MINI_HEIGHT, 18.0),
             Mode::Greet => {
                 let width = self.greet_width();
                 self.target_size(width, MINI_HEIGHT, 18.0)
             }
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
-            Mode::Timer => self.target_size(TIMER_WIDTH, MINI_HEIGHT, 18.0),
-            Mode::HudPeek => self.target_size(HUD_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Timer | Mode::Stopwatch => {
+                if self.hover || self.timer_focus {
+                    self.target_size(TIMER_EXPANDED_WIDTH, 74.0, 26.0)
+                } else {
+                    self.target_size(TIMER_COMPACT_WIDTH, MINI_HEIGHT, 18.0)
+                }
+            }
+            Mode::Calendar => self.target_size(CALENDAR_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Download => self.target_size(DOWNLOAD_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::HudPeek => {
+                let w = if self.scene.model.volume_hud.as_ref().is_some_and(|h| {
+                    matches!(h.kind, HudKind::Bluetooth { .. } | HudKind::CapsLock { .. })
+                }) {
+                    BT_HUD_WIDTH
+                } else {
+                    HUD_WIDTH
+                };
+                self.target_size(w, MINI_HEIGHT, 18.0);
+            }
             Mode::Notify | Mode::UpdateCard => {
-                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 140.0), 24.0)
+                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 148.0), 24.0)
             }
             Mode::UpdateLine => {
                 let width = self
@@ -1613,16 +2101,28 @@ impl View {
                 } else {
                     0.0
                 };
+                let extra_out = if self.show_output_menu { 36.0 } else { 0.0 };
                 self.target_size(
                     PLAYER_WIDTH,
-                    if has_timeline { 104.0 } else { 76.0 } + extra_lyrics,
+                    if has_timeline { 104.0 } else { 76.0 } + extra_lyrics + extra_out,
                     28.0,
                 );
             }
-            _ => {}
+            Mode::Shelf => {
+                if self.drag_near {
+                    self.target_size(DROP_WIDTH, 108.0, 26.0);
+                } else {
+                    self.target_size(
+                        SHELF_WIDTH,
+                        shelf_target_height(self.scene.model.shelf.len()),
+                        26.0,
+                    );
+                }
+            }
+            Mode::None => {}
         }
         for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.y] {
-            s.step(dt);
+            s.step_with(dt, self.scene.model.physics);
         }
         self.opacity.step_to(dt, 0.01);
         self.scene.player_open.step_to(dt, 0.01);
@@ -1702,6 +2202,11 @@ impl View {
         );
 
         // Berapa sering frame berikutnya diperlukan; 0 = semuanya diam.
+        let media_playing =
+            mode.is_media() && self.scene.model.media.as_ref().is_some_and(|m| m.playing);
+        let sw_running = mode == Mode::Stopwatch
+            && self.scene.model.stopwatch.active
+            && !self.scene.model.stopwatch.paused;
         let busy = [self.w, self.h, self.r, self.y, self.opacity]
             .iter()
             .any(Smooth::moving)
@@ -1709,7 +2214,12 @@ impl View {
             || self.gaze.iter().any(Smooth::moving)
             || self.place.moving(now)
             || !self.outgoing.is_empty();
-        if busy || mode == Mode::Card || (mascot_next > 0 && mascot_next <= frame_ms) {
+        if busy
+            || mode == Mode::Card
+            || mode == Mode::Download
+            || media_playing
+            || (mascot_next > 0 && mascot_next <= frame_ms)
+        {
             self.schedule_next_frame(now);
         } else {
             let status_refresh = self.status_interval(clock_now);
@@ -1720,8 +2230,9 @@ impl View {
                         .as_millis()
                         .clamp(16, 2000) as u32
                 }),
-                Mode::Idle => {
-                    let sleep_in = if self.scene.model.mascot_expressive
+                Mode::Idle | Mode::Hub => {
+                    let sleep_in = if mode == Mode::Idle
+                        && self.scene.model.mascot_expressive
                         && self.mascot.mood() != Mood::Sleep
                     {
                         SLEEP_AFTER
@@ -1745,8 +2256,15 @@ impl View {
                         .as_millis()
                         .clamp(16, 2000) as u32
                 }),
-                // Hitung mundur: cukup sekali per detik.
                 Mode::Timer => 1000,
+                Mode::Stopwatch => {
+                    if sw_running {
+                        100
+                    } else {
+                        0
+                    }
+                }
+                Mode::Calendar => 15_000,
                 Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => self.player_interval(frame.media_position),
                 _ => 0,
@@ -1887,19 +2405,44 @@ impl View {
         self.r.target = r;
     }
 
-    /// Potong region jendela seukuran pulau (+ telinga dan bayangan): di luar itu klik
+    /// Potong region jendela seukuran pulau (+ gelembung Split bila aktif): di luar itu klik
     /// tembus ke jendela di bawahnya.
     fn region(&mut self) {
         let bounds = self.expected_region_bounds();
-        if self.region_pixels == Some(bounds) {
+        let split_bounds = if !self.line_hover {
+            split_secondary(&self.scene.model, self.scene.mode).map(|sec| {
+                let both_priv = sec == SplitSecondary::Privacy
+                    && self.scene.model.privacy_enabled
+                    && self.scene.model.privacy.visible_cam()
+                    && self.scene.model.privacy.visible_mic();
+                split_bubble_bounds_px(
+                    self.scene.model.style,
+                    self.w.value,
+                    self.y.value,
+                    both_priv,
+                    self.scale(),
+                )
+            })
+        } else {
+            None
+        };
+        if self.region_pixels == Some(bounds) && self.region_split_pixels == split_bounds {
             return;
         }
         // SAFETY: Windows mengambil alih region hanya jika SetWindowRgn sukses.
         unsafe {
             let rgn = CreateRectRgn(bounds.0, bounds.1, bounds.2, bounds.3);
             if !rgn.is_invalid() {
+                if let Some(sb) = split_bounds {
+                    let bubble = CreateRectRgn(sb.0, sb.1, sb.2, sb.3);
+                    if !bubble.is_invalid() {
+                        let _ = CombineRgn(Some(rgn), Some(rgn), Some(bubble), RGN_OR);
+                        let _ = DeleteObject(bubble.into());
+                    }
+                }
                 if SetWindowRgn(self.hwnd, Some(rgn), false) != 0 {
                     self.region_pixels = Some(bounds);
+                    self.region_split_pixels = split_bounds;
                     if self.line_hover && !self.tracking {
                         self.sync_cursor_watch();
                     }
@@ -1910,68 +2453,96 @@ impl View {
         }
     }
 
-    /// Tombol kartu "Update tersedia" di (x, y) dalam DIP.
-    fn update_button_at(&self, x: f32, y: f32) -> Option<&'static str> {
-        self.hit
-            .update
-            .iter()
-            .find(|(r, _)| (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y))
-            .map(|b| b.1)
+    fn point_in_rect(x: f32, y: f32, r: D2D_RECT_F) -> bool {
+        (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y)
     }
 
-    /// Tombol pemutar di (x, y) dalam DIP; area klik 34 px per tombol.
-    fn button_at(&self, x: f32, y: f32) -> Option<&'static str> {
-        self.hit
-            .buttons
-            .iter()
-            .find(|(bx, by, s, _)| x >= *bx && x <= bx + s && y >= *by && y <= by + s)
-            .map(|b| b.3)
+    fn hit_test(&self, x: f32, local_y: f32) -> Option<HitAction> {
+        for &(bx, by, s, action) in &self.hit.buttons {
+            let rad = s / 2.0;
+            let dx = x - (bx + rad);
+            let dy = local_y - (by + rad);
+            if dx * dx + dy * dy <= rad * rad {
+                return Some(action);
+            }
+        }
+        for &(r, action) in &self.hit.rects {
+            if Self::point_in_rect(x, local_y, r) {
+                return Some(action);
+            }
+        }
+        if self
+            .hit
+            .split_rect
+            .is_some_and(|r| Self::point_in_rect(x, local_y, r))
+        {
+            return Some(HitAction::SplitBubble);
+        }
+        None
     }
 
     /// Perbarui status hover; gambar ulang hanya bila berubah.
     fn pointer_moved(&mut self, x: f32, y: f32) {
-        let btn = match self.scene.mode {
-            Mode::Player => self.button_at(x, y - self.y.value),
-            Mode::UpdateCard => self.update_button_at(x, y - self.y.value),
-            _ => None,
-        };
+        let ly = y - self.y.value;
+        let btn = self.hit_test(x, ly);
+        let split_hover = self
+            .hit
+            .split_rect
+            .is_some_and(|r| Self::point_in_rect(x, ly, r));
         let idle = self.scene.mode == Mode::Idle;
-        if btn != self.hover_btn || idle != self.idle_hover {
-            self.hover_btn = btn;
+        let changed_btn = btn != self.hover_btn || split_hover != self.split_hover;
+        self.hover_btn = btn;
+        self.split_hover = split_hover;
+        if idle != self.idle_hover {
             self.idle_hover = idle;
+            self.on_model();
+        } else if changed_btn {
             self.schedule_anim();
         }
     }
 
     fn press(&mut self, x: f32, y: f32) {
         self.pressed_here = true;
-        let y = y - self.y.value;
+        let ly = y - self.y.value;
         let x0 = (WIN_W - self.w.value) / 2.0;
-        let inside = (0.0..=self.h.value).contains(&y) && (x0..=x0 + self.w.value).contains(&x);
-        self.pressed_notify_id = if self.scene.mode == Mode::Notify && inside {
+        let inside_main =
+            (0.0..=self.h.value).contains(&ly) && (x0..=x0 + self.w.value).contains(&x);
+        let inside_split = self
+            .hit
+            .split_rect
+            .is_some_and(|r| Self::point_in_rect(x, ly, r));
+        let inside = inside_main || inside_split;
+        self.pressed_notify_id = if self.scene.mode == Mode::Notify && inside_main {
             self.painted_notify_id
         } else {
             None
         };
+        self.pressed_notify_close = self.pressed_notify_id.is_some()
+            && self.hit_test(x, ly) == Some(HitAction::NotifyClose);
         self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
     }
 
     fn click(&mut self, x: f32, y: f32) {
         let pressed = self.pressed_notify_id.take();
+        let pressed_close = std::mem::take(&mut self.pressed_notify_close);
         let pressed_update = std::mem::take(&mut self.pressed_update);
         if !std::mem::take(&mut self.pressed_here) {
-            // Lepas tanpa tekan di sini (mis. seretan dari jendela lain): bukan klik.
             return;
         }
-        let y = y - self.y.value;
-        if !(0.0..=self.h.value).contains(&y) {
-            return;
-        }
+        let ly = y - self.y.value;
+        let action = self.hit_test(x, ly);
         if self.scene.mode == Mode::UpdateCard {
             let x0 = (WIN_W - self.w.value) / 2.0;
-            if pressed_update && (x0..=x0 + self.w.value).contains(&x) {
-                let action = self.update_button_at(x, y).unwrap_or("close");
-                crate::updater::island_action(action);
+            if pressed_update
+                && (x0..=x0 + self.w.value).contains(&x)
+                && (0.0..=self.h.value).contains(&ly)
+            {
+                let kind = match action {
+                    Some(HitAction::UpdateInstall) => "install",
+                    Some(HitAction::UpdateLater) => "later",
+                    _ => "close",
+                };
+                crate::updater::island_action(kind);
             }
             return;
         }
@@ -1979,19 +2550,34 @@ impl View {
             let x0 = (WIN_W - self.w.value) / 2.0;
             if let Some(id) = pressed
                 .filter(|&id| Some(id) == self.painted_notify_id)
-                .filter(|_| (x0..=x0 + self.w.value).contains(&x))
+                .filter(|_| {
+                    (x0..=x0 + self.w.value).contains(&x) && (0.0..=self.h.value).contains(&ly)
+                })
             {
+                if !pressed_close && action != Some(HitAction::NotifyClose) {
+                    if let Some(notif) = self.scene.model.notification.as_ref() {
+                        let app_name = notif.app.clone();
+                        let pid = notif.primary_id.clone();
+                        if !pid.is_empty() || !app_name.is_empty() {
+                            tauri::async_runtime::spawn_blocking(move || {
+                                crate::hands::system::focus_or_launch_app(&app_name, &pid);
+                            });
+                        }
+                    }
+                }
                 overlay::dismiss_notification(id);
             }
             return;
         }
         if pressed.is_some() || pressed_update {
-            // Tekan dimulai di kartu/banner yang sudah hilang: jangan jatuh ke kontrol pemutar.
             return;
         }
-        if self.scene.mode == Mode::Idle {
+        if let Some(act) = action {
+            self.run_action(act);
+            return;
+        }
+        if self.scene.mode == Mode::Idle || self.scene.mode == Mode::Hub {
             if self.scene.model.mascot_expressive {
-                // Disentuh: goyang senang sebentar (atau bangun dari tidur).
                 self.idle_since = Instant::now();
                 self.mascot.poke(Instant::now());
                 self.mascot_due = Instant::now();
@@ -2000,27 +2586,391 @@ impl View {
             }
             return;
         }
-        if self.scene.mode != Mode::Player {
-            return;
-        }
-        if let Some((r, duration)) = self.hit.seek_area {
-            if (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y) {
-                let fraction = (x - r.left) / (r.right - r.left);
-                let position = (duration as f64 * f64::from(fraction)) as u64;
-                tauri::async_runtime::spawn_blocking(move || {
-                    if let Err(e) = island::seek(position) {
-                        log::warn!("pulau: {e}");
-                    }
-                });
-                return;
+        if self.scene.mode == Mode::Player {
+            if let Some((r, duration)) = self.hit.seek_area {
+                if Self::point_in_rect(x, ly, r) {
+                    let fraction = (x - r.left) / (r.right - r.left).max(1.0);
+                    let position = (duration as f64 * f64::from(fraction)) as u64;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) = island::seek(position) {
+                            log::warn!("pulau: {e}");
+                        }
+                    });
+                }
             }
         }
-        let hit = self.button_at(x, y);
-        if let Some(action) = hit {
-            match island::media_control(action.to_string()) {
-                Ok(()) if action == "toggle" => overlay::toggled_locally(),
-                Ok(()) => {}
-                Err(e) => log::warn!("pulau: {e}"),
+    }
+
+    fn run_action(&mut self, act: HitAction) {
+        match act {
+            HitAction::MediaPrev => {
+                if let Err(e) = island::media_control("prev".into()) {
+                    log::warn!("pulau: {e}");
+                }
+            }
+            HitAction::MediaToggle => {
+                if let Err(e) = island::media_control("toggle".into()) {
+                    log::warn!("pulau: {e}");
+                } else {
+                    overlay::toggled_locally();
+                }
+            }
+            HitAction::MediaNext => {
+                if let Err(e) = island::media_control("next".into()) {
+                    log::warn!("pulau: {e}");
+                }
+            }
+            HitAction::OutputMenu => {
+                self.show_output_menu = !self.show_output_menu;
+                if self.show_output_menu {
+                    self.output_devices = crate::audio_out::list_render_devices();
+                }
+                self.on_model();
+            }
+            HitAction::OutputDevice(idx) => {
+                if let Some(dev) = self.output_devices.get(idx) {
+                    let _ = crate::audio_out::set_default_device(&dev.id);
+                    self.output_devices = crate::audio_out::list_render_devices();
+                }
+                self.show_output_menu = false;
+                self.on_model();
+            }
+            HitAction::HubMic => {
+                if self.scene.model.jarvis_enabled {
+                    let next = !self.scene.model.jarvis_mic_muted;
+                    if let Some(app) = APP.get() {
+                        let _ = crate::tray::set_muted(app, next);
+                    }
+                }
+            }
+            HitAction::HubTalk => {
+                if self.scene.model.jarvis_enabled {
+                    if let Some(app) = APP.get() {
+                        crate::assistant::talk_from_island(app);
+                    }
+                    self.hub_pinned = false;
+                    self.idle_hover = false;
+                    self.on_model();
+                }
+            }
+            HitAction::HubStopwatch => {
+                if self.scene.model.stopwatch.active {
+                    overlay::stopwatch_toggle();
+                } else {
+                    overlay::stopwatch_start();
+                }
+                self.hub_pinned = false;
+                self.idle_hover = false;
+                self.timer_focus = true;
+                self.on_model();
+            }
+            HitAction::HubShelf => {
+                if self.scene.model.shelf_enabled {
+                    overlay::set_shelf_open(!self.scene.model.shelf_open);
+                    self.hub_pinned = false;
+                    self.idle_hover = false;
+                    self.on_model();
+                }
+            }
+            HitAction::HubSettings => {
+                if let Some(app) = APP.get() {
+                    crate::windows::show_settings(app);
+                }
+                self.hub_pinned = false;
+                self.idle_hover = false;
+                self.on_model();
+            }
+            HitAction::HubGogo => {
+                if self.scene.model.mascot_expressive {
+                    self.idle_since = Instant::now();
+                    self.mascot.poke(Instant::now());
+                    self.mascot_due = Instant::now();
+                    self.schedule_anim();
+                }
+            }
+            HitAction::TimerToggle => {
+                if let Some(id) = self.scene.model.timer.as_ref().and_then(|t| t.id) {
+                    crate::alarm::toggle_pause_id(id);
+                } else {
+                    overlay::stopwatch_toggle();
+                }
+                self.on_model();
+            }
+            HitAction::TimerPlus1m => {
+                if let Some(id) = self.scene.model.timer.as_ref().and_then(|t| t.id) {
+                    crate::alarm::add_seconds_id(id, 60);
+                } else {
+                    // Saat mode Stopwatch, tombol tengah kedua memulai ulang dari 0.
+                    overlay::stopwatch_start();
+                }
+                self.on_model();
+            }
+            HitAction::TimerStop => {
+                if let Some(id) = self.scene.model.timer.as_ref().and_then(|t| t.id) {
+                    let _ = crate::alarm::cancel_id(id);
+                } else {
+                    overlay::stopwatch_stop();
+                }
+                self.timer_focus = false;
+                self.on_model();
+            }
+            HitAction::SplitBubble => match split_secondary(&self.scene.model, self.scene.mode) {
+                Some(SplitSecondary::Timer) => {
+                    self.hover = false;
+                    self.timer_focus = true;
+                    self.on_model();
+                }
+                Some(SplitSecondary::Privacy) => {
+                    self.hover = false;
+                    self.hub_pinned = !self.hub_pinned;
+                    self.on_model();
+                }
+                None => {}
+            },
+            HitAction::ShelfClear => {
+                overlay::clear_shelf();
+                self.shelf_scroll = 0.0;
+                self.drag_near = false;
+                self.on_model();
+            }
+            HitAction::ShelfClose => {
+                overlay::set_shelf_open(false);
+                self.drag_near = false;
+                self.on_model();
+            }
+            HitAction::ShelfAsk(idx) => {
+                if let Some(item) = self.scene.model.shelf.get(idx).cloned() {
+                    if let Some(app) = APP.get() {
+                        crate::assistant::ask_about_shelf_file(app, item.path, item.name);
+                    }
+                    overlay::set_shelf_open(false);
+                    self.on_model();
+                }
+            }
+            HitAction::ShelfDel(idx) => {
+                overlay::remove_shelf_item(idx);
+                self.on_model();
+            }
+            HitAction::NotifyClose | HitAction::UpdateInstall | HitAction::UpdateLater => {}
+        }
+    }
+
+    fn mouse_wheel(&mut self, x: f32, y: f32, delta: i32) {
+        let ly = y - self.y.value;
+        if self.scene.mode == Mode::Shelf {
+            let max_s = self
+                .hit
+                .shelf_viewport
+                .map_or(self.shelf_max_scroll, |(vp, content_h)| {
+                    (content_h - (vp.bottom - vp.top)).max(0.0)
+                });
+            self.shelf_max_scroll = max_s;
+            let step = (delta as f32 / WHEEL_DELTA_F) * 44.0;
+            let next = (self.shelf_scroll - step).clamp(0.0, max_s);
+            if (next - self.shelf_scroll).abs() > 0.1 {
+                self.shelf_scroll = next;
+                self.schedule_anim();
+            }
+            return;
+        }
+        if self.scene.mode == Mode::Player {
+            if let Some((r, duration)) = self.hit.seek_area {
+                let over_bar = Self::point_in_rect(x, ly, r) || ly >= r.top - 10.0;
+                if over_bar && duration > 0 {
+                    let cur = self.scene.position_at(Instant::now());
+                    let step_ms: i64 = if delta >= 0 { 5_000 } else { -5_000 };
+                    let target = (cur as i64 + step_ms).clamp(0, duration as i64) as u64;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) = island::seek(target) {
+                            log::warn!("pulau: {e}");
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+        if matches!(
+            self.scene.mode,
+            Mode::Hub | Mode::Mini | Mode::Player | Mode::HudPeek | Mode::Idle
+        ) {
+            self.wheel_accum += delta;
+            let notches = self.wheel_accum / 120;
+            if notches != 0 {
+                self.wheel_accum %= 120;
+                let step = notches as f32 * 4.0;
+                if let Some((pct, muted)) = crate::audio_out::adjust_master_volume(step) {
+                    if self.scene.model.hardware_hud_enabled {
+                        overlay::show_hud(HudKind::Volume {
+                            percent: pct,
+                            muted,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn check_battery_events(&mut self) {
+        let cur = read_battery_status();
+        if let (Some(prev), Some(now_b)) = (self.prev_battery, cur) {
+            if self.scene.model.hardware_hud_enabled {
+                if !prev.plugged_in && now_b.plugged_in {
+                    overlay::show_charger_hud(now_b.percent.unwrap_or(100));
+                }
+                if now_b.plugged_in || now_b.percent.is_some_and(|p| p > 20) {
+                    self.low_battery_warned = false;
+                } else if !now_b.plugged_in
+                    && now_b.percent.is_some_and(|p| p <= 15)
+                    && !self.low_battery_warned
+                {
+                    self.low_battery_warned = true;
+                    overlay::show_low_battery_hud(now_b.percent.unwrap_or(15));
+                }
+            }
+        }
+        self.prev_battery = cur;
+    }
+
+    fn patch_setting(&self, key: &str, value: serde_json::Value) {
+        if let Some(app) = APP.get() {
+            let mut patch = serde_json::Map::new();
+            patch.insert(key.to_string(), value);
+            if let Err(e) = crate::commands::save_settings(app.clone(), patch) {
+                log::warn!("pulau: gagal menyimpan setelan {key}: {e}");
+            }
+        }
+    }
+
+    fn show_context_menu(&mut self) {
+        // SAFETY: popup menu Win32 dibuat dan langsung dibersihkan di thread UI pulau.
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let m = &self.scene.model;
+            let append = |id: usize, txt: &str, flags: MENU_ITEM_FLAGS| {
+                let wide: Vec<u16> = txt.encode_utf16().chain(Some(0)).collect();
+                let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
+            };
+            append(
+                101,
+                if self.hub_pinned {
+                    "Tutup Hub Kontrol"
+                } else {
+                    "Buka Hub Kontrol"
+                },
+                MF_STRING,
+            );
+            if m.shelf_enabled {
+                append(
+                    102,
+                    if m.shelf_open {
+                        "Tutup Rak Drop"
+                    } else {
+                        "Buka Rak Drop"
+                    },
+                    MF_STRING,
+                );
+            }
+            append(
+                103,
+                if m.stopwatch.active {
+                    if m.stopwatch.paused {
+                        "Lanjutkan Stopwatch"
+                    } else {
+                        "Jeda Stopwatch"
+                    }
+                } else {
+                    "Mulai Stopwatch"
+                },
+                MF_STRING,
+            );
+            if m.stopwatch.active {
+                append(104, "Reset Stopwatch", MF_STRING);
+            }
+            append(1000, "", MF_SEPARATOR);
+            append(
+                105,
+                if m.style == IslandStyle::Notch {
+                    "Ganti ke Kapsul Melayang"
+                } else {
+                    "Ganti ke Notch Menempel"
+                },
+                MF_STRING,
+            );
+            if m.jarvis_enabled {
+                append(
+                    106,
+                    if m.jarvis_mic_muted {
+                        "Aktifkan Mikrofon Jarvis"
+                    } else {
+                        "Bisukan Mikrofon Jarvis"
+                    },
+                    MF_STRING,
+                );
+                append(107, "Bicara dengan Jarvis", MF_STRING);
+            }
+            append(1001, "", MF_SEPARATOR);
+            append(108, "Buka Pengaturan", MF_STRING);
+            append(109, "Matikan Dynamic Island", MF_STRING);
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(self.hwnd);
+            let cmd = TrackPopupMenuEx(
+                menu,
+                (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY).0,
+                pt.x,
+                pt.y,
+                self.hwnd,
+                None,
+            );
+            let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(menu);
+
+            match cmd.0 {
+                101 => {
+                    self.hub_pinned = !self.hub_pinned;
+                    self.on_model();
+                }
+                102 => {
+                    overlay::set_shelf_open(!m.shelf_open);
+                    self.on_model();
+                }
+                103 => {
+                    overlay::stopwatch_toggle();
+                    self.on_model();
+                }
+                104 => {
+                    overlay::stopwatch_stop();
+                    self.on_model();
+                }
+                105 => {
+                    let val = if m.style == IslandStyle::Notch {
+                        "capsule"
+                    } else {
+                        "notch"
+                    };
+                    self.patch_setting("island_style", serde_json::json!(val));
+                }
+                106 => {
+                    let next = !m.jarvis_mic_muted;
+                    if let Some(app) = APP.get() {
+                        let _ = crate::tray::set_muted(app, next);
+                    }
+                }
+                107 => {
+                    if let Some(app) = APP.get() {
+                        crate::assistant::talk_from_island(app);
+                    }
+                }
+                108 => {
+                    if let Some(app) = APP.get() {
+                        crate::windows::show_settings(app);
+                    }
+                }
+                109 => self.patch_setting("island_enabled", serde_json::json!(false)),
+                _ => {}
             }
         }
     }
@@ -2095,6 +3045,10 @@ impl View {
             battery,
             idle_hover: self.idle_hover,
             hover_btn: self.hover_btn,
+            show_output_menu: self.show_output_menu,
+            shelf_scroll: self.shelf_scroll,
+            drag_ready: self.drag_near,
+            drag_files_over: self.drag_files_over,
         }
     }
 
@@ -2111,13 +3065,17 @@ impl View {
         let style = self.scene.model.style;
         let (w, h, r) = (self.w.value, self.h.value, self.r.value);
         let (pose, place) = (self.pose, self.place_now);
+        let split = (!self.line_hover)
+            .then(|| split_secondary(&self.scene.model, self.scene.mode))
+            .flatten();
+        let split_active = split.is_some();
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
-        let size = (style, w, h, r);
+        let size = (style, w, h, r, split_active);
         if !g.shape.as_ref().is_some_and(|shape| shape.size == size) {
             g.shape = Some(IslandShape {
                 size,
-                geometry: p.island_shape(style, x0, x1, h, r)?,
+                geometry: p.island_shape(style, x0, x1, h, r, split_active)?,
             });
         }
         let shape = g.shape.as_ref().expect("bentuk pulau").geometry.clone();
@@ -2126,7 +3084,7 @@ impl View {
         let solid = backdrop_alpha(h);
         let backdrop = p.brush(ISL, solid)?;
         let capsule_border = if style == IslandStyle::Capsule && solid > 0.0 {
-            p.brush(WHITE, 0.10 * solid).ok()
+            p.brush(WHITE, 0.14 * solid).ok()
         } else {
             None
         };
@@ -2150,8 +3108,10 @@ impl View {
             );
         }
         self.hit.buttons.clear();
+        self.hit.rects.clear();
         self.hit.seek_area = None;
-        self.hit.update.clear();
+        self.hit.split_rect = None;
+        self.hit.shelf_viewport = None;
         let draw = (|| -> Result<Option<f32>> {
             let mut ignored = PlayerHit::default();
             for previous in &mut self.outgoing {
@@ -2159,9 +3119,14 @@ impl View {
                     opacity: previous.opacity.value,
                     ..previous.frame
                 };
-                g.draw_scene(&mut previous.scene, frame, &mut ignored)?;
+                g.draw_scene(
+                    &mut previous.scene,
+                    frame,
+                    &self.output_devices,
+                    &mut ignored,
+                )?;
             }
-            let want = g.draw_scene(&mut self.scene, frame, &mut self.hit)?;
+            let want = g.draw_scene(&mut self.scene, frame, &self.output_devices, &mut self.hit)?;
             if place.alpha > 0.01 {
                 let p = Painter {
                     dc: &dc,
@@ -2174,12 +3139,53 @@ impl View {
             }
             Ok(want)
         })();
-        // SAFETY: klip dan sesi gambar ditutup, termasuk bila salah satu scene gagal.
+        self.shelf_max_scroll = self.hit.shelf_viewport.map_or(0.0, |(vp, content_h)| {
+            (content_h - (vp.bottom - vp.top)).max(0.0)
+        });
+        // SAFETY: klip dibuka terlebih dahulu sebelum gelembung Split / border digambar.
         unsafe {
             dc.PopAxisAlignedClip();
             if let Some(border) = capsule_border.as_ref() {
                 dc.DrawGeometry(&shape, border, 1.0, None);
             }
+        }
+        if draw.is_ok() && solid > 0.1 {
+            if let Some(sec) = split {
+                let both_priv = sec == SplitSecondary::Privacy
+                    && self.scene.model.privacy_enabled
+                    && self.scene.model.privacy.visible_cam()
+                    && self.scene.model.privacy.visible_mic();
+                let sb = split_bubble_dip_rect(style, w, 0.0, both_priv);
+                let br = (sb.bottom - sb.top) / 2.0;
+                let sp = Painter {
+                    dc: &dc,
+                    dw: &g.dw,
+                    cover: None,
+                    icon: None,
+                    opacity: self.opacity.value * solid,
+                };
+                sp.fill_round([sb.left, sb.top, sb.right, sb.bottom], br, ISL, 1.0)?;
+                if style == IslandStyle::Capsule || self.split_hover {
+                    let border_a = if self.split_hover { 0.28 } else { 0.14 };
+                    sp.stroke_round(
+                        [sb.left, sb.top, sb.right, sb.bottom],
+                        br,
+                        WHITE,
+                        border_a,
+                        1.0,
+                    )?;
+                }
+                sp.split_bubble(sec, &self.scene.model, sb, frame.time)?;
+                self.hit.split_rect = Some(D2D_RECT_F {
+                    left: sb.left,
+                    top: sb.top,
+                    right: sb.right,
+                    bottom: sb.bottom,
+                });
+            }
+        }
+        // SAFETY: sesi gambar ditutup, lalu frame disajikan via DirectComposition swap chain.
+        unsafe {
             dc.SetTransform(&Matrix3x2::identity());
             let end = dc.EndDraw(None, None);
             let want = draw?;
@@ -2248,6 +3254,7 @@ impl Gfx {
         &mut self,
         scene: &mut Scene,
         frame: SceneFrame,
+        output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
         let reveal = frame.player_reveal;
@@ -2306,11 +3313,38 @@ impl Gfx {
                 let show_clock = scene.model.clock;
                 let batt = frame.battery.filter(|_| scene.model.battery);
                 let show_batt = batt.is_some();
-                if show_clock || show_batt {
-                    let (w, h, _) = idle_dimensions(show_clock, show_batt);
-                    let x0 = (WIN_W - w) / 2.0;
-                    let x1 = x0 + w;
+                let (cam, mic) = if scene.model.privacy_enabled {
+                    (
+                        scene.model.privacy.visible_cam(),
+                        scene.model.privacy.visible_mic(),
+                    )
+                } else {
+                    (false, false)
+                };
+                if show_clock || show_batt || cam || mic {
+                    let (w, h, _) = idle_dimensions_with_privacy(show_clock, show_batt, cam, mic);
+                    let x1 = (WIN_W + w) / 2.0;
                     let cy = h / 2.0;
+                    let mut cursor = x1 - 16.0;
+                    if mic {
+                        p.icon_mic(cursor - 4.0, cy, 0.72, APPLE_AMBER, 1.0, false)?;
+                        cursor -= 18.0;
+                    }
+                    if cam {
+                        p.icon_cam(cursor - 4.0, cy, 0.72, APPLE_GREEN, 1.0)?;
+                        cursor -= 18.0;
+                    }
+                    if let Some(info) = batt {
+                        p.battery_ring(
+                            cursor - 4.0,
+                            cy,
+                            8.0,
+                            info,
+                            &mut scene.text.battery_pct,
+                            frame.idle_hover,
+                        )?;
+                        cursor -= 20.0;
+                    }
                     if show_clock {
                         let now_txt = frame.clock_now.format("%H:%M").to_string();
                         let clk = &scene
@@ -2325,31 +3359,16 @@ impl Gfx {
                                 false,
                             )?
                             .text;
-                        let right_pad = if show_batt { 38.0 } else { 16.0 };
-                        p.draw_text(
-                            clk,
-                            x1 - right_pad - clk.w,
-                            (h - clk.h) / 2.0 - 0.5,
-                            WHITE,
-                            0.94,
-                        )?;
-                    }
-                    if let Some(info) = batt {
-                        let bx = if show_clock { x1 - 19.0 } else { x1 - 24.0 };
-                        p.battery_ring(
-                            bx,
-                            cy,
-                            8.5,
-                            info,
-                            &mut scene.text.battery_pct,
-                            frame.idle_hover,
-                        )?;
+                        p.draw_text(clk, cursor - clk.w, (h - clk.h) / 2.0 - 0.5, WHITE, 0.94)?;
                     }
                 }
             }
+            Mode::Hub => p.hub(&scene.model, frame, &mut hit.buttons)?,
             Mode::Notify => {
                 if let Some(notif) = scene.model.notification.clone() {
-                    return p.notify(scene, &notif, frame.clock_now).map(Some);
+                    return p
+                        .notify(scene, &notif, frame.clock_now, frame.hover_btn, hit)
+                        .map(Some);
                 }
             }
             Mode::Compact => {
@@ -2388,7 +3407,6 @@ impl Gfx {
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
                 let has_lyrics = scene.model.lyrics.is_some();
-                // Kedua layout media tetap pada posisi masing-masing saat hover berbalik.
                 if reveal < 1.0 {
                     let (mini_w, mini_right) = mini_metrics.expect("ukuran mini");
                     let mini = Painter {
@@ -2407,6 +3425,7 @@ impl Gfx {
                         &mut scene.text.clock,
                         frame.battery.filter(|_| scene.model.battery),
                         &mut scene.text.battery_pct,
+                        t,
                     )?;
                 }
                 if reveal > 0.0 {
@@ -2419,31 +3438,45 @@ impl Gfx {
                         frame.media_position,
                         has_lyrics,
                         lyric_win,
-                        &mut hit.buttons,
-                        &mut hit.seek_area,
+                        frame.show_output_menu,
+                        output_devices,
+                        hit,
                         frame.hover_btn,
                     )?;
                     if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
                         hit.buttons.clear();
+                        hit.rects.clear();
                         hit.seek_area = None;
                     }
                 }
             }
             Mode::HudPeek => {
                 if let Some(hud) = scene.model.volume_hud.as_ref() {
-                    p.volume_hud(hud)?;
+                    p.hud_peek(hud)?;
                 }
             }
-            Mode::Timer => {
-                if let Some(timer) = scene.model.timer.as_ref() {
-                    p.timer(timer)?;
+            Mode::Timer | Mode::Stopwatch => {
+                let expanded = frame.width > TIMER_COMPACT_WIDTH + 32.0;
+                p.timer_or_sw(&scene.model, expanded, frame.hover_btn, &mut hit.buttons)?;
+            }
+            Mode::Calendar => {
+                if let Some(ev) = scene.model.calendar.as_ref() {
+                    p.calendar(ev, frame.clock_now)?;
                 }
+            }
+            Mode::Download => {
+                if let Some(dl) = scene.model.download.as_ref() {
+                    p.download(dl, t)?;
+                }
+            }
+            Mode::Shelf => {
+                p.shelf(&scene.model, frame, hit)?;
             }
             Mode::UpdateCard => {
                 if let Some(notice) = scene.model.update.clone() {
                     let clock = scene.model.clock.then_some(frame.clock_now);
                     return p
-                        .update_card(&notice, clock, frame.hover_btn, &mut hit.update)
+                        .update_card(&notice, clock, frame.hover_btn, &mut hit.rects)
                         .map(Some);
                 }
             }
@@ -2484,7 +3517,7 @@ impl Gfx {
         } else {
             None
         };
-        let right = mini_right_layout(clock_w, show_battery, !media.playing);
+        let right = mini_right_layout(clock_w, show_battery, true);
         let max_text_w = mini_max_text_width(right);
         self.load_mini_label(media, max_text_w)?;
         let content_w = if let Some(line) = active_lyric {
@@ -2994,7 +4027,8 @@ impl Painter<'_> {
         unsafe { sink.AddLine(Vector2 { X: x, Y: y }) }
     }
 
-    /// Bentuk pulau: notch menempel ke tepi layar, atau kapsul melayang dengan sudut penuh.
+    /// Bentuk pulau: notch menempel ke tepi layar (hilangkan telinga kanan saat Split),
+    /// atau kapsul melayang dengan sudut penuh.
     fn island_shape(
         &self,
         style: IslandStyle,
@@ -3002,6 +4036,7 @@ impl Painter<'_> {
         x1: f32,
         h: f32,
         r: f32,
+        split_active: bool,
     ) -> Result<ID2D1PathGeometry> {
         let r = shape_corner_radius(style, h, r);
         if style == IslandStyle::Capsule {
@@ -3040,8 +4075,12 @@ impl Painter<'_> {
                     D2D1_FIGURE_BEGIN_FILLED,
                 )
             };
-            Self::line(s, x1 + ear, 0.0);
-            Self::arc(s, x1, ear, ear, CCW);
+            if split_active {
+                Self::line(s, x1, 0.0);
+            } else {
+                Self::line(s, x1 + ear, 0.0);
+                Self::arc(s, x1, ear, ear, CCW);
+            }
             Self::line(s, x1, h - r);
             Self::arc(s, x1 - r, h, r, CW);
             Self::line(s, x0 + r, h);
@@ -3051,6 +4090,414 @@ impl Painter<'_> {
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
         })
+    }
+
+    fn stroke_round(
+        &self,
+        [l, t, r, b]: [f32; 4],
+        radius: f32,
+        hex: u32,
+        a: f32,
+        width: f32,
+    ) -> Result<()> {
+        let br = self.brush(hex, a)?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: l,
+                        top: t,
+                        right: r,
+                        bottom: b,
+                    },
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &br,
+                width,
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ring_progress(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        width: f32,
+        frac: f32,
+        hex: u32,
+        alpha: f32,
+        track_alpha: f32,
+    ) -> Result<()> {
+        let stroke = self.stroke()?;
+        let bg = self.brush(WHITE, track_alpha)?;
+        let fg = self.brush(hex, alpha)?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &bg,
+                width,
+                &stroke,
+            );
+        }
+        let frac = frac.clamp(0.0, 1.0);
+        if frac <= 0.001 {
+            return Ok(());
+        }
+        if frac >= 0.999 {
+            // SAFETY: cincin penuh 100%.
+            unsafe {
+                self.dc.DrawEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: cx, Y: cy },
+                        radiusX: r,
+                        radiusY: r,
+                    },
+                    &fg,
+                    width,
+                    &stroke,
+                );
+            }
+            return Ok(());
+        }
+        let ang = frac * std::f32::consts::TAU;
+        let end = Vector2 {
+            X: cx + r * ang.sin(),
+            Y: cy - r * ang.cos(),
+        };
+        let arc = self.path(|s| {
+            // SAFETY: sink terbuka dengan HOLLOW untuk stroke terbuka yang mulus.
+            unsafe {
+                s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+                s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: end,
+                    size: D2D_SIZE_F {
+                        width: r,
+                        height: r,
+                    },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if frac > 0.5 {
+                        D2D1_ARC_SIZE_LARGE
+                    } else {
+                        D2D1_ARC_SIZE_SMALL
+                    },
+                });
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+        })?;
+        // SAFETY: menggambar busur progres halus.
+        unsafe { self.dc.DrawGeometry(&arc, &fg, width, &stroke) };
+        Ok(())
+    }
+
+    fn icon_mic(&self, cx: f32, cy: f32, s: f32, hex: u32, alpha: f32, muted: bool) -> Result<()> {
+        self.fill_round(
+            [cx - 2.3 * s, cy - 6.0 * s, cx + 2.3 * s, cy + 1.4 * s],
+            2.3 * s,
+            hex,
+            alpha,
+        )?;
+        let stroke = self.stroke()?;
+        let br = self.brush(hex, alpha)?;
+        let cradle = self.path(|sink| {
+            // SAFETY: sink terbuka untuk cradle & stem mikrofon.
+            unsafe {
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx - 4.5 * s,
+                        Y: cy - 1.2 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: Vector2 {
+                        X: cx + 4.5 * s,
+                        Y: cy - 1.2 * s,
+                    },
+                    size: D2D_SIZE_F {
+                        width: 4.5 * s,
+                        height: 4.5 * s,
+                    },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx,
+                        Y: cy + 3.4 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(sink, cx, cy + 5.8 * s);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx - 2.6 * s,
+                        Y: cy + 5.8 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(sink, cx + 2.6 * s, cy + 5.8 * s);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+        })?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc
+                .DrawGeometry(&cradle, &br, (1.5 * s).max(1.2), &stroke)
+        };
+        if muted {
+            let slash = self.brush(APPLE_RED, alpha)?;
+            // SAFETY: garis silang mute di atas ikon mic.
+            unsafe {
+                self.dc.DrawLine(
+                    Vector2 {
+                        X: cx - 5.2 * s,
+                        Y: cy - 5.2 * s,
+                    },
+                    Vector2 {
+                        X: cx + 5.2 * s,
+                        Y: cy + 5.2 * s,
+                    },
+                    &slash,
+                    (1.7 * s).max(1.3),
+                    &stroke,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn icon_cam(&self, cx: f32, cy: f32, s: f32, hex: u32, alpha: f32) -> Result<()> {
+        self.fill_round(
+            [cx - 5.8 * s, cy - 3.8 * s, cx + 1.8 * s, cy + 3.8 * s],
+            1.8 * s,
+            hex,
+            alpha,
+        )?;
+        let br = self.brush(hex, alpha)?;
+        let lens = self.path(|sink| {
+            // SAFETY: lensa trapezoid FaceTime.
+            unsafe {
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx + 2.5 * s,
+                        Y: cy - 1.5 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(sink, cx + 5.8 * s, cy - 3.4 * s);
+                Self::line(sink, cx + 5.8 * s, cy + 3.4 * s);
+                Self::line(sink, cx + 2.5 * s, cy + 1.5 * s);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        // SAFETY: mengisi lensa kamera.
+        unsafe { self.dc.FillGeometry(&lens, &br, None) };
+        Ok(())
+    }
+
+    fn icon_stopwatch(&self, cx: f32, cy: f32, r: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let stroke = self.stroke()?;
+        // SAFETY: lingkaran stopwatch + mahkota & jarum menit.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy + 1.0 },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &br,
+                1.6,
+                &stroke,
+            );
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx - 2.2,
+                    Y: cy - r - 1.5,
+                },
+                Vector2 {
+                    X: cx + 2.2,
+                    Y: cy - r - 1.5,
+                },
+                &br,
+                1.6,
+                &stroke,
+            );
+            self.dc.DrawLine(
+                Vector2 { X: cx, Y: cy + 1.0 },
+                Vector2 {
+                    X: cx,
+                    Y: cy - r * 0.5,
+                },
+                &br,
+                1.6,
+                &stroke,
+            );
+            self.dc.DrawLine(
+                Vector2 { X: cx, Y: cy + 1.0 },
+                Vector2 {
+                    X: cx + r * 0.45,
+                    Y: cy + 1.0,
+                },
+                &br,
+                1.5,
+                &stroke,
+            );
+        }
+        Ok(())
+    }
+
+    fn icon_shelf(&self, cx: f32, cy: f32, s: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let stroke = self.stroke()?;
+        let tray = self.path(|sink| {
+            // SAFETY: ikon baki Rak Drop bergaya Apple.
+            unsafe {
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx - 5.5 * s,
+                        Y: cy - 1.5 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(sink, cx - 5.5 * s, cy + 4.5 * s);
+                Self::line(sink, cx + 5.5 * s, cy + 4.5 * s);
+                Self::line(sink, cx + 5.5 * s, cy - 1.5 * s);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx,
+                        Y: cy - 5.5 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(sink, cx, cy + 1.2 * s);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx - 2.6 * s,
+                        Y: cy - 1.2 * s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(sink, cx, cy + 1.4 * s);
+                Self::line(sink, cx + 2.6 * s, cy - 1.2 * s);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+        })?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc
+                .DrawGeometry(&tray, &br, (1.6 * s).max(1.2), &stroke)
+        };
+        Ok(())
+    }
+
+    fn icon_gear(&self, cx: f32, cy: f32, r: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let stroke = self.stroke()?;
+        // SAFETY: lingkaran roda gigi & 8 gigi radial.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r * 0.56,
+                    radiusY: r * 0.56,
+                },
+                &br,
+                1.6,
+                &stroke,
+            );
+            for i in 0..8 {
+                let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let (c, s) = (ang.cos(), ang.sin());
+                self.dc.DrawLine(
+                    Vector2 {
+                        X: cx + c * r * 0.65,
+                        Y: cy + s * r * 0.65,
+                    },
+                    Vector2 {
+                        X: cx + c * r,
+                        Y: cy + s * r,
+                    },
+                    &br,
+                    1.8,
+                    &stroke,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn icon_close_x(&self, cx: f32, cy: f32, r: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let stroke = self.stroke()?;
+        // SAFETY: tanda silang simetris.
+        unsafe {
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx - r,
+                    Y: cy - r,
+                },
+                Vector2 {
+                    X: cx + r,
+                    Y: cy + r,
+                },
+                &br,
+                1.5,
+                &stroke,
+            );
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx + r,
+                    Y: cy - r,
+                },
+                Vector2 {
+                    X: cx - r,
+                    Y: cy + r,
+                },
+                &br,
+                1.5,
+                &stroke,
+            );
+        }
+        Ok(())
+    }
+
+    fn icon_waveform(&self, cx: f32, cy: f32, hex: u32, playing: bool, t: f32) -> Result<()> {
+        let periods = [0.68, 0.52, 0.60, 0.74];
+        let delays = [0.0, 0.22, 0.48, 0.14];
+        for i in 0..4 {
+            let bx = cx - 6.0 + i as f32 * 4.0;
+            let amp = if playing {
+                0.28 + 0.72 * wave(t, periods[i], delays[i])
+            } else {
+                0.22
+            };
+            let hh = (6.5 * amp).max(1.4);
+            self.fill_round(
+                [bx - 1.1, cy - hh, bx + 1.1, cy + hh],
+                1.1,
+                hex,
+                if playing { 0.96 } else { 0.42 },
+            )?;
+        }
+        Ok(())
     }
 
     /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 × 10 DIP.
@@ -3389,60 +4836,36 @@ impl Painter<'_> {
     }
 
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
-        let r = 8.0;
-        let bg = self.brush(WHITE, 0.14)?;
-        let fg = self.brush(COBALT, 1.0)?;
-        let stroke = self.stroke()?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe {
-            self.dc.DrawEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: cx, Y: cy },
-                    radiusX: r,
-                    radiusY: r,
-                },
-                &bg,
-                2.4,
-                &stroke,
-            );
-        }
-        if left <= 0.001 {
-            return Ok(());
-        }
-        // Busur sisa waktu dari jam 12 searah jarum jam.
-        let ang = left.min(0.9999) * std::f32::consts::TAU;
-        let end = Vector2 {
-            X: cx + r * ang.sin(),
-            Y: cy - r * ang.cos(),
-        };
-        let arc = self.path(|s| {
+        self.ring_progress(cx, cy, 8.0, 2.4, left, COBALT, 1.0, 0.14)
+    }
+
+    fn icon_bolt(&self, cx: f32, cy: f32, s: f32, hex: u32, alpha: f32) -> Result<()> {
+        let bolt = self.path(|sink| {
             // SAFETY: sink terbuka.
             unsafe {
-                s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_FILLED);
-                s.AddArc(&D2D1_ARC_SEGMENT {
-                    point: end,
-                    size: D2D_SIZE_F {
-                        width: r,
-                        height: r,
+                sink.BeginFigure(
+                    Vector2 {
+                        X: cx + 0.14 * s,
+                        Y: cy - 0.96 * s,
                     },
-                    rotationAngle: 0.0,
-                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                    arcSize: if left > 0.5 {
-                        D2D1_ARC_SIZE_LARGE
-                    } else {
-                        D2D1_ARC_SIZE_SMALL
-                    },
-                });
-                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
             }
+            Self::line(sink, cx - 0.66 * s, cy + 0.10 * s);
+            Self::line(sink, cx - 0.04 * s, cy + 0.10 * s);
+            Self::line(sink, cx - 0.16 * s, cy + 0.96 * s);
+            Self::line(sink, cx + 0.66 * s, cy - 0.10 * s);
+            Self::line(sink, cx + 0.04 * s, cy - 0.10 * s);
+            // SAFETY: sink terbuka.
+            unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) };
         })?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe { self.dc.DrawGeometry(&arc, &fg, 2.4, &stroke) };
+        let br = self.brush(hex, alpha)?;
+        // SAFETY: mengisi ikon petir.
+        unsafe { self.dc.FillGeometry(&bolt, &br, None) };
         Ok(())
     }
 
-    /// Ikon baterai melingkar: busur progres sesuai persentase, dan ikon petir di tengah
-    /// saat terhubung ke pengisi daya (tanpa teks "plug in").
+    /// Ikon baterai melingkar: busur progres halus dan ikon petir saat mengisi daya.
     fn battery_ring(
         &self,
         cx: f32,
@@ -3452,14 +4875,10 @@ impl Painter<'_> {
         pct_slot: &mut LayoutSlot,
         show_pct: bool,
     ) -> Result<()> {
-        // Garis lebih tebal; radius dikurangi separuh selisihnya agar tepi luar tetap.
-        // Cincin kecil (mode ringkas) memakai ukuran dan garis yang sama dengan cincin
-        // "Menunggu jawaban" (jari-jari 8, garis 2,4); cincin besar tetap lebih tebal.
         let small = r < 8.5;
         let ring_w: f32 = if small { 2.4 } else { 2.6 };
         let r = if small { r } else { r - (ring_w - 2.0) / 2.0 };
         let pct = info.percent.map(|p| p.min(100));
-        // Putih netral; merah hanya saat kritis, Amber saat rendah.
         let (color, alpha) = if info.plugged_in {
             (WHITE, 0.85)
         } else {
@@ -3470,92 +4889,10 @@ impl Painter<'_> {
                 None => (WHITE, 0.4),
             }
         };
-        let bg = self.brush(WHITE, 0.16)?;
-        let fg = self.brush(color, alpha)?;
-        let stroke = self.stroke()?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe {
-            self.dc.DrawEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: cx, Y: cy },
-                    radiusX: r,
-                    radiusY: r,
-                },
-                &bg,
-                ring_w,
-                &stroke,
-            );
-        }
-        if pct == Some(100) {
-            // SAFETY: menggambar cincin penuh saat baterai 100%.
-            unsafe {
-                self.dc.DrawEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 { X: cx, Y: cy },
-                        radiusX: r,
-                        radiusY: r,
-                    },
-                    &fg,
-                    ring_w,
-                    &stroke,
-                );
-            }
-        } else if let Some(val) = pct.filter(|&p| p > 0) {
-            let frac = val as f32 / 100.0;
-            let ang = frac.min(0.999) * std::f32::consts::TAU;
-            let end = Vector2 {
-                X: cx + r * ang.sin(),
-                Y: cy - r * ang.cos(),
-            };
-            let arc = self.path(|s| {
-                // SAFETY: sink terbuka.
-                unsafe {
-                    s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_FILLED);
-                    s.AddArc(&D2D1_ARC_SEGMENT {
-                        point: end,
-                        size: D2D_SIZE_F {
-                            width: r,
-                            height: r,
-                        },
-                        rotationAngle: 0.0,
-                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                        arcSize: if val > 50 {
-                            D2D1_ARC_SIZE_LARGE
-                        } else {
-                            D2D1_ARC_SIZE_SMALL
-                        },
-                    });
-                    s.EndFigure(D2D1_FIGURE_END_OPEN);
-                }
-            })?;
-            // SAFETY: menggambar busur progres baterai.
-            unsafe { self.dc.DrawGeometry(&arc, &fg, ring_w, &stroke) };
-        }
+        let frac = pct.map_or(0.0, |v| f32::from(v) / 100.0);
+        self.ring_progress(cx, cy, r, ring_w, frac, color, alpha, 0.16)?;
         if info.plugged_in {
-            // Gambar petir vektor di tengah lingkaran saat charger tercolok.
-            let s = r * 0.60;
-            let bolt = self.path(|sink| {
-                // SAFETY: sink terbuka.
-                unsafe {
-                    sink.BeginFigure(
-                        Vector2 {
-                            X: cx + 0.14 * s,
-                            Y: cy - 0.96 * s,
-                        },
-                        D2D1_FIGURE_BEGIN_FILLED,
-                    );
-                }
-                Self::line(sink, cx - 0.66 * s, cy + 0.10 * s);
-                Self::line(sink, cx - 0.04 * s, cy + 0.10 * s);
-                Self::line(sink, cx - 0.16 * s, cy + 0.96 * s);
-                Self::line(sink, cx + 0.66 * s, cy - 0.10 * s);
-                Self::line(sink, cx + 0.04 * s, cy - 0.10 * s);
-                // SAFETY: sink terbuka.
-                unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) };
-            })?;
-            let bolt_brush = self.brush(WHITE, 0.96)?;
-            // SAFETY: mengisi ikon petir di tengah cincin baterai.
-            unsafe { self.dc.FillGeometry(&bolt, &bolt_brush, None) };
+            self.icon_bolt(cx, cy, r * 0.60, WHITE, 0.96)?;
         } else if show_pct {
             let (txt, font_size, alpha) = match pct {
                 Some(val) => (format!("{val}"), if val >= 100 { 6.2 } else { 7.4 }, 0.92),
@@ -3582,212 +4919,934 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Hitung mundur: lingkar sisa waktu (aksen), angka sisa, lalu nama alarm/timer.
-    fn timer(&self, tv: &overlay::IslandTimer) -> Result<()> {
-        let x0 = (WIN_W - TIMER_WIDTH) / 2.0;
-        let x1 = x0 + TIMER_WIDTH;
-        let h = MINI_HEIGHT;
-        let left = tv.due.saturating_duration_since(Instant::now());
-        let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
-        let clock = if secs >= 3600 {
-            format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
-        } else {
-            format!("{}:{:02}", secs / 60, secs % 60)
-        };
-        // Lingkar penuh di awal, habis saat berbunyi.
-        let frac = (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 0.999);
-        let (cx, cy, r) = (x0 + 20.0, h / 2.0, 7.0);
-        {
-            let track = self.brush(WHITE, 0.16)?;
-            let stroke = self.stroke()?;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe {
-                self.dc.DrawEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 { X: cx, Y: cy },
-                        radiusX: r,
-                        radiusY: r,
-                    },
-                    &track,
-                    2.0,
-                    &stroke,
-                );
-            }
-        }
-        if frac > 0.0 {
-            let end = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU;
-            let arc = self.path(|s| {
-                // SAFETY: sink terbuka.
-                unsafe {
-                    s.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
-                    s.AddArc(&D2D1_ARC_SEGMENT {
-                        point: Vector2 {
-                            X: cx + r * end.cos(),
-                            Y: cy + r * end.sin(),
-                        },
-                        size: D2D_SIZE_F {
-                            width: r,
-                            height: r,
-                        },
-                        rotationAngle: 0.0,
-                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                        arcSize: if frac > 0.5 {
-                            D2D1_ARC_SIZE_LARGE
-                        } else {
-                            D2D1_ARC_SIZE_SMALL
-                        },
-                    });
-                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+    fn split_bubble(
+        &self,
+        sec: SplitSecondary,
+        model: &Model,
+        rect: crate::island_anim::DipRect,
+        time: f32,
+    ) -> Result<()> {
+        let _ = time;
+        let cx = (rect.left + rect.right) / 2.0;
+        let cy = (rect.top + rect.bottom) / 2.0;
+        let bh = rect.bottom - rect.top;
+        match sec {
+            SplitSecondary::Timer => {
+                if let Some(tv) = model.timer.as_ref() {
+                    let left = tv.remaining(Instant::now());
+                    let frac =
+                        (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 1.0);
+                    self.ring_progress(
+                        cx,
+                        cy,
+                        (bh - 14.0).max(5.5) / 2.0,
+                        2.0,
+                        frac,
+                        APPLE_AMBER,
+                        1.0,
+                        0.18,
+                    )?;
+                } else {
+                    let frac =
+                        (model.stopwatch.elapsed(Instant::now()).as_secs_f32() % 60.0) / 60.0;
+                    self.ring_progress(
+                        cx,
+                        cy,
+                        (bh - 14.0).max(5.5) / 2.0,
+                        2.0,
+                        frac,
+                        APPLE_GREEN,
+                        1.0,
+                        0.18,
+                    )?;
                 }
-            })?;
-            let accent = self.brush(COBALT, 1.0)?;
-            let stroke = self.stroke()?;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe { self.dc.DrawGeometry(&arc, &accent, 2.0, &stroke) };
-        }
-        // Nama di kiri (redup), sisa waktu di kanan; 10 detik terakhir berdenyut tiap detik.
-        let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 80.0, false)?;
-        let num_alpha = if secs <= 10 && secs % 2 == 0 {
-            0.55
-        } else {
-            1.0
-        };
-        self.draw_text(&num, x1 - 18.0 - num.w, (h - num.h) / 2.0, WHITE, num_alpha)?;
-        let name = self.text(
-            &tv.label,
-            13.0,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            (x1 - 18.0 - num.w - 10.0 - (x0 + 36.0)).max(1.0),
-            false,
-        )?;
-        self.draw_text(&name, x0 + 36.0, (h - name.h) / 2.0, WHITE, 0.6)
-    }
-
-    /// HUD volume singkat (~1,8 detik): ikon speaker (gelombang sesuai level), bilah Cobalt,
-    /// dan angka. Saat dibisukan ikon merah dicoret dan tulisannya "Mute".
-    fn volume_hud(&self, hud: &VolumeHud) -> Result<()> {
-        let x0 = (WIN_W - HUD_WIDTH) / 2.0;
-        let x1 = x0 + HUD_WIDTH;
-        let cy = MINI_HEIGHT / 2.0;
-        let silent = hud.muted || hud.percent == 0;
-        let (ink, ink_alpha) = if silent {
-            (SIGNAL_RED, 0.95)
-        } else {
-            (WHITE, 0.92)
-        };
-
-        let sx = x0 + 18.0;
-        let speaker = self.path(|s| {
-            // SAFETY: sink terbuka.
-            unsafe {
-                s.BeginFigure(Vector2 { X: sx, Y: cy - 3.0 }, D2D1_FIGURE_BEGIN_FILLED);
-                Self::line(s, sx + 4.0, cy - 3.0);
-                Self::line(s, sx + 8.5, cy - 6.5);
-                Self::line(s, sx + 8.5, cy + 6.5);
-                Self::line(s, sx + 4.0, cy + 3.0);
-                Self::line(s, sx, cy + 3.0);
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
             }
-        })?;
-        let icon_brush = self.brush(ink, ink_alpha)?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-        unsafe { self.dc.FillGeometry(&speaker, &icon_brush, None) };
-        let stroke = self.stroke()?;
-        if silent {
-            let cross = self.path(|s| {
-                // SAFETY: sink terbuka.
-                unsafe {
-                    s.BeginFigure(
-                        Vector2 {
-                            X: sx + 11.5,
-                            Y: cy - 4.0,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    Self::line(s, sx + 17.0, cy + 4.0);
-                    s.EndFigure(D2D1_FIGURE_END_OPEN);
-                    s.BeginFigure(
-                        Vector2 {
-                            X: sx + 17.0,
-                            Y: cy - 4.0,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    Self::line(s, sx + 11.5, cy + 4.0);
-                    s.EndFigure(D2D1_FIGURE_END_OPEN);
-                }
-            })?;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe { self.dc.DrawGeometry(&cross, &icon_brush, 1.6, &stroke) };
-        } else {
-            // Satu gelombang mulai level > 0, dua gelombang mulai 50%.
-            let waves: &[f32] = if hud.percent >= 50 {
-                &[3.5, 6.5]
-            } else {
-                &[3.5]
-            };
-            for &rad in waves {
-                let (c, sn) = (
-                    std::f32::consts::FRAC_PI_4.cos(),
-                    std::f32::consts::FRAC_PI_4.sin(),
-                );
-                let wave_path = self.path(|s| {
-                    // SAFETY: sink terbuka.
-                    unsafe {
-                        s.BeginFigure(
-                            Vector2 {
-                                X: sx + 10.0 + rad * c,
-                                Y: cy - rad * sn,
-                            },
-                            D2D1_FIGURE_BEGIN_HOLLOW,
-                        );
-                        s.AddArc(&D2D1_ARC_SEGMENT {
-                            point: Vector2 {
-                                X: sx + 10.0 + rad * c,
-                                Y: cy + rad * sn,
-                            },
-                            size: D2D_SIZE_F {
-                                width: rad,
-                                height: rad,
-                            },
-                            rotationAngle: 0.0,
-                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                            arcSize: D2D1_ARC_SIZE_SMALL,
-                        });
-                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+            SplitSecondary::Privacy => {
+                let cam = model.privacy_enabled && model.privacy.visible_cam();
+                let mic = model.privacy_enabled && model.privacy.visible_mic();
+                match (cam, mic) {
+                    (true, true) => {
+                        self.icon_cam(cx - 7.5, cy, 0.72, APPLE_GREEN, 1.0)?;
+                        self.icon_mic(cx + 7.5, cy, 0.72, APPLE_AMBER, 1.0, false)?;
                     }
-                })?;
-                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-                unsafe { self.dc.DrawGeometry(&wave_path, &icon_brush, 1.5, &stroke) };
+                    (true, false) => self.icon_cam(cx, cy, 0.78, APPLE_GREEN, 1.0)?,
+                    (false, true) => self.icon_mic(cx, cy, 0.78, APPLE_AMBER, 1.0, false)?,
+                    (false, false) => {}
+                }
             }
-        }
-
-        let (label_txt, label_alpha) = if hud.muted {
-            ("Mute".to_string(), 0.6)
-        } else {
-            (format!("{}", hud.percent), 0.92)
-        };
-        let num = self.text(&label_txt, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
-        let num_x = x1 - 16.0 - num.w;
-        self.draw_text(&num, num_x, cy - num.h / 2.0, WHITE, label_alpha)?;
-
-        let bar_l = x0 + 44.0;
-        let bar_r = (num_x - 10.0).max(bar_l + 20.0);
-        self.fill_round([bar_l, cy - 2.5, bar_r, cy + 2.5], 2.5, WHITE, 0.14)?;
-        let frac = if hud.muted {
-            0.0
-        } else {
-            f32::from(hud.percent.min(100)) / 100.0
-        };
-        if frac > 0.0 {
-            let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 5.0, bar_r);
-            self.fill_round([bar_l, cy - 2.5, fill_r, cy + 2.5], 2.5, COBALT, 1.0)?;
         }
         Ok(())
     }
 
-    /// Pemutar mini ringkas: cover kecil, judul · artis (atau 1 baris lirik aktif), jam & baterai
-    /// opsional, dan tiga titik abu statis di kanan saat dijeda. Tanpa animasi, tanpa warna merek.
+    fn hub(
+        &self,
+        model: &Model,
+        frame: SceneFrame,
+        buttons: &mut Vec<(f32, f32, f32, HitAction)>,
+    ) -> Result<()> {
+        let x0 = (WIN_W - HUB_WIDTH) / 2.0;
+        let cy = 37.0;
+        // Tombol Gogo kiri (44px): posisi persis mengikuti Place::dx = 36, cy = 37.
+        let gogo_cx = x0 + 36.0;
+        let gogo_hover = frame.hover_btn == Some(HitAction::HubGogo);
+        self.circle(
+            gogo_cx,
+            cy,
+            22.0,
+            COBALT,
+            if gogo_hover { 0.24 } else { 0.14 },
+        )?;
+        buttons.push((gogo_cx - 22.0, cy - 22.0, 44.0, HitAction::HubGogo));
+
+        self.fill_round([x0 + 68.0, 19.0, x0 + 69.0, 55.0], 0.5, WHITE, 0.12)?;
+
+        let specs = [
+            (HitAction::HubTalk, model.jarvis_enabled, COBALT, 0.24),
+            (
+                HitAction::HubMic,
+                model.jarvis_enabled,
+                if model.jarvis_mic_muted {
+                    APPLE_RED
+                } else {
+                    APPLE_GREEN
+                },
+                0.20,
+            ),
+            (
+                HitAction::HubStopwatch,
+                true,
+                if model.stopwatch.active {
+                    APPLE_GREEN
+                } else {
+                    WHITE
+                },
+                if model.stopwatch.active { 0.20 } else { 0.10 },
+            ),
+            (
+                HitAction::HubShelf,
+                model.shelf_enabled,
+                if model.shelf.is_empty() {
+                    WHITE
+                } else {
+                    APPLE_BLUE
+                },
+                if model.shelf.is_empty() { 0.10 } else { 0.20 },
+            ),
+            (HitAction::HubSettings, true, WHITE, 0.10),
+        ];
+
+        let mut cx = x0 + 82.0 + 19.0;
+        for (act, enabled, fill_hex, base_a) in specs {
+            let hovered = enabled && frame.hover_btn == Some(act);
+            let fill_a: f32 = if !enabled {
+                0.05
+            } else if hovered {
+                (base_a + 0.14_f32).min(0.45)
+            } else {
+                base_a
+            };
+            self.circle(cx, cy, 19.0, fill_hex, fill_a)?;
+            let ink_a = if enabled { 0.96 } else { 0.28 };
+            match act {
+                HitAction::HubTalk => {
+                    self.icon_waveform(
+                        cx,
+                        cy,
+                        if enabled { APPLE_SKY } else { WHITE },
+                        false,
+                        frame.time,
+                    )?;
+                }
+                HitAction::HubMic => {
+                    let fg = if !enabled {
+                        WHITE
+                    } else if model.jarvis_mic_muted {
+                        APPLE_RED
+                    } else {
+                        APPLE_GREEN
+                    };
+                    self.icon_mic(cx, cy, 0.92, fg, ink_a, model.jarvis_mic_muted)?;
+                }
+                HitAction::HubStopwatch => {
+                    let fg = if model.stopwatch.active {
+                        APPLE_GREEN
+                    } else {
+                        WHITE
+                    };
+                    self.icon_stopwatch(cx, cy, 6.2, fg, ink_a)?;
+                }
+                HitAction::HubShelf => {
+                    let fg = if model.shelf.is_empty() || !enabled {
+                        WHITE
+                    } else {
+                        APPLE_SKY
+                    };
+                    self.icon_shelf(cx, cy, 0.95, fg, ink_a)?;
+                }
+                HitAction::HubSettings => self.icon_gear(cx, cy, 6.8, WHITE, 0.86)?,
+                _ => {}
+            }
+            if enabled {
+                buttons.push((cx - 19.0, cy - 19.0, 38.0, act));
+            }
+            cx += 50.0;
+        }
+        Ok(())
+    }
+
+    fn timer_or_sw(
+        &self,
+        model: &Model,
+        expanded: bool,
+        hover_btn: Option<HitAction>,
+        buttons: &mut Vec<(f32, f32, f32, HitAction)>,
+    ) -> Result<()> {
+        let now = Instant::now();
+        let (is_sw, paused, frac, label, clock) = if let Some(tv) = model.timer.as_ref() {
+            let left = tv.remaining(now);
+            let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
+            let clock = if secs >= 3600 {
+                format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+            } else {
+                format!("{}:{:02}", secs / 60, secs % 60)
+            };
+            let frac = (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 1.0);
+            (
+                false,
+                tv.paused_left.is_some(),
+                frac,
+                tv.label.clone(),
+                clock,
+            )
+        } else {
+            let el = model.stopwatch.elapsed(now);
+            let total_tenths = el.as_millis() / 100;
+            let mins = total_tenths / 600;
+            let secs = (total_tenths / 10) % 60;
+            let tenths = total_tenths % 10;
+            let clock = format!("{mins:02}:{secs:02}.{tenths}");
+            let frac = (el.as_secs_f32() % 60.0) / 60.0;
+            (
+                true,
+                model.stopwatch.paused,
+                frac,
+                "Stopwatch".to_string(),
+                clock,
+            )
+        };
+        let accent = if is_sw { APPLE_GREEN } else { APPLE_AMBER };
+
+        if !expanded {
+            let x0 = (WIN_W - TIMER_COMPACT_WIDTH) / 2.0;
+            let x1 = x0 + TIMER_COMPACT_WIDTH;
+            let h = MINI_HEIGHT;
+            self.ring_progress(x0 + 21.0, h / 2.0, 7.2, 2.0, frac, accent, 1.0, 0.16)?;
+            let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 92.0, false)?;
+            self.draw_text(&num, x1 - 16.0 - num.w, (h - num.h) / 2.0, accent, 0.98)?;
+            let name = self.text(
+                &label,
+                12.5,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                (x1 - 16.0 - num.w - 10.0 - (x0 + 37.0)).max(1.0),
+                false,
+            )?;
+            return self.draw_text(&name, x0 + 37.0, (h - name.h) / 2.0, WHITE, 0.72);
+        }
+
+        let x0 = (WIN_W - TIMER_EXPANDED_WIDTH) / 2.0;
+        let x1 = x0 + TIMER_EXPANDED_WIDTH;
+        let cy = 37.0;
+        let mut bx = x0 + 16.0 + 19.0;
+
+        let btns = [
+            (HitAction::TimerToggle, accent, 0.22),
+            (HitAction::TimerPlus1m, WHITE, 0.12),
+            (HitAction::TimerStop, APPLE_RED, 0.20),
+        ];
+        for (act, hex, base_a) in btns {
+            let hovered = hover_btn == Some(act);
+            let fill_a = if hovered {
+                (base_a + 0.14_f32).min(0.45)
+            } else {
+                base_a
+            };
+            self.circle(bx, cy, 19.0, hex, fill_a)?;
+            match act {
+                HitAction::TimerToggle => {
+                    let icon_br = self.brush(accent, 1.0)?;
+                    let g = self.path(|s| {
+                        // SAFETY: ikon jeda/putar timer Apple Clock.
+                        unsafe {
+                            if paused {
+                                s.BeginFigure(
+                                    Vector2 {
+                                        X: bx - 4.0,
+                                        Y: cy - 6.5,
+                                    },
+                                    D2D1_FIGURE_BEGIN_FILLED,
+                                );
+                                Self::line(s, bx + 6.5, cy);
+                                Self::line(s, bx - 4.0, cy + 6.5);
+                                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                            } else {
+                                for off in [-5.0_f32, 1.8] {
+                                    s.BeginFigure(
+                                        Vector2 {
+                                            X: bx + off,
+                                            Y: cy - 5.5,
+                                        },
+                                        D2D1_FIGURE_BEGIN_FILLED,
+                                    );
+                                    Self::line(s, bx + off + 3.2, cy - 5.5);
+                                    Self::line(s, bx + off + 3.2, cy + 5.5);
+                                    Self::line(s, bx + off, cy + 5.5);
+                                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                                }
+                            }
+                        }
+                    })?;
+                    // SAFETY: menggambar ikon kontrol timer.
+                    unsafe { self.dc.FillGeometry(&g, &icon_br, None) };
+                }
+                HitAction::TimerPlus1m => {
+                    let txt = if is_sw { "0" } else { "+1m" };
+                    let t = self.text(txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
+                    self.draw_text(&t, bx - t.w / 2.0, cy - t.h / 2.0, WHITE, 0.92)?;
+                }
+                HitAction::TimerStop => self.icon_close_x(bx, cy, 4.5, APPLE_RED, 0.96)?,
+                _ => {}
+            }
+            buttons.push((bx - 19.0, cy - 19.0, 38.0, act));
+            bx += 46.0;
+        }
+
+        let lbl = self.text(&label, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 140.0, false)?;
+        let big = self.text(&clock, 26.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 160.0, false)?;
+        let rx = x1 - 18.0;
+        let top_y = (74.0 - (lbl.h + big.h - 2.0)) / 2.0;
+        self.draw_text(&lbl, rx - lbl.w, top_y, accent, 0.85)?;
+        self.draw_text(&big, rx - big.w, top_y + lbl.h - 2.0, accent, 1.0)
+    }
+
+    fn calendar(&self, ev: &crate::overlay::CalendarEvent, now: DateTime<Local>) -> Result<()> {
+        let x0 = (WIN_W - CALENDAR_WIDTH) / 2.0;
+        let x1 = x0 + CALENDAR_WIDTH;
+        let cy = MINI_HEIGHT / 2.0;
+        // Ikon kalender mini dengan pita merah Apple.
+        self.fill_round([x0 + 14.0, cy - 9.0, x0 + 32.0, cy + 9.0], 5.0, WHITE, 0.14)?;
+        self.fill_round(
+            [x0 + 14.0, cy - 9.0, x0 + 32.0, cy - 3.5],
+            3.0,
+            APPLE_RED,
+            0.96,
+        )?;
+        let day = self.text(
+            &now.day().to_string(),
+            9.5,
+            DWRITE_FONT_WEIGHT_BOLD,
+            18.0,
+            false,
+        )?;
+        self.draw_text(&day, x0 + 23.0 - day.w / 2.0, cy - 1.5, WHITE, 0.96)?;
+
+        let diff = ev.starts_at_epoch - now.timestamp();
+        let mins_left = if diff <= 0 { 0 } else { (diff + 59) / 60 };
+        let badge_txt = if mins_left <= 0 {
+            "Skrg".to_string()
+        } else {
+            format!("{mins_left}m")
+        };
+        let badge_hex = if mins_left <= 3 {
+            APPLE_RED
+        } else {
+            APPLE_AMBER
+        };
+        let b_lbl = self.text(&badge_txt, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 56.0, false)?;
+        let bw = b_lbl.w + 14.0;
+        let bx = x1 - 14.0 - bw;
+        self.fill_round([bx, cy - 10.0, bx + bw, cy + 10.0], 10.0, badge_hex, 0.22)?;
+        self.draw_text(&b_lbl, bx + 7.0, cy - b_lbl.h / 2.0, badge_hex, 1.0)?;
+
+        let tx = x0 + 40.0;
+        let tw = (bx - 8.0 - tx).max(1.0);
+        let title = self.text(&ev.title, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, tw, false)?;
+        self.draw_text(&title, tx, cy - title.h / 2.0, WHITE, 0.94)
+    }
+
+    fn download(&self, dl: &crate::overlay::DownloadNotice, time: f32) -> Result<()> {
+        let x0 = (WIN_W - DOWNLOAD_WIDTH) / 2.0;
+        let x1 = x0 + DOWNLOAD_WIDTH;
+        let cy = MINI_HEIGHT / 2.0;
+        let frac = dl
+            .percent
+            .map_or_else(|| (time * 0.65) % 1.0, |p| f32::from(p.min(100)) / 100.0);
+        self.ring_progress(
+            x0 + 21.0,
+            cy,
+            7.6,
+            2.2,
+            frac.max(0.08),
+            APPLE_BLUE,
+            1.0,
+            0.16,
+        )?;
+
+        let mut right = x1 - 16.0;
+        if let Some(pct) = dl.percent {
+            let p_txt = self.text(
+                &format!("{}%", pct.min(100)),
+                12.0,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                44.0,
+                false,
+            )?;
+            self.draw_text(&p_txt, right - p_txt.w, cy - p_txt.h / 2.0, APPLE_SKY, 0.96)?;
+            right -= p_txt.w + 10.0;
+        }
+        let tx = x0 + 38.0;
+        let lbl = self.text(
+            &dl.label,
+            12.5,
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            (right - tx).max(1.0),
+            false,
+        )?;
+        self.draw_text(&lbl, tx, cy - lbl.h / 2.0, WHITE, 0.94)
+    }
+
+    fn hud_bar(
+        &self,
+        bounds: [f32; 3],
+        frac: f32,
+        bar_hex: u32,
+        right_txt: &str,
+        right_a: f32,
+    ) -> Result<()> {
+        let [x0, x1, cy] = bounds;
+        let num = self.text(right_txt, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
+        let num_x = x1 - 16.0 - num.w;
+        self.draw_text(&num, num_x, cy - num.h / 2.0, WHITE, right_a)?;
+        let bar_l = x0 + 44.0;
+        let bar_r = (num_x - 10.0).max(bar_l + 20.0);
+        self.fill_round([bar_l, cy - 2.5, bar_r, cy + 2.5], 2.5, WHITE, 0.14)?;
+        if frac > 0.0 {
+            let fill_r = (bar_l + (bar_r - bar_l) * frac.clamp(0.0, 1.0)).clamp(bar_l + 5.0, bar_r);
+            self.fill_round([bar_l, cy - 2.5, fill_r, cy + 2.5], 2.5, bar_hex, 1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Semua 6 HUD hardware & sistem (Volume, Kecerahan, Charger, Baterai Lemah, Bluetooth, Caps Lock).
+    fn hud_peek(&self, hud: &VolumeHud) -> Result<()> {
+        let wide = matches!(
+            hud.kind,
+            HudKind::Bluetooth { .. } | HudKind::CapsLock { .. }
+        );
+        let w = if wide { BT_HUD_WIDTH } else { HUD_WIDTH };
+        let x0 = (WIN_W - w) / 2.0;
+        let x1 = x0 + w;
+        let cy = MINI_HEIGHT / 2.0;
+        let stroke = self.stroke()?;
+
+        match &hud.kind {
+            HudKind::Volume { percent, muted } => {
+                let silent = *muted || *percent == 0;
+                let (ink, ink_a) = if silent {
+                    (SIGNAL_RED, 0.95)
+                } else {
+                    (WHITE, 0.92)
+                };
+                let sx = x0 + 18.0;
+                let speaker = self.path(|s| {
+                    // SAFETY: sink terbuka.
+                    unsafe {
+                        s.BeginFigure(Vector2 { X: sx, Y: cy - 3.0 }, D2D1_FIGURE_BEGIN_FILLED);
+                        Self::line(s, sx + 4.0, cy - 3.0);
+                        Self::line(s, sx + 8.5, cy - 6.5);
+                        Self::line(s, sx + 8.5, cy + 6.5);
+                        Self::line(s, sx + 4.0, cy + 3.0);
+                        Self::line(s, sx, cy + 3.0);
+                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    }
+                })?;
+                let icon_br = self.brush(ink, ink_a)?;
+                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                unsafe { self.dc.FillGeometry(&speaker, &icon_br, None) };
+                if silent {
+                    self.icon_close_x(sx + 14.2, cy, 3.0, ink, ink_a)?;
+                } else {
+                    let waves: &[f32] = if *percent >= 50 { &[3.5, 6.5] } else { &[3.5] };
+                    let (c, sn) = (
+                        std::f32::consts::FRAC_PI_4.cos(),
+                        std::f32::consts::FRAC_PI_4.sin(),
+                    );
+                    for &rad in waves {
+                        let wp = self.path(|s| {
+                            // SAFETY: sink terbuka.
+                            unsafe {
+                                s.BeginFigure(
+                                    Vector2 {
+                                        X: sx + 10.0 + rad * c,
+                                        Y: cy - rad * sn,
+                                    },
+                                    D2D1_FIGURE_BEGIN_HOLLOW,
+                                );
+                                s.AddArc(&D2D1_ARC_SEGMENT {
+                                    point: Vector2 {
+                                        X: sx + 10.0 + rad * c,
+                                        Y: cy + rad * sn,
+                                    },
+                                    size: D2D_SIZE_F {
+                                        width: rad,
+                                        height: rad,
+                                    },
+                                    rotationAngle: 0.0,
+                                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                    arcSize: D2D1_ARC_SIZE_SMALL,
+                                });
+                                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                            }
+                        })?;
+                        // SAFETY: menggambar gelombang speaker.
+                        unsafe { self.dc.DrawGeometry(&wp, &icon_br, 1.5, &stroke) };
+                    }
+                }
+                let (txt, a) = if *muted {
+                    ("Mute".to_string(), 0.6)
+                } else {
+                    (percent.to_string(), 0.92)
+                };
+                let frac = if *muted {
+                    0.0
+                } else {
+                    f32::from((*percent).min(100)) / 100.0
+                };
+                self.hud_bar([x0, x1, cy], frac, COBALT, &txt, a)
+            }
+            HudKind::Brightness { percent } => {
+                let sun_x = x0 + 23.0;
+                let br = self.brush(APPLE_YELLOW, 0.96)?;
+                // SAFETY: ikon matahari + 8 sinar.
+                unsafe {
+                    self.dc.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: Vector2 { X: sun_x, Y: cy },
+                            radiusX: 3.4,
+                            radiusY: 3.4,
+                        },
+                        &br,
+                    );
+                    for i in 0..8 {
+                        let ang = i as f32 * std::f32::consts::FRAC_PI_4;
+                        let (c, s) = (ang.cos(), ang.sin());
+                        self.dc.DrawLine(
+                            Vector2 {
+                                X: sun_x + c * 5.2,
+                                Y: cy + s * 5.2,
+                            },
+                            Vector2 {
+                                X: sun_x + c * 7.4,
+                                Y: cy + s * 7.4,
+                            },
+                            &br,
+                            1.4,
+                            &stroke,
+                        );
+                    }
+                }
+                self.hud_bar(
+                    [x0, x1, cy],
+                    f32::from((*percent).min(100)) / 100.0,
+                    APPLE_YELLOW,
+                    &percent.to_string(),
+                    0.94,
+                )
+            }
+            HudKind::Charger { percent } => {
+                self.ring_progress(
+                    x0 + 22.0,
+                    cy,
+                    7.8,
+                    2.0,
+                    f32::from((*percent).min(100)) / 100.0,
+                    APPLE_GREEN,
+                    1.0,
+                    0.16,
+                )?;
+                self.icon_bolt(x0 + 22.0, cy, 4.6, APPLE_GREEN, 1.0)?;
+                let num = self.text(
+                    &format!("{percent}%"),
+                    12.5,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    48.0,
+                    false,
+                )?;
+                self.draw_text(&num, x1 - 16.0 - num.w, cy - num.h / 2.0, APPLE_GREEN, 0.96)?;
+                let lbl = self.text(
+                    "Mengisi Daya",
+                    12.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    (x1 - num.w - 32.0 - x0 - 38.0).max(1.0),
+                    false,
+                )?;
+                self.draw_text(&lbl, x0 + 38.0, cy - lbl.h / 2.0, WHITE, 0.92)
+            }
+            HudKind::LowBattery { percent } => {
+                self.ring_progress(
+                    x0 + 22.0,
+                    cy,
+                    7.8,
+                    2.0,
+                    f32::from((*percent).min(100)) / 100.0,
+                    APPLE_RED,
+                    1.0,
+                    0.16,
+                )?;
+                let num = self.text(
+                    &format!("{percent}%"),
+                    12.5,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    48.0,
+                    false,
+                )?;
+                self.draw_text(&num, x1 - 16.0 - num.w, cy - num.h / 2.0, APPLE_RED, 0.98)?;
+                let lbl = self.text(
+                    "Baterai Lemah",
+                    12.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    (x1 - num.w - 32.0 - x0 - 38.0).max(1.0),
+                    false,
+                )?;
+                self.draw_text(&lbl, x0 + 38.0, cy - lbl.h / 2.0, APPLE_RED, 0.96)
+            }
+            HudKind::Bluetooth {
+                name,
+                battery_percent,
+            } => {
+                let bx = x0 + 23.0;
+                self.circle(bx, cy, 10.0, APPLE_BLUE, 0.20)?;
+                let bt = self.path(|s| {
+                    // SAFETY: rune Bluetooth vektor klasik.
+                    unsafe {
+                        s.BeginFigure(
+                            Vector2 {
+                                X: bx - 2.6,
+                                Y: cy - 3.0,
+                            },
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        Self::line(s, bx + 2.6, cy + 2.8);
+                        Self::line(s, bx, cy + 5.6);
+                        Self::line(s, bx, cy - 5.6);
+                        Self::line(s, bx + 2.6, cy - 2.8);
+                        Self::line(s, bx - 2.6, cy + 3.0);
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                })?;
+                let br = self.brush(APPLE_SKY, 1.0)?;
+                // SAFETY: menggambar rune Bluetooth.
+                unsafe { self.dc.DrawGeometry(&bt, &br, 1.4, &stroke) };
+                let mut right = x1 - 16.0;
+                if let Some(bp) = battery_percent {
+                    let b_txt = self.text(
+                        &format!("{bp}%"),
+                        12.0,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        44.0,
+                        false,
+                    )?;
+                    self.draw_text(
+                        &b_txt,
+                        right - b_txt.w,
+                        cy - b_txt.h / 2.0,
+                        APPLE_GREEN,
+                        0.96,
+                    )?;
+                    right -= b_txt.w + 8.0;
+                }
+                let lbl = self.text(
+                    name,
+                    12.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    (right - (x0 + 40.0)).max(1.0),
+                    false,
+                )?;
+                self.draw_text(&lbl, x0 + 40.0, cy - lbl.h / 2.0, WHITE, 0.95)
+            }
+            HudKind::CapsLock { on } => {
+                let bx = x0 + 23.0;
+                let hex = if *on { APPLE_BLUE } else { WHITE };
+                self.circle(bx, cy, 10.0, hex, if *on { 0.24 } else { 0.10 })?;
+                let arrow = self.path(|s| {
+                    // SAFETY: ikon panah atas Caps Lock.
+                    unsafe {
+                        s.BeginFigure(Vector2 { X: bx, Y: cy - 4.8 }, D2D1_FIGURE_BEGIN_FILLED);
+                        Self::line(s, bx + 4.4, cy + 0.5);
+                        Self::line(s, bx + 1.8, cy + 0.5);
+                        Self::line(s, bx + 1.8, cy + 4.2);
+                        Self::line(s, bx - 1.8, cy + 4.2);
+                        Self::line(s, bx - 1.8, cy + 0.5);
+                        Self::line(s, bx - 4.4, cy + 0.5);
+                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    }
+                })?;
+                let br = self.brush(
+                    if *on { APPLE_SKY } else { WHITE },
+                    if *on { 1.0 } else { 0.65 },
+                )?;
+                // SAFETY: mengisi ikon Caps Lock.
+                unsafe { self.dc.FillGeometry(&arrow, &br, None) };
+                let state_txt = if *on { "ON" } else { "OFF" };
+                let pill = self.text(state_txt, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 38.0, false)?;
+                self.draw_text(
+                    &pill,
+                    x1 - 16.0 - pill.w,
+                    cy - pill.h / 2.0,
+                    if *on { APPLE_SKY } else { WHITE },
+                    if *on { 0.98 } else { 0.55 },
+                )?;
+                let lbl = self.text(
+                    "Caps Lock",
+                    12.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    (x1 - pill.w - 30.0 - x0 - 40.0).max(1.0),
+                    false,
+                )?;
+                self.draw_text(&lbl, x0 + 40.0, cy - lbl.h / 2.0, WHITE, 0.92)
+            }
+        }
+    }
+
+    fn shelf(&self, model: &Model, frame: SceneFrame, hit: &mut PlayerHit) -> Result<()> {
+        if frame.drag_ready || model.shelf.is_empty() {
+            let w = if frame.drag_ready {
+                DROP_WIDTH
+            } else {
+                SHELF_WIDTH
+            };
+            let x0 = (WIN_W - w) / 2.0;
+            let x1 = x0 + w;
+            let inner = [x0 + 14.0, 14.0, x1 - 14.0, 94.0];
+            let bg_a = if frame.drag_files_over { 0.18 } else { 0.07 };
+            let bd_a = if frame.drag_files_over { 0.88 } else { 0.32 };
+            self.fill_round(inner, 18.0, APPLE_BLUE, bg_a)?;
+            self.stroke_round(inner, 18.0, APPLE_BLUE, bd_a, 1.4)?;
+            let cx = WIN_W / 2.0;
+            self.icon_shelf(cx, 38.0, 1.05, APPLE_SKY, 0.95)?;
+            let title = self.text(
+                "Lepaskan berkas di sini untuk Rak Drop",
+                13.0,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                w - 64.0,
+                false,
+            )?;
+            let sub = self.text(
+                "Klik berkas untuk dirangkum oleh GogoJarvis",
+                11.0,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                w - 64.0,
+                false,
+            )?;
+            self.draw_text(&title, cx - title.w / 2.0, 52.0, WHITE, 0.95)?;
+            self.draw_text(&sub, cx - sub.w / 2.0, 70.0, WHITE, 0.52)?;
+            if !frame.drag_ready {
+                let (bx, by) = (x1 - 28.0, 26.0);
+                let hov = frame.hover_btn == Some(HitAction::ShelfClose);
+                self.circle(bx, by, 10.0, WHITE, if hov { 0.22 } else { 0.12 })?;
+                self.icon_close_x(bx, by, 3.4, WHITE, 0.85)?;
+                hit.buttons
+                    .push((bx - 10.0, by - 10.0, 20.0, HitAction::ShelfClose));
+            }
+            return Ok(());
+        }
+
+        let total_h = shelf_target_height(model.shelf.len());
+        let x0 = (WIN_W - SHELF_WIDTH) / 2.0;
+        let x1 = x0 + SHELF_WIDTH;
+        let hdr = self.text("Rak Drop", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
+        self.draw_text(&hdr, x0 + 18.0, 15.0, WHITE, 0.96)?;
+        let badge = self.text(
+            &format!("{} item", model.shelf.len()),
+            10.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            70.0,
+            false,
+        )?;
+        let bx = x0 + 18.0 + hdr.w + 8.0;
+        self.fill_round([bx, 15.0, bx + badge.w + 12.0, 32.0], 8.5, COBALT, 0.22)?;
+        self.draw_text(&badge, bx + 6.0, 16.5, APPLE_SKY, 0.98)?;
+
+        // Tombol tutup dan Bersihkan di kanan header.
+        let (close_cx, close_cy) = (x1 - 24.0, 23.5);
+        let close_hov = frame.hover_btn == Some(HitAction::ShelfClose);
+        self.circle(
+            close_cx,
+            close_cy,
+            10.0,
+            WHITE,
+            if close_hov { 0.22 } else { 0.11 },
+        )?;
+        self.icon_close_x(close_cx, close_cy, 3.4, WHITE, 0.85)?;
+        hit.buttons.push((
+            close_cx - 10.0,
+            close_cy - 10.0,
+            20.0,
+            HitAction::ShelfClose,
+        ));
+
+        let clr = self.text("Bersihkan", 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 80.0, false)?;
+        let clr_rect = [
+            close_cx - 18.0 - (clr.w + 16.0),
+            14.0,
+            close_cx - 18.0,
+            33.0,
+        ];
+        let clr_hov = frame.hover_btn == Some(HitAction::ShelfClear);
+        self.fill_round(clr_rect, 9.5, WHITE, if clr_hov { 0.20 } else { 0.10 })?;
+        self.draw_text(&clr, clr_rect[0] + 8.0, 16.5, WHITE, 0.88)?;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: clr_rect[0],
+                top: clr_rect[1],
+                right: clr_rect[2],
+                bottom: clr_rect[3],
+            },
+            HitAction::ShelfClear,
+        ));
+
+        let vp = D2D_RECT_F {
+            left: x0 + 14.0,
+            top: 42.0,
+            right: x1 - 14.0,
+            bottom: total_h - 12.0,
+        };
+        let gap = 8.0;
+        let tile_w = ((vp.right - vp.left - 8.0) - gap) / 2.0;
+        let tile_h = 48.0;
+        let rows = model.shelf.len().div_ceil(2);
+        let content_h = rows as f32 * tile_h + (rows.saturating_sub(1) as f32) * gap;
+        hit.shelf_viewport = Some((vp, content_h));
+
+        // SAFETY: klip grid item agar rapi saat di-scroll dengan roda mouse.
+        unsafe {
+            self.dc
+                .PushAxisAlignedClip(&vp, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+        };
+        let res = (|| -> Result<()> {
+            for (idx, item) in model.shelf.iter().enumerate() {
+                let col = idx % 2;
+                let row = idx / 2;
+                let tx = vp.left + col as f32 * (tile_w + gap);
+                let ty = vp.top + row as f32 * (tile_h + gap) - frame.shelf_scroll;
+                if ty + tile_h < vp.top || ty > vp.bottom {
+                    continue;
+                }
+                let hov_tile = frame.hover_btn == Some(HitAction::ShelfAsk(idx));
+                self.fill_round(
+                    [tx, ty, tx + tile_w, ty + tile_h],
+                    12.0,
+                    WHITE,
+                    if hov_tile { 0.14 } else { 0.08 },
+                )?;
+                let ext = item
+                    .path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.chars().take(4).collect::<String>().to_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "FILE".into());
+                self.fill_round(
+                    [tx + 8.0, ty + 9.0, tx + 38.0, ty + 39.0],
+                    8.0,
+                    COBALT,
+                    0.20,
+                )?;
+                let ext_t = self.text(&ext, 9.0, DWRITE_FONT_WEIGHT_BOLD, 28.0, false)?;
+                self.draw_text(
+                    &ext_t,
+                    tx + 23.0 - ext_t.w / 2.0,
+                    ty + 24.0 - ext_t.h / 2.0,
+                    APPLE_SKY,
+                    0.96,
+                )?;
+                let name_w = (tile_w - 68.0).max(20.0);
+                let nm = self.text(
+                    &item.name,
+                    11.5,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    name_w,
+                    false,
+                )?;
+                let sz = self.text(
+                    &item.size_label,
+                    10.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    name_w,
+                    false,
+                )?;
+                let top_t = ty + (tile_h - (nm.h + sz.h)) / 2.0;
+                self.draw_text(&nm, tx + 44.0, top_t, WHITE, 0.94)?;
+                self.draw_text(&sz, tx + 44.0, top_t + nm.h, WHITE, 0.52)?;
+
+                let del_cx = tx + tile_w - 15.0;
+                let del_cy = ty + 24.0;
+                let del_hov = frame.hover_btn == Some(HitAction::ShelfDel(idx));
+                self.circle(
+                    del_cx,
+                    del_cy,
+                    8.5,
+                    WHITE,
+                    if del_hov { 0.24 } else { 0.10 },
+                )?;
+                self.icon_close_x(
+                    del_cx,
+                    del_cy,
+                    2.8,
+                    WHITE,
+                    if del_hov { 0.96 } else { 0.65 },
+                )?;
+
+                if (vp.top..=vp.bottom).contains(&del_cy) {
+                    hit.buttons
+                        .push((del_cx - 8.5, del_cy - 8.5, 17.0, HitAction::ShelfDel(idx)));
+                }
+                let vis_t = ty.max(vp.top);
+                let vis_b = (ty + tile_h).min(vp.bottom);
+                if vis_b > vis_t + 2.0 {
+                    hit.rects.push((
+                        D2D_RECT_F {
+                            left: tx,
+                            top: vis_t,
+                            right: tx + tile_w,
+                            bottom: vis_b,
+                        },
+                        HitAction::ShelfAsk(idx),
+                    ));
+                }
+            }
+            Ok(())
+        })();
+        // SAFETY: tutup klip viewport Rak Drop.
+        unsafe { self.dc.PopAxisAlignedClip() };
+        res?;
+
+        let vp_h = vp.bottom - vp.top;
+        if content_h > vp_h + 1.0 {
+            let max_s = (content_h - vp_h).max(1.0);
+            let thumb_h = (vp_h * (vp_h / content_h)).clamp(20.0, vp_h);
+            let thumb_y = vp.top + (vp_h - thumb_h) * (frame.shelf_scroll / max_s).clamp(0.0, 1.0);
+            self.fill_round(
+                [vp.right - 3.0, thumb_y, vp.right, thumb_y + thumb_h],
+                1.5,
+                WHITE,
+                0.28,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik), equalizer live aksen album,
+    /// jam & baterai opsional.
     #[allow(clippy::too_many_arguments)]
     fn mini(
         &self,
@@ -3802,6 +5861,7 @@ impl Painter<'_> {
         clock_slot: &mut LayoutSlot,
         battery: Option<BatteryInfo>,
         battery_slot: &mut LayoutSlot,
+        time: f32,
     ) -> Result<()> {
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
@@ -3863,29 +5923,26 @@ impl Painter<'_> {
         if let (Some(info), Some(batt_offset)) = (battery, right.battery_center_offset) {
             self.battery_ring(x1 - batt_offset, cy, 8.0, info, battery_slot, false)?;
         }
-        if let Some(dots_offset) = right.paused_center_offset {
-            self.paused_dots(x1 - dots_offset, cy)?;
+        if let Some(ind_offset) = right.paused_center_offset {
+            let accent = if np.accent != 0 {
+                np.accent
+            } else {
+                APPLE_GREEN
+            };
+            self.icon_waveform(x1 - ind_offset, cy, accent, np.playing, time)?;
         }
         Ok(())
     }
 
-    /// Tiga bar equalizer yang naik-turun dari garis tengah (mode Mendengarkan).
-    /// Penanda statis saat lagu dijeda: tiga titik pendek abu. Saat diputar tidak ada
-    /// animasi sama sekali (cover sudah menandai), jadi island tidak perlu digambar ulang.
-    fn paused_dots(&self, cx: f32, cy: f32) -> Result<()> {
-        for i in 0..3 {
-            let x = cx + (i as f32 - 1.0) * 6.0;
-            self.fill_round([x - 1.5, cy - 1.5, x + 1.5, cy + 1.5], 1.5, WHITE, 0.35)?;
-        }
-        Ok(())
-    }
-
-    /// Banner notifikasi Windows di Dynamic Island: badge aplikasi, nama + jam, judul, dan isi.
+    /// Banner notifikasi Windows di Dynamic Island: badge aplikasi, nama + jam, tombol tutup,
+    /// judul, dan isi (klik isi membuka jendela sumber notifikasi).
     fn notify(
         &self,
         scene: &mut Scene,
         notif: &NotificationBanner,
         clock_now: DateTime<Local>,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
     ) -> Result<f32> {
         let layouts = &mut scene.text;
         let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
@@ -3893,7 +5950,6 @@ impl Painter<'_> {
         let (pad, top) = (16.0, 12.0);
         let tile = 36.0;
 
-        // Badge ikon aplikasi di kiri: ikon asli dari Windows, atau huruf awal bila tidak ada.
         self.fill_round(
             [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
             11.0,
@@ -3939,8 +5995,32 @@ impl Painter<'_> {
             )?;
         }
 
+        let (close_cx, close_cy) = (x1 - pad - 10.0, top + 9.0);
+        let close_hov = hover_btn == Some(HitAction::NotifyClose);
+        self.circle(
+            close_cx,
+            close_cy,
+            10.0,
+            WHITE,
+            if close_hov { 0.22 } else { 0.10 },
+        )?;
+        self.icon_close_x(
+            close_cx,
+            close_cy,
+            3.2,
+            WHITE,
+            if close_hov { 0.96 } else { 0.68 },
+        )?;
+        hit.buttons.push((
+            close_cx - 10.0,
+            close_cy - 10.0,
+            20.0,
+            HitAction::NotifyClose,
+        ));
+
+        let right_edge = close_cx - 16.0;
         let tx = x0 + pad + tile + 12.0;
-        let tw = (x1 - pad - tx).max(1.0);
+        let tw = (right_edge - tx).max(1.0);
 
         let clock_w = if scene.model.clock {
             let now_txt = clock_now.format("%H:%M").to_string();
@@ -3955,7 +6035,7 @@ impl Painter<'_> {
                     false,
                 )?
                 .text;
-            self.draw_text(clk, x1 - pad - clk.w, top + 1.0, WHITE, 0.48)?;
+            self.draw_text(clk, right_edge - clk.w, top + 1.0, WHITE, 0.48)?;
             clk.w + 8.0
         } else {
             0.0
@@ -3974,6 +6054,7 @@ impl Painter<'_> {
             .text;
         self.draw_text(app_lbl, tx, top, WHITE, 0.6)?;
 
+        let full_w = (x1 - pad - tx).max(1.0);
         let mut y = top + app_lbl.h + 2.0;
         let title = &layouts
             .notify_title
@@ -3982,7 +6063,7 @@ impl Painter<'_> {
                 &notif.title,
                 13.5,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                tw,
+                full_w,
                 false,
             )?
             .text;
@@ -3999,7 +6080,7 @@ impl Painter<'_> {
                     &body_txt,
                     12.5,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    tw,
+                    full_w,
                     true,
                 )?
                 .text;
@@ -4015,8 +6096,8 @@ impl Painter<'_> {
         &self,
         notice: &UpdateNotice,
         clock_now: Option<DateTime<Local>>,
-        hover: Option<&'static str>,
-        hits: &mut Vec<(D2D_RECT_F, &'static str)>,
+        hover: Option<HitAction>,
+        hits: &mut Vec<(D2D_RECT_F, HitAction)>,
     ) -> Result<f32> {
         let UpdateNotice::Available { version, current } = notice else {
             return Ok(62.0);
@@ -4077,9 +6158,11 @@ impl Painter<'_> {
         self.draw_text(&body, tx, y, WHITE, 0.6)?;
         y += body.h.min(40.0) + 10.0;
 
-        // Tombol pil: Pasang (Cobalt, teks putih) lalu Nanti (abu).
         let mut bx = tx;
-        for (label, action, primary) in [("Pasang", "install", true), ("Nanti", "later", false)] {
+        for (label, action, primary) in [
+            ("Pasang", HitAction::UpdateInstall, true),
+            ("Nanti", HitAction::UpdateLater, false),
+        ] {
             let t = self.text(label, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
             let (bw, bh) = (t.w + 28.0, 26.0);
             let rect = [bx, y, bx + bw, y + bh];
@@ -4275,8 +6358,8 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Pemutar saat kursor di atas pulau: sampul, judul, artis · sumber, tombol (dengan efek
-    /// hover), progres Cobalt, dan lirik opsional.
+    /// Pemutar diperluas: sampul, info lagu, transport + tombol AirPlay output, bilah
+    /// progres aksen album dengan sisa waktu `-M:SS`, lirik & daftar perangkat audio opsional.
     #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
@@ -4284,13 +6367,15 @@ impl Painter<'_> {
         pos: u64,
         has_lyrics: bool,
         lyric_win: Option<(Option<&str>, &str, Option<&str>)>,
-        buttons: &mut Vec<(f32, f32, f32, &'static str)>,
-        seek_area: &mut Option<(D2D_RECT_F, u64)>,
-        hover_btn: Option<&'static str>,
+        show_output_menu: bool,
+        output_devices: &[crate::audio_out::AudioDevice],
+        hit: &mut PlayerHit,
+        hover_btn: Option<HitAction>,
     ) -> Result<()> {
         let x0 = (WIN_W - PLAYER_WIDTH) / 2.0;
         let x1 = x0 + PLAYER_WIDTH;
         let (pad, top) = (16.0, 14.0);
+        let accent = if np.accent != 0 { np.accent } else { COBALT };
         let tile = D2D_RECT_F {
             left: x0 + pad,
             top,
@@ -4316,9 +6401,9 @@ impl Painter<'_> {
             )?;
         }
 
-        let ctrl_w = 3.0 * 34.0;
+        let ctrl_w = 3.0 * 30.0 + 28.0;
         let tx = x0 + pad + 60.0;
-        let tw = x1 - pad - ctrl_w - 8.0 - tx;
+        let tw = (x1 - pad - ctrl_w - 8.0 - tx).max(24.0);
         let title = self.text(&np.title, 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
         let sub = self.text(
             if np.artist.is_empty() {
@@ -4336,7 +6421,6 @@ impl Painter<'_> {
         self.draw_text(&title, tx, ty, WHITE, 1.0)?;
         self.draw_text(&sub, tx, ty + title.h, WHITE, 0.58)?;
         if !np.artist.is_empty() && !np.source.is_empty() {
-            // Nama sumber tetap ada sebagai teks kecil redup, tanpa logo atau warna merek.
             let src = self.text(
                 &format!(" · {}", np.source),
                 11.0,
@@ -4355,18 +6439,20 @@ impl Painter<'_> {
             }
         }
 
-        // Tombol: sebelumnya, putar/jeda (putih solid), berikutnya.
         let mut bx = x1 - pad - ctrl_w;
         let cy = top + 24.0;
-        for action in ["prev", "toggle", "next"] {
-            let cx = bx + 17.0;
+        for action in [
+            HitAction::MediaPrev,
+            HitAction::MediaToggle,
+            HitAction::MediaNext,
+        ] {
+            let cx = bx + 15.0;
             let hovered = hover_btn == Some(action);
-            let main = action == "toggle";
+            let main = action == HitAction::MediaToggle;
             if main {
-                // Radius tetap di dalam area klik (17 px), hover hanya mengubah kecerahan.
-                self.circle(cx, cy, 17.0, WHITE, if hovered { 1.0 } else { 0.9 })?;
+                self.circle(cx, cy, 15.0, WHITE, if hovered { 1.0 } else { 0.9 })?;
             } else if hovered {
-                self.circle(cx, cy, 17.0, WHITE, 0.14)?;
+                self.circle(cx, cy, 15.0, WHITE, 0.14)?;
             }
             let ink = if main {
                 self.brush(ISL, 1.0)?
@@ -4392,61 +6478,129 @@ impl Painter<'_> {
                 let bar = |s: &ID2D1GeometrySink, l: f32, w: f32| {
                     // SAFETY: sink terbuka.
                     unsafe {
-                        s.BeginFigure(Vector2 { X: l, Y: cy - 6.0 }, D2D1_FIGURE_BEGIN_FILLED);
-                        Self::line(s, l + w, cy - 6.0);
-                        Self::line(s, l + w, cy + 6.0);
-                        Self::line(s, l, cy + 6.0);
+                        s.BeginFigure(Vector2 { X: l, Y: cy - 5.5 }, D2D1_FIGURE_BEGIN_FILLED);
+                        Self::line(s, l + w, cy - 5.5);
+                        Self::line(s, l + w, cy + 5.5);
+                        Self::line(s, l, cy + 5.5);
                         s.EndFigure(D2D1_FIGURE_END_CLOSED);
                     }
                 };
                 match action {
-                    "prev" => {
-                        bar(s, cx - 6.0, 2.0);
+                    HitAction::MediaPrev => {
+                        bar(s, cx - 5.5, 2.0);
                         tri(
                             s,
-                            [(cx + 6.0, cy - 6.0), (cx + 6.0, cy + 6.0), (cx - 3.0, cy)],
+                            [(cx + 5.5, cy - 5.5), (cx + 5.5, cy + 5.5), (cx - 2.5, cy)],
                         );
                     }
-                    "next" => {
-                        bar(s, cx + 4.0, 2.0);
+                    HitAction::MediaNext => {
+                        bar(s, cx + 3.5, 2.0);
                         tri(
                             s,
-                            [(cx - 6.0, cy - 6.0), (cx - 6.0, cy + 6.0), (cx + 3.0, cy)],
+                            [(cx - 5.5, cy - 5.5), (cx - 5.5, cy + 5.5), (cx + 2.5, cy)],
                         );
                     }
                     _ if np.playing => {
-                        bar(s, cx - 5.0, 3.5);
-                        bar(s, cx + 1.5, 3.5);
+                        bar(s, cx - 4.5, 3.0);
+                        bar(s, cx + 1.5, 3.0);
                     }
                     _ => tri(
                         s,
-                        [(cx - 4.0, cy - 7.0), (cx - 4.0, cy + 7.0), (cx + 7.0, cy)],
+                        [(cx - 3.5, cy - 6.0), (cx - 3.5, cy + 6.0), (cx + 6.5, cy)],
                     ),
                 }
             })?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe { self.dc.FillGeometry(&icon, &ink, None) };
-            buttons.push((bx, cy - 17.0, 34.0, action));
-            bx += 34.0;
+            hit.buttons.push((bx, cy - 15.0, 30.0, action));
+            bx += 30.0;
         }
 
+        // Tombol pemilih output audio (AirPlay-style) di kanan kontrol playback.
+        let air_cx = bx + 14.0;
+        let air_hov = hover_btn == Some(HitAction::OutputMenu) || show_output_menu;
+        self.circle(
+            air_cx,
+            cy,
+            13.0,
+            if show_output_menu { APPLE_BLUE } else { WHITE },
+            if show_output_menu {
+                0.24
+            } else if air_hov {
+                0.16
+            } else {
+                0.08
+            },
+        )?;
+        let stroke = self.stroke()?;
+        let air_br = self.brush(
+            if show_output_menu { APPLE_SKY } else { WHITE },
+            if air_hov { 1.0 } else { 0.82 },
+        )?;
+        let air_tri = self.path(|s| {
+            // SAFETY: ikon segitiga + cincin gelombang AirPlay.
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: air_cx,
+                        Y: cy + 1.2,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(s, air_cx + 3.8, cy + 5.4);
+                Self::line(s, air_cx - 3.8, cy + 5.4);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.FillGeometry(&air_tri, &air_br, None);
+        }
+        for rad in [3.2_f32, 5.8] {
+            let arc = self.path(|s| {
+                // SAFETY: busur atas ikon output audio.
+                unsafe {
+                    s.BeginFigure(
+                        Vector2 {
+                            X: air_cx - rad * 0.82,
+                            Y: cy + 1.0 - rad * 0.56,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    s.AddArc(&D2D1_ARC_SEGMENT {
+                        point: Vector2 {
+                            X: air_cx + rad * 0.82,
+                            Y: cy + 1.0 - rad * 0.56,
+                        },
+                        size: D2D_SIZE_F {
+                            width: rad,
+                            height: rad,
+                        },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_LARGE,
+                    });
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            // SAFETY: menggambar cincin gelombang AirPlay.
+            unsafe { self.dc.DrawGeometry(&arc, &air_br, 1.3, &stroke) };
+        }
+        hit.buttons
+            .push((air_cx - 13.0, cy - 13.0, 26.0, HitAction::OutputMenu));
+
+        let mut next_y = top + 48.0 + 12.0;
         if np.duration_ms > 0 {
             let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
+            let rem_str = format!("-{}", clock(np.duration_ms.saturating_sub(pos)));
             let a = self.text(&clock(pos), 11.0, DWRITE_FONT_WEIGHT_NORMAL, 60.0, false)?;
-            let b = self.text(
-                &clock(np.duration_ms),
-                11.0,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                60.0,
-                false,
-            )?;
-            let y = top + 48.0 + 12.0;
-            self.draw_text(&a, x0 + pad, y, WHITE, 0.55)?;
-            self.draw_text(&b, x1 - pad - b.w, y, WHITE, 0.55)?;
+            let b = self.text(&rem_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 68.0, false)?;
+            self.draw_text(&a, x0 + pad, next_y, WHITE, 0.55)?;
+            self.draw_text(&b, x1 - pad - b.w, next_y, WHITE, 0.55)?;
             let (l, r) = (x0 + pad + a.w + 10.0, x1 - pad - b.w - 10.0);
-            let mid = y + a.h / 2.0;
+            let mid = next_y + a.h / 2.0;
             if np.can_seek && r > l {
-                *seek_area = Some((
+                hit.seek_area = Some((
                     D2D_RECT_F {
                         left: l,
                         right: r,
@@ -4461,27 +6615,23 @@ impl Painter<'_> {
             self.fill_round(
                 [l, mid - 2.0, l + (r - l) * frac, mid + 2.0],
                 2.0,
-                COBALT,
+                accent,
                 1.0,
             )?;
+            next_y += 24.0;
         }
         if has_lyrics {
-            let ly = if np.duration_ms > 0 {
-                top + 48.0 + 31.0
-            } else {
-                top + 48.0 + 12.0
-            };
             let lw = (x1 - x0 - pad * 2.0).max(40.0);
             if let Some((prev, cur, next)) = lyric_win {
                 if let Some(p_txt) = prev {
                     let pt = self.text(p_txt, 10.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
-                    self.draw_text(&pt, x0 + (PLAYER_WIDTH - pt.w) / 2.0, ly, WHITE, 0.36)?;
+                    self.draw_text(&pt, x0 + (PLAYER_WIDTH - pt.w) / 2.0, next_y, WHITE, 0.36)?;
                 }
                 let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                 self.draw_text(
                     &ct,
                     x0 + (PLAYER_WIDTH - ct.w) / 2.0,
-                    ly + 14.0,
+                    next_y + 14.0,
                     COBALT_TEXT,
                     0.98,
                 )?;
@@ -4490,7 +6640,7 @@ impl Painter<'_> {
                     self.draw_text(
                         &nt,
                         x0 + (PLAYER_WIDTH - nt.w) / 2.0,
-                        ly + 31.0,
+                        next_y + 31.0,
                         WHITE,
                         0.36,
                     )?;
@@ -4500,10 +6650,61 @@ impl Painter<'_> {
                 self.draw_text(
                     &idle,
                     x0 + (PLAYER_WIDTH - idle.w) / 2.0,
-                    ly + 14.0,
+                    next_y + 14.0,
                     WHITE,
                     0.4,
                 )?;
+            }
+            next_y += 50.0;
+        }
+        if show_output_menu {
+            let mut ox = x0 + pad;
+            let max_r = x1 - pad;
+            let row_y = next_y + 2.0;
+            for (idx, dev) in output_devices.iter().take(3).enumerate() {
+                let chip_w = (max_r - ox - 6.0).clamp(44.0, 118.0);
+                if ox + 44.0 > max_r {
+                    break;
+                }
+                let act = HitAction::OutputDevice(idx);
+                let hov = hover_btn == Some(act);
+                let bg = if dev.is_default { APPLE_BLUE } else { WHITE };
+                let bg_a = if dev.is_default {
+                    if hov {
+                        0.34
+                    } else {
+                        0.24
+                    }
+                } else if hov {
+                    0.18
+                } else {
+                    0.09
+                };
+                self.fill_round([ox, row_y, ox + chip_w, row_y + 24.0], 12.0, bg, bg_a)?;
+                let lbl = self.text(
+                    &dev.name,
+                    10.5,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    chip_w - 16.0,
+                    false,
+                )?;
+                self.draw_text(
+                    &lbl,
+                    ox + (chip_w - lbl.w) / 2.0,
+                    row_y + (24.0 - lbl.h) / 2.0,
+                    if dev.is_default { APPLE_SKY } else { WHITE },
+                    if dev.is_default { 1.0 } else { 0.85 },
+                )?;
+                hit.rects.push((
+                    D2D_RECT_F {
+                        left: ox,
+                        top: row_y,
+                        right: ox + chip_w,
+                        bottom: row_y + 24.0,
+                    },
+                    act,
+                ));
+                ox += chip_w + 6.0;
             }
         }
         Ok(())
@@ -4520,11 +6721,15 @@ fn truncate_preview(s: &str, max_chars: usize) -> String {
     }
 }
 
-/// Letak maskot di pulau siaga: di kiri kalau ada jam/baterai, di tengah kalau sendirian.
-fn idle_place(clock: bool, show_battery: bool) -> Place {
-    let (w, h, _) = idle_dimensions(clock, show_battery);
+/// Letak maskot di pulau siaga: di kiri kalau ada jam/baterai/privasi, di tengah kalau sendirian.
+fn idle_place(clock: bool, show_battery: bool, cam: bool, mic: bool) -> Place {
+    let (w, h, _) = idle_dimensions_with_privacy(clock, show_battery, cam, mic);
     Place {
-        dx: if clock || show_battery { 23.0 } else { w / 2.0 },
+        dx: if clock || show_battery || cam || mic {
+            23.0
+        } else {
+            w / 2.0
+        },
         cy: h / 2.0,
         size: 24.0,
         alpha: 1.0,

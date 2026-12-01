@@ -8,27 +8,54 @@
 //! Modul ini hanya menyimpan "apa yang harus tampil" (model) lalu membangunkan thread
 //! penggambar. Di luar Windows semuanya tidak melakukan apa-apa.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 use crate::assistant::StatePayload;
 use crate::island::NowPlaying;
 use crate::lyrics::SyncedLyrics;
-use crate::settings::{IslandStyle, IslandVisibility};
+use crate::settings::{IslandMonitor, IslandPhysics, IslandStyle, IslandVisibility};
 
-/// HUD volume singkat (~1,8 detik) saat volume atau status bisu Windows berubah.
+/// Jenis HUD perangkat keras & sistem sementara di Dynamic Island.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HudKind {
+    Volume {
+        percent: u8,
+        muted: bool,
+    },
+    Brightness {
+        percent: u8,
+    },
+    Charger {
+        percent: u8,
+    },
+    LowBattery {
+        percent: u8,
+    },
+    Bluetooth {
+        name: String,
+        battery_percent: Option<u8>,
+    },
+    CapsLock {
+        on: bool,
+    },
+}
+
+/// HUD sementara (~2,1 detik) saat volume, kecerahan, daya, Bluetooth, atau Caps Lock berubah.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VolumeHud {
-    pub percent: u8,
-    pub muted: bool,
-    pub until: std::time::Instant,
+    pub kind: HudKind,
+    pub until: Instant,
 }
 
 /// Notifikasi banner Windows yang ditampilkan sementara di Dynamic Island.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationBanner {
     pub id: u64,
+    pub primary_id: String,
     pub app: String,
     pub title: String,
     pub body: String,
@@ -36,6 +63,90 @@ pub struct NotificationBanner {
     pub accent: u32,
     /// Ikon aplikasi dari Windows; tanpa ini pulau memakai huruf awal nama aplikasi.
     pub icon: Option<std::sync::Arc<crate::island::Artwork>>,
+}
+
+/// Progress unduhan aktif (model AI, suara Piper, atau pembaruan) untuk ring progres pulau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadNotice {
+    pub key: String,
+    pub label: String,
+    pub percent: Option<u8>,
+}
+
+/// Pengingat jadwal kalender iCal yang akan berlangsung dalam waktu dekat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarEvent {
+    pub title: String,
+    pub starts_at_epoch: i64,
+}
+
+/// Status akses kamera dan mikrofon oleh aplikasi lain di Windows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PrivacyStatus {
+    pub cam_apps: Vec<String>,
+    pub mic_apps: Vec<String>,
+    /// Tanda tangan kondisi terakhir yang ditutup manual dari Idle Hub.
+    pub dismissed_sig: Option<u64>,
+}
+
+impl PrivacyStatus {
+    pub fn signature(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for s in self.cam_apps.iter().chain(&self.mic_apps) {
+            for b in s.as_bytes() {
+                h ^= u64::from(*b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            h ^= 0xff;
+        }
+        if self.cam_apps.is_empty() && self.mic_apps.is_empty() {
+            0
+        } else {
+            h.max(1)
+        }
+    }
+
+    pub fn visible_cam(&self) -> bool {
+        !self.cam_apps.is_empty() && self.dismissed_sig != Some(self.signature())
+    }
+
+    pub fn visible_mic(&self) -> bool {
+        !self.mic_apps.is_empty() && self.dismissed_sig != Some(self.signature())
+    }
+
+    pub fn any_visible(&self) -> bool {
+        self.visible_cam() || self.visible_mic()
+    }
+}
+
+/// Status Stopwatch bergaya Apple Clock di Dynamic Island.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StopwatchState {
+    pub active: bool,
+    pub paused: bool,
+    pub started_at: Option<Instant>,
+    pub accumulated: Duration,
+}
+
+impl StopwatchState {
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        let live = if self.active && !self.paused {
+            self.started_at
+                .map(|t| now.saturating_duration_since(t))
+                .unwrap_or(Duration::ZERO)
+        } else {
+            Duration::ZERO
+        };
+        self.accumulated + live
+    }
+}
+
+/// Berkas yang disimpan sementara di Drop Shelf pulau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfItem {
+    pub path: PathBuf,
+    pub name: String,
+    pub size_label: String,
 }
 
 /// Kabar pembaruan Jarvis di pulau (opsi "Notif update di pulau").
@@ -64,8 +175,13 @@ impl UpdateNotice {
 }
 
 /// Apa yang harus digambar pulau.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Model {
+    /// Pulau aktif ditampilkan (false = sembunyikan total).
+    pub enabled: bool,
+    /// Status asisten Jarvis dan mikrofonnya (untuk kontrol di Idle Hub).
+    pub jarvis_enabled: bool,
+    pub jarvis_mic_muted: bool,
     /// Jarvis sedang mendengar, berpikir, atau bicara (overlay tembus klik).
     pub active: bool,
     pub assistant: StatePayload,
@@ -73,28 +189,82 @@ pub struct Model {
     pub media: Option<NowPlaying>,
     /// Lirik sinkron (opsional/opt-in via LRCLIB) untuk lagu yang sedang diputar.
     pub lyrics: Option<SyncedLyrics>,
-    /// HUD volume singkat saat volume/mute Windows berubah.
+    /// HUD sementara saat volume/mute/kecerahan/daya/Bluetooth/Caps Lock berubah.
     pub volume_hud: Option<VolumeHud>,
     /// Notifikasi Windows aktif yang sedang ditampilkan di pulau.
     pub notification: Option<NotificationBanner>,
+    /// Ring unduhan model / update aktif.
+    pub download: Option<DownloadNotice>,
+    /// Pengingat jadwal rapat terdekat dari kalender iCal.
+    pub calendar: Option<CalendarEvent>,
+    /// Stopwatch lokal di pulau.
+    pub stopwatch: StopwatchState,
+    /// Indikator kamera/mikrofon Windows yang sedang aktif dipakai aplikasi lain.
+    pub privacy: PrivacyStatus,
+    /// File yang disimpan di Drop Shelf pulau dan status terbuka/tertutup.
+    pub shelf: Vec<ShelfItem>,
+    pub shelf_open: bool,
     /// Tampilkan jam lokal (HH:MM) di pulau saat siaga & pemutar mini.
     pub clock: bool,
     /// Tampilkan ikon baterai melingkar (dengan petir saat terhubung ke daya) di pulau.
     pub battery: bool,
+    pub privacy_enabled: bool,
+    pub shelf_enabled: bool,
+    pub calendar_enabled: bool,
+    pub hardware_hud_enabled: bool,
     pub fullscreen_line: bool,
     /// Perilaku visibilitas Dynamic Island terhadap jendela aplikasi.
     pub visibility: IslandVisibility,
-    /// Alarm/timer terdekat untuk hitung mundur di pulau (saat diam dan tanpa lagu).
+    /// Alarm/timer terdekat untuk hitung mundur di pulau.
     pub timer: Option<IslandTimer>,
     /// Kabar pembaruan yang sedang tampil.
     pub update: Option<UpdateNotice>,
     /// Sapaan singkat maskot saat aplikasi dibuka, tampil sampai `until`.
     pub greeting: Option<Greeting>,
-    /// Setelan Dynamic Island: fps animasi seluruh UI & maskot (15/30/60) dan mode ekspresif.
+    /// Setelan Dynamic Island: fps, ekspresivitas, bentuk, fisika, dan monitor target.
     pub mascot_fps: u8,
     pub mascot_expressive: bool,
-    /// Bentuk fisik Dynamic Island ("notch" atau "capsule").
     pub style: IslandStyle,
+    pub physics: IslandPhysics,
+    pub monitor: IslandMonitor,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            jarvis_enabled: true,
+            jarvis_mic_muted: true,
+            active: false,
+            assistant: StatePayload::default(),
+            media: None,
+            lyrics: None,
+            volume_hud: None,
+            notification: None,
+            download: None,
+            calendar: None,
+            stopwatch: StopwatchState::default(),
+            privacy: PrivacyStatus::default(),
+            shelf: Vec::new(),
+            shelf_open: false,
+            clock: false,
+            battery: false,
+            privacy_enabled: true,
+            shelf_enabled: true,
+            calendar_enabled: true,
+            hardware_hud_enabled: true,
+            fullscreen_line: false,
+            visibility: IslandVisibility::default(),
+            timer: None,
+            update: None,
+            greeting: None,
+            mascot_fps: 60,
+            mascot_expressive: false,
+            style: IslandStyle::default(),
+            physics: IslandPhysics::default(),
+            monitor: IslandMonitor::default(),
+        }
+    }
 }
 
 impl Model {
@@ -123,11 +293,21 @@ pub struct Greeting {
 /// Hitung mundur di pulau.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IslandTimer {
+    pub id: Option<u64>,
     pub label: String,
     /// Kapan berbunyi (jam monoton, tidak terpengaruh perubahan jam sistem).
     pub due: std::time::Instant,
+    /// Sisa waktu tersimpan bila timer sedang dijeda sementara.
+    pub paused_left: Option<Duration>,
     /// Lama keseluruhan, untuk lingkar sisa waktu.
     pub total: std::time::Duration,
+}
+
+impl IslandTimer {
+    pub fn remaining(&self, now: Instant) -> Duration {
+        self.paused_left
+            .unwrap_or_else(|| self.due.saturating_duration_since(now))
+    }
 }
 
 /// Dipanggil modul alarm setiap alarm terdekat berubah (atau habis).
@@ -189,8 +369,39 @@ pub fn setup(
     let _ = app;
 }
 
-pub fn set_style(style: IslandStyle) {
-    update(|m| m.style = style);
+/// Sinkronkan seluruh setelan Dynamic Island dan status Jarvis dari `Settings`.
+pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
+    update(|m| {
+        m.enabled = s.island_enabled;
+        m.jarvis_enabled = s.jarvis_enabled;
+        m.jarvis_mic_muted = mic_muted;
+        m.visibility = s.island_visibility;
+        m.fullscreen_line = s.island_visibility == IslandVisibility::CollapseOnMaximize;
+        m.clock = s.island_clock;
+        m.battery = s.island_battery;
+        m.style = s.island_style;
+        m.physics = s.island_physics;
+        m.monitor = s.island_monitor;
+        m.mascot_fps = s.mascot_fps;
+        m.mascot_expressive = s.mascot_expressive;
+        m.privacy_enabled = s.island_privacy;
+        m.shelf_enabled = s.island_shelf;
+        m.calendar_enabled = s.island_calendar;
+        m.hardware_hud_enabled = s.island_hardware_hud;
+        if !s.island_shelf {
+            m.shelf_open = false;
+        }
+        if !s.island_calendar {
+            m.calendar = None;
+        }
+    });
+}
+
+pub fn set_jarvis_status(enabled: bool, mic_muted: bool) {
+    update(|m| {
+        m.jarvis_enabled = enabled;
+        m.jarvis_mic_muted = mic_muted;
+    });
 }
 
 pub fn set_visibility(visibility: IslandVisibility) {
@@ -209,19 +420,115 @@ pub fn set_fullscreen_line(enabled: bool) {
     });
 }
 
-pub fn set_clock(enabled: bool) {
-    update(|m| m.clock = enabled);
-}
-
-pub fn set_battery(enabled: bool) {
-    update(|m| m.battery = enabled);
-}
-
-pub fn set_mascot(fps: u8, expressive: bool) {
+pub fn set_privacy_apps(cam_apps: Vec<String>, mic_apps: Vec<String>) {
     update(|m| {
-        m.mascot_fps = fps;
-        m.mascot_expressive = expressive;
+        let mut next = PrivacyStatus {
+            cam_apps,
+            mic_apps,
+            dismissed_sig: m.privacy.dismissed_sig,
+        };
+        let sig = next.signature();
+        if next.dismissed_sig.is_some_and(|old| old != sig) {
+            next.dismissed_sig = None;
+        }
+        m.privacy = next;
     });
+}
+
+pub fn set_download(notice: Option<DownloadNotice>) {
+    let same = model().lock().unwrap().download == notice;
+    if !same {
+        update(|m| m.download = notice);
+    }
+}
+
+pub fn set_calendar(event: Option<CalendarEvent>) {
+    let same = model().lock().unwrap().calendar == event;
+    if !same {
+        update(|m| m.calendar = event);
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stopwatch_start() {
+    let now = Instant::now();
+    update(|m| {
+        m.stopwatch = StopwatchState {
+            active: true,
+            paused: false,
+            started_at: Some(now),
+            accumulated: Duration::ZERO,
+        };
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stopwatch_toggle() {
+    let now = Instant::now();
+    update(|m| {
+        if !m.stopwatch.active {
+            m.stopwatch = StopwatchState {
+                active: true,
+                paused: false,
+                started_at: Some(now),
+                accumulated: Duration::ZERO,
+            };
+        } else if m.stopwatch.paused {
+            m.stopwatch.paused = false;
+            m.stopwatch.started_at = Some(now);
+        } else {
+            let add = m
+                .stopwatch
+                .started_at
+                .map(|t| now.saturating_duration_since(t))
+                .unwrap_or(Duration::ZERO);
+            m.stopwatch.accumulated += add;
+            m.stopwatch.started_at = None;
+            m.stopwatch.paused = true;
+        }
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stopwatch_stop() {
+    update(|m| m.stopwatch = StopwatchState::default());
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn add_shelf_items(items: Vec<ShelfItem>) {
+    if items.is_empty() {
+        return;
+    }
+    update(|m| {
+        for item in items.into_iter().rev() {
+            m.shelf.retain(|existing| existing.path != item.path);
+            m.shelf.insert(0, item);
+        }
+        m.shelf.truncate(24);
+        m.shelf_open = true;
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn remove_shelf_item(index: usize) {
+    update(|m| {
+        if index < m.shelf.len() {
+            m.shelf.remove(index);
+        }
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn clear_shelf() {
+    update(|m| {
+        m.shelf.clear();
+        m.shelf_open = false;
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn set_shelf_open(open: bool) {
+    update(|m| m.shelf_open = open);
 }
 
 /// Sapaan maskot (~1,8 detik) saat aplikasi dibuka.
@@ -320,17 +627,69 @@ pub fn set_lyrics(lyrics: Option<SyncedLyrics>) {
     }
 }
 
-/// Tampilkan HUD volume singkat (~1,8 detik) di Dynamic Island.
+/// Tampilkan HUD sementara (~2,1 detik) di Dynamic Island.
+pub fn show_hud(kind: HudKind) {
+    let duration_ms = if matches!(kind, HudKind::Bluetooth { .. }) {
+        2800
+    } else {
+        2100
+    };
+    let until = Instant::now() + Duration::from_millis(duration_ms);
+    update(|m| {
+        if m.enabled {
+            m.volume_hud = Some(VolumeHud { kind, until });
+        }
+    });
+}
+
+/// Tampilkan HUD volume singkat (~2,1 detik) di Dynamic Island.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn show_volume_hud(percent: u8, muted: bool) {
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(1800);
-    update(|m| {
-        m.volume_hud = Some(VolumeHud {
-            percent,
-            muted,
-            until,
+    show_hud(HudKind::Volume { percent, muted });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_brightness_hud(percent: u8) {
+    if model().lock().unwrap().hardware_hud_enabled {
+        show_hud(HudKind::Brightness {
+            percent: percent.min(100),
         });
-    });
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_charger_hud(percent: u8) {
+    if model().lock().unwrap().hardware_hud_enabled {
+        show_hud(HudKind::Charger {
+            percent: percent.min(100),
+        });
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_low_battery_hud(percent: u8) {
+    if model().lock().unwrap().hardware_hud_enabled {
+        show_hud(HudKind::LowBattery {
+            percent: percent.min(100),
+        });
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_bluetooth_hud(name: String, battery_percent: Option<u8>) {
+    if model().lock().unwrap().hardware_hud_enabled {
+        show_hud(HudKind::Bluetooth {
+            name,
+            battery_percent: battery_percent.map(|p| p.min(100)),
+        });
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn show_capslock_hud(on: bool) {
+    if model().lock().unwrap().hardware_hud_enabled {
+        show_hud(HudKind::CapsLock { on });
+    }
 }
 
 /// Sembunyikan HUD volume segera (mis. saat opsi dimatikan).

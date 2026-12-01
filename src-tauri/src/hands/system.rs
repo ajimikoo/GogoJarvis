@@ -878,9 +878,11 @@ pub fn format_battery(st: BatteryStatus, en: bool) -> String {
 pub fn set_brightness(level: u8) -> Result<u8, String> {
     let target = level.min(100);
     if wmi_set_brightness(target).is_ok() {
+        crate::overlay::show_brightness_hud(target);
         return Ok(target);
     }
     ddc_set_brightness(target)?;
+    crate::overlay::show_brightness_hud(target);
     Ok(target)
 }
 
@@ -890,15 +892,129 @@ pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
     if let Ok(cur) = wmi_get_brightness() {
         let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
         wmi_set_brightness(next)?;
+        crate::overlay::show_brightness_hud(next);
         return Ok(next);
     }
     if let Ok(cur) = ddc_get_brightness() {
         let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
         ddc_set_brightness(next)?;
+        crate::overlay::show_brightness_hud(next);
         return Ok(next);
     }
     Err("Layar ini tidak mendukung pengaturan kecerahan otomatis.".into())
 }
+
+/// Fokuskan jendela aplikasi yang cocok (atau buka aplikasinya) saat toast notifikasi diklik.
+#[cfg(windows)]
+pub fn focus_or_launch_app(app_name: &str, primary_id: &str) {
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    struct Search {
+        needles: Vec<String>,
+        found: Option<HWND>,
+    }
+
+    let mut needles = Vec::new();
+    let app_low = app_name.trim().to_ascii_lowercase();
+    if !app_low.is_empty() {
+        needles.push(app_low);
+    }
+    let pid_stem = primary_id
+        .rsplit(['\\', '/', '!'])
+        .next()
+        .unwrap_or(primary_id)
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE")
+        .to_ascii_lowercase();
+    if !pid_stem.is_empty() && !needles.contains(&pid_stem) {
+        needles.push(pid_stem);
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lp: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let search = &mut *(lp as *mut Search);
+        let mut title = [0u16; 256];
+        let tlen = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+        if tlen <= 0 {
+            return 1;
+        }
+        let title_low = String::from_utf16_lossy(&title[..tlen as usize]).to_ascii_lowercase();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let mut exe_low = String::new();
+        if pid != 0 {
+            let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if !hproc.is_null() {
+                let mut buf = [0u16; 512];
+                let mut len = buf.len() as u32;
+                if QueryFullProcessImageNameW(hproc, 0, buf.as_mut_ptr(), &mut len) != 0 {
+                    let full = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+                    exe_low = full
+                        .rsplit('\\')
+                        .next()
+                        .unwrap_or(&full)
+                        .trim_end_matches(".exe")
+                        .to_string();
+                }
+                let _ = CloseHandle(hproc);
+            }
+        }
+        if exe_low.contains("gogojarvis") {
+            return 1;
+        }
+        if search
+            .needles
+            .iter()
+            .any(|n| (!exe_low.is_empty() && exe_low.contains(n)) || title_low.contains(n))
+        {
+            search.found = Some(hwnd);
+            return 0;
+        }
+        1
+    }
+
+    let mut search = Search {
+        needles,
+        found: None,
+    };
+    if !search.needles.is_empty() {
+        // SAFETY: enumerasi jendela top-level dengan pointer struct `Search` lokal di stack.
+        unsafe {
+            EnumWindows(Some(enum_proc), (&mut search as *mut Search) as isize);
+            if let Some(hwnd) = search.found {
+                if IsIconic(hwnd) != 0 {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(hwnd);
+                return;
+            }
+        }
+    }
+
+    let safe_aumid = !primary_id.is_empty()
+        && primary_id.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '!' | '-' | '\\' | ':' | ' ')
+        });
+    if safe_aumid && primary_id.contains('!') {
+        let _ = shell_open(&format!("shell:AppsFolder\\{primary_id}"));
+        return;
+    }
+    if let Some(app) = find_start_app(app_name) {
+        let _ = open_start_app(&app);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn focus_or_launch_app(_app_name: &str, _primary_id: &str) {}
 
 #[cfg(not(windows))]
 pub fn set_brightness(level: u8) -> Result<u8, String> {

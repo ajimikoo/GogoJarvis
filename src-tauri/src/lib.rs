@@ -10,6 +10,7 @@
 mod alarm;
 mod app_icon;
 mod assistant;
+mod audio_out;
 mod brain;
 mod briefing;
 mod commands;
@@ -34,8 +35,10 @@ mod misses;
 mod net;
 mod notifications;
 mod overlay;
+mod privacy;
 mod settings;
 mod setup;
+mod shelf;
 mod tray;
 mod updater;
 mod voice;
@@ -103,18 +106,20 @@ pub fn run() {
                 current.island_battery,
                 current.island_style,
             );
-            overlay::set_mascot(current.mascot_fps, current.mascot_expressive);
-            overlay::greet(&mascot::greeting(
-                chrono::Timelike::hour(&chrono::Local::now()),
-                &current.nickname,
-            ));
+            overlay::apply_settings(&current, muted);
+            if current.island_enabled {
+                overlay::greet(&mascot::greeting(
+                    chrono::Timelike::hour(&chrono::Local::now()),
+                    &current.nickname,
+                ));
+            }
             commands::apply_autostart(&handle, current.launch_at_startup);
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");
             }
             dictate::start(
                 &handle,
-                current.dictation_enabled,
+                current.jarvis_enabled && current.dictation_enabled,
                 &current.dictation_hotkey,
             );
 
@@ -141,7 +146,11 @@ pub fn run() {
             alarm::start(&handle);
             island::start(&handle);
             notifications::start(&handle);
-            hud::start(current.island_volume_hud);
+            privacy::start(&handle);
+            hud::start(
+                current.island_enabled && current.island_volume_hud,
+                current.island_enabled && current.island_hardware_hud,
+            );
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -150,6 +159,8 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::talk_now,
+            commands::get_mic_muted,
+            commands::set_mic_muted,
             commands::changelog,
             commands::list_microphones,
             commands::model_status,

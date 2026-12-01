@@ -25,6 +25,25 @@ pub enum IslandStyle {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum IslandPhysics {
+    /// Pegas bergaya Apple dengan sedikit pantulan alami.
+    #[default]
+    Spring,
+    /// Transisi eksponensial halus tanpa pantulan.
+    Smooth,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IslandMonitor {
+    #[default]
+    Primary,
+    Secondary,
+    FollowCursor,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum IslandVisibility {
     /// Selalu tampil di atas aplikasi normal/maximize (senyap saat siaga di layar penuh).
@@ -150,6 +169,10 @@ pub fn normalize_whatsapp_phone(raw: &str) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Aktifkan asisten suara Jarvis (wake word, shortcut bicara, dikte, suara).
+    pub jarvis_enabled: bool,
+    /// Aktifkan overlay Dynamic Island native di tepi atas layar.
+    pub island_enabled: bool,
     /// Jalankan Jarvis saat Windows menyala (langsung ke tray).
     pub launch_at_startup: bool,
     /// Pintasan global untuk bicara, format plugin global-shortcut, mis. "Ctrl+Space".
@@ -159,16 +182,28 @@ pub struct Settings {
     pub overlay_position: OverlayPosition,
     /// Pulau: bentuk fisik Dynamic Island ("notch" atau "capsule").
     pub island_style: IslandStyle,
+    /// Pulau: jenis animasi ukuran ("spring" bergaya Apple atau "smooth").
+    pub island_physics: IslandPhysics,
+    /// Pulau: monitor target ("primary", "secondary", atau "follow_cursor").
+    pub island_monitor: IslandMonitor,
     /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
     pub island_media: bool,
     /// Pulau: tampilkan lirik sinkron (opt-in via LRCLIB + cache lokal) saat memutar lagu.
     pub island_lyrics: bool,
     /// Pulau: tampilkan HUD volume singkat saat volume atau mute Windows berubah.
     pub island_volume_hud: bool,
+    /// Pulau: tampilkan HUD perangkat keras (brightness, charger, baterai lemah, Bluetooth, Caps Lock).
+    pub island_hardware_hud: bool,
     /// Pulau: tampilkan jam (HH:MM) di Dynamic Island saat siaga dan pemutar mini.
     pub island_clock: bool,
     /// Pulau: tampilkan ikon baterai melingkar (dengan petir saat cas) di Dynamic Island.
     pub island_battery: bool,
+    /// Pulau: tampilkan indikator kamera/mikrofon langsung ketika aplikasi memakainya.
+    pub island_privacy: bool,
+    /// Pulau: aktifkan Drop Shelf seret-lepas file bergaya AirDrop.
+    pub island_shelf: bool,
+    /// Pulau: tampilkan pengingat jadwal rapat iCal yang akan datang di pulau.
+    pub island_calendar: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
     pub island_notifications: bool,
     /// Kehalusan animasi seluruh UI Dynamic Island (transisi, hover, kartu, maskot): 60, 30, atau 15 fps.
@@ -274,15 +309,23 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            jarvis_enabled: true,
+            island_enabled: true,
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
             island_style: IslandStyle::Notch,
+            island_physics: IslandPhysics::Spring,
+            island_monitor: IslandMonitor::Primary,
             island_media: true,
             island_lyrics: false,
             island_volume_hud: true,
+            island_hardware_hud: true,
             island_clock: true,
-            island_battery: false,
+            island_battery: true,
+            island_privacy: true,
+            island_shelf: true,
+            island_calendar: true,
             island_notifications: true,
             mascot_fps: 60,
             mascot_expressive: true,
@@ -622,7 +665,16 @@ mod tests {
         );
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
-        assert!(!def.island_battery);
+        assert!(def.jarvis_enabled);
+        assert!(def.island_enabled);
+        assert!(def.island_clock);
+        assert!(def.island_battery);
+        assert!(def.island_privacy);
+        assert!(def.island_hardware_hud);
+        assert!(def.island_shelf);
+        assert!(def.island_calendar);
+        assert_eq!(def.island_physics, IslandPhysics::Spring);
+        assert_eq!(def.island_monitor, IslandMonitor::Primary);
         assert!(!def.read_incoming_messages);
         assert!(def.island_update_notif);
         assert_eq!(def.alarm_ringtone, "classic");

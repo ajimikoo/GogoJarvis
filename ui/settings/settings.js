@@ -9,8 +9,9 @@ let downloading = null;
 let toastTimer;
 let aiProviders = [];
 let voiceStatus = { windows_voice: null, engine: null };
-let activeTab = "general";
+let activeTab = "overview";
 let searchQuery = "";
+let micMuted = true;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -319,7 +320,7 @@ function applyLayout() {
             if (titleBold) {
               const tag = document.createElement("span");
               tag.className = "loc-tag";
-              tag.textContent = `${catName} > ${tabLabel}`;
+              tag.textContent = catName ? `${catName} > ${tabLabel}` : tabLabel;
               titleBold.prepend(tag);
             }
             const acc = row.closest(".builtin-accordion");
@@ -339,7 +340,7 @@ function applyLayout() {
       sec.classList.toggle("search-hidden", secMatches === 0);
       if (secMatches > 0) {
         panelHasMatch = true;
-        if (titleEl) titleEl.textContent = `${catName} › ${tabLabel} › ${grpTitle}`;
+        if (titleEl) titleEl.textContent = `${catName ? `${catName} › ` : ""}${tabLabel} › ${grpTitle}`;
       }
     }
 
@@ -374,11 +375,14 @@ $("search_clear").addEventListener("click", () => {
 // ---------- Render pengaturan ----------
 
 function render(s) {
-  for (const id of ["launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
+  $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
   pressed("island_style", s.island_style ?? "notch");
+  pressed("island_physics", s.island_physics ?? "spring");
+  pressed("island_monitor", s.island_monitor ?? "primary");
   pressed("island_content", islandContentKey(s));
   pressed("island_visibility", s.island_visibility ?? (s.island_fullscreen_line ? "collapse_on_maximize" : "always"));
   pressed("prefix", s.prefix);
@@ -971,9 +975,18 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
+$("jarvis_mic_active").addEventListener("click", async () => {
+  try {
+    micMuted = await invoke("set_mic_muted", { muted: !micMuted });
+    $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
+    toast(micMuted ? "Mikrofon dibisukan" : "Mikrofon aktif");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
 $("dictation_hotkey").addEventListener("change", (e) => save({ dictation_hotkey: e.target.value }));
@@ -986,7 +999,7 @@ $("island_content").addEventListener("click", (e) => {
     island_battery: v === "battery" || v === "all",
   });
 });
-for (const id of ["island_style", "island_visibility", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
+for (const id of ["island_style", "island_physics", "island_monitor", "island_visibility", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
@@ -1208,13 +1221,30 @@ listen("ear://level", (e) => {
   [...$("meter").children].forEach((bar, i) => bar.classList.toggle("on", i < on));
 });
 
+listen("assistant://mute", (e) => {
+  micMuted = Boolean(e.payload);
+  $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
+});
+listen("settings://changed", (e) => {
+  if (e.payload && typeof e.payload === "object") {
+    settings =
+      settings?.commands
+        ? { ...e.payload, commands: mergeIncompleteCommands(e.payload.commands ?? [], settings.commands) }
+        : e.payload;
+    render(settings);
+  }
+});
+
 (async () => {
   syncAllSelects();
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
   $("version").textContent = `Versi ${info.version}`;
-  settings = await invoke("get_settings");
-  aiProviders = await invoke("ai_providers");
+  [settings, aiProviders, micMuted] = await Promise.all([
+    invoke("get_settings"),
+    invoke("ai_providers"),
+    invoke("get_mic_muted"),
+  ]);
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
   renderStatus(await invoke("ear_status"));

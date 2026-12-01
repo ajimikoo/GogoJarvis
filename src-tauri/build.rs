@@ -32,5 +32,13 @@ fn train_intents() {
 
 fn main() {
     train_intents();
-    tauri_build::build()
+    tauri_build::build();
+    // m.u.d.a / tauri-runtime-wry mengimpor TaskDialogIndirect dari comctl32 v6 yang hanya
+    // dimuat via manifest [[bin]], sehingga binary test --lib perlu delay-load comctl32.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-lib=delayimp");
+        println!("cargo:rustc-link-arg=/DELAYLOAD:comctl32.dll");
+    }
 }

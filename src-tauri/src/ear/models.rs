@@ -420,7 +420,7 @@ async fn fetch(
     let spec = spec(key);
     let target = target.to_path_buf();
     let part = target.with_extension("part");
-    let emit = |downloaded, total, done, error: Option<String>| {
+    let emit = |downloaded: u64, total: Option<u64>, done: bool, error: Option<String>| {
         let _ = app.emit(
             PROGRESS_EVENT,
             Progress {
@@ -428,9 +428,24 @@ async fn fetch(
                 downloaded,
                 total,
                 done,
-                error,
+                error: error.clone(),
             },
         );
+        let island_on = app
+            .try_state::<crate::settings::SettingsStore>()
+            .is_some_and(|st| st.get().island_enabled);
+        if done || error.is_some() || !island_on {
+            crate::overlay::set_download(None);
+        } else {
+            let percent = total
+                .filter(|&t| t > 0)
+                .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
+            crate::overlay::set_download(Some(crate::overlay::DownloadNotice {
+                key: spec.key.into(),
+                label: spec.file.into(),
+                percent,
+            }));
+        }
     };
 
     let is_sidecar_json = target.extension().is_some_and(|e| e == "json");

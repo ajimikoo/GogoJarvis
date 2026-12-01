@@ -167,7 +167,7 @@ impl DictateLogic {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -181,6 +181,7 @@ mod imp {
     };
 
     const LLKHF_INJECTED: u32 = 0x10;
+    const VK_CAPITAL: u32 = 0x14;
     const VK_ESCAPE: u32 = 0x1B;
     const VK_LCONTROL: u32 = 0xA2;
     const VK_RMENU: u32 = 0xA5;
@@ -197,6 +198,8 @@ mod imp {
     }
 
     static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    static CAPS_WATCH: AtomicBool = AtomicBool::new(false);
+    static CAPS_DOWN: AtomicBool = AtomicBool::new(false);
     static STATE: Mutex<Option<WatchState>> = Mutex::new(None);
 
     fn is_modifier_vk(vk: u32) -> bool {
@@ -231,7 +234,9 @@ mod imp {
         match decision {
             DictateDecision::None => {}
             DictateDecision::Start => {
-                if app.state::<Assistant>().is_muted() {
+                if !app.state::<SettingsStore>().get().jarvis_enabled
+                    || app.state::<Assistant>().is_muted()
+                {
                     return;
                 }
                 if masks_alt_win {
@@ -313,6 +318,13 @@ mod imp {
                 let down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
                 let up = wp == WM_KEYUP || wp == WM_SYSKEYUP;
                 if down || up {
+                    if info.vkCode == VK_CAPITAL && CAPS_WATCH.load(Ordering::Relaxed) {
+                        if down && !CAPS_DOWN.swap(true, Ordering::Relaxed) {
+                            crate::hud::on_capslock_key();
+                        } else if up {
+                            CAPS_DOWN.store(false, Ordering::Relaxed);
+                        }
+                    }
                     handle_key(info.vkCode, down, up);
                 }
             }
@@ -356,10 +368,28 @@ mod imp {
         }
     }
 
+    fn sync_hook_thread() {
+        let need_dictate = STATE.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let need = need_dictate || CAPS_WATCH.load(Ordering::Relaxed);
+        if need {
+            ensure_hook_thread();
+        } else {
+            stop_hook_thread();
+        }
+    }
+
+    pub fn set_capslock_watch(enabled: bool) {
+        CAPS_WATCH.store(enabled, Ordering::Relaxed);
+        if !enabled {
+            CAPS_DOWN.store(false, Ordering::Relaxed);
+        }
+        sync_hook_thread();
+    }
+
     pub fn configure(app: &AppHandle, enabled: bool, spec: &str) {
         if !enabled {
             *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            stop_hook_thread();
+            sync_hook_thread();
             dispatch(app, DictateDecision::Cancel, false);
             return;
         }
@@ -377,7 +407,7 @@ mod imp {
             logic: DictateLogic::default(),
             app: app.clone(),
         });
-        ensure_hook_thread();
+        sync_hook_thread();
     }
 }
 
@@ -385,6 +415,7 @@ mod imp {
 mod imp {
     use super::*;
     pub fn configure(_app: &AppHandle, _enabled: bool, _spec: &str) {}
+    pub fn set_capslock_watch(_enabled: bool) {}
 }
 
 pub fn start(app: &AppHandle, enabled: bool, spec: &str) {
@@ -393,6 +424,10 @@ pub fn start(app: &AppHandle, enabled: bool, spec: &str) {
 
 pub fn configure(app: &AppHandle, enabled: bool, spec: &str) {
     imp::configure(app, enabled, spec);
+}
+
+pub fn set_capslock_watch(enabled: bool) {
+    imp::set_capslock_watch(enabled);
 }
 
 #[cfg(test)]

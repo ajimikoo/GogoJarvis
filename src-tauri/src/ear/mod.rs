@@ -364,12 +364,19 @@ fn run(app: AppHandle) {
         // 4. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
         //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
         while ear.generation.load(Ordering::SeqCst) == gen {
-            // Saat dibisukan, stream mikrofon ditutup supaya Windows tidak lagi menampilkan
-            // "Microphone used by Jarvis". Model tetap di memori; mikrofon dibuka lagi
-            // begitu bisu dimatikan.
-            if app.state::<Assistant>().is_muted() {
-                set_status_full(&app, true, "Mikrofon dibisukan", None, gpu, wake.is_some());
-                while app.state::<Assistant>().is_muted()
+            // Saat Jarvis nonaktif atau dibisukan, stream mikrofon ditutup supaya Windows tidak
+            // menampilkan "Microphone used by Jarvis" dan CPU 0%.
+            let jarvis_on = app.state::<SettingsStore>().get().jarvis_enabled;
+            let muted = app.state::<Assistant>().is_muted();
+            if !jarvis_on || muted {
+                let msg = if !jarvis_on {
+                    "Asisten Jarvis dinonaktifkan"
+                } else {
+                    "Mikrofon dibisukan"
+                };
+                set_status_full(&app, true, msg, None, gpu, wake.is_some());
+                while (!app.state::<SettingsStore>().get().jarvis_enabled
+                    || app.state::<Assistant>().is_muted())
                     && ear.generation.load(Ordering::SeqCst) == gen
                 {
                     std::thread::sleep(Duration::from_millis(200));
@@ -477,8 +484,9 @@ fn listen(
     }
 
     while ear.generation.load(Ordering::SeqCst) == gen {
-        // Dibisukan: kembali ke `run`, yang menutup mikrofon (drop stream) selama bisu.
-        if app.state::<Assistant>().is_muted() {
+        // Dibisukan atau Jarvis dimatikan: kembali ke `run`, yang menutup mikrofon.
+        if !app.state::<SettingsStore>().get().jarvis_enabled || app.state::<Assistant>().is_muted()
+        {
             ear.cancel_dictation();
             assistant::cancel_if_dictating(app);
             assistant::cancel_if_listening(app);
