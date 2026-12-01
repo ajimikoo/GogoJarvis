@@ -37,8 +37,6 @@ rustfft = "6"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 keyring = { version = "3", features = ["windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-calamine = { version = "0.32", default-features = false }
-pdf-extract = "0.12.1"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Media Session (panel media taskbar): putar Spotify tanpa deteksi layar.
@@ -66,9 +64,6 @@ windows = { version = "0.62", features = [
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
-    # Seret-lepas file ke pulau (IDropTarget).
-    "Win32_System_Ole",
-    "Win32_System_SystemServices",
     "Win32_System_Variant",
     # UI Automation: tekan tombol Play hasil teratas di aplikasi Spotify.
     "Win32_UI_Accessibility",

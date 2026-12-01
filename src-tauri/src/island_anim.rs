@@ -65,11 +65,6 @@ pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 pub const COLLAPSED_LINE_HOVER_PAD_X: f32 = 10.0;
 pub const COLLAPSED_LINE_HOVER_PAD_BOTTOM: f32 = 6.0;
 pub const COLLAPSED_LINE_REGION_MARGIN: f32 = 2.0;
-/// Ukuran pulau saat file diseret di atasnya.
-pub const DROP_WIDTH: f32 = 272.0;
-pub const DROP_HEIGHT: f32 = 64.0;
-/// Jarak dari pulau (DIP) tempat file yang diseret mulai ditangkap.
-pub const DROP_REACH: f32 = 110.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DipRect {
@@ -345,8 +340,6 @@ pub enum Mode {
     UpdateLine,
     /// Sapaan singkat maskot saat aplikasi dibuka ("Siang, Kak!").
     Greet,
-    /// File sedang diseret di atas pulau: "Lepas di sini" atau alasan ditolak.
-    Drop,
 }
 
 impl Mode {
