@@ -423,14 +423,11 @@ impl Settings {
         self.music_dir = self.music_dir.trim().to_string();
         self.briefing_city = self.briefing_city.trim().to_string();
         self.briefing_calendar = self.briefing_calendar.trim().to_string();
-        if !self.briefing_calendar.is_empty()
-            && !self.briefing_calendar.starts_with("https://")
-            && !self.briefing_calendar.starts_with("http://")
-        {
-            // webcal:// dari Google/Outlook sama saja dengan https://.
+        if !self.briefing_calendar.is_empty() && !self.briefing_calendar.starts_with("https://") {
+            // webcal:// dari Google/Outlook sama saja dengan https://; tolak http:// tak terenkripsi.
             self.briefing_calendar = match self.briefing_calendar.strip_prefix("webcal://") {
-                Some(rest) => format!("https://{rest}"),
-                None => String::new(),
+                Some(rest) if !rest.is_empty() => format!("https://{rest}"),
+                _ => String::new(),
             };
         }
         let existing = std::mem::take(&mut self.personas);
@@ -465,7 +462,10 @@ impl Settings {
         self.alarm_custom_tones.retain_mut(|t| {
             t.id = t.id.trim().to_string();
             t.path = t.path.trim().to_string();
-            if t.id.is_empty() || t.path.is_empty() || !seen_tone_ids.insert(t.id.clone()) {
+            if t.id.is_empty()
+                || !is_allowed_ringtone_path(&t.path)
+                || !seen_tone_ids.insert(t.id.clone())
+            {
                 return false;
             }
             t.name = t.name.trim().chars().take(80).collect();
@@ -556,6 +556,33 @@ impl SettingsStore {
         fs::rename(&tmp, &self.path).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
         *self.current.lock().unwrap() = settings.clone();
         Ok(settings)
+    }
+}
+
+fn is_allowed_ringtone_path(raw: &str) -> bool {
+    let p = std::path::Path::new(raw);
+    if raw.is_empty()
+        || raw.starts_with("\\\\")
+        || !p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let ext_ok = p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "wav" | "mp3" | "m4a" | "wma"
+        )
+    });
+    if !ext_ok {
+        return false;
+    }
+    let root = crate::commands::ringtones_dir();
+    if let (Ok(file), Ok(dir)) = (std::fs::canonicalize(p), std::fs::canonicalize(&root)) {
+        file.starts_with(dir)
+    } else {
+        p.starts_with(&root)
     }
 }
 
@@ -735,5 +762,48 @@ mod tests {
             .with_patch(serde_json::from_value(serde_json::json!({"personas": []})).unwrap())
             .unwrap();
         assert_eq!(reset.personas, default_personas());
+    }
+
+    #[test]
+    fn sanitizes_calendar_scheme_and_ringtone_paths() {
+        let valid_tone = crate::commands::ringtones_dir()
+            .join("t123.wav")
+            .to_string_lossy()
+            .into_owned();
+        let s = Settings {
+            briefing_calendar: "http://example.com/cal.ics".into(),
+            alarm_custom_tones: vec![
+                CustomRingtone {
+                    id: "bad_outside".into(),
+                    name: "Outside".into(),
+                    path: r"C:\Windows\Media\chimes.wav".into(),
+                },
+                CustomRingtone {
+                    id: "bad_unc".into(),
+                    name: "UNC".into(),
+                    path: r"\\evil\share\tone.wav".into(),
+                },
+                CustomRingtone {
+                    id: "good".into(),
+                    name: "Good".into(),
+                    path: valid_tone.clone(),
+                },
+            ],
+            alarm_ringtone: "custom:bad_outside".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert!(s.briefing_calendar.is_empty());
+        assert_eq!(s.alarm_custom_tones.len(), 1);
+        assert_eq!(s.alarm_custom_tones[0].id, "good");
+        assert_eq!(s.alarm_custom_tones[0].path, valid_tone);
+        assert_eq!(s.alarm_ringtone, "classic");
+
+        let webcal = Settings {
+            briefing_calendar: "webcal://example.com/cal.ics".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(webcal.briefing_calendar, "https://example.com/cal.ics");
     }
 }

@@ -37,6 +37,11 @@ Var GogoAutostart
   StrCmp $R2 '"' 0 +2
     StrCpy $R0 $R0 -1 1
   StrCmp $R0 "" jarvis_lama_selesai
+  ; Tolak path UNC (\\server\...) atau path relatif tanpa huruf drive (X:\...).
+  StrCpy $R2 $R0 2
+  StrCmp $R2 "\\" jarvis_lama_selesai
+  StrCpy $R2 $R0 2 1
+  StrCmp $R2 ":\" 0 jarvis_lama_selesai
   IfFileExists "$R0\uninstall.exe" 0 jarvis_lama_selesai
 
   DetailPrint "Mencopot versi lama (Jarvis) di $R0"

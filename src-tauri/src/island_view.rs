@@ -2136,19 +2136,6 @@ impl View {
             dc.Clear(Some(&rgba(0, 0.0)));
             dc.SetTransform(&Matrix3x2::translation(0.0, self.y.value));
         }
-        if h > 12.0 && solid > 0.0 {
-            let sr = shape_corner_radius(style, h, r);
-            // Bayangan lembut di bawah pulau (tanpa glow berwarna), muat di dalam region jendela.
-            for i in 1..=4 {
-                let d = i as f32 * 2.0;
-                p.fill_round(
-                    [x0 + 3.0, h - 8.0, x1 - 3.0, h + d],
-                    sr + d * 0.5,
-                    0,
-                    0.09 * solid,
-                )?;
-            }
-        }
         // SAFETY: menggambar ke target milik swap chain jendela ini.
         unsafe {
             dc.FillGeometry(&shape, &backdrop, None);

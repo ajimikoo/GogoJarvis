@@ -487,6 +487,25 @@ fn act(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
             ..Default::default()
         };
     }
+    if let Intent::User(i) = intent {
+        if let Some(cmd) = settings
+            .commands
+            .get(i)
+            .filter(|c| c.kind == CommandKind::Shell)
+        {
+            let l = Lang(settings.language == "en");
+            let phrase = cmd.phrase.trim();
+            return Outcome {
+                reply: if l.0 {
+                    format!("Run shell command “{phrase}”? Say “yes” to continue.")
+                } else {
+                    format!("Jalankan perintah shell “{phrase}”? Ucapkan “ya” untuk lanjut.")
+                },
+                confirm: Some(Intent::User(i)),
+                ..Default::default()
+            };
+        }
+    }
     run(intent, settings, alive)
 }
 
@@ -1426,6 +1445,15 @@ mod tests {
 
         let yes = handle("ya", &s, Some(Intent::Shutdown), &|| true);
         assert_eq!(yes.after, Some(Deferred::Shutdown));
+
+        let mut custom = Settings::default();
+        custom.commands.push(crate::settings::UserCommand {
+            phrase: "bersihkan".into(),
+            kind: crate::settings::CommandKind::Shell,
+            target: "echo ok".into(),
+        });
+        let ask_shell = handle("bersihkan", &custom, None, &|| true);
+        assert_eq!(ask_shell.confirm, Some(Intent::User(0)));
     }
 
     #[test]

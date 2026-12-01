@@ -146,8 +146,9 @@ fn unfold(ics: &str) -> Vec<String> {
 fn parse_start(params: &str, value: &str) -> Option<(NaiveDate, Option<(u32, u32)>)> {
     let v = value.trim();
     if params.contains("VALUE=DATE") && !params.contains("DATE-TIME") || v.len() == 8 {
-        return NaiveDate::parse_from_str(&v[..8.min(v.len())], "%Y%m%d")
-            .ok()
+        return v
+            .get(..8)
+            .and_then(|s| NaiveDate::parse_from_str(s, "%Y%m%d").ok())
             .map(|d| (d, None));
     }
     let naive = NaiveDateTime::parse_from_str(v.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?;
@@ -173,7 +174,7 @@ fn recurs_on(rule: &str, start: NaiveDate, day: NaiveDate) -> bool {
             .map(str::to_string)
     };
     if let Some(until) = get("UNTIL") {
-        if let Ok(u) = NaiveDate::parse_from_str(&until[..8.min(until.len())], "%Y%m%d") {
+        if let Ok(u) = NaiveDate::parse_from_str(until.get(..8).unwrap_or(&until), "%Y%m%d") {
             if day > u {
                 return false;
             }
@@ -535,5 +536,13 @@ mod tests {
     fn weather_words() {
         assert_eq!(weather_text(61, false), "hujan");
         assert_eq!(weather_text(0, true), "clear");
+    }
+
+    #[test]
+    fn handles_short_and_non_ascii_ics_dates_safely() {
+        assert_eq!(parse_start("", "2026"), None);
+        assert_eq!(parse_start("", "é"), None);
+        let d = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
+        assert!(recurs_on("FREQ=DAILY;UNTIL=é", d, d));
     }
 }

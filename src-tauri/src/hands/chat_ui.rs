@@ -57,10 +57,10 @@ pub fn verify_browser_chat_url(url: &str) -> Option<&'static str> {
     if trimmed.is_empty() {
         return None;
     }
-    let without_scheme = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .unwrap_or(trimmed);
+    if trimmed.contains("://") && !trimmed.starts_with("https://") {
+        return None;
+    }
+    let without_scheme = trimmed.strip_prefix("https://").unwrap_or(trimmed);
     let authority = without_scheme
         .split(['/', '?', '#'])
         .next()
@@ -1544,6 +1544,7 @@ mod tests {
             verify_browser_chat_url("https://whatsapp.com.evil.test/"),
             None
         );
+        assert_eq!(verify_browser_chat_url("http://web.whatsapp.com/"), None);
     }
 
     #[test]

@@ -370,6 +370,46 @@ fn tools(s: &Settings) -> Value {
     Value::Array(list)
 }
 
+fn is_allowed_llm_open_target(target: &str) -> bool {
+    let lower = target.trim().to_lowercase();
+    if lower.is_empty()
+        || lower.contains([':', '/', '\\', '?', '#', '.', '&', '|', ';', '`', '$'])
+        || lower.chars().any(char::is_control)
+    {
+        return false;
+    }
+    !matches!(
+        lower.as_str(),
+        "cmd"
+            | "command prompt"
+            | "powershell"
+            | "windows powershell"
+            | "pwsh"
+            | "wt"
+            | "windows terminal"
+            | "terminal"
+            | "bash"
+            | "wsl"
+            | "conhost"
+    )
+}
+
+fn sanitize_llm_typed_text(raw: &str) -> Option<String> {
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if matches!(c, '\r' | '\n' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .filter(|c| !c.is_control())
+        .collect();
+    let trimmed = clean.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 /// Ubah satu tool call menjadi niat yang dijalankan "tangan" Jarvis.
 pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
     let arg = |k: &str| {
@@ -379,7 +419,7 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             .unwrap_or("")
     };
     match name {
-        "open_target" if !arg("target").is_empty() => {
+        "open_target" if is_allowed_llm_open_target(arg("target")) => {
             Some(Intent::Open(arg("target").to_lowercase()))
         }
         "close_target" if !arg("target").is_empty() => {
@@ -413,8 +453,8 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
         "type_text" => args
             .get("text")
             .and_then(Value::as_str)
-            .filter(|t| !t.trim().is_empty())
-            .map(|t| Intent::Type(t.to_string())),
+            .and_then(sanitize_llm_typed_text)
+            .map(Intent::Type),
         "send_message" => args
             .get("text")
             .and_then(Value::as_str)
@@ -1500,6 +1540,31 @@ mod tests {
                 &s
             ),
             Some(Intent::BrightnessSet(65))
+        );
+        // Rantai RCE via prompt injection (shell, URL bebas, newline Enter) ditolak / disanitasi.
+        assert_eq!(
+            tool_intent("open_target", &json!({"target": "cmd"}), &s),
+            None
+        );
+        assert_eq!(
+            tool_intent("open_target", &json!({"target": "powershell"}), &s),
+            None
+        );
+        assert_eq!(
+            tool_intent(
+                "open_target",
+                &json!({"target": "evil.example/payload"}),
+                &s
+            ),
+            None
+        );
+        assert_eq!(
+            tool_intent("open_target", &json!({"target": "https://evil.test"}), &s),
+            None
+        );
+        assert_eq!(
+            tool_intent("type_text", &json!({"text": "calc.exe\r\n"}), &s),
+            Some(Intent::Type("calc.exe".into()))
         );
     }
 
