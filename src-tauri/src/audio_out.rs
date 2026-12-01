@@ -223,6 +223,21 @@ pub fn set_default_device(device_id: &str) -> bool {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+pub fn cycle_output() -> Option<String> {
+    let devs = list_render_devices();
+    if devs.len() < 2 {
+        return None;
+    }
+    let cur = devs.iter().position(|d| d.is_default).unwrap_or(0);
+    let next = &devs[(cur + 1) % devs.len()];
+    if set_default_device(&next.id) {
+        Some(next.name.clone())
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn adjust_master_volume(delta_pct: f32) -> Option<(u8, bool)> {
     imp::adjust_master_volume(delta_pct)
 }

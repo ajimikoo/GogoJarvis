@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Datelike, Local, Timelike};
+use chrono::{DateTime, Local, Timelike};
 use windows::core::{w, Error, IUnknown, Interface, Ref, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -209,6 +209,8 @@ impl CursorWatch {
         let mut sent_line_leave = false;
         let mut in_near = false;
         let mut was_drag_near = false;
+        let mut was_lbutton_down = false;
+        let mut drag_started_outside = false;
         let mut last_monitor: isize = 0;
         let mut prev_mode = WatchMode::Parked;
 
@@ -263,9 +265,17 @@ impl CursorWatch {
             let mut pt = POINT::default();
             // SAFETY: struct `POINT` valid di stack; hanya membaca koordinat kursor & status mouse global.
             if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                let lbutton_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+                if lbutton_down && !was_lbutton_down {
+                    drag_started_outside = drag_zone.map_or(true, |z| !z.contains(pt.x, pt.y));
+                } else if !lbutton_down {
+                    drag_started_outside = false;
+                }
+                was_lbutton_down = lbutton_down;
+
                 if let Some(zone) = drag_zone {
-                    let lbutton_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
-                    let drag_inside = lbutton_down && zone.contains(pt.x, pt.y);
+                    let drag_inside =
+                        lbutton_down && drag_started_outside && zone.contains(pt.x, pt.y);
                     if drag_inside != was_drag_near {
                         was_drag_near = drag_inside;
                         // SAFETY: post asinkron status drag ke thread overlay.
@@ -802,8 +812,6 @@ struct SceneFrame {
     media_position: u64,
     clock_now: DateTime<Local>,
     battery: Option<BatteryInfo>,
-    /// Kursor di atas pulau saat siaga: baterai menampilkan persennya.
-    idle_hover: bool,
     hover_btn: Option<HitAction>,
     show_output_menu: bool,
     shelf_scroll: f32,
@@ -823,13 +831,13 @@ enum HitAction {
     MediaToggle,
     MediaNext,
     OutputMenu,
+    OutputCycle,
     OutputDevice(usize),
     HubMic,
     HubTalk,
-    HubStopwatch,
-    HubShelf,
     HubSettings,
     HubGogo,
+    PrivacyClose,
     TimerToggle,
     TimerPlus1m,
     TimerStop,
@@ -1333,7 +1341,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::CollapsedLine {
                 view.line_hover = true;
                 view.on_model();
-            } else if view.scene.mode == Mode::Idle {
+            } else if matches!(view.scene.mode, Mode::Idle | Mode::Hub) {
                 if view.mascot.mood() == Mood::Sleep {
                     // Kursor mendekat: bangun.
                     view.idle_since = Instant::now();
@@ -1737,8 +1745,8 @@ impl View {
         let place = match mode {
             Mode::Idle => idle_place(model.clock, show_batt, cam, mic),
             Mode::Hub => Place {
-                dx: 36.0,
-                cy: 37.0,
+                dx: 30.0,
+                cy: 32.0,
                 size: 22.0,
                 alpha: 1.0,
             },
@@ -2044,7 +2052,10 @@ impl View {
                     self.mascot_due = now;
                 }
             }
-            Mode::Hub => self.target_size(HUB_WIDTH, 74.0, 26.0),
+            Mode::Hub => {
+                let hub_h = if cam_priv || mic_priv { 142.0 } else { 108.0 };
+                self.target_size(HUB_WIDTH, hub_h, 26.0);
+            }
             Mode::Compact => self.target_size(self.scene.compact_width(), MINI_HEIGHT, 18.0),
             Mode::Greet => {
                 let width = self.greet_width();
@@ -2053,25 +2064,28 @@ impl View {
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Timer | Mode::Stopwatch => {
                 if self.hover || self.timer_focus {
-                    self.target_size(TIMER_EXPANDED_WIDTH, 74.0, 26.0)
+                    self.target_size(TIMER_EXPANDED_WIDTH, 80.0, 28.0)
                 } else {
                     self.target_size(TIMER_COMPACT_WIDTH, MINI_HEIGHT, 18.0)
                 }
             }
             Mode::Calendar => self.target_size(CALENDAR_WIDTH, MINI_HEIGHT, 18.0),
-            Mode::Download => self.target_size(DOWNLOAD_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Download => self.target_size(DOWNLOAD_WIDTH, 38.0, 19.0),
             Mode::HudPeek => {
-                let w = if self.scene.model.volume_hud.as_ref().is_some_and(|h| {
-                    matches!(h.kind, HudKind::Bluetooth { .. } | HudKind::CapsLock { .. })
-                }) {
-                    BT_HUD_WIDTH
+                let is_bt = self
+                    .scene
+                    .model
+                    .volume_hud
+                    .as_ref()
+                    .is_some_and(|h| matches!(h.kind, HudKind::Bluetooth { .. }));
+                if is_bt {
+                    self.target_size(BT_HUD_WIDTH, 56.0, 28.0);
                 } else {
-                    HUD_WIDTH
-                };
-                self.target_size(w, MINI_HEIGHT, 18.0);
+                    self.target_size(HUD_WIDTH, 36.0, 18.0);
+                }
             }
             Mode::Notify | Mode::UpdateCard => {
-                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(62.0, 148.0), 24.0)
+                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(78.0, 148.0), 26.0)
             }
             Mode::UpdateLine => {
                 let width = self
@@ -2090,23 +2104,13 @@ impl View {
                 self.target_size(width, MINI_HEIGHT, 18.0);
             }
             Mode::Player => {
-                let has_timeline = self
-                    .scene
-                    .model
-                    .media
-                    .as_ref()
-                    .is_some_and(|m| m.duration_ms > 0);
-                let extra_lyrics = if self.scene.model.lyrics.is_some() {
-                    54.0
+                let base_h = if self.scene.model.lyrics.is_some() {
+                    196.0
                 } else {
-                    0.0
+                    142.0
                 };
-                let extra_out = if self.show_output_menu { 36.0 } else { 0.0 };
-                self.target_size(
-                    PLAYER_WIDTH,
-                    if has_timeline { 104.0 } else { 76.0 } + extra_lyrics + extra_out,
-                    28.0,
-                );
+                let extra_out = if self.show_output_menu { 34.0 } else { 0.0 };
+                self.target_size(PLAYER_WIDTH, base_h + extra_out, 30.0);
             }
             Mode::Shelf => {
                 if self.drag_near {
@@ -2489,7 +2493,7 @@ impl View {
             .hit
             .split_rect
             .is_some_and(|r| Self::point_in_rect(x, ly, r));
-        let idle = self.scene.mode == Mode::Idle;
+        let idle = matches!(self.scene.mode, Mode::Idle | Mode::Hub);
         let changed_btn = btn != self.hover_btn || split_hover != self.split_hover;
         self.hover_btn = btn;
         self.split_hover = split_hover;
@@ -2653,25 +2657,6 @@ impl View {
                     self.on_model();
                 }
             }
-            HitAction::HubStopwatch => {
-                if self.scene.model.stopwatch.active {
-                    overlay::stopwatch_toggle();
-                } else {
-                    overlay::stopwatch_start();
-                }
-                self.hub_pinned = false;
-                self.idle_hover = false;
-                self.timer_focus = true;
-                self.on_model();
-            }
-            HitAction::HubShelf => {
-                if self.scene.model.shelf_enabled {
-                    overlay::set_shelf_open(!self.scene.model.shelf_open);
-                    self.hub_pinned = false;
-                    self.idle_hover = false;
-                    self.on_model();
-                }
-            }
             HitAction::HubSettings => {
                 if let Some(app) = APP.get() {
                     crate::windows::show_settings(app);
@@ -2749,6 +2734,14 @@ impl View {
             }
             HitAction::ShelfDel(idx) => {
                 overlay::remove_shelf_item(idx);
+                self.on_model();
+            }
+            HitAction::PrivacyClose => {
+                overlay::dismiss_privacy();
+                self.on_model();
+            }
+            HitAction::OutputCycle => {
+                let _ = crate::audio_out::cycle_output();
                 self.on_model();
             }
             HitAction::NotifyClose | HitAction::UpdateInstall | HitAction::UpdateLater => {}
@@ -3043,7 +3036,6 @@ impl View {
             media_position: self.scene.position_at(now),
             clock_now,
             battery,
-            idle_hover: self.idle_hover,
             hover_btn: self.hover_btn,
             show_output_menu: self.show_output_menu,
             shelf_scroll: self.shelf_scroll,
@@ -3323,27 +3315,51 @@ impl Gfx {
                 };
                 if show_clock || show_batt || cam || mic {
                     let (w, h, _) = idle_dimensions_with_privacy(show_clock, show_batt, cam, mic);
+                    let x0 = (WIN_W - w) / 2.0;
                     let x1 = (WIN_W + w) / 2.0;
                     let cy = h / 2.0;
-                    let mut cursor = x1 - 16.0;
-                    if mic {
-                        p.icon_mic(cursor - 4.0, cy, 0.72, APPLE_AMBER, 1.0, false)?;
-                        cursor -= 18.0;
-                    }
+                    let mut left_x = x0 + 38.0;
                     if cam {
-                        p.icon_cam(cursor - 4.0, cy, 0.72, APPLE_GREEN, 1.0)?;
-                        cursor -= 18.0;
+                        p.icon_cam(left_x, cy, 0.72, APPLE_GREEN, 1.0)?;
+                        left_x += 16.0;
                     }
+                    if mic {
+                        p.icon_mic(left_x, cy, 0.72, APPLE_AMBER, 1.0, false)?;
+                    }
+                    let mut cursor = x1 - 14.0;
                     if let Some(info) = batt {
-                        p.battery_ring(
-                            cursor - 4.0,
-                            cy,
-                            8.0,
-                            info,
-                            &mut scene.text.battery_pct,
-                            frame.idle_hover,
-                        )?;
-                        cursor -= 20.0;
+                        let pct_txt = info.percent.map_or_else(
+                            || {
+                                if info.plugged_in {
+                                    "AC".to_string()
+                                } else {
+                                    "--".to_string()
+                                }
+                            },
+                            |p| format!("{p}%"),
+                        );
+                        let pct = &scene
+                            .text
+                            .battery_pct
+                            .get(
+                                &self.dw,
+                                &pct_txt,
+                                11.5,
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                42.0,
+                                false,
+                            )?
+                            .text;
+                        let col = if info.plugged_in {
+                            APPLE_GREEN
+                        } else if info.percent.is_some_and(|p| p <= 20) {
+                            APPLE_RED
+                        } else {
+                            WHITE
+                        };
+                        p.draw_text(pct, cursor - pct.w, (h - pct.h) / 2.0 - 0.5, col, 0.94)?;
+                        p.icon_bolt(cursor - pct.w - 7.0, cy, 4.2, col, 0.96)?;
+                        cursor -= pct.w + 20.0;
                     }
                     if show_clock {
                         let now_txt = frame.clock_now.format("%H:%M").to_string();
@@ -3363,7 +3379,13 @@ impl Gfx {
                     }
                 }
             }
-            Mode::Hub => p.hub(&scene.model, frame, &mut hit.buttons)?,
+            Mode::Hub => p.hub(
+                &scene.model,
+                frame,
+                frame.clock_now,
+                frame.battery.filter(|_| scene.model.battery),
+                hit,
+            )?,
             Mode::Notify => {
                 if let Some(notif) = scene.model.notification.clone() {
                     return p
@@ -3457,7 +3479,7 @@ impl Gfx {
             }
             Mode::Timer | Mode::Stopwatch => {
                 let expanded = frame.width > TIMER_COMPACT_WIDTH + 32.0;
-                p.timer_or_sw(&scene.model, expanded, frame.hover_btn, &mut hit.buttons)?;
+                p.timer_or_sw(&scene.model, expanded, frame.hover_btn, hit)?;
             }
             Mode::Calendar => {
                 if let Some(ev) = scene.model.calendar.as_ref() {
@@ -4310,58 +4332,6 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn icon_stopwatch(&self, cx: f32, cy: f32, r: f32, hex: u32, alpha: f32) -> Result<()> {
-        let br = self.brush(hex, alpha)?;
-        let stroke = self.stroke()?;
-        // SAFETY: lingkaran stopwatch + mahkota & jarum menit.
-        unsafe {
-            self.dc.DrawEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: cx, Y: cy + 1.0 },
-                    radiusX: r,
-                    radiusY: r,
-                },
-                &br,
-                1.6,
-                &stroke,
-            );
-            self.dc.DrawLine(
-                Vector2 {
-                    X: cx - 2.2,
-                    Y: cy - r - 1.5,
-                },
-                Vector2 {
-                    X: cx + 2.2,
-                    Y: cy - r - 1.5,
-                },
-                &br,
-                1.6,
-                &stroke,
-            );
-            self.dc.DrawLine(
-                Vector2 { X: cx, Y: cy + 1.0 },
-                Vector2 {
-                    X: cx,
-                    Y: cy - r * 0.5,
-                },
-                &br,
-                1.6,
-                &stroke,
-            );
-            self.dc.DrawLine(
-                Vector2 { X: cx, Y: cy + 1.0 },
-                Vector2 {
-                    X: cx + r * 0.45,
-                    Y: cy + 1.0,
-                },
-                &br,
-                1.5,
-                &stroke,
-            );
-        }
-        Ok(())
-    }
-
     fn icon_shelf(&self, cx: f32, cy: f32, s: f32, hex: u32, alpha: f32) -> Result<()> {
         let br = self.brush(hex, alpha)?;
         let stroke = self.stroke()?;
@@ -4982,26 +4952,41 @@ impl Painter<'_> {
         &self,
         model: &Model,
         frame: SceneFrame,
-        buttons: &mut Vec<(f32, f32, f32, HitAction)>,
+        clock_now: DateTime<Local>,
+        battery: Option<BatteryInfo>,
+        hit: &mut PlayerHit,
     ) -> Result<()> {
         let x0 = (WIN_W - HUB_WIDTH) / 2.0;
-        let cy = 37.0;
-        // Tombol Gogo kiri (44px): posisi persis mengikuti Place::dx = 36, cy = 37.
-        let gogo_cx = x0 + 36.0;
+        let x1 = x0 + HUB_WIDTH;
+        let cy = 32.0;
+        // Tombol Gogo kiri: posisi mengikuti Place::dx = 30, cy = 32.
+        let gogo_cx = x0 + 30.0;
         let gogo_hover = frame.hover_btn == Some(HitAction::HubGogo);
         self.circle(
             gogo_cx,
             cy,
-            22.0,
+            18.0,
             COBALT,
             if gogo_hover { 0.24 } else { 0.14 },
         )?;
-        buttons.push((gogo_cx - 22.0, cy - 22.0, 44.0, HitAction::HubGogo));
+        hit.buttons
+            .push((gogo_cx - 18.0, cy - 18.0, 36.0, HitAction::HubGogo));
 
-        self.fill_round([x0 + 68.0, 19.0, x0 + 69.0, 55.0], 0.5, WHITE, 0.12)?;
+        let tx = x0 + 56.0;
+        let title = self.text(
+            "GogoJarvis",
+            13.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            120.0,
+            false,
+        )?;
+        let date_str = clock_now.format("%a, %d %b").to_string();
+        let date_t = self.text(&date_str, 10.5, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?;
+        let top_t = cy - (title.h + date_t.h) / 2.0;
+        self.draw_text(&title, tx, top_t, WHITE, 0.96)?;
+        self.draw_text(&date_t, tx, top_t + title.h, WHITE, 0.50)?;
 
         let specs = [
-            (HitAction::HubTalk, model.jarvis_enabled, COBALT, 0.24),
             (
                 HitAction::HubMic,
                 model.jarvis_enabled,
@@ -5012,30 +4997,11 @@ impl Painter<'_> {
                 },
                 0.20,
             ),
-            (
-                HitAction::HubStopwatch,
-                true,
-                if model.stopwatch.active {
-                    APPLE_GREEN
-                } else {
-                    WHITE
-                },
-                if model.stopwatch.active { 0.20 } else { 0.10 },
-            ),
-            (
-                HitAction::HubShelf,
-                model.shelf_enabled,
-                if model.shelf.is_empty() {
-                    WHITE
-                } else {
-                    APPLE_BLUE
-                },
-                if model.shelf.is_empty() { 0.10 } else { 0.20 },
-            ),
+            (HitAction::HubTalk, model.jarvis_enabled, COBALT, 0.24),
             (HitAction::HubSettings, true, WHITE, 0.10),
         ];
 
-        let mut cx = x0 + 82.0 + 19.0;
+        let mut cx = x1 - 16.0 - 17.0 - 2.0 * 42.0;
         for (act, enabled, fill_hex, base_a) in specs {
             let hovered = enabled && frame.hover_btn == Some(act);
             let fill_a: f32 = if !enabled {
@@ -5045,7 +5011,7 @@ impl Painter<'_> {
             } else {
                 base_a
             };
-            self.circle(cx, cy, 19.0, fill_hex, fill_a)?;
+            self.circle(cx, cy, 17.0, fill_hex, fill_a)?;
             let ink_a = if enabled { 0.96 } else { 0.28 };
             match act {
                 HitAction::HubTalk => {
@@ -5065,32 +5031,122 @@ impl Painter<'_> {
                     } else {
                         APPLE_GREEN
                     };
-                    self.icon_mic(cx, cy, 0.92, fg, ink_a, model.jarvis_mic_muted)?;
+                    self.icon_mic(cx, cy, 0.88, fg, ink_a, model.jarvis_mic_muted)?;
                 }
-                HitAction::HubStopwatch => {
-                    let fg = if model.stopwatch.active {
-                        APPLE_GREEN
-                    } else {
-                        WHITE
-                    };
-                    self.icon_stopwatch(cx, cy, 6.2, fg, ink_a)?;
-                }
-                HitAction::HubShelf => {
-                    let fg = if model.shelf.is_empty() || !enabled {
-                        WHITE
-                    } else {
-                        APPLE_SKY
-                    };
-                    self.icon_shelf(cx, cy, 0.95, fg, ink_a)?;
-                }
-                HitAction::HubSettings => self.icon_gear(cx, cy, 6.8, WHITE, 0.86)?,
+                HitAction::HubSettings => self.icon_gear(cx, cy, 6.4, WHITE, 0.86)?,
                 _ => {}
             }
             if enabled {
-                buttons.push((cx - 19.0, cy - 19.0, 38.0, act));
+                hit.buttons.push((cx - 17.0, cy - 17.0, 34.0, act));
             }
-            cx += 50.0;
+            cx += 42.0;
         }
+
+        // Garis pemisah horizontal sebelum baris status.
+        self.fill_round([x0 + 16.0, 60.0, x1 - 16.0, 60.8], 0.4, WHITE, 0.10)?;
+
+        let row_cy = 81.0;
+        self.circle(
+            x0 + 22.0,
+            row_cy,
+            3.5,
+            if model.jarvis_enabled {
+                APPLE_GREEN
+            } else {
+                WHITE
+            },
+            if model.jarvis_enabled { 0.96 } else { 0.35 },
+        )?;
+        let st_txt = if model.jarvis_enabled {
+            "Jarvis Aktif"
+        } else {
+            "Jarvis Nonaktif"
+        };
+        let st = self.text(st_txt, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 140.0, false)?;
+        self.draw_text(&st, x0 + 32.0, row_cy - st.h / 2.0, WHITE, 0.82)?;
+
+        let mut cursor = x1 - 16.0;
+        if let Some(info) = battery {
+            let pct_txt = info.percent.map_or_else(
+                || {
+                    if info.plugged_in {
+                        "AC".to_string()
+                    } else {
+                        "--".to_string()
+                    }
+                },
+                |p| format!("{p}%"),
+            );
+            let pct = self.text(&pct_txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 42.0, false)?;
+            let col = if info.plugged_in {
+                APPLE_GREEN
+            } else if info.percent.is_some_and(|p| p <= 20) {
+                APPLE_RED
+            } else {
+                WHITE
+            };
+            self.draw_text(&pct, cursor - pct.w, row_cy - pct.h / 2.0, col, 0.92)?;
+            self.icon_bolt(cursor - pct.w - 7.0, row_cy, 4.0, col, 0.96)?;
+            cursor -= pct.w + 20.0;
+        }
+        if model.clock {
+            let clk_str = clock_now.format("%H:%M").to_string();
+            let clk = self.text(&clk_str, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 56.0, false)?;
+            self.draw_text(&clk, cursor - clk.w, row_cy - clk.h / 2.0, WHITE, 0.78)?;
+        }
+
+        if model.privacy_enabled && model.privacy.any_visible() {
+            let py0 = 102.0;
+            let py1 = 130.0;
+            let pcy = 116.0;
+            self.fill_round([x0 + 16.0, py0, x1 - 16.0, py1], 10.0, WHITE, 0.08)?;
+            let mut px = x0 + 28.0;
+            if model.privacy.visible_cam() {
+                self.icon_cam(px, pcy, 0.72, APPLE_GREEN, 1.0)?;
+                px += 16.0;
+            }
+            if model.privacy.visible_mic() {
+                self.icon_mic(px, pcy, 0.72, APPLE_AMBER, 1.0, false)?;
+                px += 14.0;
+            }
+            let mut apps: Vec<&str> = Vec::new();
+            for a in model
+                .privacy
+                .cam_apps
+                .iter()
+                .chain(model.privacy.mic_apps.iter())
+            {
+                if !apps.contains(&a.as_str()) {
+                    apps.push(a.as_str());
+                }
+            }
+            let app_str = if apps.is_empty() {
+                "Privasi Aktif".to_string()
+            } else {
+                apps.join(", ")
+            };
+            let close_cx = x1 - 30.0;
+            let app_lbl = self.text(
+                &app_str,
+                11.0,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                (close_cx - 16.0 - px).max(20.0),
+                false,
+            )?;
+            self.draw_text(&app_lbl, px, pcy - app_lbl.h / 2.0, WHITE, 0.86)?;
+            let close_hov = frame.hover_btn == Some(HitAction::PrivacyClose);
+            self.circle(
+                close_cx,
+                pcy,
+                9.0,
+                WHITE,
+                if close_hov { 0.22 } else { 0.12 },
+            )?;
+            self.icon_close_x(close_cx, pcy, 3.0, WHITE, 0.85)?;
+            hit.buttons
+                .push((close_cx - 9.0, pcy - 9.0, 18.0, HitAction::PrivacyClose));
+        }
+
         Ok(())
     }
 
@@ -5099,7 +5155,7 @@ impl Painter<'_> {
         model: &Model,
         expanded: bool,
         hover_btn: Option<HitAction>,
-        buttons: &mut Vec<(f32, f32, f32, HitAction)>,
+        hit: &mut PlayerHit,
     ) -> Result<()> {
         let now = Instant::now();
         let (is_sw, paused, frac, label, clock) = if let Some(tv) = model.timer.as_ref() {
@@ -5155,12 +5211,11 @@ impl Painter<'_> {
 
         let x0 = (WIN_W - TIMER_EXPANDED_WIDTH) / 2.0;
         let x1 = x0 + TIMER_EXPANDED_WIDTH;
-        let cy = 37.0;
+        let cy = 40.0;
         let mut bx = x0 + 16.0 + 19.0;
 
         let btns = [
             (HitAction::TimerToggle, accent, 0.22),
-            (HitAction::TimerPlus1m, WHITE, 0.12),
             (HitAction::TimerStop, APPLE_RED, 0.20),
         ];
         for (act, hex, base_a) in btns {
@@ -5208,22 +5263,38 @@ impl Painter<'_> {
                     // SAFETY: menggambar ikon kontrol timer.
                     unsafe { self.dc.FillGeometry(&g, &icon_br, None) };
                 }
-                HitAction::TimerPlus1m => {
-                    let txt = if is_sw { "0" } else { "+1m" };
-                    let t = self.text(txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
-                    self.draw_text(&t, bx - t.w / 2.0, cy - t.h / 2.0, WHITE, 0.92)?;
-                }
                 HitAction::TimerStop => self.icon_close_x(bx, cy, 4.5, APPLE_RED, 0.96)?,
                 _ => {}
             }
-            buttons.push((bx - 19.0, cy - 19.0, 38.0, act));
+            hit.buttons.push((bx - 19.0, cy - 19.0, 38.0, act));
             bx += 46.0;
         }
+
+        let plus_txt = if is_sw { "Reset" } else { "+1m" };
+        let plus_t = self.text(plus_txt, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
+        let plus_x = bx - 10.0;
+        let plus_hov = hover_btn == Some(HitAction::TimerPlus1m);
+        self.draw_text(
+            &plus_t,
+            plus_x,
+            cy - plus_t.h / 2.0,
+            accent,
+            if plus_hov { 1.0 } else { 0.85 },
+        )?;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: plus_x - 6.0,
+                top: cy - 14.0,
+                right: plus_x + plus_t.w + 6.0,
+                bottom: cy + 14.0,
+            },
+            HitAction::TimerPlus1m,
+        ));
 
         let lbl = self.text(&label, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 140.0, false)?;
         let big = self.text(&clock, 26.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 160.0, false)?;
         let rx = x1 - 18.0;
-        let top_y = (74.0 - (lbl.h + big.h - 2.0)) / 2.0;
+        let top_y = (80.0 - (lbl.h + big.h - 2.0)) / 2.0;
         self.draw_text(&lbl, rx - lbl.w, top_y, accent, 0.85)?;
         self.draw_text(&big, rx - big.w, top_y + lbl.h - 2.0, accent, 1.0)
     }
@@ -5232,43 +5303,26 @@ impl Painter<'_> {
         let x0 = (WIN_W - CALENDAR_WIDTH) / 2.0;
         let x1 = x0 + CALENDAR_WIDTH;
         let cy = MINI_HEIGHT / 2.0;
-        // Ikon kalender mini dengan pita merah Apple.
-        self.fill_round([x0 + 14.0, cy - 9.0, x0 + 32.0, cy + 9.0], 5.0, WHITE, 0.14)?;
-        self.fill_round(
-            [x0 + 14.0, cy - 9.0, x0 + 32.0, cy - 3.5],
-            3.0,
-            APPLE_RED,
-            0.96,
-        )?;
-        let day = self.text(
-            &now.day().to_string(),
-            9.5,
-            DWRITE_FONT_WEIGHT_BOLD,
-            18.0,
-            false,
-        )?;
-        self.draw_text(&day, x0 + 23.0 - day.w / 2.0, cy - 1.5, WHITE, 0.96)?;
+        self.circle(x0 + 20.0, cy, 4.5, APPLE_RED, 1.0)?;
 
         let diff = ev.starts_at_epoch - now.timestamp();
         let mins_left = if diff <= 0 { 0 } else { (diff + 59) / 60 };
         let badge_txt = if mins_left <= 0 {
-            "Skrg".to_string()
+            "Sekarang".to_string()
         } else {
-            format!("{mins_left}m")
+            format!("{mins_left} mnt lagi")
         };
         let badge_hex = if mins_left <= 3 {
             APPLE_RED
         } else {
             APPLE_AMBER
         };
-        let b_lbl = self.text(&badge_txt, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 56.0, false)?;
-        let bw = b_lbl.w + 14.0;
-        let bx = x1 - 14.0 - bw;
-        self.fill_round([bx, cy - 10.0, bx + bw, cy + 10.0], 10.0, badge_hex, 0.22)?;
-        self.draw_text(&b_lbl, bx + 7.0, cy - b_lbl.h / 2.0, badge_hex, 1.0)?;
+        let b_lbl = self.text(&badge_txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 96.0, false)?;
+        let bx = x1 - 16.0 - b_lbl.w;
+        self.draw_text(&b_lbl, bx, cy - b_lbl.h / 2.0, badge_hex, 0.98)?;
 
-        let tx = x0 + 40.0;
-        let tw = (bx - 8.0 - tx).max(1.0);
+        let tx = x0 + 32.0;
+        let tw = (bx - 10.0 - tx).max(1.0);
         let title = self.text(&ev.title, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, tw, false)?;
         self.draw_text(&title, tx, cy - title.h / 2.0, WHITE, 0.94)
     }
@@ -5276,7 +5330,7 @@ impl Painter<'_> {
     fn download(&self, dl: &crate::overlay::DownloadNotice, time: f32) -> Result<()> {
         let x0 = (WIN_W - DOWNLOAD_WIDTH) / 2.0;
         let x1 = x0 + DOWNLOAD_WIDTH;
-        let cy = MINI_HEIGHT / 2.0;
+        let cy = 38.0 / 2.0;
         let frac = dl
             .percent
             .map_or_else(|| (time * 0.65) % 1.0, |p| f32::from(p.min(100)) / 100.0);
@@ -5338,14 +5392,11 @@ impl Painter<'_> {
 
     /// Semua 6 HUD hardware & sistem (Volume, Kecerahan, Charger, Baterai Lemah, Bluetooth, Caps Lock).
     fn hud_peek(&self, hud: &VolumeHud) -> Result<()> {
-        let wide = matches!(
-            hud.kind,
-            HudKind::Bluetooth { .. } | HudKind::CapsLock { .. }
-        );
-        let w = if wide { BT_HUD_WIDTH } else { HUD_WIDTH };
+        let is_bt = matches!(hud.kind, HudKind::Bluetooth { .. });
+        let w = if is_bt { BT_HUD_WIDTH } else { HUD_WIDTH };
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
-        let cy = MINI_HEIGHT / 2.0;
+        let cy = if is_bt { 28.0 } else { 18.0 };
         let stroke = self.stroke()?;
 
         match &hud.kind {
@@ -5457,7 +5508,7 @@ impl Painter<'_> {
                 self.hud_bar(
                     [x0, x1, cy],
                     f32::from((*percent).min(100)) / 100.0,
-                    APPLE_YELLOW,
+                    WHITE,
                     &percent.to_string(),
                     0.94,
                 )
@@ -5567,11 +5618,20 @@ impl Painter<'_> {
                 let lbl = self.text(
                     name,
                     12.5,
-                    DWRITE_FONT_WEIGHT_MEDIUM,
-                    (right - (x0 + 40.0)).max(1.0),
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (right - (x0 + 42.0)).max(1.0),
                     false,
                 )?;
-                self.draw_text(&lbl, x0 + 40.0, cy - lbl.h / 2.0, WHITE, 0.95)
+                let sub = self.text(
+                    "Terhubung",
+                    10.5,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (right - (x0 + 42.0)).max(1.0),
+                    false,
+                )?;
+                let top_t = cy - (lbl.h + sub.h) / 2.0;
+                self.draw_text(&lbl, x0 + 42.0, top_t, WHITE, 0.96)?;
+                self.draw_text(&sub, x0 + 42.0, top_t + lbl.h, APPLE_SKY, 0.78)
             }
             HudKind::CapsLock { on } => {
                 let bx = x0 + 23.0;
@@ -5596,20 +5656,28 @@ impl Painter<'_> {
                 )?;
                 // SAFETY: mengisi ikon Caps Lock.
                 unsafe { self.dc.FillGeometry(&arrow, &br, None) };
-                let state_txt = if *on { "ON" } else { "OFF" };
-                let pill = self.text(state_txt, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 38.0, false)?;
+                let state_txt = if *on { "Aktif" } else { "Mati" };
+                let pill = self.text(state_txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
+                let px = x1 - 16.0 - pill.w;
                 self.draw_text(
                     &pill,
-                    x1 - 16.0 - pill.w,
+                    px,
                     cy - pill.h / 2.0,
-                    if *on { APPLE_SKY } else { WHITE },
+                    if *on { APPLE_GREEN } else { WHITE },
                     if *on { 0.98 } else { 0.55 },
+                )?;
+                self.circle(
+                    px - 8.0,
+                    cy,
+                    3.0,
+                    if *on { APPLE_GREEN } else { WHITE },
+                    if *on { 0.98 } else { 0.35 },
                 )?;
                 let lbl = self.text(
                     "Caps Lock",
                     12.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
-                    (x1 - pill.w - 30.0 - x0 - 40.0).max(1.0),
+                    (px - 16.0 - x0 - 40.0).max(1.0),
                     false,
                 )?;
                 self.draw_text(&lbl, x0 + 40.0, cy - lbl.h / 2.0, WHITE, 0.92)
@@ -5649,32 +5717,21 @@ impl Painter<'_> {
             )?;
             self.draw_text(&title, cx - title.w / 2.0, 52.0, WHITE, 0.95)?;
             self.draw_text(&sub, cx - sub.w / 2.0, 70.0, WHITE, 0.52)?;
-            if !frame.drag_ready {
-                let (bx, by) = (x1 - 28.0, 26.0);
-                let hov = frame.hover_btn == Some(HitAction::ShelfClose);
-                self.circle(bx, by, 10.0, WHITE, if hov { 0.22 } else { 0.12 })?;
-                self.icon_close_x(bx, by, 3.4, WHITE, 0.85)?;
-                hit.buttons
-                    .push((bx - 10.0, by - 10.0, 20.0, HitAction::ShelfClose));
-            }
+            let (bx, by) = (x1 - 28.0, 26.0);
+            let hov = frame.hover_btn == Some(HitAction::ShelfClose);
+            self.circle(bx, by, 10.0, WHITE, if hov { 0.22 } else { 0.12 })?;
+            self.icon_close_x(bx, by, 3.4, WHITE, 0.85)?;
+            hit.buttons
+                .push((bx - 10.0, by - 10.0, 20.0, HitAction::ShelfClose));
             return Ok(());
         }
 
         let total_h = shelf_target_height(model.shelf.len());
         let x0 = (WIN_W - SHELF_WIDTH) / 2.0;
         let x1 = x0 + SHELF_WIDTH;
-        let hdr = self.text("Rak Drop", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
+        let hdr_str = format!("Drop Shelf ({})", model.shelf.len());
+        let hdr = self.text(&hdr_str, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 180.0, false)?;
         self.draw_text(&hdr, x0 + 18.0, 15.0, WHITE, 0.96)?;
-        let badge = self.text(
-            &format!("{} item", model.shelf.len()),
-            10.5,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            70.0,
-            false,
-        )?;
-        let bx = x0 + 18.0 + hdr.w + 8.0;
-        self.fill_round([bx, 15.0, bx + badge.w + 12.0, 32.0], 8.5, COBALT, 0.22)?;
-        self.draw_text(&badge, bx + 6.0, 16.5, APPLE_SKY, 0.98)?;
 
         // Tombol tutup dan Bersihkan di kanan header.
         let (close_cx, close_cy) = (x1 - 24.0, 23.5);
@@ -5722,7 +5779,7 @@ impl Painter<'_> {
         };
         let gap = 8.0;
         let tile_w = ((vp.right - vp.left - 8.0) - gap) / 2.0;
-        let tile_h = 48.0;
+        let tile_h = 52.0;
         let rows = model.shelf.len().div_ceil(2);
         let content_h = rows as f32 * tile_h + (rows.saturating_sub(1) as f32) * gap;
         hit.shelf_viewport = Some((vp, content_h));
@@ -5756,7 +5813,7 @@ impl Painter<'_> {
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "FILE".into());
                 self.fill_round(
-                    [tx + 8.0, ty + 9.0, tx + 38.0, ty + 39.0],
+                    [tx + 8.0, ty + 11.0, tx + 38.0, ty + 41.0],
                     8.0,
                     COBALT,
                     0.20,
@@ -5765,7 +5822,7 @@ impl Painter<'_> {
                 self.draw_text(
                     &ext_t,
                     tx + 23.0 - ext_t.w / 2.0,
-                    ty + 24.0 - ext_t.h / 2.0,
+                    ty + 26.0 - ext_t.h / 2.0,
                     APPLE_SKY,
                     0.96,
                 )?;
@@ -5789,7 +5846,7 @@ impl Painter<'_> {
                 self.draw_text(&sz, tx + 44.0, top_t + nm.h, WHITE, 0.52)?;
 
                 let del_cx = tx + tile_w - 15.0;
-                let del_cy = ty + 24.0;
+                let del_cy = ty + 26.0;
                 let del_hov = frame.hover_btn == Some(HitAction::ShelfDel(idx));
                 self.circle(
                     del_cx,
@@ -6450,15 +6507,20 @@ impl Painter<'_> {
             let hovered = hover_btn == Some(action);
             let main = action == HitAction::MediaToggle;
             if main {
-                self.circle(cx, cy, 15.0, WHITE, if hovered { 1.0 } else { 0.9 })?;
+                self.circle(cx, cy, 15.0, WHITE, if hovered { 0.22 } else { 0.14 })?;
             } else if hovered {
                 self.circle(cx, cy, 15.0, WHITE, 0.14)?;
             }
-            let ink = if main {
-                self.brush(ISL, 1.0)?
-            } else {
-                self.brush(WHITE, if hovered { 1.0 } else { 0.88 })?
-            };
+            let ink = self.brush(
+                WHITE,
+                if hovered {
+                    1.0
+                } else if main {
+                    0.94
+                } else {
+                    0.88
+                },
+            )?;
             let icon = self.path(|s| {
                 let tri = |s: &ID2D1GeometrySink, pts: [(f32, f32); 3]| {
                     // SAFETY: sink terbuka.
@@ -6615,8 +6677,8 @@ impl Painter<'_> {
             self.fill_round(
                 [l, mid - 2.0, l + (r - l) * frac, mid + 2.0],
                 2.0,
-                accent,
-                1.0,
+                WHITE,
+                0.95,
             )?;
             next_y += 24.0;
         }
@@ -6657,6 +6719,54 @@ impl Painter<'_> {
             }
             next_y += 50.0;
         }
+
+        // Baris output audio aktif + tombol "Ganti Output".
+        let out_cy = next_y + 14.0;
+        let active_name = output_devices
+            .iter()
+            .find(|d| d.is_default)
+            .map_or("Speaker Default", |d| d.name.as_str());
+        self.circle(x0 + pad + 4.0, out_cy, 3.0, accent, 0.92)?;
+        let sw_txt = self.text(
+            "Ganti Output",
+            11.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            92.0,
+            false,
+        )?;
+        let sw_x = x1 - pad - sw_txt.w;
+        let sw_hov = hover_btn == Some(HitAction::OutputCycle);
+        self.draw_text(
+            &sw_txt,
+            sw_x,
+            out_cy - sw_txt.h / 2.0,
+            APPLE_SKY,
+            if sw_hov { 1.0 } else { 0.85 },
+        )?;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: sw_x - 6.0,
+                top: out_cy - 12.0,
+                right: x1 - pad + 4.0,
+                bottom: out_cy + 12.0,
+            },
+            HitAction::OutputCycle,
+        ));
+        let dev_lbl = self.text(
+            active_name,
+            11.0,
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            (sw_x - 10.0 - (x0 + pad + 13.0)).max(24.0),
+            false,
+        )?;
+        self.draw_text(
+            &dev_lbl,
+            x0 + pad + 13.0,
+            out_cy - dev_lbl.h / 2.0,
+            WHITE,
+            0.62,
+        )?;
+        next_y += 30.0;
         if show_output_menu {
             let mut ox = x0 + pad;
             let max_r = x1 - pad;

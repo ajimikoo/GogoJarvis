@@ -99,8 +99,8 @@ pub const MINI_LEFT_PAD: f32 = 40.0;
 pub const MINI_RIGHT_PAD: f32 = 16.0;
 pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
-pub const PLAYER_WIDTH: f32 = 400.0;
-pub const MINI_MAX_WIDTH: f32 = 280.0;
+pub const PLAYER_WIDTH: f32 = 396.0;
+pub const MINI_MAX_WIDTH: f32 = 276.0;
 pub const NOTIFY_WIDTH: f32 = 396.0;
 pub const HUD_WIDTH: f32 = 232.0;
 pub const BT_HUD_WIDTH: f32 = 296.0;
@@ -427,10 +427,10 @@ pub fn split_bubble_bounds_px(
 /// Ukuran pulau saat siaga berdasarkan kombinasi jam dan ikon baterai yang tampil.
 pub fn idle_dimensions(show_clock: bool, show_battery: bool) -> (f32, f32, f32) {
     match (show_clock, show_battery) {
-        (true, true) => (168.0, 28.0, 14.0),
-        (true, false) => (136.0, 28.0, 14.0),
-        (false, true) => (116.0, 28.0, 14.0),
-        (false, false) => (52.0, 28.0, 14.0),
+        (true, true) => (178.0, 28.0, 14.0),
+        (true, false) => (142.0, 28.0, 14.0),
+        (false, true) => (122.0, 28.0, 14.0),
+        (false, false) => (62.0, 28.0, 14.0),
     }
 }
 
@@ -443,7 +443,7 @@ pub fn idle_dimensions_with_privacy(
 ) -> (f32, f32, f32) {
     let (mut w, h, r) = idle_dimensions(show_clock, show_battery);
     if cam && mic {
-        w += 36.0;
+        w += 34.0;
     } else if cam || mic {
         w += 18.0;
     }
@@ -842,10 +842,10 @@ mod tests {
 
     #[test]
     fn idle_and_mini_sizes_adapt_to_clock_and_battery() {
-        assert_eq!(idle_dimensions(false, false), (52.0, 28.0, 14.0));
-        assert_eq!(idle_dimensions(true, false), (136.0, 28.0, 14.0));
-        assert_eq!(idle_dimensions(false, true), (116.0, 28.0, 14.0));
-        assert_eq!(idle_dimensions(true, true), (168.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(false, false), (62.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(true, false), (142.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(false, true), (122.0, 28.0, 14.0));
+        assert_eq!(idle_dimensions(true, true), (178.0, 28.0, 14.0));
 
         // Memutar lagu dengan jam aktif tanpa baterai: jam mepet kanan (offset 16), tanpa celah paused_dots.
         let play_clock = mini_right_layout(Some(32.0), false, false);
@@ -859,8 +859,8 @@ mod tests {
         assert_eq!(mini_width(20.0, play_clock), MINI_MIN_WIDTH);
         // Judul sangat panjang dibatasi MINI_MAX_WIDTH (lebih ramping daripada kartu Player penuh).
         assert_eq!(mini_width(500.0, play_clock), MINI_MAX_WIDTH);
-        assert_eq!(MINI_MAX_WIDTH, 280.0);
-        assert_eq!(mini_max_text_width(play_clock), 178.0);
+        assert_eq!(MINI_MAX_WIDTH, 276.0);
+        assert_eq!(mini_max_text_width(play_clock), 174.0);
 
         // Saat dijeda + jam + baterai, ruang sisi kanan bertambah secara berurutan tanpa bertumpuk.
         let paused_all = mini_right_layout(Some(32.0), true, true);
@@ -1103,8 +1103,8 @@ mod tests {
             CAPSULE_TOP_GAP,
             1.0,
         );
-        // x0 = 100, x1 = 500, pad_x = 4 => [96, 504), top = 8 - 4 = 4, bottom = 104 + 8 + 10 = 122.
-        assert_eq!((l, t, r, b), (96, 4, 504, 122));
+        // x0 = 102, x1 = 498, pad_x = 4 => [98, 502), top = 8 - 4 = 4, bottom = 104 + 8 + 10 = 122.
+        assert_eq!((l, t, r, b), (98, 4, 502, 122));
     }
 
     #[test]
