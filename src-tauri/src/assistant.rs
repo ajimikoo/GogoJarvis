@@ -59,7 +59,6 @@ pub struct StatePayload {
 /// Lama menunggu jawaban atas pertanyaan balik atau konfirmasi "ya".
 const FOLLOWUP_SECS: u64 = 10;
 
-#[derive(Default)]
 pub struct Assistant {
     /// Naik setiap ada sesi baru, sehingga tugas berjangka sesi lama berhenti sendiri.
     generation: AtomicU64,
@@ -70,6 +69,19 @@ pub struct Assistant {
     pending: Mutex<Option<(Intent, Instant)>>,
     /// AI baru saja bertanya balik: jawaban berikutnya langsung diteruskan ke AI.
     followup: Mutex<Option<Instant>>,
+}
+
+impl Default for Assistant {
+    fn default() -> Self {
+        Self {
+            generation: AtomicU64::new(0),
+            muted: AtomicBool::new(true),
+            dictating: AtomicBool::new(false),
+            current: Mutex::new(AssistantState::Idle),
+            pending: Mutex::new(None),
+            followup: Mutex::new(None),
+        }
+    }
 }
 
 impl Assistant {
