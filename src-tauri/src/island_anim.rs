@@ -8,6 +8,28 @@ use crate::settings::{IslandStyle, IslandVisibility};
 
 pub const ANIMATION_MS: u32 = 16;
 
+/// Normalisasi setelan FPS UI Dynamic Island (`15`, `30`, atau `60`; default `60`).
+pub fn effective_island_fps(fps: u8) -> u8 {
+    match fps {
+        15 | 30 | 60 => fps,
+        _ => 60,
+    }
+}
+
+/// Selang frame dalam mikrodetik agar pace 60 / 30 / 15 fps tepat tanpa kuantisasi kasar.
+pub fn frame_interval_us(fps: u8) -> u32 {
+    1_000_000 / u32::from(effective_island_fps(fps))
+}
+
+/// Selang frame dalam milidetik (untuk batas minimal interval konten seperti timeline/lirik).
+pub fn frame_interval_ms(fps: u8) -> u32 {
+    match effective_island_fps(fps) {
+        15 => 67,
+        30 => 33,
+        _ => ANIMATION_MS,
+    }
+}
+
 /// Nilai yang bergerak halus menuju target (pegas teredam sederhana).
 #[derive(Debug, Clone, Copy)]
 pub struct Smooth {
@@ -879,5 +901,22 @@ mod tests {
         assert_eq!(backdrop_alpha(10.0), 0.5);
         assert_eq!(backdrop_alpha(16.0), 1.0);
         assert_eq!(backdrop_alpha(28.0), 1.0);
+    }
+
+    #[test]
+    fn island_fps_helpers_normalize_and_pace_cleanly() {
+        assert_eq!(effective_island_fps(0), 60);
+        assert_eq!(effective_island_fps(15), 15);
+        assert_eq!(effective_island_fps(30), 30);
+        assert_eq!(effective_island_fps(60), 60);
+        assert_eq!(effective_island_fps(99), 60);
+
+        assert_eq!(frame_interval_us(60), 16_666);
+        assert_eq!(frame_interval_us(30), 33_333);
+        assert_eq!(frame_interval_us(15), 66_666);
+
+        assert_eq!(frame_interval_ms(60), 16);
+        assert_eq!(frame_interval_ms(30), 33);
+        assert_eq!(frame_interval_ms(15), 67);
     }
 }

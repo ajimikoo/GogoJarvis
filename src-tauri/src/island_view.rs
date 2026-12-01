@@ -53,12 +53,13 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::assistant::AssistantState;
 use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
-    backdrop_alpha, collapsed_line_watch_px, idle_dimensions, line_hover_watch_px,
-    mini_max_text_width, mini_right_layout, mini_width, mode_with_display, ms_until_next_minute,
-    player_reveal, shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
-    MiniRightLayout, Mode, PxRect, Smooth, WindowMode, ANIMATION_MS, COLLAPSED_LINE_HEIGHT,
-    COLLAPSED_LINE_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH,
-    NOTIFY_WIDTH, PLAYER_WIDTH,
+    backdrop_alpha, collapsed_line_watch_px, effective_island_fps, frame_interval_ms,
+    frame_interval_us, idle_dimensions, line_hover_watch_px, mini_max_text_width,
+    mini_right_layout, mini_width, mode_with_display, ms_until_next_minute, player_reveal,
+    shape_corner_radius, target_y, update_line_width, wave, window_region_bounds_px,
+    MiniRightLayout, Mode, PxRect, Smooth, WindowMode, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
+    HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD, MINI_MIN_WIDTH, NOTIFY_WIDTH,
+    PLAYER_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{self, Model, NotificationBanner, UpdateNotice, VolumeHud};
@@ -357,6 +358,117 @@ struct IslandShape {
     geometry: ID2D1PathGeometry,
 }
 
+struct FrameTimer {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    armed_until: Option<Instant>,
+    fallback_ms: u32,
+}
+
+impl FrameTimer {
+    fn new() -> Self {
+        use windows_sys::Win32::System::Threading::{
+            CreateWaitableTimerExW, CreateWaitableTimerW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_ALL_ACCESS,
+        };
+        // SAFETY: pembuatan timer waitable milik thread penggambar tanpa nama global.
+        let mut handle = unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        if handle.is_null() {
+            // Fallback untuk Windows lama yang belum mendukung HIGH_RESOLUTION.
+            // SAFETY: argumen null dan flag default valid.
+            handle = unsafe { CreateWaitableTimerW(std::ptr::null(), 0, std::ptr::null()) };
+        }
+        Self {
+            handle,
+            armed_until: None,
+            fallback_ms: 0,
+        }
+    }
+
+    fn wait_handle(&self) -> Option<windows_sys::Win32::Foundation::HANDLE> {
+        (!self.handle.is_null() && self.armed_until.is_some()).then_some(self.handle)
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        self.armed_until.is_some_and(|due| now >= due)
+    }
+
+    fn cancel(&mut self, hwnd: HWND) {
+        if !self.handle.is_null() {
+            if self.armed_until.take().is_some() {
+                // SAFETY: handle waitable timer masih hidup selama View aktif.
+                unsafe {
+                    windows_sys::Win32::System::Threading::CancelWaitableTimer(self.handle);
+                }
+            }
+            return;
+        }
+        if self.fallback_ms != 0 {
+            // SAFETY: timer milik jendela ini.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            }
+            self.fallback_ms = 0;
+        }
+        self.armed_until = None;
+    }
+
+    fn arm_until(&mut self, hwnd: HWND, due: Instant, now: Instant) {
+        if !self.handle.is_null() {
+            let wait_us = due
+                .saturating_duration_since(now)
+                .as_micros()
+                .clamp(100, (i64::MAX / 10) as u128) as i64;
+            // Nilai negatif = selang relatif dalam kelipatan 100 nanodetik.
+            let due_100ns = -(wait_us * 10);
+            // SAFETY: handle valid dan `due_100ns` berada di stack.
+            let ok = unsafe {
+                windows_sys::Win32::System::Threading::SetWaitableTimer(
+                    self.handle,
+                    &due_100ns,
+                    0,
+                    None,
+                    std::ptr::null(),
+                    0,
+                )
+            } != 0;
+            if ok {
+                self.armed_until = Some(due);
+                return;
+            }
+        }
+        let ms = due
+            .saturating_duration_since(now)
+            .as_millis()
+            .clamp(10, u32::MAX as u128) as u32;
+        if ms != self.fallback_ms {
+            // SAFETY: timer fallback milik jendela ini.
+            unsafe {
+                SetTimer(Some(hwnd), FRAME_TIMER, ms, None);
+            }
+            self.fallback_ms = ms;
+        }
+        self.armed_until = Some(due);
+    }
+}
+
+impl Drop for FrameTimer {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: handle waitable timer dimiliki eksklusif oleh FrameTimer.
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
 struct View {
     hwnd: HWND,
     gfx: Option<Gfx>,
@@ -377,7 +489,8 @@ struct View {
     tracking: bool,
     started: Instant,
     last_frame: Instant,
-    timer_ms: u32,
+    frame_timer: FrameTimer,
+    frame_anchor: Option<Instant>,
     region_pixels: Option<(i32, i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
@@ -527,7 +640,8 @@ fn run() -> Result<()> {
             tracking: false,
             started: now,
             last_frame: now,
-            timer_ms: 0,
+            frame_timer: FrameTimer::new(),
+            frame_anchor: None,
             region_pixels: None,
             idle_since: now,
             gaze: [Smooth::new(0.0); 2],
@@ -573,9 +687,41 @@ fn run() -> Result<()> {
         }
         let _ = PostMessageW(Some(hwnd), WM_WINDOW_MODE, WPARAM(0), LPARAM(0));
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        'msg_loop: loop {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    break 'msg_loop;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let wait_handle = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut View)
+                .as_mut()
+                .and_then(|v| {
+                    if v.frame_timer.is_due(Instant::now()) {
+                        v.on_waitable_timer();
+                    }
+                    v.frame_timer.wait_handle()
+                });
+            let (count, ptr) = match wait_handle.as_ref() {
+                Some(h) => (1, h as *const _),
+                None => (0, std::ptr::null()),
+            };
+            let res = windows_sys::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjectsEx(
+                count,
+                ptr,
+                windows_sys::Win32::System::Threading::INFINITE,
+                windows_sys::Win32::UI::WindowsAndMessaging::QS_ALLINPUT,
+                windows_sys::Win32::UI::WindowsAndMessaging::MWMO_INPUTAVAILABLE,
+            );
+            if res == windows_sys::Win32::Foundation::WAIT_FAILED {
+                break 'msg_loop;
+            }
+            if count == 1 && res == windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
+                if let Some(v) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut View).as_mut() {
+                    v.on_waitable_timer();
+                }
+            }
         }
         HWND_RAW.store(0, Ordering::SeqCst);
         let raw = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -717,7 +863,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_REPOSITION => {
             if view.shown {
                 view.position_on_primary();
-                view.schedule(ANIMATION_MS);
+                view.schedule_anim();
             }
             view.refresh_window_mode();
             LRESULT(0)
@@ -771,7 +917,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == FRAME_TIMER => {
-            view.frame();
+            view.on_waitable_timer();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == WINDOW_MODE_FALLBACK_TIMER => {
@@ -812,7 +958,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     view.mascot.set_mood(Mood::Idle, Instant::now());
                     view.mascot_due = Instant::now();
                     view.sync_cursor_watch();
-                    view.schedule(ANIMATION_MS);
+                    view.schedule_anim();
                 }
                 view.gaze_for_window_dip(x, y);
             } else if view.scene.mode == Mode::Mini {
@@ -837,7 +983,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.hover_btn.is_some() || view.idle_hover {
                 view.hover_btn = None;
                 view.idle_hover = false;
-                view.schedule(ANIMATION_MS);
+                view.schedule_anim();
             }
             LRESULT(0)
         }
@@ -890,7 +1036,7 @@ impl View {
             for (axis, value) in self.gaze.iter_mut().zip(target) {
                 axis.target = value;
             }
-            self.schedule(ANIMATION_MS);
+            self.schedule_anim();
         }
     }
 
@@ -1126,7 +1272,7 @@ impl View {
         }
         self.retarget_mascot(was, now);
         self.sync_cursor_watch();
-        self.schedule(ANIMATION_MS);
+        self.schedule_anim();
     }
 
     /// Letak dan suasana maskot untuk mode sekarang. Maskot satu objek: berpindah mode
@@ -1319,29 +1465,63 @@ impl View {
         }
     }
 
-    /// Nyalakan timer frame dengan selang `ms` (0 = matikan).
-    fn schedule(&mut self, ms: u32) {
-        if ms == self.timer_ms {
+    fn effective_fps(&self) -> u8 {
+        effective_island_fps(self.scene.model.mascot_fps)
+    }
+
+    fn frame_period(&self) -> Duration {
+        Duration::from_micros(u64::from(frame_interval_us(self.effective_fps())))
+    }
+
+    fn on_waitable_timer(&mut self) {
+        self.frame_timer.armed_until = None;
+        self.frame();
+    }
+
+    /// Jadwalkan frame animasi segera, tetap dibatasi sesuai FPS Dynamic Island.
+    fn schedule_anim(&mut self) {
+        let now = Instant::now();
+        if self.frame_anchor.is_some() && self.frame_timer.armed_until.is_some() {
             return;
         }
-        // SAFETY: timer milik jendela ini.
-        unsafe {
-            if ms == 0 {
-                let _ = KillTimer(Some(self.hwnd), FRAME_TIMER);
-            } else {
-                SetTimer(Some(self.hwnd), FRAME_TIMER, ms, None);
-            }
+        let period = self.frame_period();
+        let due = if now.saturating_duration_since(self.last_frame) >= period {
+            self.last_frame = now;
+            now
+        } else {
+            self.last_frame + period
+        };
+        self.frame_anchor = Some(due);
+        self.frame_timer.arm_until(self.hwnd, due, now);
+    }
+
+    /// Jadwalkan frame animasi berikutnya menjaga irama tepat tanpa drift.
+    fn schedule_next_frame(&mut self, now: Instant) {
+        let period = self.frame_period();
+        let base = self.frame_anchor.unwrap_or(now);
+        let mut due = base + period;
+        if due <= now {
+            due = now + period;
         }
-        if ms != 0 {
-            self.last_frame = Instant::now();
+        self.frame_anchor = Some(due);
+        self.frame_timer.arm_until(self.hwnd, due, now);
+    }
+
+    /// Matikan timer atau jadwalkan bangun lagi setelah jeda statis `ms`.
+    fn schedule_delay(&mut self, ms: u32, now: Instant) {
+        self.frame_anchor = None;
+        if ms == 0 {
+            self.frame_timer.cancel(self.hwnd);
+        } else {
+            let due = now + Duration::from_millis(u64::from(ms));
+            self.frame_timer.arm_until(self.hwnd, due, now);
         }
-        self.timer_ms = ms;
     }
 
     fn frame(&mut self) {
         let mode = self.scene.mode;
         if mode == Mode::None && !self.shown {
-            self.schedule(0);
+            self.schedule_delay(0, Instant::now());
             return;
         }
         let now = Instant::now();
@@ -1466,24 +1646,34 @@ impl View {
             self.painted_notify_id = None;
             self.pressed_notify_id = None;
             self.outgoing.clear();
-            self.schedule(0);
+            self.schedule_delay(0, now);
             return;
         }
 
-        // Maskot maju menurut jadwalnya sendiri (setelan fps), bukan tiap gambar ulang
-        // kartu; di antaranya pose terakhir dipakai ulang. Lirikan mata tetap halus.
+        // Maskot dan seluruh UI pulau maju menurut setelan fps; di antara frame aktif,
+        // pose terakhir dipakai ulang.
         if self.window_mode == WindowMode::Fullscreen {
             // Sapaan yang sedang memudar pun tidak boleh terlihat di atas layar penuh,
             // apa pun mode yang menggantikannya.
             self.outgoing.retain(|old| old.scene.mode != Mode::Greet);
         }
+        let fps = self.effective_fps();
+        let frame_ms = frame_interval_ms(fps);
+        let period = self.frame_period();
         let was_target_mood = self.mascot.target_mood();
         let mascot_next = if now >= self.mascot_due
             || self.gaze.iter().any(Smooth::moving)
             || (mode == Mode::Idle && self.resting_mood() != self.mascot.target_mood())
         {
             let next = self.step_mascot(now);
-            self.mascot_due = now + std::time::Duration::from_millis(u64::from(next.max(1)));
+            if next == 0 {
+                self.mascot_due = now;
+            } else if next <= frame_ms {
+                // Beri toleransi 2 ms agar jitter kecil tidak menunda update pose satu frame penuh.
+                self.mascot_due = now + period.saturating_sub(Duration::from_millis(2));
+            } else {
+                self.mascot_due = now + Duration::from_millis(u64::from(next));
+            }
             next
         } else {
             self.mascot_due
@@ -1503,7 +1693,7 @@ impl View {
                 overlay::set_update_visible(false);
                 self.drop_graphics();
                 self.hit = PlayerHit::default();
-                self.schedule(GRAPHICS_RETRY_MS);
+                self.schedule_delay(GRAPHICS_RETRY_MS, now);
                 return;
             }
         }
@@ -1517,16 +1707,13 @@ impl View {
             .any(Smooth::moving)
             || self.scene.player_open.moving()
             || self.gaze.iter().any(Smooth::moving)
+            || self.place.moving(now)
             || !self.outgoing.is_empty();
-        let next = if busy {
-            ANIMATION_MS
+        if busy || mode == Mode::Card || (mascot_next > 0 && mascot_next <= frame_ms) {
+            self.schedule_next_frame(now);
         } else {
             let status_refresh = self.status_interval(clock_now);
-            match mode {
-                // Kartu: titik berpikir, hitung mundur, teks yang sedang diucapkan.
-                Mode::Card => 33,
-                // Baris mendengar hanya bergerak lewat maskot (sesuai setelan fps).
-                Mode::Compact => 0,
+            let next = match mode {
                 Mode::Greet => self.scene.model.greeting.as_ref().map_or(0, |g| {
                     g.until
                         .saturating_duration_since(now)
@@ -1563,20 +1750,20 @@ impl View {
                 Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => self.player_interval(frame.media_position),
                 _ => 0,
-            }
-        };
-        // Maskot butuh frame sendiri (transisi, kedip, level suara) sesuai setelan fps.
-        let next = match (next, mascot_next) {
-            (0, m) => m,
-            (n, 0) => n,
-            (n, m) => n.min(m),
-        };
-        self.schedule(next);
+            };
+            let next = match (next, mascot_next) {
+                (0, m) => m,
+                (n, 0) => n,
+                (n, m) => n.min(m),
+            };
+            self.schedule_delay(next, now);
+        }
     }
 
     /// Majukan maskot satu frame; kembalikan selang frame berikutnya yang ia butuhkan.
     fn step_mascot(&mut self, now: Instant) -> u32 {
-        let model = &self.scene.model;
+        let fps = self.effective_fps();
+        let expressive = self.scene.model.mascot_expressive;
         if self.scene.mode == Mode::Idle {
             let want = self.resting_mood();
             if want != self.mascot.target_mood() {
@@ -1594,14 +1781,14 @@ impl View {
             Inputs {
                 gaze: (self.gaze[0].value * 1.4, self.gaze[1].value * 2.0),
                 level,
-                expressive: model.mascot_expressive,
-                fps: u32::from(model.mascot_fps),
+                expressive,
+                fps: u32::from(fps),
             },
         );
         self.pose = pose;
         self.place_now = self.place.at(now);
         let gliding = if self.place.moving(now) {
-            ANIMATION_MS
+            frame_interval_ms(fps)
         } else {
             0
         };
@@ -1666,8 +1853,11 @@ impl View {
             return 0;
         }
         let next_idx = lyrics.lines.partition_point(|l| l.time_ms <= position);
+        let min_ms = frame_interval_ms(self.effective_fps());
         lyrics.lines.get(next_idx).map_or(0, |l| {
-            l.time_ms.saturating_sub(position).clamp(33, 5000) as u32
+            l.time_ms
+                .saturating_sub(position)
+                .clamp(u64::from(min_ms), 5000) as u32
         })
     }
 
@@ -1680,8 +1870,9 @@ impl View {
     }
 
     fn player_interval(&self, position: u64) -> u32 {
+        let min_ms = frame_interval_ms(self.effective_fps());
         match (
-            self.scene.timeline_interval(position),
+            self.scene.timeline_interval(position, min_ms),
             self.lyric_interval(position),
         ) {
             (0, l) => l,
@@ -1748,7 +1939,7 @@ impl View {
         if btn != self.hover_btn || idle != self.idle_hover {
             self.hover_btn = btn;
             self.idle_hover = idle;
-            self.schedule(ANIMATION_MS);
+            self.schedule_anim();
         }
     }
 
@@ -1805,7 +1996,7 @@ impl View {
                 self.mascot.poke(Instant::now());
                 self.mascot_due = Instant::now();
                 self.sync_cursor_watch();
-                self.schedule(ANIMATION_MS);
+                self.schedule_anim();
             }
             return;
         }
@@ -2006,7 +2197,9 @@ impl View {
             let end = dc.EndDraw(None, None);
             let want = draw?;
             end?;
-            g.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            // DirectComposition + FLIP_SEQUENTIAL sudah dikomposisikan DWM tanpa tearing;
+            // interval 0 mencegah tunggu VBlank ganda setelah waitable timer resolusi tinggi.
+            g.swap.Present(0, DXGI_PRESENT(0)).ok()?;
             self.painted_notify_id = (self.scene.mode == Mode::Notify)
                 .then(|| self.scene.model.notification.as_ref().map(|n| n.id))
                 .flatten();
@@ -2046,7 +2239,7 @@ impl Scene {
             .min(media.duration_ms)
     }
 
-    fn timeline_interval(&self, position: u64) -> u32 {
+    fn timeline_interval(&self, position: u64, min_ms: u32) -> u32 {
         let Some(media) = self
             .model
             .media
@@ -2059,7 +2252,7 @@ impl Scene {
             return 0;
         }
         // Hitung ulang ketika indikator bergeser kira-kira satu DIP, atau detik berubah.
-        (media.duration_ms / 300).clamp(33, 1000) as u32
+        (media.duration_ms / 300).clamp(u64::from(min_ms), 1000) as u32
     }
 }
 
@@ -4430,10 +4623,16 @@ mod timeline_tests {
         let after = scene.position_at(now + Duration::from_millis(1));
         assert_eq!(before, 179_999);
         assert_eq!(after, 180_000);
-        assert_eq!(scene.timeline_interval(before), 600);
-        assert_eq!(scene.timeline_interval(after), 0);
+        assert_eq!(scene.timeline_interval(before, 16), 600);
+        assert_eq!(scene.timeline_interval(after, 16), 0);
+
+        scene.model.media.as_mut().unwrap().duration_ms = 3_000;
+        scene.model.media.as_mut().unwrap().position_ms = 0;
+        assert_eq!(scene.timeline_interval(0, frame_interval_ms(60)), 16);
+        assert_eq!(scene.timeline_interval(0, frame_interval_ms(30)), 33);
+        assert_eq!(scene.timeline_interval(0, frame_interval_ms(15)), 67);
 
         scene.model.media.as_mut().unwrap().duration_ms = 0;
-        assert_eq!(scene.timeline_interval(scene.position_at(now)), 0);
+        assert_eq!(scene.timeline_interval(scene.position_at(now), 16), 0);
     }
 }
