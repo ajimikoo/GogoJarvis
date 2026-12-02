@@ -286,6 +286,20 @@ pub fn add_seconds_id(id: u64, extra_secs: u64) {
     notify(&s.alarms, &s.paused);
 }
 
+/// Jadwalkan timer cepat relatif (detik) dari Dynamic Island dan simpan seperti timer biasa.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn start_quick_timer(seconds: u64, label: &str) -> Result<Alarm, String> {
+    let fire_at = resolve_fire_at(
+        &AlarmSpec::In {
+            seconds,
+            label: label.to_string(),
+        },
+        Local::now(),
+    )
+    .ok_or_else(|| "Durasi timer tidak valid.".to_string())?;
+    add(fire_at, label.to_string())
+}
+
 /// Daftar alarm yang sedang aktif, diurutkan dari yang paling dekat.
 pub fn list() -> Vec<Alarm> {
     let s = store().lock().unwrap_or_else(|e| e.into_inner());

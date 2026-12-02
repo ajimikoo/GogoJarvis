@@ -204,6 +204,14 @@ pub struct Settings {
     pub island_shelf: bool,
     /// Pulau: tampilkan pengingat jadwal rapat iCal yang akan datang di pulau.
     pub island_calendar: bool,
+    /// Pomodoro: preset siklus fokus/istirahat ("15/3", "25/5", "50/10").
+    pub pomodoro_preset: String,
+    /// Pomodoro: tahan banner notifikasi di pulau selama sesi Fokus berlangsung.
+    pub pomodoro_dnd: bool,
+    /// Pomodoro: langsung lanjutkan fase istirahat/fokus berikutnya setelah chime.
+    pub pomodoro_auto_next: bool,
+    /// Pomodoro: putar chime lembut saat mulai dan pergantian fase Pomodoro.
+    pub pomodoro_sound: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
     pub island_notifications: bool,
     /// Kehalusan animasi seluruh UI Dynamic Island (transisi, hover, kartu, maskot): 60, 30, atau 15 fps.
@@ -322,10 +330,14 @@ impl Default for Settings {
             island_volume_hud: true,
             island_hardware_hud: true,
             island_clock: true,
-            island_battery: true,
+            island_battery: false,
             island_privacy: true,
             island_shelf: true,
             island_calendar: true,
+            pomodoro_preset: "25/5".into(),
+            pomodoro_dnd: true,
+            pomodoro_auto_next: true,
+            pomodoro_sound: true,
             island_notifications: true,
             mascot_fps: 60,
             mascot_expressive: true,
@@ -430,6 +442,9 @@ impl Settings {
             self.mascot_fps = 60;
         }
         self.nickname = self.nickname.trim().chars().take(24).collect();
+        if !matches!(self.pomodoro_preset.as_str(), "15/3" | "25/5" | "50/10") {
+            self.pomodoro_preset = "25/5".into();
+        }
         self.sensitivity = self.sensitivity.clamp(1, 10);
         if !matches!(self.language.as_str(), "id" | "en" | "auto") {
             self.language = "id".into();
@@ -668,11 +683,15 @@ mod tests {
         assert!(def.jarvis_enabled);
         assert!(def.island_enabled);
         assert!(def.island_clock);
-        assert!(def.island_battery);
+        assert!(!def.island_battery);
         assert!(def.island_privacy);
         assert!(def.island_hardware_hud);
         assert!(def.island_shelf);
         assert!(def.island_calendar);
+        assert_eq!(def.pomodoro_preset, "25/5");
+        assert!(def.pomodoro_dnd);
+        assert!(def.pomodoro_auto_next);
+        assert!(def.pomodoro_sound);
         assert_eq!(def.island_physics, IslandPhysics::Spring);
         assert_eq!(def.island_monitor, IslandMonitor::Primary);
         assert!(!def.read_incoming_messages);

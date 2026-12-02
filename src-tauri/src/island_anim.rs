@@ -105,12 +105,14 @@ pub const MINI_LYRIC_MAX_WIDTH: f32 = 460.0;
 pub const NOTIFY_WIDTH: f32 = 396.0;
 pub const HUD_WIDTH: f32 = 232.0;
 pub const BT_HUD_WIDTH: f32 = 296.0;
-pub const HUB_WIDTH: f32 = 344.0;
+pub const HUB_WIDTH: f32 = 376.0;
 pub const SHELF_WIDTH: f32 = 448.0;
 pub const CALENDAR_WIDTH: f32 = 292.0;
 pub const DOWNLOAD_WIDTH: f32 = 274.0;
 pub const TIMER_COMPACT_WIDTH: f32 = 244.0;
-pub const TIMER_EXPANDED_WIDTH: f32 = 344.0;
+pub const TIMER_EXPANDED_WIDTH: f32 = 376.0;
+pub const POMODORO_COMPACT_WIDTH: f32 = 268.0;
+pub const POMODORO_EXPANDED_WIDTH: f32 = 376.0;
 pub const SPLIT_GAP: f32 = 6.0;
 pub const SPLIT_NOTCH_SIZE: f32 = 30.0;
 pub const SPLIT_CAPSULE_SIZE: f32 = 36.0;
@@ -237,13 +239,13 @@ pub fn window_region_bounds_px(
     )
 }
 
-/// Tinggi adaptif Drop Shelf hingga 3 baris (maks 234 DIP), sisanya di-scroll.
+/// Tinggi adaptif Drop Shelf hingga 3 baris (maks 254 DIP), sisanya di-scroll.
 pub fn shelf_target_height(file_count: usize) -> f32 {
     if file_count == 0 {
-        return 108.0;
+        return 128.0;
     }
     let rows = file_count.div_ceil(2).min(3) as f32;
-    (56.0 + rows * 52.0 + (rows - 1.0) * 8.0).min(234.0)
+    (76.0 + rows * 52.0 + (rows - 1.0) * 8.0).min(254.0)
 }
 
 /// Zona piksel di atas layar tempat seretan file OLE dari Explorer membuka Drop Shelf.
@@ -486,6 +488,7 @@ pub enum Mode {
     /// Hitung mundur alarm/timer.
     Timer,
     Stopwatch,
+    Pomodoro,
     Calendar,
     Download,
     Shelf,
@@ -504,6 +507,10 @@ impl Mode {
 
     pub fn is_timer_or_sw(self) -> bool {
         matches!(self, Self::Timer | Self::Stopwatch)
+    }
+
+    pub fn is_pomodoro(self) -> bool {
+        self == Self::Pomodoro
     }
 
     pub fn player_target(self) -> f32 {
@@ -525,6 +532,7 @@ impl Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitSecondary {
+    Pomodoro,
     Timer,
     Privacy,
 }
@@ -533,7 +541,9 @@ pub fn split_secondary(m: &Model, mode: Mode) -> Option<SplitSecondary> {
     if mode != Mode::Mini {
         return None;
     }
-    if m.timer.is_some() || m.stopwatch.active {
+    if m.pomodoro.active {
+        Some(SplitSecondary::Pomodoro)
+    } else if m.timer.is_some() || m.stopwatch.active {
         Some(SplitSecondary::Timer)
     } else if m.privacy_enabled && m.privacy.any_visible() {
         Some(SplitSecondary::Privacy)
@@ -549,6 +559,7 @@ pub struct UiHints {
     pub line_hover: bool,
     pub hub_pinned: bool,
     pub timer_focus: bool,
+    pub pomodoro_focus: bool,
     pub shelf_drag: bool,
 }
 
@@ -658,6 +669,7 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
                 | Mode::Hub
                 | Mode::Timer
                 | Mode::Stopwatch
+                | Mode::Pomodoro
                 | Mode::Calendar
                 | Mode::HudPeek
                 | Mode::Download
@@ -719,6 +731,8 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         }
     } else if hints.hub_pinned {
         Mode::Hub
+    } else if hints.pomodoro_focus && m.pomodoro.active {
+        Mode::Pomodoro
     } else if hints.timer_focus && (m.timer.is_some() || m.stopwatch.active) {
         if m.timer.is_some() {
             Mode::Timer
@@ -731,6 +745,8 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         } else {
             Mode::Mini
         }
+    } else if m.pomodoro.active {
+        Mode::Pomodoro
     } else if m.timer.is_some() {
         Mode::Timer
     } else if m.stopwatch.active {
@@ -1197,6 +1213,18 @@ mod tests {
             total: std::time::Duration::from_secs(300),
         });
         assert_eq!(split_secondary(&m, Mode::Mini), Some(SplitSecondary::Timer));
+
+        m.pomodoro.active = true;
+        assert_eq!(
+            split_secondary(&m, Mode::Mini),
+            Some(SplitSecondary::Pomodoro)
+        );
+        m.media = None;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Pomodoro
+        );
+        m.pomodoro.active = false;
 
         m.shelf_open = true;
         assert_eq!(

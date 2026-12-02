@@ -263,6 +263,9 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
         match event {
             QueueEvent::Push(item) => {
                 push_recent(&item.banner);
+                if crate::overlay::is_pomodoro_dnd_active() {
+                    continue;
+                }
                 if showing.is_none() {
                     show_banner(&app, item, &mut showing);
                 } else {
