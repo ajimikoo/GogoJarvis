@@ -688,6 +688,46 @@ pub fn press(key: Key, times: u32) {
     }
 }
 
+/// Atur volume master Windows langsung ke `0..=100` persen lewat Core Audio (`IAudioEndpointVolume`).
+/// Jika target > 0 dan audio sedang dibisukan, otomatis melepas bisu juga.
+#[cfg(windows)]
+pub fn set_volume(level: u8) -> Result<u8, String> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    let target = level.min(100);
+    // SAFETY: inisialisasi COM per panggilan lalu semua antarmuka Core Audio dijatuhkan sebelum `CoUninitialize`.
+    unsafe {
+        let should_uninit = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let res = (|| -> windows::core::Result<()> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+            endpoint.SetMasterVolumeLevelScalar(f32::from(target) / 100.0, std::ptr::null())?;
+            if target > 0 {
+                endpoint.SetMute(false, std::ptr::null())?;
+            }
+            Ok(())
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        res.map_err(|e| format!("Gagal mengatur volume Windows: {e}"))?;
+    }
+    Ok(target)
+}
+
+#[cfg(not(windows))]
+pub fn set_volume(level: u8) -> Result<u8, String> {
+    Ok(level.min(100))
+}
+
 /// Win+D.
 pub fn show_desktop() {
     tap(&[0x5B, 0x44]);

@@ -85,9 +85,55 @@ impl Smooth {
         true
     }
 
+    /// Pegas teredam kritis analitik (tanpa pantulan/overshoot, selalu stabil di semua fps).
+    pub fn step_critically_damped(
+        &mut self,
+        dt: f32,
+        omega: f32,
+        pos_tol: f32,
+        vel_tol: f32,
+    ) -> bool {
+        let dt = dt.min(0.05);
+        let x = self.value - self.target;
+        if x.abs() < f32::EPSILON {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        // Jika target baru berada di arah berlawanan atau laju lama bakal melompati target, jangan overshoot.
+        let v = if x * self.vel > 0.0 { 0.0 } else { self.vel };
+        let e = (-omega * dt).exp();
+        let next_x = (x + (v + omega * x) * dt) * e;
+        let next_v = (v - (v + omega * x) * omega * dt) * e;
+        if next_x == 0.0 || (x > 0.0) != (next_x > 0.0) {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        self.value = self.target + next_x;
+        self.vel = next_v;
+        if next_x.abs() < pos_tol && next_v.abs() < vel_tol {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        true
+    }
+
     pub fn moving(&self) -> bool {
         self.value != self.target
     }
+}
+
+pub const MINI_LYRIC_WIDTH_OMEGA: f32 = 11.5;
+pub const LYRIC_TRANSITION_SECS: f32 = 0.38;
+
+/// Kurva halus pergantian baris lirik: lembut di awal dan akhir tanpa hentakan mendadak.
+pub fn lyric_curve(raw: f32) -> f32 {
+    let p = raw.clamp(0.0, 1.0);
+    let smooth = p * p * (3.0 - 2.0 * p);
+    let ease_out = 1.0 - (1.0 - p).powi(3);
+    0.45 * smooth + 0.55 * ease_out
 }
 
 /// 0..1 naik-turun halus dengan periode `p` detik.
@@ -481,6 +527,8 @@ pub enum Mode {
     Hub,
     Compact,
     Card,
+    /// Alarm berbunyi dengan tombol Hentikan (prioritas tertinggi setelah asisten aktif).
+    Alarm,
     Notify,
     HudPeek,
     Mini,
@@ -642,7 +690,9 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
         return Mode::Shelf;
     }
     if line && !hints.line_hover {
-        if window == WindowMode::Maximized
+        if mode == Mode::Alarm {
+            Mode::Alarm
+        } else if window == WindowMode::Maximized
             && matches!(
                 mode,
                 Mode::Notify
@@ -655,6 +705,8 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
             )
         {
             mode
+        } else if m.alarm_ringing.is_some() {
+            Mode::Alarm
         } else {
             Mode::CollapsedLine
         }
@@ -662,13 +714,14 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
         let keep = if window == WindowMode::Fullscreen {
             matches!(
                 mode,
-                Mode::Compact | Mode::Card | Mode::Notify | Mode::UpdateCard
+                Mode::Compact | Mode::Card | Mode::Alarm | Mode::Notify | Mode::UpdateCard
             )
         } else {
             matches!(
                 mode,
                 Mode::Compact
                     | Mode::Card
+                    | Mode::Alarm
                     | Mode::Notify
                     | Mode::HudPeek
                     | Mode::UpdateCard
@@ -727,6 +780,8 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         } else {
             Mode::Card
         }
+    } else if m.alarm_ringing.is_some() {
+        Mode::Alarm
     } else if hints.shelf_drag || (m.shelf_open && m.shelf_enabled) {
         Mode::Shelf
     } else if greet
@@ -1296,5 +1351,77 @@ mod tests {
             mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
             Mode::None
         );
+    }
+
+    #[test]
+    fn alarm_mode_and_smooth_lyric_shrink_without_overshoot() {
+        let mut m = Model {
+            media: Some(NowPlaying::default()),
+            alarm_ringing: Some(crate::overlay::AlarmRinging {
+                id: crate::alarm::RingSessionId(1),
+                title: "Alarm 07.00".into(),
+                body: "Alarm jam 07.00 berbunyi!".into(),
+                en: false,
+                attempt: 1,
+                total: 5,
+            }),
+            ..Model::default()
+        };
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
+            Mode::Alarm
+        );
+        m.fullscreen_line = true;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
+            Mode::Alarm
+        );
+        m.active = true;
+        m.assistant.state = AssistantState::Thinking;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
+            Mode::Alarm
+        );
+        m.active = false;
+        m.assistant.state = AssistantState::Idle;
+        m.visibility = IslandVisibility::HideOnApp;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
+            Mode::Alarm
+        );
+
+        // Lebar dari lirik panjang ke pendek mengecil mulus tanpa overshoot (< target).
+        let mut w = Smooth::new(540.0);
+        w.target = 200.0;
+        let mut frames = 0;
+        while w.step_critically_damped(1.0 / 60.0, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6) {
+            frames += 1;
+            assert!(w.value >= 200.0, "overshoot ke {}", w.value);
+            assert!(frames < 120, "animasi lebar lirik tidak selesai");
+        }
+        assert_eq!(w.value, 200.0);
+
+        // Saat target berubah di tengah penyusutan (mis. seek ke baris sedang), tetap tidak overshoot.
+        let mut retarget = Smooth::new(540.0);
+        retarget.target = 200.0;
+        for _ in 0..6 {
+            assert!(retarget.step_critically_damped(1.0 / 60.0, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6));
+        }
+        retarget.target = 420.0;
+        let mut r_frames = 0;
+        while retarget.step_critically_damped(1.0 / 60.0, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6) {
+            r_frames += 1;
+            assert!(
+                retarget.value >= 420.0,
+                "overshoot retarget ke {}",
+                retarget.value
+            );
+            assert!(r_frames < 120, "animasi retarget tidak selesai");
+        }
+        assert_eq!(retarget.value, 420.0);
+
+        assert_eq!(lyric_curve(0.0), 0.0);
+        assert_eq!(lyric_curve(1.0), 1.0);
+        assert!(lyric_curve(0.5) > 0.5 && lyric_curve(0.5) < 0.8);
     }
 }

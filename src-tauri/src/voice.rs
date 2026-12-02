@@ -357,8 +357,23 @@ pub fn play_alarm_ringtone(
     max_secs: u64,
     preview: bool,
 ) {
+    play_alarm_ringtone_until(app, ringtone_id, custom_tones, max_secs, preview, || true);
+}
+
+/// Seperti `play_alarm_ringtone`, namun langsung berhenti begitu `keep_alive()` menjadi false.
+/// Saat bukan pratinjau, sampel ikut dikirim ke `Voice.echo` agar AEC telinga tetap bekerja.
+pub fn play_alarm_ringtone_until<F>(
+    app: &AppHandle,
+    ringtone_id: &str,
+    custom_tones: &[crate::settings::CustomRingtone],
+    max_secs: u64,
+    preview: bool,
+    keep_alive: F,
+) where
+    F: Fn() -> bool,
+{
     let s = app.state::<SettingsStore>().get();
-    if s.voice_volume == 0 {
+    if s.voice_volume == 0 || !keep_alive() {
         return;
     }
     let gen = if preview {
@@ -369,11 +384,17 @@ pub fn play_alarm_ringtone(
     let clamped_secs = max_secs.clamp(1, 15);
     let deadline = Instant::now() + Duration::from_secs(clamped_secs);
     let alive = || {
-        Instant::now() < deadline && (!preview || ALARM_PREVIEW_GEN.load(Ordering::SeqCst) == gen)
+        keep_alive()
+            && Instant::now() < deadline
+            && (!preview || ALARM_PREVIEW_GEN.load(Ordering::SeqCst) == gen)
     };
+    if !alive() {
+        return;
+    }
     let volume = (s.voice_volume as f32 / 100.0 * 0.55).clamp(0.0, 1.0);
     let voice_state = app.state::<Voice>();
     let _play_guard = PlayGuard::acquire(&voice_state);
+    let echo = (!preview).then_some(&voice_state.echo);
 
     let mut played_custom = false;
     if let Some(path) = ringtone_id
@@ -382,11 +403,12 @@ pub fn play_alarm_ringtone(
         .map(|t| Path::new(&t.path))
         .filter(|p| p.is_file())
     {
-        played_custom = play_custom_audio_file(path, volume, s.voice_volume, clamped_secs, &alive);
+        played_custom =
+            play_custom_audio_file(path, volume, s.voice_volume, clamped_secs, &alive, echo);
     }
     if !played_custom && alive() {
         let (samples, rate) = alarm_ringtone_samples(ringtone_id);
-        if let Err(e) = play(&samples, rate, volume, &alive, None) {
+        if let Err(e) = play(&samples, rate, volume, &alive, echo) {
             log::debug!("alarm ringtone: {e}");
         }
     }
@@ -407,6 +429,7 @@ fn play_custom_audio_file(
     volume_pct: u8,
     max_secs: u64,
     alive: &impl Fn() -> bool,
+    echo: Option<&Mutex<Option<EchoSource>>>,
 ) -> bool {
     const MAX_WAV_BYTES: u64 = 32 * 1024 * 1024;
     let ext = path
@@ -426,7 +449,7 @@ fn play_custom_audio_file(
         else {
             return false;
         };
-        return play(&samples, rate, volume, alive, None).is_ok();
+        return play(&samples, rate, volume, alive, echo).is_ok();
     }
     #[cfg(windows)]
     {

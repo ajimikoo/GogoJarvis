@@ -65,6 +65,17 @@ pub struct NotificationBanner {
     pub icon: Option<std::sync::Arc<crate::island::Artwork>>,
 }
 
+/// Alarm yang sedang berbunyi di Dynamic Island (dapat diklik untuk dihentikan).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlarmRinging {
+    pub id: crate::alarm::RingSessionId,
+    pub title: String,
+    pub body: String,
+    pub en: bool,
+    pub attempt: u8,
+    pub total: u8,
+}
+
 /// Progress unduhan aktif (model AI, suara Piper, atau pembaruan) untuk ring progres pulau.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadNotice {
@@ -426,6 +437,8 @@ pub struct Model {
     pub volume_hud: Option<VolumeHud>,
     /// Notifikasi Windows aktif yang sedang ditampilkan di pulau.
     pub notification: Option<NotificationBanner>,
+    /// Alarm aktif yang sedang berbunyi hingga dihentikan atau selesai diulang.
+    pub alarm_ringing: Option<AlarmRinging>,
     /// Ring unduhan model / update aktif.
     pub download: Option<DownloadNotice>,
     /// Pengingat jadwal rapat terdekat dari kalender iCal.
@@ -476,6 +489,7 @@ impl Default for Model {
             lyrics: None,
             volume_hud: None,
             notification: None,
+            alarm_ringing: None,
             download: None,
             calendar: None,
             stopwatch: StopwatchState::default(),
@@ -552,6 +566,20 @@ pub fn set_timer(timer: Option<IslandTimer>) {
     if !same {
         update(|m| m.timer = timer);
     }
+}
+
+/// Perbarui status alarm yang sedang berbunyi di Dynamic Island.
+pub fn set_alarm_ringing(alarm: Option<AlarmRinging>) {
+    let same = model().lock().unwrap().alarm_ringing == alarm;
+    if !same {
+        update(|m| m.alarm_ringing = alarm);
+    }
+}
+
+/// Hentikan alarm yang sedang berbunyi berdasarkan ID sesi bunyi (dari tombol Hentikan di pulau).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stop_alarm_ringing(id: crate::alarm::RingSessionId) {
+    crate::alarm::stop_ringing_id(id);
 }
 
 static MODEL: OnceLock<Mutex<Model>> = OnceLock::new();

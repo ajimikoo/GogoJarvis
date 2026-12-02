@@ -116,6 +116,26 @@ impl Lang {
     }
 }
 
+fn is_bare_alarm_stop(text: &str) -> bool {
+    matches!(
+        intent::normalize(text).as_str(),
+        "berhenti"
+            | "hentikan"
+            | "hentiin"
+            | "stop"
+            | "diam"
+            | "matikan"
+            | "matiin"
+            | "sudah"
+            | "cukup"
+            | "dismiss"
+            | "silence"
+            | "stop it"
+            | "turn off"
+            | "turn it off"
+    )
+}
+
 /// Jalankan perintah. `pending` = aksi berisiko yang sedang menunggu "ya".
 pub fn handle(
     text: &str,
@@ -124,6 +144,11 @@ pub fn handle(
     alive: &dyn Fn() -> bool,
 ) -> Outcome {
     let mut intent = intent::parse(text, &settings.commands);
+    let stop_token = crate::alarm::recent_stop_token();
+    if pending.is_none() && is_bare_alarm_stop(text) && crate::alarm::stop_or_ack_recent_ringing() {
+        let l = Lang(settings.language == "en");
+        return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm");
+    }
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
     // yang tidak dikenal, seluruh kalimat dianggap tidak dikenal (bukan digabung jadi
@@ -147,6 +172,9 @@ pub fn handle(
             | Intent::Remember(_)
             | Intent::Weather(_)
             | Intent::CopyText(_)
+            | Intent::VolumeUp(_)
+            | Intent::VolumeDown(_)
+            | Intent::VolumeSet(_)
             | Intent::BrightnessUp(_)
             | Intent::BrightnessDown(_)
             | Intent::BrightnessSet(_) => !has_sequence_joiner(text),
@@ -161,9 +189,20 @@ pub fn handle(
                     intent = Intent::Unknown;
                 }
             }
-            Some(CompoundPlan::All(steps)) => return run_steps(steps, settings, alive),
+            Some(CompoundPlan::All(steps)) => {
+                let has_stop_step = steps.iter().any(|s| matches!(s, Intent::StopAlarmRing));
+                let out = run_steps(steps, settings, alive);
+                if alive() && !has_stop_step {
+                    crate::alarm::clear_recently_stopped_if(stop_token);
+                }
+                return out;
+            }
             Some(CompoundPlan::Mixed { local, remainder }) if !keep_single => {
+                let has_stop_step = local.iter().any(|s| matches!(s, Intent::StopAlarmRing));
                 let mut out = run_steps(local, settings, alive);
+                if alive() && !has_stop_step {
+                    crate::alarm::clear_recently_stopped_if(stop_token);
+                }
                 if out.confirm.is_none() && out.after.is_none() {
                     out.remainder = Some(remainder);
                 }
@@ -175,6 +214,9 @@ pub fn handle(
 
     if !alive() {
         return Outcome::default();
+    }
+    if !matches!(intent, Intent::StopAlarmRing) {
+        crate::alarm::clear_recently_stopped_if(stop_token);
     }
     if let Some(waiting) = pending {
         let confirm_send = matches!(waiting, Intent::SendMessageConfirmed { .. })
@@ -569,6 +611,17 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
             };
             reply.with_action(format!("Volume −{amount}"))
         }
+        Intent::VolumeSet(target) => match system::set_volume(target) {
+            Ok(level) => {
+                let msg = if l.0 {
+                    format!("Volume set to {level} percent.")
+                } else {
+                    format!("Volume diatur ke {level} persen.")
+                };
+                Outcome::say(msg).with_action(format!("Volume · {level}%"))
+            }
+            Err(e) => Outcome::say(e),
+        },
         Intent::Mute => {
             system::press(Key::Mute, 1);
             say("mute", &[])
@@ -651,6 +704,7 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
         }
         Intent::ListAlarms => list_alarms(l),
         Intent::CancelAlarm(filter) => cancel_alarms(filter.as_deref(), l),
+        Intent::StopAlarmRing => stop_alarm_ring(l),
         Intent::Type(text) if text.trim().is_empty() => {
             Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
         }
@@ -1228,12 +1282,28 @@ fn list_alarms(l: &Lang) -> Outcome {
     Outcome::say(reply).with_action("Alarm")
 }
 
+fn stop_alarm_ring(l: &Lang) -> Outcome {
+    if crate::alarm::stop_or_ack_recent_ringing() {
+        Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm")
+    } else {
+        Outcome::say(l.t(
+            "Tidak ada alarm yang sedang berbunyi.",
+            "No alarm is currently ringing.",
+        ))
+        .with_action("Alarm")
+    }
+}
+
 fn cancel_alarms(filter: Option<&str>, l: &Lang) -> Outcome {
+    let stopped = filter.is_none() && crate::alarm::stop_ringing();
     let n = match crate::alarm::cancel(filter) {
         Ok(n) => n,
         Err(e) => return Outcome::say(e),
     };
     if n == 0 {
+        if stopped {
+            return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm");
+        }
         return Outcome::say(l.t(
             "Tidak ada alarm yang cocok untuk dibatalkan.",
             "No matching alarm to cancel.",
@@ -1516,5 +1586,21 @@ mod tests {
         let ask = handle("kirim pesan ke Alvin", &s, None, &|| true);
         assert!(ask.reply.contains("Alvin"));
         assert!(ask.reply.contains("Pesan apa"));
+    }
+
+    #[test]
+    fn stop_alarm_ring_does_not_touch_scheduled_alarms() {
+        let s = Settings::default();
+        let tok = crate::alarm::recent_stop_token();
+        crate::alarm::clear_recently_stopped_if(tok);
+
+        let single = handle("matikan alarmnya", &s, None, &|| true);
+        assert!(!single.unknown);
+        assert_eq!(single.action.as_deref(), Some("Alarm"));
+        assert!(single.reply.contains("sedang berbunyi"));
+
+        let combo = handle("matikan alarmnya dan cek alarm", &s, None, &|| true);
+        assert!(!combo.unknown);
+        assert!(combo.reply.contains("sedang berbunyi"));
     }
 }

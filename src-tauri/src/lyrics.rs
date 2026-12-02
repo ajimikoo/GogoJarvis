@@ -119,11 +119,11 @@ pub fn on_track(media: Option<&NowPlaying>, enabled: bool) {
     });
 }
 
-/// Pilih baris lirik (sebelumnya, aktif, berikutnya) untuk posisi lagu `pos_ms`.
-pub fn active_window(
+/// Pilih `(indeks_aktif, sebelumnya, aktif, berikutnya_berindeks)` untuk posisi lagu `pos_ms`.
+pub fn active_window_indexed(
     lines: &[LyricLine],
     pos_ms: u64,
-) -> Option<(Option<&str>, &str, Option<&str>)> {
+) -> Option<(usize, Option<&str>, &str, Option<(usize, &str)>)> {
     let idx = lines.partition_point(|l| l.time_ms <= pos_ms);
     if idx == 0 {
         return None;
@@ -140,9 +140,19 @@ pub fn active_window(
         .map(|l| l.text.as_str());
     let next = lines[cur_idx + 1..]
         .iter()
-        .find(|l| !l.text.is_empty())
-        .map(|l| l.text.as_str());
-    Some((prev, current, next))
+        .enumerate()
+        .find(|(_, l)| !l.text.is_empty())
+        .map(|(off, l)| (cur_idx + 1 + off, l.text.as_str()));
+    Some((cur_idx, prev, current, next))
+}
+
+/// Pilih baris lirik (sebelumnya, aktif, berikutnya) untuk posisi lagu `pos_ms`.
+pub fn active_window(
+    lines: &[LyricLine],
+    pos_ms: u64,
+) -> Option<(Option<&str>, &str, Option<&str>)> {
+    active_window_indexed(lines, pos_ms)
+        .map(|(_, prev, cur, next)| (prev, cur, next.map(|(_, t)| t)))
 }
 
 /// Bersihkan judul lagu dari tag umum YouTube/platform lain.
@@ -485,6 +495,15 @@ mod tests {
         assert_eq!(
             active_window(&lines, 26_000),
             Some((Some("Baris dua"), "Baris ulang", None))
+        );
+        // Baris teks yang sama pada waktu berbeda tetap memiliki indeks berbeda.
+        assert_eq!(
+            active_window_indexed(&lines, 11_000),
+            Some((1, Some("Baris satu"), "Baris ulang", Some((2, "Baris dua"))))
+        );
+        assert_eq!(
+            active_window_indexed(&lines, 26_000),
+            Some((4, Some("Baris dua"), "Baris ulang", None))
         );
     }
 

@@ -160,6 +160,7 @@ pub fn talk_now(app: &AppHandle) {
     if !app.state::<SettingsStore>().get().jarvis_enabled || assistant.is_muted() {
         return;
     }
+    crate::alarm::stop_ringing();
     let interrupted = assistant.is_busy();
     app.state::<Ear>().arm();
     listening(app, "");
@@ -183,6 +184,9 @@ pub fn talk_from_island(app: &AppHandle) {
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
 pub fn listening(app: &AppHandle, heard: &str) {
+    if heard.is_empty() {
+        crate::alarm::stop_ringing();
+    }
     let assistant = app.state::<Assistant>();
     assistant.dictating.store(false, Ordering::SeqCst);
     assistant.next_generation();
@@ -629,13 +633,6 @@ pub fn say(app: &AppHandle, message: &str) {
     let (gen, reply) = begin_say(app, message);
     let app = app.clone();
     std::thread::spawn(move || finish_say(&app, gen, &reply));
-}
-
-/// Tampilkan dan ucapkan pesan singkat secara berurutan hingga selesai (atau terpotong sesi baru).
-/// Dipakai pemantau alarm agar pengingat yang jatuh berdekatan tidak saling memotong.
-pub fn say_blocking(app: &AppHandle, message: &str) {
-    let (gen, reply) = begin_say(app, message);
-    finish_say(app, gen, &reply);
 }
 
 fn begin_say(app: &AppHandle, message: &str) -> (u64, String) {
