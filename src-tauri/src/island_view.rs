@@ -1216,7 +1216,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | MOUSE_LEAVE
             | WM_LBUTTONDOWN
             | WM_LBUTTONUP
-            | WM_RBUTTONUP
     ) {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
@@ -1424,10 +1423,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let x = (lp.0 & 0xffff) as i16 as f32 / scale;
             let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
             view.click(x, y);
-            LRESULT(0)
-        }
-        WM_RBUTTONUP => {
-            view.show_context_menu();
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -2778,8 +2773,7 @@ impl View {
         }
         if self.scene.mode == Mode::Player {
             if let Some((r, duration)) = self.hit.seek_area {
-                let over_bar = Self::point_in_rect(x, ly, r) || ly >= r.top - 10.0;
-                if over_bar && duration > 0 {
+                if Self::point_in_rect(x, ly, r) && duration > 0 {
                     let cur = self.scene.position_at(Instant::now());
                     let step_ms: i64 = if delta >= 0 { 5_000 } else { -5_000 };
                     let target = (cur as i64 + step_ms).clamp(0, duration as i64) as u64;
@@ -2802,7 +2796,7 @@ impl View {
                 self.wheel_accum %= 120;
                 let step = notches as f32 * 4.0;
                 if let Some((pct, muted)) = crate::audio_out::adjust_master_volume(step) {
-                    if self.scene.model.hardware_hud_enabled {
+                    if self.scene.model.hardware_hud_enabled && !self.scene.mode.is_media() {
                         overlay::show_hud(HudKind::Volume {
                             percent: pct,
                             muted,
@@ -2832,150 +2826,6 @@ impl View {
             }
         }
         self.prev_battery = cur;
-    }
-
-    fn patch_setting(&self, key: &str, value: serde_json::Value) {
-        if let Some(app) = APP.get() {
-            let mut patch = serde_json::Map::new();
-            patch.insert(key.to_string(), value);
-            if let Err(e) = crate::commands::save_settings(app.clone(), patch) {
-                log::warn!("pulau: gagal menyimpan setelan {key}: {e}");
-            }
-        }
-    }
-
-    fn show_context_menu(&mut self) {
-        // SAFETY: popup menu Win32 dibuat dan langsung dibersihkan di thread UI pulau.
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else {
-                return;
-            };
-            let m = &self.scene.model;
-            let append = |id: usize, txt: &str, flags: MENU_ITEM_FLAGS| {
-                let wide: Vec<u16> = txt.encode_utf16().chain(Some(0)).collect();
-                let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
-            };
-            append(
-                101,
-                if self.hub_pinned {
-                    "Tutup Hub Kontrol"
-                } else {
-                    "Buka Hub Kontrol"
-                },
-                MF_STRING,
-            );
-            if m.shelf_enabled {
-                append(
-                    102,
-                    if m.shelf_open {
-                        "Tutup Rak Drop"
-                    } else {
-                        "Buka Rak Drop"
-                    },
-                    MF_STRING,
-                );
-            }
-            append(
-                103,
-                if m.stopwatch.active {
-                    if m.stopwatch.paused {
-                        "Lanjutkan Stopwatch"
-                    } else {
-                        "Jeda Stopwatch"
-                    }
-                } else {
-                    "Mulai Stopwatch"
-                },
-                MF_STRING,
-            );
-            if m.stopwatch.active {
-                append(104, "Reset Stopwatch", MF_STRING);
-            }
-            append(1000, "", MF_SEPARATOR);
-            append(
-                105,
-                if m.style == IslandStyle::Notch {
-                    "Ganti ke Kapsul Melayang"
-                } else {
-                    "Ganti ke Notch Menempel"
-                },
-                MF_STRING,
-            );
-            if m.jarvis_enabled {
-                append(
-                    106,
-                    if m.jarvis_mic_muted {
-                        "Aktifkan Mikrofon Jarvis"
-                    } else {
-                        "Bisukan Mikrofon Jarvis"
-                    },
-                    MF_STRING,
-                );
-                append(107, "Bicara dengan Jarvis", MF_STRING);
-            }
-            append(1001, "", MF_SEPARATOR);
-            append(108, "Buka Pengaturan", MF_STRING);
-            append(109, "Matikan Dynamic Island", MF_STRING);
-
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(self.hwnd);
-            let cmd = TrackPopupMenuEx(
-                menu,
-                (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY).0,
-                pt.x,
-                pt.y,
-                self.hwnd,
-                None,
-            );
-            let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            let _ = DestroyMenu(menu);
-
-            match cmd.0 {
-                101 => {
-                    self.hub_pinned = !self.hub_pinned;
-                    self.on_model();
-                }
-                102 => {
-                    overlay::set_shelf_open(!m.shelf_open);
-                    self.on_model();
-                }
-                103 => {
-                    overlay::stopwatch_toggle();
-                    self.on_model();
-                }
-                104 => {
-                    overlay::stopwatch_stop();
-                    self.on_model();
-                }
-                105 => {
-                    let val = if m.style == IslandStyle::Notch {
-                        "capsule"
-                    } else {
-                        "notch"
-                    };
-                    self.patch_setting("island_style", serde_json::json!(val));
-                }
-                106 => {
-                    let next = !m.jarvis_mic_muted;
-                    if let Some(app) = APP.get() {
-                        let _ = crate::tray::set_muted(app, next);
-                    }
-                }
-                107 => {
-                    if let Some(app) = APP.get() {
-                        crate::assistant::talk_from_island(app);
-                    }
-                }
-                108 => {
-                    if let Some(app) = APP.get() {
-                        crate::windows::show_settings(app);
-                    }
-                }
-                109 => self.patch_setting("island_enabled", serde_json::json!(false)),
-                _ => {}
-            }
-        }
     }
 
     fn ensure_gfx(&mut self) -> Result<&mut Gfx> {
