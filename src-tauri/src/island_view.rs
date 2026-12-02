@@ -3423,7 +3423,7 @@ impl View {
         if self.gfx.is_none() {
             self.gfx = Some(Gfx::new(self.hwnd, self.window_dpi())?);
         }
-        Ok(self.gfx.as_mut().expect("gfx"))
+        self.gfx.as_mut().ok_or_else(Error::empty)
     }
 
     fn measure_mini_width(
@@ -3577,7 +3577,7 @@ impl View {
     fn draw_inner(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
         let split = self.active_split();
         let split_active = split.is_some();
-        let g = self.gfx.as_mut().expect("gfx");
+        let g = self.gfx.as_mut().ok_or_else(Error::empty)?;
         let dc = g.dc.clone();
         let p = Painter {
             dc: &dc,
@@ -3592,13 +3592,17 @@ impl View {
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let size = (style, w, h, r, split_active);
-        if !g.shape.as_ref().is_some_and(|shape| shape.size == size) {
-            g.shape = Some(IslandShape {
-                size,
-                geometry: p.island_shape(style, x0, x1, h, r, split_active)?,
-            });
-        }
-        let shape = g.shape.as_ref().expect("bentuk pulau").geometry.clone();
+        let shape = match g.shape.as_ref().filter(|shape| shape.size == size) {
+            Some(shape) => shape.geometry.clone(),
+            None => {
+                let geometry = p.island_shape(style, x0, x1, h, r, split_active)?;
+                g.shape = Some(IslandShape {
+                    size,
+                    geometry: geometry.clone(),
+                });
+                geometry
+            }
+        };
         // Saat mengecil jadi garis, latar hitam memudar habis sehingga yang tersisa hanya
         // garis tipis (sama untuk Notch dan Capsule, sesuai mockup).
         let solid = backdrop_alpha(h);
@@ -3983,39 +3987,44 @@ impl Gfx {
                 }
             }
             Mode::Mini | Mode::Player => {
-                let media = media.expect("media").clone();
+                let Some(media) = media.cloned() else {
+                    return Ok(None);
+                };
                 let has_lyrics = lyrics_active && scene.model.lyrics.is_some();
                 if reveal < 1.0 {
-                    let (mini_w, mini_right) = mini_metrics.expect("ukuran mini");
-                    let live_mini_w = if scene.mode == Mode::Mini {
-                        frame.width.max(MINI_MIN_WIDTH)
-                    } else {
-                        mini_w
-                    };
-                    let mini = Painter {
-                        opacity: frame.opacity * (1.0 - reveal),
-                        ..p
-                    };
-                    mini.mini(
-                        &media,
-                        self.mini_label.as_ref().expect("label"),
-                        live_mini_w,
-                        mini_right,
-                        (
-                            lyric_win.map(|(_, _, cur, _)| cur),
-                            prev_lyrics.cur,
-                            frame.lyric_ease,
-                            frame.lyric_dir,
-                        ),
-                        frame.inline_vol,
-                        &mut scene.text.mini_lyric,
-                        scene.model.clock,
-                        frame.clock_now,
-                        &mut scene.text.clock,
-                        frame.battery.filter(|_| scene.model.battery),
-                        &mut scene.text.battery_pct,
-                        t,
-                    )?;
+                    if let (Some((mini_w, mini_right)), Some(label)) =
+                        (mini_metrics, self.mini_label.as_ref())
+                    {
+                        let live_mini_w = if scene.mode == Mode::Mini {
+                            frame.width.max(MINI_MIN_WIDTH)
+                        } else {
+                            mini_w
+                        };
+                        let mini = Painter {
+                            opacity: frame.opacity * (1.0 - reveal),
+                            ..p
+                        };
+                        mini.mini(
+                            &media,
+                            label,
+                            live_mini_w,
+                            mini_right,
+                            (
+                                lyric_win.map(|(_, _, cur, _)| cur),
+                                prev_lyrics.cur,
+                                frame.lyric_ease,
+                                frame.lyric_dir,
+                            ),
+                            frame.inline_vol,
+                            &mut scene.text.mini_lyric,
+                            scene.model.clock,
+                            frame.clock_now,
+                            &mut scene.text.clock,
+                            frame.battery.filter(|_| scene.model.battery),
+                            &mut scene.text.battery_pct,
+                            t,
+                        )?;
+                    }
                 }
                 if reveal > 0.0 {
                     let player = Painter {
@@ -4091,6 +4100,26 @@ impl Gfx {
         show_battery: bool,
         text: &mut AssistantLayouts,
     ) -> Result<(f32, MiniRightLayout)> {
+        let clock_w = if show_clock {
+            let now_txt = clock_now.format("%H:%M").to_string();
+            Some(
+                text.clock
+                    .get(
+                        &self.dw,
+                        &now_txt,
+                        12.0,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        56.0,
+                        false,
+                    )?
+                    .text
+                    .w,
+            )
+        } else {
+            None
+        };
+        let track_right = mini_right_layout(clock_w, show_battery, true);
+        self.load_mini_label(media, mini_max_text_width(track_right))?;
         if let Some(line) = active_lyric {
             // Mode lirik menyembunyikan wave kanan supaya baris panjang tidak sempit/terpotong.
             let right = mini_right_layout(None, false, false);
@@ -4112,29 +4141,8 @@ impl Gfx {
                 right,
             ));
         }
-        let clock_w = if show_clock {
-            let now_txt = clock_now.format("%H:%M").to_string();
-            Some(
-                text.clock
-                    .get(
-                        &self.dw,
-                        &now_txt,
-                        12.0,
-                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                        56.0,
-                        false,
-                    )?
-                    .text
-                    .w,
-            )
-        } else {
-            None
-        };
-        let right = mini_right_layout(clock_w, show_battery, true);
-        let max_text_w = mini_max_text_width(right);
-        self.load_mini_label(media, max_text_w)?;
-        let content_w = self.mini_label.as_ref().expect("label").text.w;
-        Ok((mini_width(content_w, right), right))
+        let content_w = self.mini_label.as_ref().map_or(0.0, |l| l.text.w);
+        Ok((mini_width(content_w, track_right), track_right))
     }
 
     fn load_mini_label(&mut self, media: &NowPlaying, max_w: f32) -> Result<()> {
@@ -4219,7 +4227,7 @@ impl Gfx {
                 None,
                 None,
             )?;
-            let d3d = d3d.expect("d3d11");
+            let d3d = d3d.ok_or_else(Error::empty)?;
             let dxgi: IDXGIDevice = d3d.cast()?;
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -4359,34 +4367,37 @@ impl LayoutSlot {
             width,
             wrap,
         };
-        if !self
+        let cache_hit = self
             .0
             .as_ref()
-            .is_some_and(|entry| entry.value == value && entry.style == style)
-        {
-            self.0 = Some(CachedText {
+            .is_some_and(|entry| entry.value == value && entry.style == style);
+        if !cache_hit {
+            let created = CachedText {
                 text: Text::new(dw, value, &style)?,
                 value: value.to_owned(),
                 style,
                 dim: None,
-            });
+            };
+            return Ok(self.0.insert(created));
         }
-        Ok(self.0.as_mut().expect("layout"))
+        self.0.as_mut().ok_or_else(Error::empty)
     }
 }
 
 impl CachedText {
     fn dim_unspoken(&mut self, p: &Painter<'_>, shown: usize) -> Result<()> {
-        if self.dim.is_none() {
-            let opaque = Painter { opacity: 1.0, ..*p };
-            self.dim = Some(DimmedReply {
-                brush: opaque.brush(WHITE, 0.38)?,
-                opacity: 1.0,
-                shown: None,
-                start: self.value.encode_utf16().count() as u32,
-            });
-        }
-        let dim = self.dim.as_mut().expect("brush balasan");
+        let dim = match self.dim.as_mut() {
+            Some(d) => d,
+            None => {
+                let opaque = Painter { opacity: 1.0, ..*p };
+                self.dim.insert(DimmedReply {
+                    brush: opaque.brush(WHITE, 0.38)?,
+                    opacity: 1.0,
+                    shown: None,
+                    start: self.value.encode_utf16().count() as u32,
+                })
+            }
+        };
         if dim.opacity != p.opacity {
             // SAFETY: brush dan layout dimiliki scene yang sama dan memakai device aktif.
             unsafe { dim.brush.SetOpacity(p.opacity) };

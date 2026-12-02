@@ -176,7 +176,7 @@ fn ring_ctrl() -> &'static RingCtrl {
     RING_CTRL.get_or_init(RingCtrl::default)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub fn is_ringing() -> bool {
     ring_ctrl().is_active()
 }

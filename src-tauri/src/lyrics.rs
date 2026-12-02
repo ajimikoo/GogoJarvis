@@ -119,11 +119,11 @@ pub fn on_track(media: Option<&NowPlaying>, enabled: bool) {
     });
 }
 
+/// Jendela lirik aktif terindeks: `(indeks_aktif, sebelumnya, aktif, berikutnya_berindeks)`.
+pub type IndexedLyricWindow<'a> = (usize, Option<&'a str>, &'a str, Option<(usize, &'a str)>);
+
 /// Pilih `(indeks_aktif, sebelumnya, aktif, berikutnya_berindeks)` untuk posisi lagu `pos_ms`.
-pub fn active_window_indexed(
-    lines: &[LyricLine],
-    pos_ms: u64,
-) -> Option<(usize, Option<&str>, &str, Option<(usize, &str)>)> {
+pub fn active_window_indexed(lines: &[LyricLine], pos_ms: u64) -> Option<IndexedLyricWindow<'_>> {
     let idx = lines.partition_point(|l| l.time_ms <= pos_ms);
     if idx == 0 {
         return None;
