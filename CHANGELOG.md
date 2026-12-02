@@ -3,6 +3,28 @@
 Catatan perubahan GogoJarvis, versi terbaru di atas. Bagian versi di file ini juga dipakai
 sebagai catatan rilis di GitHub.
 
+## 0.14.1
+### Perbaikan
+- Menyamakan seluruh layout Dynamic Island (Idle, Hub, Player, Timer, Calendar, Download, HUD Peek, Drop Shelf) agar presisi sesuai desain Apple-style.
+- Menyempurnakan ekstraksi warna adaptif sampul album dengan agregasi 12 bucket hue serta peningkatan kontras.
+
+### Bug fix
+- Memperbaiki tombol `×` pada Drop Shelf agar selalu bisa diklik untuk menutup rak.
+- Memperbaiki kedipan/getar saat mengarahkan kursor dari mode siaga ke Hub.
+
+## 0.14.0
+### Baru
+- Memperbarui tampilan Dynamic Island bergaya Apple: latar hitam murni, animasi **Spring Physics**, **Split Live Activity**, **Drop Shelf**, serta indikator privasi kamera/mikrofon.
+- Menambahkan pintasan kontrol utama **Dynamic Island** dan **Jarvis** di bagian paling atas menu **Pengaturan**, serta mengaktifkan jam dan baterai sebagai bawaan.
+
+## 0.13.0
+### Perbaikan
+- Membisukan mikrofon Jarvis secara bawaan saat aplikasi dibuka dan menampilkan status ikon mikrofon di menu tray.
+
+## 0.12.0
+### Perbaikan
+- Menyederhanakan deteksi drag-and-drop dan fokus jendela agar Dynamic Island tetap responsif di berbagai aplikasi.
+
 ## 0.11.1
 ### Perbaikan
 - Memperbesar ikon aplikasi di taskbar, menu tray, dan header **Pengaturan** agar sejajar dengan aplikasi lain.

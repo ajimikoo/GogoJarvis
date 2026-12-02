@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Timelike};
+use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
 use windows::core::{w, Error, IUnknown, Interface, Ref, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -564,7 +564,6 @@ const WHITE: u32 = 0xffffff;
 /// Aksen Cobalt merek & maskot Gogo-Sprout.
 const COBALT: u32 = mascot::COBALT;
 const COBALT_PILL: u32 = mascot::COBALT_DEEP;
-const COBALT_TEXT: u32 = mascot::COBALT_LIGHT;
 const APPLE_GREEN: u32 = 0x30D158;
 const APPLE_AMBER: u32 = 0xFF9F0A;
 const APPLE_RED: u32 = 0xFF453A;
@@ -832,7 +831,6 @@ enum HitAction {
     MediaNext,
     OutputMenu,
     OutputCycle,
-    OutputDevice(usize),
     HubMic,
     HubTalk,
     HubSettings,
@@ -2631,14 +2629,6 @@ impl View {
                 }
                 self.on_model();
             }
-            HitAction::OutputDevice(idx) => {
-                if let Some(dev) = self.output_devices.get(idx) {
-                    let _ = crate::audio_out::set_default_device(&dev.id);
-                    self.output_devices = crate::audio_out::list_render_devices();
-                }
-                self.show_output_menu = false;
-                self.on_model();
-            }
             HitAction::HubMic => {
                 if self.scene.model.jarvis_enabled {
                     let next = !self.scene.model.jarvis_mic_muted;
@@ -2742,6 +2732,7 @@ impl View {
             }
             HitAction::OutputCycle => {
                 let _ = crate::audio_out::cycle_output();
+                self.output_devices = crate::audio_out::list_render_devices();
                 self.on_model();
             }
             HitAction::NotifyClose | HitAction::UpdateInstall | HitAction::UpdateLater => {}
@@ -3350,16 +3341,18 @@ impl Gfx {
                                 false,
                             )?
                             .text;
-                        let col = if info.plugged_in {
-                            APPLE_GREEN
-                        } else if info.percent.is_some_and(|p| p <= 20) {
-                            APPLE_RED
+                        let col = if info.percent.is_some_and(|p| p <= 20) {
+                            APPLE_AMBER
                         } else {
-                            WHITE
+                            APPLE_GREEN
                         };
                         p.draw_text(pct, cursor - pct.w, (h - pct.h) / 2.0 - 0.5, col, 0.94)?;
-                        p.icon_bolt(cursor - pct.w - 7.0, cy, 4.2, col, 0.96)?;
-                        cursor -= pct.w + 20.0;
+                        if info.plugged_in {
+                            p.icon_bolt(cursor - pct.w - 7.0, cy, 4.2, col, 0.96)?;
+                            cursor -= pct.w + 20.0;
+                        } else {
+                            cursor -= pct.w + 8.0;
+                        }
                     }
                     if show_clock {
                         let now_txt = frame.clock_now.format("%H:%M").to_string();
@@ -3464,6 +3457,7 @@ impl Gfx {
                         output_devices,
                         hit,
                         frame.hover_btn,
+                        t,
                     )?;
                     if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
                         hit.buttons.clear();
@@ -4449,22 +4443,52 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn icon_wave_static(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
+        let heights = [2.2_f32, 5.4, 3.8, 6.8];
+        for (i, hh) in heights.iter().enumerate() {
+            let bx = cx - 5.4 + i as f32 * 3.6;
+            self.fill_round([bx - 1.0, cy - hh, bx + 1.0, cy + hh], 1.0, hex, alpha)?;
+        }
+        Ok(())
+    }
+
     fn icon_waveform(&self, cx: f32, cy: f32, hex: u32, playing: bool, t: f32) -> Result<()> {
         let periods = [0.68, 0.52, 0.60, 0.74];
         let delays = [0.0, 0.22, 0.48, 0.14];
+        let idle_hh = [2.4_f32, 4.8, 3.4, 4.8];
         for i in 0..4 {
-            let bx = cx - 6.0 + i as f32 * 4.0;
-            let amp = if playing {
-                0.28 + 0.72 * wave(t, periods[i], delays[i])
+            let bx = cx - 5.4 + i as f32 * 3.6;
+            let hh = if playing {
+                (6.5 * (0.28 + 0.72 * wave(t, periods[i], delays[i]))).max(1.8)
             } else {
-                0.22
+                idle_hh[i]
             };
-            let hh = (6.5 * amp).max(1.4);
             self.fill_round(
-                [bx - 1.1, cy - hh, bx + 1.1, cy + hh],
-                1.1,
-                hex,
-                if playing { 0.96 } else { 0.42 },
+                [bx - 1.0, cy - hh, bx + 1.0, cy + hh],
+                1.0,
+                if playing { hex } else { WHITE },
+                if playing { 0.96 } else { 0.45 },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn icon_waveform_5(&self, cx: f32, cy: f32, hex: u32, playing: bool, t: f32) -> Result<()> {
+        let periods = [0.66, 0.52, 0.60, 0.72, 0.56];
+        let delays = [0.0, 0.22, 0.45, 0.14, 0.34];
+        let idle_hh = [2.6_f32, 5.2, 3.6, 5.2, 2.6];
+        for i in 0..5 {
+            let bx = cx - 6.4 + i as f32 * 3.2;
+            let hh = if playing {
+                (7.2 * (0.28 + 0.72 * wave(t, periods[i], delays[i]))).max(2.0)
+            } else {
+                idle_hh[i]
+            };
+            self.fill_round(
+                [bx - 1.0, cy - hh, bx + 1.0, cy + hh],
+                1.0,
+                if playing { hex } else { WHITE },
+                if playing { 0.96 } else { 0.40 },
             )?;
         }
         Ok(())
@@ -4959,20 +4983,12 @@ impl Painter<'_> {
         let x0 = (WIN_W - HUB_WIDTH) / 2.0;
         let x1 = x0 + HUB_WIDTH;
         let cy = 32.0;
-        // Tombol Gogo kiri: posisi mengikuti Place::dx = 30, cy = 32.
+        // Area klik Gogo kiri: posisi mengikuti Place::dx = 30, cy = 32 (tanpa lingkaran latar).
         let gogo_cx = x0 + 30.0;
-        let gogo_hover = frame.hover_btn == Some(HitAction::HubGogo);
-        self.circle(
-            gogo_cx,
-            cy,
-            18.0,
-            COBALT,
-            if gogo_hover { 0.24 } else { 0.14 },
-        )?;
         hit.buttons
             .push((gogo_cx - 18.0, cy - 18.0, 36.0, HitAction::HubGogo));
 
-        let tx = x0 + 56.0;
+        let tx = x0 + 52.0;
         let title = self.text(
             "GogoJarvis",
             13.0,
@@ -4980,90 +4996,98 @@ impl Painter<'_> {
             120.0,
             false,
         )?;
-        let date_str = clock_now.format("%a, %d %b").to_string();
-        let date_t = self.text(&date_str, 10.5, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?;
+        let day_name = match clock_now.weekday() {
+            Weekday::Mon => "Senin",
+            Weekday::Tue => "Selasa",
+            Weekday::Wed => "Rabu",
+            Weekday::Thu => "Kamis",
+            Weekday::Fri => "Jumat",
+            Weekday::Sat => "Sabtu",
+            Weekday::Sun => "Minggu",
+        };
+        let month_name = match clock_now.month() {
+            1 => "Jan",
+            2 => "Feb",
+            3 => "Mar",
+            4 => "Apr",
+            5 => "Mei",
+            6 => "Jun",
+            7 => "Jul",
+            8 => "Agu",
+            9 => "Sep",
+            10 => "Okt",
+            11 => "Nov",
+            _ => "Des",
+        };
+        let date_str = format!("{day_name}, {} {month_name}", clock_now.day());
+        let date_t = self.text(&date_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?;
         let top_t = cy - (title.h + date_t.h) / 2.0;
         self.draw_text(&title, tx, top_t, WHITE, 0.96)?;
-        self.draw_text(&date_t, tx, top_t + title.h, WHITE, 0.50)?;
+        self.draw_text(&date_t, tx, top_t + title.h, WHITE, 0.60)?;
 
         let specs = [
-            (
-                HitAction::HubMic,
-                model.jarvis_enabled,
-                if model.jarvis_mic_muted {
-                    APPLE_RED
-                } else {
-                    APPLE_GREEN
-                },
-                0.20,
-            ),
-            (HitAction::HubTalk, model.jarvis_enabled, COBALT, 0.24),
-            (HitAction::HubSettings, true, WHITE, 0.10),
+            HitAction::HubMic,
+            HitAction::HubTalk,
+            HitAction::HubSettings,
         ];
-
-        let mut cx = x1 - 16.0 - 17.0 - 2.0 * 42.0;
-        for (act, enabled, fill_hex, base_a) in specs {
+        let mut cx = x1 - 16.0 - 18.0 - 2.0 * 44.0;
+        for act in specs {
+            let enabled = act == HitAction::HubSettings || model.jarvis_enabled;
             let hovered = enabled && frame.hover_btn == Some(act);
-            let fill_a: f32 = if !enabled {
-                0.05
-            } else if hovered {
-                (base_a + 0.14_f32).min(0.45)
-            } else {
-                base_a
-            };
-            self.circle(cx, cy, 17.0, fill_hex, fill_a)?;
-            let ink_a = if enabled { 0.96 } else { 0.28 };
             match act {
-                HitAction::HubTalk => {
-                    self.icon_waveform(
-                        cx,
-                        cy,
-                        if enabled { APPLE_SKY } else { WHITE },
-                        false,
-                        frame.time,
-                    )?;
-                }
                 HitAction::HubMic => {
-                    let fg = if !enabled {
-                        WHITE
-                    } else if model.jarvis_mic_muted {
-                        APPLE_RED
+                    let live = model.jarvis_enabled && !model.jarvis_mic_muted;
+                    let (fill_hex, fill_a) = if live {
+                        (APPLE_GREEN, if hovered { 0.90 } else { 1.0 })
+                    } else if !enabled {
+                        (WHITE, 0.06)
                     } else {
-                        APPLE_GREEN
+                        (WHITE, if hovered { 0.25 } else { 0.15 })
+                    };
+                    self.circle(cx, cy, 18.0, fill_hex, fill_a)?;
+                    let (fg, ink_a) = if live {
+                        (0x000000, 1.0)
+                    } else if !enabled {
+                        (WHITE, 0.28)
+                    } else {
+                        (WHITE, 0.90)
                     };
                     self.icon_mic(cx, cy, 0.88, fg, ink_a, model.jarvis_mic_muted)?;
                 }
-                HitAction::HubSettings => self.icon_gear(cx, cy, 6.4, WHITE, 0.86)?,
+                HitAction::HubTalk => {
+                    let fill_a = if !enabled {
+                        0.12
+                    } else if hovered {
+                        0.90
+                    } else {
+                        1.0
+                    };
+                    self.circle(cx, cy, 18.0, COBALT, fill_a)?;
+                    self.icon_wave_static(cx, cy, 0x000000, if enabled { 1.0 } else { 0.35 })?;
+                }
+                HitAction::HubSettings => {
+                    self.circle(cx, cy, 18.0, WHITE, if hovered { 0.25 } else { 0.15 })?;
+                    self.icon_gear(cx, cy, 6.4, WHITE, 0.92)?;
+                }
                 _ => {}
             }
             if enabled {
-                hit.buttons.push((cx - 17.0, cy - 17.0, 34.0, act));
+                hit.buttons.push((cx - 18.0, cy - 18.0, 36.0, act));
             }
-            cx += 42.0;
+            cx += 44.0;
         }
 
-        // Garis pemisah horizontal sebelum baris status.
-        self.fill_round([x0 + 16.0, 60.0, x1 - 16.0, 60.8], 0.4, WHITE, 0.10)?;
-
-        let row_cy = 81.0;
-        self.circle(
-            x0 + 22.0,
-            row_cy,
-            3.5,
-            if model.jarvis_enabled {
-                APPLE_GREEN
-            } else {
-                WHITE
-            },
-            if model.jarvis_enabled { 0.96 } else { 0.35 },
-        )?;
-        let st_txt = if model.jarvis_enabled {
-            "Jarvis Aktif"
+        let has_priv = model.privacy_enabled && model.privacy.any_visible();
+        let row_cy = if has_priv { 74.0 } else { 80.0 };
+        let st_txt = if !model.jarvis_enabled {
+            "Jarvis nonaktif"
+        } else if !model.jarvis_mic_muted {
+            "Mic Jarvis mendengarkan"
         } else {
-            "Jarvis Nonaktif"
+            "Mic Jarvis mati (klik ikon mic)"
         };
-        let st = self.text(st_txt, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 140.0, false)?;
-        self.draw_text(&st, x0 + 32.0, row_cy - st.h / 2.0, WHITE, 0.82)?;
+        let st = self.text(st_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 210.0, false)?;
+        self.draw_text(&st, x0 + 16.0, row_cy - st.h / 2.0, WHITE, 0.60)?;
 
         let mut cursor = x1 - 16.0;
         if let Some(info) = battery {
@@ -5077,74 +5101,77 @@ impl Painter<'_> {
                 },
                 |p| format!("{p}%"),
             );
-            let pct = self.text(&pct_txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 42.0, false)?;
-            let col = if info.plugged_in {
-                APPLE_GREEN
-            } else if info.percent.is_some_and(|p| p <= 20) {
-                APPLE_RED
+            let pct = self.text(&pct_txt, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 42.0, false)?;
+            let col = if info.percent.is_some_and(|p| p <= 20) {
+                APPLE_AMBER
             } else {
-                WHITE
+                APPLE_GREEN
             };
-            self.draw_text(&pct, cursor - pct.w, row_cy - pct.h / 2.0, col, 0.92)?;
-            self.icon_bolt(cursor - pct.w - 7.0, row_cy, 4.0, col, 0.96)?;
-            cursor -= pct.w + 20.0;
+            self.draw_text(&pct, cursor - pct.w, row_cy - pct.h / 2.0, col, 0.96)?;
+            if info.plugged_in {
+                self.icon_bolt(cursor - pct.w - 7.0, row_cy, 4.0, col, 0.96)?;
+                cursor -= pct.w + 20.0;
+            } else {
+                cursor -= pct.w + 8.0;
+            }
         }
         if model.clock {
             let clk_str = clock_now.format("%H:%M").to_string();
-            let clk = self.text(&clk_str, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 56.0, false)?;
-            self.draw_text(&clk, cursor - clk.w, row_cy - clk.h / 2.0, WHITE, 0.78)?;
+            let clk = self.text(&clk_str, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 56.0, false)?;
+            self.draw_text(&clk, cursor - clk.w, row_cy - clk.h / 2.0, WHITE, 0.95)?;
         }
 
-        if model.privacy_enabled && model.privacy.any_visible() {
-            let py0 = 102.0;
-            let py1 = 130.0;
-            let pcy = 116.0;
-            self.fill_round([x0 + 16.0, py0, x1 - 16.0, py1], 10.0, WHITE, 0.08)?;
-            let mut px = x0 + 28.0;
+        if has_priv {
+            self.fill_round([x0 + 16.0, 98.0, x1 - 16.0, 98.8], 0.4, WHITE, 0.10)?;
+            let pcy = 118.0;
+            let mut px = x0 + 22.0;
+            let close_cx = x1 - 28.0;
             if model.privacy.visible_cam() {
                 self.icon_cam(px, pcy, 0.72, APPLE_GREEN, 1.0)?;
-                px += 16.0;
+                px += 14.0;
+                let cam_name = if model.privacy.cam_apps.is_empty() {
+                    "Kamera".to_string()
+                } else {
+                    model.privacy.cam_apps.join(", ")
+                };
+                let lbl = self.text(
+                    &cam_name,
+                    11.5,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    ((close_cx - 20.0 - px) / 2.0).max(20.0),
+                    false,
+                )?;
+                self.draw_text(&lbl, px, pcy - lbl.h / 2.0, WHITE, 0.90)?;
+                px += lbl.w + 12.0;
             }
             if model.privacy.visible_mic() {
                 self.icon_mic(px, pcy, 0.72, APPLE_AMBER, 1.0, false)?;
-                px += 14.0;
+                px += 12.0;
+                let mic_name = if model.privacy.mic_apps.is_empty() {
+                    "Mikrofon".to_string()
+                } else {
+                    model.privacy.mic_apps.join(", ")
+                };
+                let lbl = self.text(
+                    &mic_name,
+                    11.5,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (close_cx - 18.0 - px).max(20.0),
+                    false,
+                )?;
+                self.draw_text(&lbl, px, pcy - lbl.h / 2.0, WHITE, 0.90)?;
             }
-            let mut apps: Vec<&str> = Vec::new();
-            for a in model
-                .privacy
-                .cam_apps
-                .iter()
-                .chain(model.privacy.mic_apps.iter())
-            {
-                if !apps.contains(&a.as_str()) {
-                    apps.push(a.as_str());
-                }
-            }
-            let app_str = if apps.is_empty() {
-                "Privasi Aktif".to_string()
-            } else {
-                apps.join(", ")
-            };
-            let close_cx = x1 - 30.0;
-            let app_lbl = self.text(
-                &app_str,
-                11.0,
-                DWRITE_FONT_WEIGHT_MEDIUM,
-                (close_cx - 16.0 - px).max(20.0),
-                false,
-            )?;
-            self.draw_text(&app_lbl, px, pcy - app_lbl.h / 2.0, WHITE, 0.86)?;
             let close_hov = frame.hover_btn == Some(HitAction::PrivacyClose);
             self.circle(
                 close_cx,
                 pcy,
-                9.0,
+                12.0,
                 WHITE,
-                if close_hov { 0.22 } else { 0.12 },
+                if close_hov { 0.25 } else { 0.15 },
             )?;
-            self.icon_close_x(close_cx, pcy, 3.0, WHITE, 0.85)?;
+            self.icon_close_x(close_cx, pcy, 3.4, WHITE, 0.92)?;
             hit.buttons
-                .push((close_cx - 9.0, pcy - 9.0, 18.0, HitAction::PrivacyClose));
+                .push((close_cx - 12.0, pcy - 12.0, 24.0, HitAction::PrivacyClose));
         }
 
         Ok(())
@@ -5158,7 +5185,7 @@ impl Painter<'_> {
         hit: &mut PlayerHit,
     ) -> Result<()> {
         let now = Instant::now();
-        let (is_sw, paused, frac, label, clock) = if let Some(tv) = model.timer.as_ref() {
+        let (is_sw, paused, label, clock) = if let Some(tv) = model.timer.as_ref() {
             let left = tv.remaining(now);
             let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
             let clock = if secs >= 3600 {
@@ -5166,14 +5193,7 @@ impl Painter<'_> {
             } else {
                 format!("{}:{:02}", secs / 60, secs % 60)
             };
-            let frac = (left.as_secs_f32() / tv.total.as_secs_f32().max(1.0)).clamp(0.0, 1.0);
-            (
-                false,
-                tv.paused_left.is_some(),
-                frac,
-                tv.label.clone(),
-                clock,
-            )
+            (false, tv.paused_left.is_some(), tv.label.clone(), clock)
         } else {
             let el = model.stopwatch.elapsed(now);
             let total_tenths = el.as_millis() / 100;
@@ -5181,14 +5201,7 @@ impl Painter<'_> {
             let secs = (total_tenths / 10) % 60;
             let tenths = total_tenths % 10;
             let clock = format!("{mins:02}:{secs:02}.{tenths}");
-            let frac = (el.as_secs_f32() % 60.0) / 60.0;
-            (
-                true,
-                model.stopwatch.paused,
-                frac,
-                "Stopwatch".to_string(),
-                clock,
-            )
+            (true, model.stopwatch.paused, "Stopwatch".to_string(), clock)
         };
         let accent = if is_sw { APPLE_GREEN } else { APPLE_AMBER };
 
@@ -5196,36 +5209,36 @@ impl Painter<'_> {
             let x0 = (WIN_W - TIMER_COMPACT_WIDTH) / 2.0;
             let x1 = x0 + TIMER_COMPACT_WIDTH;
             let h = MINI_HEIGHT;
-            self.ring_progress(x0 + 21.0, h / 2.0, 7.2, 2.0, frac, accent, 1.0, 0.16)?;
+            self.circle(x0 + 19.0, h / 2.0, 5.0, accent, 1.0)?;
             let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 92.0, false)?;
             self.draw_text(&num, x1 - 16.0 - num.w, (h - num.h) / 2.0, accent, 0.98)?;
             let name = self.text(
                 &label,
                 12.5,
                 DWRITE_FONT_WEIGHT_NORMAL,
-                (x1 - 16.0 - num.w - 10.0 - (x0 + 37.0)).max(1.0),
+                (x1 - 16.0 - num.w - 10.0 - (x0 + 32.0)).max(1.0),
                 false,
             )?;
-            return self.draw_text(&name, x0 + 37.0, (h - name.h) / 2.0, WHITE, 0.72);
+            return self.draw_text(&name, x0 + 32.0, (h - name.h) / 2.0, WHITE, 0.80);
         }
 
         let x0 = (WIN_W - TIMER_EXPANDED_WIDTH) / 2.0;
         let x1 = x0 + TIMER_EXPANDED_WIDTH;
         let cy = 40.0;
-        let mut bx = x0 + 16.0 + 19.0;
+        let mut bx = x0 + 16.0 + 20.0;
 
         let btns = [
             (HitAction::TimerToggle, accent, 0.22),
-            (HitAction::TimerStop, APPLE_RED, 0.20),
+            (HitAction::TimerStop, WHITE, 0.15),
         ];
         for (act, hex, base_a) in btns {
             let hovered = hover_btn == Some(act);
             let fill_a = if hovered {
-                (base_a + 0.14_f32).min(0.45)
+                (base_a + 0.10_f32).min(0.45)
             } else {
                 base_a
             };
-            self.circle(bx, cy, 19.0, hex, fill_a)?;
+            self.circle(bx, cy, 20.0, hex, fill_a)?;
             match act {
                 HitAction::TimerToggle => {
                     let icon_br = self.brush(accent, 1.0)?;
@@ -5263,39 +5276,40 @@ impl Painter<'_> {
                     // SAFETY: menggambar ikon kontrol timer.
                     unsafe { self.dc.FillGeometry(&g, &icon_br, None) };
                 }
-                HitAction::TimerStop => self.icon_close_x(bx, cy, 4.5, APPLE_RED, 0.96)?,
+                HitAction::TimerStop => self.icon_close_x(bx, cy, 4.5, WHITE, 0.96)?,
                 _ => {}
             }
-            hit.buttons.push((bx - 19.0, cy - 19.0, 38.0, act));
-            bx += 46.0;
+            hit.buttons.push((bx - 20.0, cy - 20.0, 40.0, act));
+            bx += 50.0;
         }
 
-        let plus_txt = if is_sw { "Reset" } else { "+1m" };
-        let plus_t = self.text(plus_txt, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
-        let plus_x = bx - 10.0;
-        let plus_hov = hover_btn == Some(HitAction::TimerPlus1m);
-        self.draw_text(
-            &plus_t,
-            plus_x,
-            cy - plus_t.h / 2.0,
-            accent,
-            if plus_hov { 1.0 } else { 0.85 },
-        )?;
-        hit.rects.push((
-            D2D_RECT_F {
-                left: plus_x - 6.0,
-                top: cy - 14.0,
-                right: plus_x + plus_t.w + 6.0,
-                bottom: cy + 14.0,
-            },
-            HitAction::TimerPlus1m,
-        ));
+        if !is_sw {
+            let plus_t = self.text("+1m", 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 42.0, false)?;
+            let plus_x = bx - 12.0;
+            let plus_hov = hover_btn == Some(HitAction::TimerPlus1m);
+            self.draw_text(
+                &plus_t,
+                plus_x,
+                cy - plus_t.h / 2.0,
+                WHITE,
+                if plus_hov { 1.0 } else { 0.75 },
+            )?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: plus_x - 6.0,
+                    top: cy - 14.0,
+                    right: plus_x + plus_t.w + 6.0,
+                    bottom: cy + 14.0,
+                },
+                HitAction::TimerPlus1m,
+            ));
+        }
 
-        let lbl = self.text(&label, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 140.0, false)?;
-        let big = self.text(&clock, 26.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 160.0, false)?;
-        let rx = x1 - 18.0;
+        let lbl = self.text(&label, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 140.0, false)?;
+        let big = self.text(&clock, 24.0, DWRITE_FONT_WEIGHT_LIGHT, 160.0, false)?;
+        let rx = x1 - 16.0;
         let top_y = (80.0 - (lbl.h + big.h - 2.0)) / 2.0;
-        self.draw_text(&lbl, rx - lbl.w, top_y, accent, 0.85)?;
+        self.draw_text(&lbl, rx - lbl.w, top_y, WHITE, 0.60)?;
         self.draw_text(&big, rx - big.w, top_y + lbl.h - 2.0, accent, 1.0)
     }
 
@@ -5465,7 +5479,7 @@ impl Painter<'_> {
                 let (txt, a) = if *muted {
                     ("Mute".to_string(), 0.6)
                 } else {
-                    (percent.to_string(), 0.92)
+                    (format!("{percent}%"), 0.92)
                 };
                 let frac = if *muted {
                     0.0
@@ -5509,22 +5523,11 @@ impl Painter<'_> {
                     [x0, x1, cy],
                     f32::from((*percent).min(100)) / 100.0,
                     WHITE,
-                    &percent.to_string(),
+                    &format!("{percent}%"),
                     0.94,
                 )
             }
             HudKind::Charger { percent } => {
-                self.ring_progress(
-                    x0 + 22.0,
-                    cy,
-                    7.8,
-                    2.0,
-                    f32::from((*percent).min(100)) / 100.0,
-                    APPLE_GREEN,
-                    1.0,
-                    0.16,
-                )?;
-                self.icon_bolt(x0 + 22.0, cy, 4.6, APPLE_GREEN, 1.0)?;
                 let num = self.text(
                     &format!("{percent}%"),
                     12.5,
@@ -5533,26 +5536,17 @@ impl Painter<'_> {
                     false,
                 )?;
                 self.draw_text(&num, x1 - 16.0 - num.w, cy - num.h / 2.0, APPLE_GREEN, 0.96)?;
+                self.icon_bolt(x1 - 16.0 - num.w - 7.0, cy, 4.2, APPLE_GREEN, 0.96)?;
                 let lbl = self.text(
-                    "Mengisi Daya",
+                    "Mengisi daya",
                     12.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
-                    (x1 - num.w - 32.0 - x0 - 38.0).max(1.0),
+                    (x1 - num.w - 32.0 - x0 - 16.0).max(1.0),
                     false,
                 )?;
-                self.draw_text(&lbl, x0 + 38.0, cy - lbl.h / 2.0, WHITE, 0.92)
+                self.draw_text(&lbl, x0 + 16.0, cy - lbl.h / 2.0, WHITE, 0.90)
             }
             HudKind::LowBattery { percent } => {
-                self.ring_progress(
-                    x0 + 22.0,
-                    cy,
-                    7.8,
-                    2.0,
-                    f32::from((*percent).min(100)) / 100.0,
-                    APPLE_RED,
-                    1.0,
-                    0.16,
-                )?;
                 let num = self.text(
                     &format!("{percent}%"),
                     12.5,
@@ -5562,20 +5556,19 @@ impl Painter<'_> {
                 )?;
                 self.draw_text(&num, x1 - 16.0 - num.w, cy - num.h / 2.0, APPLE_RED, 0.98)?;
                 let lbl = self.text(
-                    "Baterai Lemah",
+                    "Baterai lemah",
                     12.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
-                    (x1 - num.w - 32.0 - x0 - 38.0).max(1.0),
+                    (x1 - num.w - 24.0 - x0 - 16.0).max(1.0),
                     false,
                 )?;
-                self.draw_text(&lbl, x0 + 38.0, cy - lbl.h / 2.0, APPLE_RED, 0.96)
+                self.draw_text(&lbl, x0 + 16.0, cy - lbl.h / 2.0, WHITE, 0.90)
             }
             HudKind::Bluetooth {
                 name,
                 battery_percent,
             } => {
                 let bx = x0 + 23.0;
-                self.circle(bx, cy, 10.0, APPLE_BLUE, 0.20)?;
                 let bt = self.path(|s| {
                     // SAFETY: rune Bluetooth vektor klasik.
                     unsafe {
@@ -5594,82 +5587,65 @@ impl Painter<'_> {
                         s.EndFigure(D2D1_FIGURE_END_OPEN);
                     }
                 })?;
-                let br = self.brush(APPLE_SKY, 1.0)?;
+                let br = self.brush(WHITE, 0.90)?;
                 // SAFETY: menggambar rune Bluetooth.
-                unsafe { self.dc.DrawGeometry(&bt, &br, 1.4, &stroke) };
+                unsafe { self.dc.DrawGeometry(&bt, &br, 1.5, &stroke) };
                 let mut right = x1 - 16.0;
                 if let Some(bp) = battery_percent {
-                    let b_txt = self.text(
-                        &format!("{bp}%"),
+                    let ring_cx = x1 - 30.0;
+                    self.ring_progress(
+                        ring_cx,
+                        cy,
                         12.0,
-                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                        44.0,
+                        2.4,
+                        f32::from((*bp).min(100)) / 100.0,
+                        APPLE_GREEN,
+                        1.0,
+                        0.18,
+                    )?;
+                    let b_txt = self.text(
+                        &bp.to_string(),
+                        10.5,
+                        DWRITE_FONT_WEIGHT_MEDIUM,
+                        24.0,
                         false,
                     )?;
                     self.draw_text(
                         &b_txt,
-                        right - b_txt.w,
+                        ring_cx - b_txt.w / 2.0,
                         cy - b_txt.h / 2.0,
-                        APPLE_GREEN,
+                        WHITE,
                         0.96,
                     )?;
-                    right -= b_txt.w + 8.0;
+                    right = ring_cx - 20.0;
                 }
                 let lbl = self.text(
                     name,
                     12.5,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (right - (x0 + 42.0)).max(1.0),
+                    (right - (x0 + 40.0)).max(1.0),
                     false,
                 )?;
                 let sub = self.text(
-                    "Terhubung",
+                    "Tersambung",
                     10.5,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (right - (x0 + 42.0)).max(1.0),
+                    (right - (x0 + 40.0)).max(1.0),
                     false,
                 )?;
                 let top_t = cy - (lbl.h + sub.h) / 2.0;
-                self.draw_text(&lbl, x0 + 42.0, top_t, WHITE, 0.96)?;
-                self.draw_text(&sub, x0 + 42.0, top_t + lbl.h, APPLE_SKY, 0.78)
+                self.draw_text(&lbl, x0 + 40.0, top_t, WHITE, 0.96)?;
+                self.draw_text(&sub, x0 + 40.0, top_t + lbl.h, WHITE, 0.60)
             }
             HudKind::CapsLock { on } => {
-                let bx = x0 + 23.0;
-                let hex = if *on { APPLE_BLUE } else { WHITE };
-                self.circle(bx, cy, 10.0, hex, if *on { 0.24 } else { 0.10 })?;
-                let arrow = self.path(|s| {
-                    // SAFETY: ikon panah atas Caps Lock.
-                    unsafe {
-                        s.BeginFigure(Vector2 { X: bx, Y: cy - 4.8 }, D2D1_FIGURE_BEGIN_FILLED);
-                        Self::line(s, bx + 4.4, cy + 0.5);
-                        Self::line(s, bx + 1.8, cy + 0.5);
-                        Self::line(s, bx + 1.8, cy + 4.2);
-                        Self::line(s, bx - 1.8, cy + 4.2);
-                        Self::line(s, bx - 1.8, cy + 0.5);
-                        Self::line(s, bx - 4.4, cy + 0.5);
-                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                    }
-                })?;
-                let br = self.brush(
-                    if *on { APPLE_SKY } else { WHITE },
-                    if *on { 1.0 } else { 0.65 },
-                )?;
-                // SAFETY: mengisi ikon Caps Lock.
-                unsafe { self.dc.FillGeometry(&arrow, &br, None) };
                 let state_txt = if *on { "Aktif" } else { "Mati" };
-                let pill = self.text(state_txt, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
+                let pill = self.text(state_txt, 12.0, DWRITE_FONT_WEIGHT_MEDIUM, 44.0, false)?;
                 let px = x1 - 16.0 - pill.w;
-                self.draw_text(
-                    &pill,
-                    px,
-                    cy - pill.h / 2.0,
-                    if *on { APPLE_GREEN } else { WHITE },
-                    if *on { 0.98 } else { 0.55 },
-                )?;
+                self.draw_text(&pill, px, cy - pill.h / 2.0, WHITE, 0.96)?;
                 self.circle(
-                    px - 8.0,
+                    px - 9.0,
                     cy,
-                    3.0,
+                    4.0,
                     if *on { APPLE_GREEN } else { WHITE },
                     if *on { 0.98 } else { 0.35 },
                 )?;
@@ -5677,21 +5653,17 @@ impl Painter<'_> {
                     "Caps Lock",
                     12.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
-                    (px - 16.0 - x0 - 40.0).max(1.0),
+                    (px - 18.0 - x0 - 16.0).max(1.0),
                     false,
                 )?;
-                self.draw_text(&lbl, x0 + 40.0, cy - lbl.h / 2.0, WHITE, 0.92)
+                self.draw_text(&lbl, x0 + 16.0, cy - lbl.h / 2.0, WHITE, 0.85)
             }
         }
     }
 
     fn shelf(&self, model: &Model, frame: SceneFrame, hit: &mut PlayerHit) -> Result<()> {
-        if frame.drag_ready || model.shelf.is_empty() {
-            let w = if frame.drag_ready {
-                DROP_WIDTH
-            } else {
-                SHELF_WIDTH
-            };
+        if frame.drag_ready || frame.drag_files_over {
+            let w = DROP_WIDTH;
             let x0 = (WIN_W - w) / 2.0;
             let x1 = x0 + w;
             let inner = [x0 + 14.0, 14.0, x1 - 14.0, 94.0];
@@ -5719,54 +5691,72 @@ impl Painter<'_> {
             self.draw_text(&sub, cx - sub.w / 2.0, 70.0, WHITE, 0.52)?;
             let (bx, by) = (x1 - 28.0, 26.0);
             let hov = frame.hover_btn == Some(HitAction::ShelfClose);
-            self.circle(bx, by, 10.0, WHITE, if hov { 0.22 } else { 0.12 })?;
-            self.icon_close_x(bx, by, 3.4, WHITE, 0.85)?;
+            self.circle(bx, by, 12.0, WHITE, if hov { 0.25 } else { 0.15 })?;
+            self.icon_close_x(bx, by, 3.4, WHITE, 0.92)?;
             hit.buttons
-                .push((bx - 10.0, by - 10.0, 20.0, HitAction::ShelfClose));
+                .push((bx - 12.0, by - 12.0, 24.0, HitAction::ShelfClose));
             return Ok(());
         }
 
-        let total_h = shelf_target_height(model.shelf.len());
         let x0 = (WIN_W - SHELF_WIDTH) / 2.0;
         let x1 = x0 + SHELF_WIDTH;
-        let hdr_str = format!("Drop Shelf ({})", model.shelf.len());
-        let hdr = self.text(&hdr_str, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 180.0, false)?;
-        self.draw_text(&hdr, x0 + 18.0, 15.0, WHITE, 0.96)?;
+        let hdr_str = if model.shelf.len() > 6 {
+            format!(
+                "Drop Shelf ({} - scroll untuk lihat semua)",
+                model.shelf.len()
+            )
+        } else {
+            format!("Drop Shelf ({})", model.shelf.len())
+        };
+        let hdr = self.text(&hdr_str, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, 290.0, false)?;
+        self.draw_text(&hdr, x0 + 16.0, 15.0, WHITE, 0.95)?;
 
-        // Tombol tutup dan Bersihkan di kanan header.
-        let (close_cx, close_cy) = (x1 - 24.0, 23.5);
+        let (close_cx, close_cy) = (x1 - 28.0, 24.0);
         let close_hov = frame.hover_btn == Some(HitAction::ShelfClose);
         self.circle(
             close_cx,
             close_cy,
-            10.0,
+            12.0,
             WHITE,
-            if close_hov { 0.22 } else { 0.11 },
+            if close_hov { 0.25 } else { 0.15 },
         )?;
-        self.icon_close_x(close_cx, close_cy, 3.4, WHITE, 0.85)?;
+        self.icon_close_x(close_cx, close_cy, 3.4, WHITE, 0.92)?;
         hit.buttons.push((
-            close_cx - 10.0,
-            close_cy - 10.0,
-            20.0,
+            close_cx - 12.0,
+            close_cy - 12.0,
+            24.0,
             HitAction::ShelfClose,
         ));
 
-        let clr = self.text("Bersihkan", 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 80.0, false)?;
-        let clr_rect = [
-            close_cx - 18.0 - (clr.w + 16.0),
-            14.0,
-            close_cx - 18.0,
-            33.0,
-        ];
+        if model.shelf.is_empty() {
+            let empty_t = self.text(
+                "Tarik file dari Explorer ke atas pulau.",
+                12.0,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                SHELF_WIDTH - 48.0,
+                false,
+            )?;
+            self.draw_text(&empty_t, WIN_W / 2.0 - empty_t.w / 2.0, 58.0, WHITE, 0.60)?;
+            return Ok(());
+        }
+
+        let total_h = shelf_target_height(model.shelf.len());
+        let clr = self.text("Bersihkan", 11.5, DWRITE_FONT_WEIGHT_NORMAL, 80.0, false)?;
+        let clr_x = close_cx - 22.0 - clr.w;
         let clr_hov = frame.hover_btn == Some(HitAction::ShelfClear);
-        self.fill_round(clr_rect, 9.5, WHITE, if clr_hov { 0.20 } else { 0.10 })?;
-        self.draw_text(&clr, clr_rect[0] + 8.0, 16.5, WHITE, 0.88)?;
+        self.draw_text(
+            &clr,
+            clr_x,
+            close_cy - clr.h / 2.0,
+            WHITE,
+            if clr_hov { 1.0 } else { 0.70 },
+        )?;
         hit.rects.push((
             D2D_RECT_F {
-                left: clr_rect[0],
-                top: clr_rect[1],
-                right: clr_rect[2],
-                bottom: clr_rect[3],
+                left: clr_x - 6.0,
+                top: close_cy - 12.0,
+                right: clr_x + clr.w + 6.0,
+                bottom: close_cy + 12.0,
             },
             HitAction::ShelfClear,
         ));
@@ -5803,7 +5793,7 @@ impl Painter<'_> {
                     [tx, ty, tx + tile_w, ty + tile_h],
                     12.0,
                     WHITE,
-                    if hov_tile { 0.14 } else { 0.08 },
+                    if hov_tile { 0.15 } else { 0.10 },
                 )?;
                 let ext = item
                     .path
@@ -5813,59 +5803,51 @@ impl Painter<'_> {
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "FILE".into());
                 self.fill_round(
-                    [tx + 8.0, ty + 11.0, tx + 38.0, ty + 41.0],
+                    [tx + 10.0, ty + 12.0, tx + 38.0, ty + 40.0],
                     8.0,
-                    COBALT,
-                    0.20,
+                    WHITE,
+                    0.10,
                 )?;
                 let ext_t = self.text(&ext, 9.0, DWRITE_FONT_WEIGHT_BOLD, 28.0, false)?;
                 self.draw_text(
                     &ext_t,
-                    tx + 23.0 - ext_t.w / 2.0,
+                    tx + 24.0 - ext_t.w / 2.0,
                     ty + 26.0 - ext_t.h / 2.0,
                     APPLE_SKY,
                     0.96,
                 )?;
-                let name_w = (tile_w - 68.0).max(20.0);
-                let nm = self.text(
-                    &item.name,
-                    11.5,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    name_w,
-                    false,
-                )?;
+                let name_w = (tile_w - 72.0).max(20.0);
+                let nm = self.text(&item.name, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, name_w, false)?;
                 let sz = self.text(
                     &item.size_label,
-                    10.0,
+                    10.5,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     name_w,
                     false,
                 )?;
                 let top_t = ty + (tile_h - (nm.h + sz.h)) / 2.0;
-                self.draw_text(&nm, tx + 44.0, top_t, WHITE, 0.94)?;
-                self.draw_text(&sz, tx + 44.0, top_t + nm.h, WHITE, 0.52)?;
+                self.draw_text(&nm, tx + 46.0, top_t, WHITE, 0.95)?;
+                self.draw_text(&sz, tx + 46.0, top_t + nm.h, WHITE, 0.60)?;
 
-                let del_cx = tx + tile_w - 15.0;
+                let del_cx = tx + tile_w - 16.0;
                 let del_cy = ty + 26.0;
                 let del_hov = frame.hover_btn == Some(HitAction::ShelfDel(idx));
                 self.circle(
                     del_cx,
                     del_cy,
-                    8.5,
-                    WHITE,
-                    if del_hov { 0.24 } else { 0.10 },
+                    10.0,
+                    if del_hov { APPLE_RED } else { WHITE },
+                    if del_hov { 0.96 } else { 0.15 },
                 )?;
-                self.icon_close_x(
-                    del_cx,
-                    del_cy,
-                    2.8,
-                    WHITE,
-                    if del_hov { 0.96 } else { 0.65 },
-                )?;
+                self.icon_close_x(del_cx, del_cy, 3.0, WHITE, 0.94)?;
 
                 if (vp.top..=vp.bottom).contains(&del_cy) {
-                    hit.buttons
-                        .push((del_cx - 8.5, del_cy - 8.5, 17.0, HitAction::ShelfDel(idx)));
+                    hit.buttons.push((
+                        del_cx - 10.0,
+                        del_cy - 10.0,
+                        20.0,
+                        HitAction::ShelfDel(idx),
+                    ));
                 }
                 let vis_t = ty.max(vp.top);
                 let vis_b = (ty + tile_h).min(vp.bottom);
@@ -6415,8 +6397,9 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Pemutar diperluas: sampul, info lagu, transport + tombol AirPlay output, bilah
-    /// progres aksen album dengan sisa waktu `-M:SS`, lirik & daftar perangkat audio opsional.
+    /// Pemutar diperluas bergaya Apple Music: baris atas (sampul + info + spektrum),
+    /// baris tengah (seek bar putih), baris bawah (transport terpusat + AirPlay kanan),
+    /// serta menu output & lirik 2-baris opsional.
     #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
@@ -6428,99 +6411,116 @@ impl Painter<'_> {
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
         hover_btn: Option<HitAction>,
+        time: f32,
     ) -> Result<()> {
         let x0 = (WIN_W - PLAYER_WIDTH) / 2.0;
         let x1 = x0 + PLAYER_WIDTH;
         let (pad, top) = (16.0, 14.0);
         let accent = if np.accent != 0 { np.accent } else { COBALT };
+
+        // Baris 1: sampul 44x44 + judul / artis (sumber) + spektrum 5 batang kanan.
         let tile = D2D_RECT_F {
             left: x0 + pad,
             top,
-            right: x0 + pad + 48.0,
-            bottom: top + 48.0,
+            right: x0 + pad + 44.0,
+            bottom: top + 44.0,
         };
         if let Some(cover) = self.cover {
-            self.draw_cover(cover, tile, 10.0)?;
+            self.draw_cover(cover, tile, 12.0)?;
         } else {
             self.fill_round(
                 [tile.left, tile.top, tile.right, tile.bottom],
-                10.0,
+                12.0,
                 WHITE,
                 0.12,
             )?;
-            let note = self.text("♪", 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
+            let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
             self.draw_text(
                 &note,
-                tile.left + (48.0 - note.w) / 2.0,
-                tile.top + (48.0 - note.h) / 2.0,
+                tile.left + (44.0 - note.w) / 2.0,
+                tile.top + (44.0 - note.h) / 2.0,
                 WHITE,
                 0.7,
             )?;
         }
 
-        let ctrl_w = 3.0 * 30.0 + 28.0;
-        let tx = x0 + pad + 60.0;
-        let tw = (x1 - pad - ctrl_w - 8.0 - tx).max(24.0);
-        let title = self.text(&np.title, 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
-        let sub = self.text(
-            if np.artist.is_empty() {
-                &np.source
-            } else {
-                &np.artist
-            },
-            12.0,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            tw,
-            false,
-        )?;
+        self.icon_waveform_5(x1 - pad - 10.0, top + 22.0, accent, np.playing, time)?;
+
+        let tx = x0 + pad + 56.0;
+        let tw = (x1 - pad - 28.0 - tx).max(24.0);
+        let title = self.text(&np.title, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
+        let sub_str = if np.artist.is_empty() {
+            np.source.clone()
+        } else if np.source.is_empty() {
+            np.artist.clone()
+        } else {
+            format!("{} ({})", np.artist, np.source)
+        };
+        let sub = self.text(&sub_str, 12.0, DWRITE_FONT_WEIGHT_NORMAL, tw, false)?;
         let block = title.h + sub.h;
-        let ty = top + (48.0 - block) / 2.0;
+        let ty = top + (44.0 - block) / 2.0;
         self.draw_text(&title, tx, ty, WHITE, 1.0)?;
-        self.draw_text(&sub, tx, ty + title.h, WHITE, 0.58)?;
-        if !np.artist.is_empty() && !np.source.is_empty() {
-            let src = self.text(
-                &format!(" · {}", np.source),
-                11.0,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                (tw - sub.w).max(1.0),
-                false,
+        self.draw_text(&sub, tx, ty + title.h, WHITE, 0.65)?;
+
+        // Baris 2: elapsed -- seek bar putih -- -remaining.
+        let seek_y = 66.0;
+        let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
+        let pos_str = if np.duration_ms > 0 {
+            clock(pos)
+        } else {
+            "0:00".to_string()
+        };
+        let rem_str = if np.duration_ms > 0 {
+            format!("-{}", clock(np.duration_ms.saturating_sub(pos)))
+        } else {
+            "-0:00".to_string()
+        };
+        let a = self.text(&pos_str, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 56.0, false)?;
+        let b = self.text(&rem_str, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 64.0, false)?;
+        self.draw_text(&a, x0 + pad, seek_y, WHITE, 0.65)?;
+        self.draw_text(&b, x1 - pad - b.w, seek_y, WHITE, 0.65)?;
+        let (l, r) = (x0 + pad + a.w + 8.0, x1 - pad - b.w - 8.0);
+        let mid = seek_y + a.h / 2.0;
+        if np.duration_ms > 0 && np.can_seek && r > l {
+            hit.seek_area = Some((
+                D2D_RECT_F {
+                    left: l,
+                    right: r,
+                    top: mid - 8.0,
+                    bottom: mid + 8.0,
+                },
+                np.duration_ms,
+            ));
+        }
+        self.fill_round([l, mid - 3.0, r, mid + 3.0], 3.0, WHITE, 0.20)?;
+        let frac = if np.duration_ms > 0 {
+            (pos as f32 / np.duration_ms as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if frac > 0.0 {
+            self.fill_round(
+                [l, mid - 3.0, (l + (r - l) * frac).max(l + 6.0), mid + 3.0],
+                3.0,
+                accent,
+                1.0,
             )?;
-            if sub.w + src.w <= tw {
-                self.draw_text(
-                    &src,
-                    tx + sub.w,
-                    ty + title.h + (sub.h - src.h) / 2.0,
-                    WHITE,
-                    0.42,
-                )?;
-            }
         }
 
-        let mut bx = x1 - pad - ctrl_w;
-        let cy = top + 24.0;
-        for action in [
-            HitAction::MediaPrev,
-            HitAction::MediaToggle,
-            HitAction::MediaNext,
-        ] {
-            let cx = bx + 15.0;
+        // Baris 3: transport terpusat (Prev / Play-Pause / Next) + tombol AirPlay kanan.
+        let ctrl_cy = 108.0;
+        let mid_x = WIN_W / 2.0;
+        let transports = [
+            (mid_x - 52.0, 16.0, HitAction::MediaPrev),
+            (mid_x, 18.0, HitAction::MediaToggle),
+            (mid_x + 52.0, 16.0, HitAction::MediaNext),
+        ];
+        for (cx, rad, action) in transports {
             let hovered = hover_btn == Some(action);
-            let main = action == HitAction::MediaToggle;
-            if main {
-                self.circle(cx, cy, 15.0, WHITE, if hovered { 0.22 } else { 0.14 })?;
-            } else if hovered {
-                self.circle(cx, cy, 15.0, WHITE, 0.14)?;
+            if hovered {
+                self.circle(cx, ctrl_cy, rad, WHITE, 0.15)?;
             }
-            let ink = self.brush(
-                WHITE,
-                if hovered {
-                    1.0
-                } else if main {
-                    0.94
-                } else {
-                    0.88
-                },
-            )?;
+            let ink = self.brush(WHITE, 1.0)?;
             let icon = self.path(|s| {
                 let tri = |s: &ID2D1GeometrySink, pts: [(f32, f32); 3]| {
                     // SAFETY: sink terbuka.
@@ -6537,174 +6537,171 @@ impl Painter<'_> {
                         s.EndFigure(D2D1_FIGURE_END_CLOSED);
                     }
                 };
-                let bar = |s: &ID2D1GeometrySink, l: f32, w: f32| {
+                let bar = |s: &ID2D1GeometrySink, lx: f32, w: f32, hh: f32| {
                     // SAFETY: sink terbuka.
                     unsafe {
-                        s.BeginFigure(Vector2 { X: l, Y: cy - 5.5 }, D2D1_FIGURE_BEGIN_FILLED);
-                        Self::line(s, l + w, cy - 5.5);
-                        Self::line(s, l + w, cy + 5.5);
-                        Self::line(s, l, cy + 5.5);
+                        s.BeginFigure(
+                            Vector2 {
+                                X: lx,
+                                Y: ctrl_cy - hh,
+                            },
+                            D2D1_FIGURE_BEGIN_FILLED,
+                        );
+                        Self::line(s, lx + w, ctrl_cy - hh);
+                        Self::line(s, lx + w, ctrl_cy + hh);
+                        Self::line(s, lx, ctrl_cy + hh);
                         s.EndFigure(D2D1_FIGURE_END_CLOSED);
                     }
                 };
                 match action {
                     HitAction::MediaPrev => {
-                        bar(s, cx - 5.5, 2.0);
+                        bar(s, cx - 6.0, 2.0, 6.0);
                         tri(
                             s,
-                            [(cx + 5.5, cy - 5.5), (cx + 5.5, cy + 5.5), (cx - 2.5, cy)],
+                            [
+                                (cx + 6.0, ctrl_cy - 6.0),
+                                (cx + 6.0, ctrl_cy + 6.0),
+                                (cx - 3.0, ctrl_cy),
+                            ],
                         );
                     }
                     HitAction::MediaNext => {
-                        bar(s, cx + 3.5, 2.0);
+                        bar(s, cx + 4.0, 2.0, 6.0);
                         tri(
                             s,
-                            [(cx - 5.5, cy - 5.5), (cx - 5.5, cy + 5.5), (cx + 2.5, cy)],
+                            [
+                                (cx - 6.0, ctrl_cy - 6.0),
+                                (cx - 6.0, ctrl_cy + 6.0),
+                                (cx + 3.0, ctrl_cy),
+                            ],
                         );
                     }
                     _ if np.playing => {
-                        bar(s, cx - 4.5, 3.0);
-                        bar(s, cx + 1.5, 3.0);
+                        bar(s, cx - 5.0, 3.2, 6.2);
+                        bar(s, cx + 1.8, 3.2, 6.2);
                     }
                     _ => tri(
                         s,
-                        [(cx - 3.5, cy - 6.0), (cx - 3.5, cy + 6.0), (cx + 6.5, cy)],
+                        [
+                            (cx - 4.0, ctrl_cy - 6.5),
+                            (cx - 4.0, ctrl_cy + 6.5),
+                            (cx + 6.8, ctrl_cy),
+                        ],
                     ),
                 }
             })?;
             // SAFETY: menggambar di dalam BeginDraw/EndDraw.
             unsafe { self.dc.FillGeometry(&icon, &ink, None) };
-            hit.buttons.push((bx, cy - 15.0, 30.0, action));
-            bx += 30.0;
+            hit.buttons
+                .push((cx - rad, ctrl_cy - rad, rad * 2.0, action));
         }
 
-        // Tombol pemilih output audio (AirPlay-style) di kanan kontrol playback.
-        let air_cx = bx + 14.0;
-        let air_hov = hover_btn == Some(HitAction::OutputMenu) || show_output_menu;
-        self.circle(
-            air_cx,
-            cy,
-            13.0,
-            if show_output_menu { APPLE_BLUE } else { WHITE },
-            if show_output_menu {
-                0.24
-            } else if air_hov {
-                0.16
-            } else {
-                0.08
-            },
-        )?;
+        let air_cx = x1 - pad - 16.0;
+        let air_hov = hover_btn == Some(HitAction::OutputMenu);
+        if air_hov {
+            self.circle(air_cx, ctrl_cy, 16.0, WHITE, 0.15)?;
+        }
         let stroke = self.stroke()?;
         let air_br = self.brush(
-            if show_output_menu { APPLE_SKY } else { WHITE },
-            if air_hov { 1.0 } else { 0.82 },
+            if show_output_menu { COBALT } else { WHITE },
+            if show_output_menu { 1.0 } else { 0.80 },
         )?;
         let air_tri = self.path(|s| {
-            // SAFETY: ikon segitiga + cincin gelombang AirPlay.
+            // SAFETY: ikon AirPlay (segitiga bawah + layar tipis).
             unsafe {
                 s.BeginFigure(
                     Vector2 {
                         X: air_cx,
-                        Y: cy + 1.2,
+                        Y: ctrl_cy + 1.5,
                     },
                     D2D1_FIGURE_BEGIN_FILLED,
                 );
-                Self::line(s, air_cx + 3.8, cy + 5.4);
-                Self::line(s, air_cx - 3.8, cy + 5.4);
+                Self::line(s, air_cx + 4.2, ctrl_cy + 6.0);
+                Self::line(s, air_cx - 4.2, ctrl_cy + 6.0);
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             }
         })?;
-        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        // SAFETY: menggambar ikon AirPlay.
         unsafe {
             self.dc.FillGeometry(&air_tri, &air_br, None);
-        }
-        for rad in [3.2_f32, 5.8] {
-            let arc = self.path(|s| {
-                // SAFETY: busur atas ikon output audio.
-                unsafe {
-                    s.BeginFigure(
-                        Vector2 {
-                            X: air_cx - rad * 0.82,
-                            Y: cy + 1.0 - rad * 0.56,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    s.AddArc(&D2D1_ARC_SEGMENT {
-                        point: Vector2 {
-                            X: air_cx + rad * 0.82,
-                            Y: cy + 1.0 - rad * 0.56,
-                        },
-                        size: D2D_SIZE_F {
-                            width: rad,
-                            height: rad,
-                        },
-                        rotationAngle: 0.0,
-                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                        arcSize: D2D1_ARC_SIZE_LARGE,
-                    });
-                    s.EndFigure(D2D1_FIGURE_END_OPEN);
-                }
+            let screen = self.path(|s| {
+                s.BeginFigure(
+                    Vector2 {
+                        X: air_cx - 4.8,
+                        Y: ctrl_cy + 3.2,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, air_cx - 6.8, ctrl_cy + 3.2);
+                Self::line(s, air_cx - 6.8, ctrl_cy - 5.2);
+                Self::line(s, air_cx + 6.8, ctrl_cy - 5.2);
+                Self::line(s, air_cx + 6.8, ctrl_cy + 3.2);
+                Self::line(s, air_cx + 4.8, ctrl_cy + 3.2);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
             })?;
-            // SAFETY: menggambar cincin gelombang AirPlay.
-            unsafe { self.dc.DrawGeometry(&arc, &air_br, 1.3, &stroke) };
+            self.dc.DrawGeometry(&screen, &air_br, 1.5, &stroke);
         }
         hit.buttons
-            .push((air_cx - 13.0, cy - 13.0, 26.0, HitAction::OutputMenu));
+            .push((air_cx - 16.0, ctrl_cy - 16.0, 32.0, HitAction::OutputMenu));
 
-        let mut next_y = top + 48.0 + 12.0;
-        if np.duration_ms > 0 {
-            let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
-            let rem_str = format!("-{}", clock(np.duration_ms.saturating_sub(pos)));
-            let a = self.text(&clock(pos), 11.0, DWRITE_FONT_WEIGHT_NORMAL, 60.0, false)?;
-            let b = self.text(&rem_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 68.0, false)?;
-            self.draw_text(&a, x0 + pad, next_y, WHITE, 0.55)?;
-            self.draw_text(&b, x1 - pad - b.w, next_y, WHITE, 0.55)?;
-            let (l, r) = (x0 + pad + a.w + 10.0, x1 - pad - b.w - 10.0);
-            let mid = next_y + a.h / 2.0;
-            if np.can_seek && r > l {
-                hit.seek_area = Some((
-                    D2D_RECT_F {
-                        left: l,
-                        right: r,
-                        top: mid - 8.0,
-                        bottom: mid + 8.0,
-                    },
-                    np.duration_ms,
-                ));
-            }
-            self.fill_round([l, mid - 2.0, r, mid + 2.0], 2.0, WHITE, 0.16)?;
-            let frac = (pos as f32 / np.duration_ms as f32).clamp(0.0, 1.0);
-            self.fill_round(
-                [l, mid - 2.0, l + (r - l) * frac, mid + 2.0],
-                2.0,
-                WHITE,
-                0.95,
+        let mut next_y = 134.0;
+        if show_output_menu {
+            self.fill_round([x0 + pad, next_y, x1 - pad, next_y + 0.8], 0.4, WHITE, 0.10)?;
+            let out_cy = next_y + 18.0;
+            let active_name = output_devices
+                .iter()
+                .find(|d| d.is_default)
+                .map_or("Speaker Default", |d| d.name.as_str());
+            let sw_txt = self.text("Ganti Output", 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 92.0, false)?;
+            let sw_x = x1 - pad - sw_txt.w;
+            let sw_hov = hover_btn == Some(HitAction::OutputCycle);
+            self.draw_text(
+                &sw_txt,
+                sw_x,
+                out_cy - sw_txt.h / 2.0,
+                accent,
+                if sw_hov { 1.0 } else { 0.90 },
             )?;
-            next_y += 24.0;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: sw_x - 6.0,
+                    top: out_cy - 12.0,
+                    right: x1 - pad + 4.0,
+                    bottom: out_cy + 12.0,
+                },
+                HitAction::OutputCycle,
+            ));
+            let dev_lbl = self.text(
+                active_name,
+                11.5,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                (sw_x - 10.0 - (x0 + pad)).max(24.0),
+                false,
+            )?;
+            self.draw_text(&dev_lbl, x0 + pad, out_cy - dev_lbl.h / 2.0, WHITE, 0.85)?;
+            next_y += 34.0;
         }
+
         if has_lyrics {
+            self.fill_round([x0 + pad, next_y, x1 - pad, next_y + 0.8], 0.4, WHITE, 0.10)?;
             let lw = (x1 - x0 - pad * 2.0).max(40.0);
-            if let Some((prev, cur, next)) = lyric_win {
-                if let Some(p_txt) = prev {
-                    let pt = self.text(p_txt, 10.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
-                    self.draw_text(&pt, x0 + (PLAYER_WIDTH - pt.w) / 2.0, next_y, WHITE, 0.36)?;
-                }
-                let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+            if let Some((_prev, cur, next)) = lyric_win {
+                let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_MEDIUM, lw, false)?;
                 self.draw_text(
                     &ct,
                     x0 + (PLAYER_WIDTH - ct.w) / 2.0,
-                    next_y + 14.0,
-                    COBALT_TEXT,
+                    next_y + 10.0,
+                    accent,
                     0.98,
                 )?;
                 if let Some(n_txt) = next {
-                    let nt = self.text(n_txt, 10.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                    let nt = self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                     self.draw_text(
                         &nt,
                         x0 + (PLAYER_WIDTH - nt.w) / 2.0,
-                        next_y + 31.0,
+                        next_y + 28.0,
                         WHITE,
-                        0.36,
+                        0.55,
                     )?;
                 }
             } else {
@@ -6712,109 +6709,10 @@ impl Painter<'_> {
                 self.draw_text(
                     &idle,
                     x0 + (PLAYER_WIDTH - idle.w) / 2.0,
-                    next_y + 14.0,
+                    next_y + 16.0,
                     WHITE,
-                    0.4,
+                    0.45,
                 )?;
-            }
-            next_y += 50.0;
-        }
-
-        // Baris output audio aktif + tombol "Ganti Output".
-        let out_cy = next_y + 14.0;
-        let active_name = output_devices
-            .iter()
-            .find(|d| d.is_default)
-            .map_or("Speaker Default", |d| d.name.as_str());
-        self.circle(x0 + pad + 4.0, out_cy, 3.0, accent, 0.92)?;
-        let sw_txt = self.text(
-            "Ganti Output",
-            11.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            92.0,
-            false,
-        )?;
-        let sw_x = x1 - pad - sw_txt.w;
-        let sw_hov = hover_btn == Some(HitAction::OutputCycle);
-        self.draw_text(
-            &sw_txt,
-            sw_x,
-            out_cy - sw_txt.h / 2.0,
-            APPLE_SKY,
-            if sw_hov { 1.0 } else { 0.85 },
-        )?;
-        hit.rects.push((
-            D2D_RECT_F {
-                left: sw_x - 6.0,
-                top: out_cy - 12.0,
-                right: x1 - pad + 4.0,
-                bottom: out_cy + 12.0,
-            },
-            HitAction::OutputCycle,
-        ));
-        let dev_lbl = self.text(
-            active_name,
-            11.0,
-            DWRITE_FONT_WEIGHT_MEDIUM,
-            (sw_x - 10.0 - (x0 + pad + 13.0)).max(24.0),
-            false,
-        )?;
-        self.draw_text(
-            &dev_lbl,
-            x0 + pad + 13.0,
-            out_cy - dev_lbl.h / 2.0,
-            WHITE,
-            0.62,
-        )?;
-        next_y += 30.0;
-        if show_output_menu {
-            let mut ox = x0 + pad;
-            let max_r = x1 - pad;
-            let row_y = next_y + 2.0;
-            for (idx, dev) in output_devices.iter().take(3).enumerate() {
-                let chip_w = (max_r - ox - 6.0).clamp(44.0, 118.0);
-                if ox + 44.0 > max_r {
-                    break;
-                }
-                let act = HitAction::OutputDevice(idx);
-                let hov = hover_btn == Some(act);
-                let bg = if dev.is_default { APPLE_BLUE } else { WHITE };
-                let bg_a = if dev.is_default {
-                    if hov {
-                        0.34
-                    } else {
-                        0.24
-                    }
-                } else if hov {
-                    0.18
-                } else {
-                    0.09
-                };
-                self.fill_round([ox, row_y, ox + chip_w, row_y + 24.0], 12.0, bg, bg_a)?;
-                let lbl = self.text(
-                    &dev.name,
-                    10.5,
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    chip_w - 16.0,
-                    false,
-                )?;
-                self.draw_text(
-                    &lbl,
-                    ox + (chip_w - lbl.w) / 2.0,
-                    row_y + (24.0 - lbl.h) / 2.0,
-                    if dev.is_default { APPLE_SKY } else { WHITE },
-                    if dev.is_default { 1.0 } else { 0.85 },
-                )?;
-                hit.rects.push((
-                    D2D_RECT_F {
-                        left: ox,
-                        top: row_y,
-                        right: ox + chip_w,
-                        bottom: row_y + 24.0,
-                    },
-                    act,
-                ));
-                ox += chip_w + 6.0;
             }
         }
         Ok(())
