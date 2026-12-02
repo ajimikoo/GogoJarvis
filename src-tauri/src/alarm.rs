@@ -56,12 +56,21 @@ impl RingCtrl {
     }
 
     fn publish_if_alive(&self, id: RingSessionId, publish: impl FnOnce()) -> bool {
+        let guard = self.mu.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.active || guard.gen != id.0 {
+            return false;
+        }
+        publish();
+        true
+    }
+
+    /// Konfirmasi sesi masih aktif lalu tandai batch sudah mulai diputar (audio/TTS).
+    fn claim_playback_alive(&self, id: RingSessionId) -> bool {
         let mut guard = self.mu.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.active || guard.gen != id.0 {
             return false;
         }
         guard.unstarted_due = None;
-        publish();
         true
     }
 
@@ -202,6 +211,10 @@ pub fn clear_recently_stopped_if(token: Option<u64>) {
 
 fn ring_alive(id: RingSessionId) -> bool {
     ring_ctrl().alive(id)
+}
+
+fn ring_playback_alive(id: RingSessionId) -> bool {
+    ring_ctrl().claim_playback_alive(id)
 }
 
 fn enqueue_due_alarms(due: Vec<Alarm>) -> RingSessionId {
@@ -680,12 +693,14 @@ pub fn start(app: &AppHandle) {
                     &s.alarm_custom_tones,
                     6,
                     false,
-                    || ring_alive(id),
+                    || ring_playback_alive(id),
                 );
                 if !ring_alive(id) {
                     break;
                 }
-                if let Err(e) = crate::voice::speak(&ring_app, &combined, || ring_alive(id)) {
+                if let Err(e) =
+                    crate::voice::speak(&ring_app, &combined, || ring_playback_alive(id))
+                {
                     log::warn!("alarm suara: {e}");
                 }
                 if !ring_alive(id) {
@@ -816,12 +831,15 @@ mod tests {
             created_at: 900,
         };
 
-        // Alarm yang sudah diambil worker tapi belum sempat mulai diputar ikut terbawa ke batch baru.
+        // Alarm yang sudah diambil worker tapi audio belum dimulai (termasuk sesudah publish kartu)
+        // tetap terbawa ke batch pengganti bila alarm lain masuk sebelum audio mulai.
         let taken_early = ctrl.enqueue_due(vec![alarm_b.clone()]);
         let (early_id, early_batch) = ctrl.take_pending_due().unwrap();
         assert_eq!(early_id, taken_early);
         assert_eq!(early_batch.len(), 1);
+        assert!(ctrl.publish_if_alive(early_id, || {}));
         let gen = ctrl.enqueue_due(vec![alarm_c.clone()]);
+        assert!(!ctrl.claim_playback_alive(early_id));
         let (taken_id, batch) = ctrl.take_pending_due().unwrap();
         assert_eq!(taken_id, gen);
         assert_eq!(batch.len(), 2);
@@ -831,6 +849,7 @@ mod tests {
         assert!(ctrl.alive(gen));
         assert!(ctrl.is_active());
         assert!(ctrl.publish_if_alive(gen, || {}));
+        assert!(ctrl.claim_playback_alive(gen));
 
         // ID sesi lama tidak boleh menghentikan alarm aktif.
         assert!(!ctrl.stop_if(Some(RingSessionId(gen.0.saturating_sub(1))), || {}));
@@ -841,6 +860,7 @@ mod tests {
         assert_ne!(gen, gen2);
         assert!(!ctrl.alive(gen));
         assert!(!ctrl.publish_if_alive(gen, || {}));
+        assert!(!ctrl.claim_playback_alive(gen));
         assert!(!ctrl.stop_if(Some(gen), || {}));
         assert!(ctrl.alive(gen2));
         let (taken2, batch2) = ctrl.take_pending_due().unwrap();

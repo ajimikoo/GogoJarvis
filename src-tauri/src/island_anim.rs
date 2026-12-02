@@ -1376,12 +1376,14 @@ mod tests {
             mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
             Mode::Alarm
         );
-        m.assistant = AssistantState::Thinking;
+        m.active = true;
+        m.assistant.state = AssistantState::Thinking;
         assert_eq!(
             mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
             Mode::Alarm
         );
-        m.assistant = AssistantState::Idle;
+        m.active = false;
+        m.assistant.state = AssistantState::Idle;
         m.visibility = IslandVisibility::HideOnApp;
         assert_eq!(
             mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),

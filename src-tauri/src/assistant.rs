@@ -156,11 +156,11 @@ fn emit(app: &AppHandle, payload: &StatePayload) {
 /// Kalau Jarvis sedang berpikir atau bicara, sesi itu langsung dipotong (barge-in):
 /// sesi baru membuat `alive()` sesi lama jadi false, jadi suaranya berhenti dalam ~30 ms.
 pub fn talk_now(app: &AppHandle) {
-    crate::alarm::stop_ringing();
     let assistant = app.state::<Assistant>();
     if !app.state::<SettingsStore>().get().jarvis_enabled || assistant.is_muted() {
         return;
     }
+    crate::alarm::stop_ringing();
     let interrupted = assistant.is_busy();
     app.state::<Ear>().arm();
     listening(app, "");
@@ -672,7 +672,6 @@ fn finish_say(app: &AppHandle, gen: u64, reply: &str) {
 
 /// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
-    crate::alarm::stop_ringing();
     let assistant = app.state::<Assistant>();
     assistant.dictating.store(false, Ordering::SeqCst);
     assistant.next_generation();
