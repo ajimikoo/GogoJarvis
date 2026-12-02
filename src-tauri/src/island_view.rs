@@ -8941,8 +8941,13 @@ impl Painter<'_> {
                     if ease < 1.0 {
                         if !prev_became_next {
                             if let Some(p_cur) = prev.cur {
-                                let pt =
-                                    self.text(p_cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                                let pt = self.text(
+                                    p_cur,
+                                    12.0,
+                                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                    lw,
+                                    false,
+                                )?;
                                 self.draw_text(
                                     &pt,
                                     x0 + (PLAYER_WIDTH - pt.w) / 2.0,

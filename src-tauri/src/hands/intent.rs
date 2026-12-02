@@ -1100,8 +1100,8 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         ];
         let common_fillers = ["semua", "all", "yang", "jam", "pukul"];
         let ring_modifiers = [
-            "sekarang", "now", "cepat", "cepet", "langsung", "please", "dong", "deh", "ya",
-            "aja", "saja",
+            "sekarang", "now", "cepat", "cepet", "langsung", "please", "dong", "deh", "ya", "aja",
+            "saja",
         ];
         let mentions_all = has_any(time_words, &["semua", "all"]);
         let first_noun = time_words.iter().position(|w| alarm_nouns.contains(w));

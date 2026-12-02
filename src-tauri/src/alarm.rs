@@ -195,13 +195,7 @@ fn enqueue_due_alarms(due: Vec<Alarm>) -> RingSessionId {
     ring_ctrl().enqueue_due(due)
 }
 
-fn publish_ringing_card(
-    id: RingSessionId,
-    title: &str,
-    body: &str,
-    en: bool,
-    attempt: u8,
-) -> bool {
+fn publish_ringing_card(id: RingSessionId, title: &str, body: &str, en: bool, attempt: u8) -> bool {
     ring_ctrl().publish_if_alive(id, || {
         crate::overlay::set_alarm_ringing(Some(crate::overlay::AlarmRinging {
             id,
