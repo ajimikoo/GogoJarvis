@@ -1535,20 +1535,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let split_protected = view
                 .split_focus_until
                 .is_some_and(|until| Instant::now() < until);
-            if !split_protected
-                && (view.hover
-                    || view.line_hover
-                    || view.timer_focus
-                    || view.pomodoro_focus
-                    || view.hub_pinned
-                    || view.stack_page != 0)
-            {
-                view.hover = false;
-                view.line_hover = false;
-                view.timer_focus = false;
-                view.pomodoro_focus = false;
-                view.hub_pinned = false;
-                view.stack_page = 0;
+            if !split_protected && view.clear_leave_focus() {
                 view.on_model();
             }
             if view.hover_btn.is_some() || view.idle_hover {
@@ -2176,10 +2163,7 @@ impl View {
         }
         if self.split_focus_until.is_some_and(|until| now >= until) {
             self.split_focus_until = None;
-            if !self.tracking {
-                self.pomodoro_focus = false;
-                self.timer_focus = false;
-                self.hub_pinned = false;
+            if !self.tracking && self.clear_leave_focus() {
                 self.on_model();
                 return;
             }
@@ -2724,6 +2708,22 @@ impl View {
         self.w.target = w;
         self.h.target = h;
         self.r.target = r;
+    }
+
+    fn clear_leave_focus(&mut self) -> bool {
+        let changed = self.hover
+            || self.line_hover
+            || self.timer_focus
+            || self.pomodoro_focus
+            || self.hub_pinned
+            || self.stack_page != 0;
+        self.hover = false;
+        self.line_hover = false;
+        self.timer_focus = false;
+        self.pomodoro_focus = false;
+        self.hub_pinned = false;
+        self.stack_page = 0;
+        changed
     }
 
     fn active_split(&self) -> Option<SplitSecondary> {
@@ -5589,6 +5589,329 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn draw_polyline(
+        &self,
+        pts: &[(f32, f32)],
+        hex: u32,
+        alpha: f32,
+        width: f32,
+        closed: bool,
+    ) -> Result<()> {
+        let Some((&(x0, y0), rest)) = pts.split_first() else {
+            return Ok(());
+        };
+        let g = self.path(|s| {
+            // SAFETY: sink terbuka dengan koordinat garis valid.
+            unsafe {
+                s.BeginFigure(Vector2 { X: x0, Y: y0 }, D2D1_FIGURE_BEGIN_HOLLOW);
+                for &(x, y) in rest {
+                    Self::line(s, x, y);
+                }
+                s.EndFigure(if closed {
+                    D2D1_FIGURE_END_CLOSED
+                } else {
+                    D2D1_FIGURE_END_OPEN
+                });
+            }
+        })?;
+        let br = self.brush(hex, alpha)?;
+        let st = self.stroke()?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe { self.dc.DrawGeometry(&g, &br, width, &st) };
+        Ok(())
+    }
+
+    fn draw_system_notify_icon(&self, cx: f32, cy: f32, kind: SystemNotifyIcon) -> Result<()> {
+        let st = self.stroke()?;
+        match kind {
+            SystemNotifyIcon::Usb => {
+                self.draw_polyline(
+                    &[(cx, cy + 5.5), (cx, cy - 5.2)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[(cx, cy + 2.2), (cx - 4.4, cy - 0.5), (cx - 4.4, cy - 3.2)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.5,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[(cx, cy + 0.5), (cx + 4.4, cy - 2.1), (cx + 4.4, cy - 4.3)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.5,
+                    false,
+                )?;
+                self.circle(cx, cy + 5.9, 1.8, APPLE_BLUE, 0.95)?;
+                self.circle(cx - 4.4, cy - 3.7, 1.5, APPLE_BLUE, 0.95)?;
+                self.fill_round(
+                    [cx + 3.1, cy - 6.0, cx + 5.7, cy - 3.4],
+                    0.5,
+                    APPLE_BLUE,
+                    0.95,
+                )?;
+                let tip = self.path(|s| {
+                    // SAFETY: segitiga ujung panah USB.
+                    unsafe {
+                        s.BeginFigure(Vector2 { X: cx, Y: cy - 8.2 }, D2D1_FIGURE_BEGIN_FILLED);
+                        Self::line(s, cx - 2.3, cy - 4.7);
+                        Self::line(s, cx + 2.3, cy - 4.7);
+                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    }
+                })?;
+                let br = self.brush(APPLE_BLUE, 0.95)?;
+                // SAFETY: mengisi ujung panah USB.
+                unsafe { self.dc.FillGeometry(&tip, &br, None) };
+            }
+            SystemNotifyIcon::Headset { connected } => {
+                let hex = if connected { APPLE_GREEN } else { APPLE_BLUE };
+                let arch = self.path(|s| {
+                    // SAFETY: lengkung bando headset di sisi atas.
+                    unsafe {
+                        s.BeginFigure(
+                            Vector2 {
+                                X: cx - 5.8,
+                                Y: cy + 0.6,
+                            },
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        s.AddArc(&D2D1_ARC_SEGMENT {
+                            point: Vector2 {
+                                X: cx + 5.8,
+                                Y: cy + 0.6,
+                            },
+                            size: D2D_SIZE_F {
+                                width: 5.8,
+                                height: 6.2,
+                            },
+                            rotationAngle: 0.0,
+                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            arcSize: D2D1_ARC_SIZE_SMALL,
+                        });
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                })?;
+                let br = self.brush(hex, 0.95)?;
+                // SAFETY: menggambar bando headset.
+                unsafe { self.dc.DrawGeometry(&arch, &br, 1.7, &st) };
+                self.fill_round([cx - 7.4, cy - 0.2, cx - 4.2, cy + 5.8], 1.5, hex, 0.95)?;
+                self.fill_round([cx + 4.2, cy - 0.2, cx + 7.4, cy + 5.8], 1.5, hex, 0.95)?;
+            }
+            SystemNotifyIcon::Bluetooth => {
+                self.draw_polyline(
+                    &[
+                        (cx - 3.8, cy - 3.4),
+                        (cx + 3.8, cy + 3.4),
+                        (cx, cy + 7.0),
+                        (cx, cy - 7.0),
+                        (cx + 3.8, cy - 3.4),
+                        (cx - 3.8, cy + 3.4),
+                    ],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+            }
+            SystemNotifyIcon::Battery { level } => {
+                let hex = match level {
+                    BatteryNotice::Low => APPLE_RED,
+                    BatteryNotice::Full => APPLE_GREEN,
+                    BatteryNotice::Normal => APPLE_AMBER,
+                };
+                self.stroke_round(
+                    [cx - 8.2, cy - 4.5, cx + 6.0, cy + 4.5],
+                    2.2,
+                    hex,
+                    0.92,
+                    1.5,
+                )?;
+                self.fill_round([cx + 6.6, cy - 1.9, cx + 8.4, cy + 1.9], 0.8, hex, 0.92)?;
+                let bar_r = match level {
+                    BatteryNotice::Low => cx - 3.2,
+                    BatteryNotice::Normal => cx + 0.4,
+                    BatteryNotice::Full => cx + 4.2,
+                };
+                self.fill_round([cx - 6.3, cy - 2.6, bar_r, cy + 2.6], 1.0, hex, 0.95)?;
+            }
+            SystemNotifyIcon::Audio => {
+                self.icon_speaker(cx - 7.5, cy, 80, false, 0.95)?;
+            }
+            SystemNotifyIcon::Wifi => {
+                let oy = cy + 5.2;
+                self.circle(cx, oy, 1.5, APPLE_BLUE, 0.95)?;
+                let c = std::f32::consts::FRAC_PI_4.cos();
+                let br = self.brush(APPLE_BLUE, 0.95)?;
+                for r in [4.5f32, 8.2] {
+                    let arc = self.path(|s| {
+                        // SAFETY: lengkung sinyal Wi-Fi simetris.
+                        unsafe {
+                            s.BeginFigure(
+                                Vector2 {
+                                    X: cx - r * c,
+                                    Y: oy - r * c,
+                                },
+                                D2D1_FIGURE_BEGIN_HOLLOW,
+                            );
+                            s.AddArc(&D2D1_ARC_SEGMENT {
+                                point: Vector2 {
+                                    X: cx + r * c,
+                                    Y: oy - r * c,
+                                },
+                                size: D2D_SIZE_F {
+                                    width: r,
+                                    height: r,
+                                },
+                                rotationAngle: 0.0,
+                                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                arcSize: D2D1_ARC_SIZE_SMALL,
+                            });
+                            s.EndFigure(D2D1_FIGURE_END_OPEN);
+                        }
+                    })?;
+                    // SAFETY: menggambar busur Wi-Fi.
+                    unsafe { self.dc.DrawGeometry(&arc, &br, 1.6, &st) };
+                }
+            }
+            SystemNotifyIcon::Storage => {
+                self.stroke_round(
+                    [cx - 7.6, cy - 4.8, cx + 7.6, cy + 4.8],
+                    2.3,
+                    APPLE_AMBER,
+                    0.92,
+                    1.5,
+                )?;
+                self.fill_round(
+                    [cx - 5.0, cy - 0.8, cx + 1.5, cy + 0.8],
+                    0.8,
+                    APPLE_AMBER,
+                    0.78,
+                )?;
+                self.circle(cx + 4.4, cy, 1.3, APPLE_AMBER, 0.95)?;
+            }
+            SystemNotifyIcon::Security => {
+                self.draw_polyline(
+                    &[
+                        (cx, cy - 7.2),
+                        (cx + 6.2, cy - 4.8),
+                        (cx + 5.8, cy + 1.2),
+                        (cx, cy + 7.2),
+                        (cx - 5.8, cy + 1.2),
+                        (cx - 6.2, cy - 4.8),
+                    ],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    true,
+                )?;
+                self.draw_polyline(
+                    &[
+                        (cx - 2.6, cy + 0.2),
+                        (cx - 0.6, cy + 2.4),
+                        (cx + 3.0, cy - 2.2),
+                    ],
+                    APPLE_GREEN,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+            }
+            SystemNotifyIcon::Display => {
+                self.stroke_round(
+                    [cx - 7.6, cy - 5.6, cx + 7.6, cy + 3.2],
+                    1.8,
+                    APPLE_BLUE,
+                    0.92,
+                    1.5,
+                )?;
+                self.draw_polyline(
+                    &[(cx, cy + 3.4), (cx, cy + 5.8)],
+                    APPLE_BLUE,
+                    0.92,
+                    1.5,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[(cx - 4.0, cy + 5.8), (cx + 4.0, cy + 5.8)],
+                    APPLE_BLUE,
+                    0.92,
+                    1.5,
+                    false,
+                )?;
+            }
+            SystemNotifyIcon::Camera => {
+                self.icon_cam(cx, cy, 1.35, APPLE_GREEN, 0.95)?;
+            }
+            SystemNotifyIcon::Update => {
+                self.draw_polyline(
+                    &[(cx, cy - 6.4), (cx, cy + 2.0)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[(cx - 3.6, cy - 1.2), (cx, cy + 2.4), (cx + 3.6, cy - 1.2)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[(cx - 6.0, cy + 5.6), (cx + 6.0, cy + 5.6)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+            }
+            SystemNotifyIcon::Share => {
+                self.draw_polyline(
+                    &[(cx, cy + 2.6), (cx, cy - 6.4)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[(cx - 3.4, cy - 3.0), (cx, cy - 6.4), (cx + 3.4, cy - 3.0)],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+                self.draw_polyline(
+                    &[
+                        (cx - 6.0, cy + 1.0),
+                        (cx - 6.0, cy + 5.8),
+                        (cx + 6.0, cy + 5.8),
+                        (cx + 6.0, cy + 1.0),
+                    ],
+                    APPLE_BLUE,
+                    0.95,
+                    1.6,
+                    false,
+                )?;
+            }
+            SystemNotifyIcon::WindowsGeneric => {
+                let panes = [
+                    [cx - 6.3, cy - 6.3, cx - 0.7, cy - 0.7],
+                    [cx + 0.7, cy - 6.3, cx + 6.3, cy - 0.7],
+                    [cx - 6.3, cy + 0.7, cx - 0.7, cy + 6.3],
+                    [cx + 0.7, cy + 0.7, cx + 6.3, cy + 6.3],
+                ];
+                for rect in panes {
+                    self.fill_round(rect, 1.2, APPLE_BLUE, 0.90)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn pomo_gogo(
         &self,
         cx: f32,
@@ -7486,6 +7809,10 @@ impl Painter<'_> {
                 },
                 6.0,
             )?;
+        } else if let Some(kind) =
+            classify_system_notify_icon(&notif.primary_id, &notif.app, &notif.title, &notif.body)
+        {
+            self.draw_system_notify_icon(x0 + pad + tile / 2.0, top + 2.0 + tile / 2.0, kind)?;
         } else {
             let initial = notif
                 .app
@@ -8429,6 +8756,228 @@ fn should_expand_main_on_hover(mode: Mode, split_hover: bool, inside_main: bool)
         && (mode == Mode::Mini || mode.is_timer_or_sw() || mode.is_pomodoro())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BatteryNotice {
+    Low,
+    Full,
+    Normal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SystemNotifyIcon {
+    Usb,
+    Headset { connected: bool },
+    Bluetooth,
+    Battery { level: BatteryNotice },
+    Audio,
+    Wifi,
+    Storage,
+    Security,
+    Display,
+    Camera,
+    Update,
+    Share,
+    WindowsGeneric,
+}
+
+fn contains_word(haystack: &str, word: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = haystack[from..].find(word) {
+        let start = from + rel;
+        let end = start + word.len();
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        from = start + word.len().max(1);
+    }
+    false
+}
+
+fn has_any_phrase(haystack: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|&p| {
+        if p.len() <= 4 && p.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            contains_word(haystack, p)
+        } else {
+            haystack.contains(p)
+        }
+    })
+}
+
+fn is_windows_system_notify(id_lower: &str, app: &str) -> bool {
+    app.eq_ignore_ascii_case("Windows")
+        || app.eq_ignore_ascii_case("Windows Security")
+        || id_lower.starts_with("windows.")
+        || id_lower.starts_with("microsoft.windows.")
+        || id_lower == "consentcoordinator"
+}
+
+fn classify_system_notify_icon(
+    primary_id: &str,
+    app: &str,
+    title: &str,
+    body: &str,
+) -> Option<SystemNotifyIcon> {
+    let id = primary_id.to_ascii_lowercase();
+    let win_sys = is_windows_system_notify(&id, app);
+    let tray_aumid = id.starts_with("notifyicongenerated");
+    if !win_sys && !tray_aumid {
+        return None;
+    }
+    let text = format!("{title} {body}").to_ascii_lowercase();
+
+    if has_any_phrase(
+        &text,
+        &[
+            "headset",
+            "headphone",
+            "earphone",
+            "earbud",
+            "airpods",
+            "tws",
+        ],
+    ) {
+        let connected = has_any_phrase(&text, &["terhubung", "connected", "tersambung", "siap"]);
+        return Some(SystemNotifyIcon::Headset { connected });
+    }
+    if id.contains("usb")
+        || id.contains("autoplay")
+        || has_any_phrase(
+            &text,
+            &["usb", "flashdisk", "flash drive", "removable drive"],
+        )
+    {
+        return Some(SystemNotifyIcon::Usb);
+    }
+    if id.contains("windows.systemtoast.power")
+        || id.contains("windows.system.power")
+        || id.contains("energysaver")
+        || has_any_phrase(
+            &text,
+            &[
+                "baterai",
+                "battery",
+                "daya rendah",
+                "hemat daya",
+                "energy saver",
+                "charger",
+                "pengisian daya",
+            ],
+        )
+    {
+        let level = if has_any_phrase(
+            &text,
+            &["lemah", "low", "rendah", "kritis", "critical", "habis"],
+        ) {
+            BatteryNotice::Low
+        } else if has_any_phrase(
+            &text,
+            &[
+                "penuh", "full", "100%", "terisi", "mengisi", "charging", "charger",
+            ],
+        ) {
+            BatteryNotice::Full
+        } else {
+            BatteryNotice::Normal
+        };
+        return Some(SystemNotifyIcon::Battery { level });
+    }
+    if id.contains("bthprops")
+        || id.contains("bthquickpair")
+        || id.contains("devicesflow")
+        || has_any_phrase(&text, &["bluetooth"])
+    {
+        return Some(SystemNotifyIcon::Bluetooth);
+    }
+    if id.contains("windows.system.audio")
+        || id.contains("defaultaudioendpoint")
+        || id.contains("audiotroubleshooter")
+        || has_any_phrase(&text, &["audio", "volume", "speaker", "suara"])
+    {
+        return Some(SystemNotifyIcon::Audio);
+    }
+    if id.contains("wifinetworkmanager")
+        || id.contains("connectionmanager")
+        || id.contains("ethernet")
+        || id.contains("wwansvc")
+        || id.contains("rasttoastnotifier")
+        || has_any_phrase(
+            &text,
+            &["wi-fi", "wifi", "vpn", "jaringan", "network", "seluler"],
+        )
+    {
+        return Some(SystemNotifyIcon::Wifi);
+    }
+    if id.contains("lowdisk")
+        || id.contains("storsvc")
+        || has_any_phrase(
+            &text,
+            &["disk", "penyimpanan", "storage", "ruang hampir habis"],
+        )
+    {
+        return Some(SystemNotifyIcon::Storage);
+    }
+    if id.contains("defender")
+        || id.contains("security")
+        || id.contains("bitlocker")
+        || id.contains("bdeunlock")
+        || id.contains("enterprise")
+        || id.contains("helloface")
+        || id.contains("pinconsent")
+        || id.contains("deviceconsent")
+        || id == "consentcoordinator"
+        || has_any_phrase(
+            &text,
+            &[
+                "keamanan",
+                "security",
+                "defender",
+                "virus",
+                "ancaman",
+                "bitlocker",
+                "windows hello",
+                "firewall",
+            ],
+        )
+    {
+        return Some(SystemNotifyIcon::Security);
+    }
+    if id.contains("cameratroubleshooter")
+        || id.contains("presencesensing")
+        || has_any_phrase(&text, &["kamera", "camera"])
+    {
+        return Some(SystemNotifyIcon::Camera);
+    }
+    if id.contains("display")
+        || id.contains("miracast")
+        || id.contains("dialserver")
+        || id.contains("autohdr")
+        || id.contains("graphics.sr")
+        || has_any_phrase(&text, &["layar", "monitor", "proyektor", "miracast", "hdr"])
+    {
+        return Some(SystemNotifyIcon::Display);
+    }
+    if id.contains("windowsupdate")
+        || id.contains("appinitiateddownload")
+        || id.contains("serviceinitiatedhealing")
+        || id.contains("fodhelper")
+        || has_any_phrase(&text, &["pembaruan", "windows update"])
+    {
+        return Some(SystemNotifyIcon::Update);
+    }
+    if id.contains("nearshare")
+        || id.contains("shareexperience")
+        || id.contains("systemtoast.share")
+        || id.contains("mobilityexperience")
+        || id.contains(".nfp")
+    {
+        return Some(SystemNotifyIcon::Share);
+    }
+    win_sys.then_some(SystemNotifyIcon::WindowsGeneric)
+}
+
 #[cfg(test)]
 mod interaction_tests {
     use super::*;
@@ -8517,5 +9066,79 @@ mod interaction_tests {
         assert!(should_expand_main_on_hover(Mode::Pomodoro, false, true));
         assert!(should_expand_main_on_hover(Mode::Timer, false, true));
         assert!(should_expand_main_on_hover(Mode::Stopwatch, false, true));
+    }
+
+    #[test]
+    fn classifies_windows_system_notifications_for_vector_icons() {
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Usb.Notification",
+                "Windows",
+                "Perangkat USB tidak dikenali",
+                ""
+            ),
+            Some(SystemNotifyIcon::Usb)
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Bthprops",
+                "Windows",
+                "Headset Bluetooth",
+                "Headset terhubung"
+            ),
+            Some(SystemNotifyIcon::Headset { connected: true })
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Bthprops",
+                "Windows",
+                "Perangkat baru",
+                "Mouse terhubung"
+            ),
+            Some(SystemNotifyIcon::Bluetooth)
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Power",
+                "Windows",
+                "Baterai lemah",
+                "Sisa daya 10%"
+            ),
+            Some(SystemNotifyIcon::Battery {
+                level: BatteryNotice::Low
+            })
+        );
+        assert_eq!(
+            classify_system_notify_icon("Windows.System.Audio", "Windows", "Volume Warning", ""),
+            Some(SystemNotifyIcon::Audio)
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.Defender",
+                "Windows Security",
+                "Perlindungan aktif",
+                ""
+            ),
+            Some(SystemNotifyIcon::Security)
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Explorer",
+                "Windows",
+                "Tugas selesai",
+                ""
+            ),
+            Some(SystemNotifyIcon::WindowsGeneric)
+        );
+        // Aplikasi pihak ketiga tanpa ikon tetap memakai badge huruf awal, bukan ikon sistem.
+        assert_eq!(
+            classify_system_notify_icon(
+                "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+                "WhatsApp",
+                "Budi",
+                "Headset & USB ku ketinggalan"
+            ),
+            None
+        );
     }
 }

@@ -302,6 +302,12 @@ pub fn source_label(app_id: &str, subtitle: &str) -> (String, bool) {
     (name, false)
 }
 
+/// Mendekode byte gambar (PNG/ICO/BMP/JPG) menjadi `Artwork` BGRA premultiplied berukuran maksimal `max_size`.
+#[cfg(windows)]
+pub(crate) fn decode_artwork_bytes(bytes: &[u8], max_size: u32) -> Option<Artwork> {
+    imp::decode_artwork_bytes(bytes, max_size)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{source_label, Artwork, NowPlaying};
@@ -467,13 +473,33 @@ mod imp {
         decode_artwork(&decoder)
     }
 
+    pub(super) fn decode_artwork_bytes(bytes: &[u8], max_limit: u32) -> Option<Artwork> {
+        use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+        if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        let stream = InMemoryRandomAccessStream::new().ok()?;
+        let output = stream.GetOutputStreamAt(0).ok()?;
+        let writer = DataWriter::CreateDataWriter(&output).ok()?;
+        writer.WriteBytes(bytes).ok()?;
+        writer.StoreAsync().ok()?.join().ok()?;
+        writer.DetachStream().ok()?;
+        let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
+        decode_artwork_with_max(&decoder, max_limit)
+    }
+
     fn decode_artwork(decoder: &BitmapDecoder) -> Option<Artwork> {
+        decode_artwork_with_max(decoder, 128)
+    }
+
+    fn decode_artwork_with_max(decoder: &BitmapDecoder, max_limit: u32) -> Option<Artwork> {
         let (width, height) = (decoder.PixelWidth().ok()?, decoder.PixelHeight().ok()?);
         if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
             return None;
         }
         let longest = width.max(height);
-        let max_size = longest.min(128);
+        let max_size = longest.min(max_limit.max(1));
         let w = (width * max_size / longest).max(1);
         let h = (height * max_size / longest).max(1);
         let transform = BitmapTransform::new().ok()?;

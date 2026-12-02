@@ -10,7 +10,7 @@ fi
 
 find_release() {
   local response
-  if response=$(gh release view "$@" --json body,isDraft,tagName,targetCommitish 2>&1); then
+  if response=$(gh release view "$@" --json assets,body,isDraft,tagName,targetCommitish 2>&1); then
     printf '%s\n' "$response"
   elif [[ "$response" != 'release not found' ]]; then
     printf '%s\n' "$response" >&2
@@ -73,6 +73,11 @@ for asset in "${assets[@]}"; do
 done
 if [[ -f dist/latest.json && $(jq -r '.version' dist/latest.json) != "$version" ]]; then
   echo "Versi latest.json tidak sama dengan versi installer $version." >&2
+  exit 1
+fi
+if [[ -n "$release" && ! -f dist/latest.json ]] &&
+  [[ $(jq -r '[.assets[]?.name == "latest.json"] | any' <<< "$release") == true ]]; then
+  echo "::error::Rilis $tag sudah memiliki latest.json bertanda tangan; menolak menimpa installer dengan build tanpa latest.json."
   exit 1
 fi
 notes_file=$(mktemp)
