@@ -89,8 +89,8 @@ fi
 printf '\n<!-- jarvis-build: %s -->\n' "$GITHUB_SHA" >> "$notes_file"
 
 latest=false
-# Hanya build dari riwayat main yang dapat menjadi target auto-update.
-if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+# Hanya build bertanda tangan dari riwayat main (memiliki latest.json) yang boleh menjadi Latest.
+if [[ -f dist/latest.json ]] && git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
   latest=true
   latest_release=$(find_release)
   if [[ -n "$latest_release" ]]; then
