@@ -147,6 +147,72 @@ pub fn notify_chime(app: &AppHandle) {
         });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PomodoroChimeKind {
+    Start,
+    FocusDone,
+    BreakDone,
+    CycleDone,
+}
+
+/// Putar chime lembut untuk transisi sesi Pomodoro (`Start`, `FocusDone`, `BreakDone`, `CycleDone`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pomodoro_chime(app: &AppHandle, kind: PomodoroChimeKind) {
+    let s = app.state::<SettingsStore>().get();
+    if !s.pomodoro_sound || s.voice_volume == 0 || app.state::<Voice>().is_playing() {
+        return;
+    }
+    let (samples, rate) = pomodoro_chime_samples(kind);
+    let dur_ms = (samples.len() as u64 * 1000) / u64::from(rate.max(1));
+    *app.state::<Voice>().chime_until.lock().unwrap() =
+        Some(Instant::now() + Duration::from_millis(dur_ms + 140));
+    let volume = s.voice_volume as f32 / 100.0 * 0.30;
+    let _ = std::thread::Builder::new()
+        .name("jarvis-pomo-chime".into())
+        .spawn(move || {
+            if let Err(e) = play(&samples, rate, volume, &|| true, None) {
+                log::debug!("pomodoro chime: {e}");
+            }
+        });
+}
+
+/// Sintesis chime harmonis Pomodoro (24 kHz mono, rentang -1..1).
+pub fn pomodoro_chime_samples(kind: PomodoroChimeKind) -> (Vec<f32>, u32) {
+    const RATE: u32 = 24_000;
+    let notes: &[(f32, f32, f32)] = match kind {
+        PomodoroChimeKind::Start => &[(523.25, 0.0, 0.14), (659.25, 0.08, 0.20)],
+        PomodoroChimeKind::FocusDone => &[(783.99, 0.0, 0.22), (1046.5, 0.15, 0.34)],
+        PomodoroChimeKind::BreakDone => &[(659.25, 0.0, 0.16), (783.99, 0.11, 0.26)],
+        PomodoroChimeKind::CycleDone => &[
+            (523.25, 0.0, 0.18),
+            (659.25, 0.10, 0.18),
+            (783.99, 0.20, 0.22),
+            (1046.5, 0.30, 0.38),
+        ],
+    };
+    let total_secs = notes.iter().map(|(_, s, d)| s + d).fold(0.2_f32, f32::max);
+    let n = (total_secs * RATE as f32).ceil() as usize;
+    let mut buf = vec![0.0_f32; n];
+    for &(freq, start, dur) in notes {
+        let i0 = (start * RATE as f32) as usize;
+        let len = (dur * RATE as f32).max(1.0) as usize;
+        for j in 0..len {
+            let idx = i0 + j;
+            if idx >= n {
+                break;
+            }
+            let x = j as f32 / len as f32;
+            let attack = (x / 0.08).min(1.0);
+            let decay = (-4.2 * x).exp();
+            let t = j as f32 / RATE as f32;
+            let s = (std::f32::consts::TAU * freq * t).sin() * 0.85
+                + (std::f32::consts::TAU * freq * 2.0 * t).sin() * 0.15;
+            buf[idx] = (buf[idx] + s * attack * decay).clamp(-1.0, 1.0);
+        }
+    }
+    (buf, RATE)
+}
+
 /// Dua nada (A5 lalu E6) dengan selubung halus supaya tidak "klik".
 fn chime_samples() -> (Vec<f32>, u32) {
     const RATE: u32 = 24_000;
@@ -1228,6 +1294,21 @@ mod tests {
             let (samples, rate) = alarm_ringtone_samples(id);
             assert_eq!(rate, 24_000);
             assert!(samples.len() > 24_000, "ringtone {id} terlalu pendek");
+            assert!(samples.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+        }
+    }
+
+    #[test]
+    fn pomodoro_chime_synthesizes_clean_audio_for_all_phases() {
+        for kind in [
+            PomodoroChimeKind::Start,
+            PomodoroChimeKind::FocusDone,
+            PomodoroChimeKind::BreakDone,
+            PomodoroChimeKind::CycleDone,
+        ] {
+            let (samples, rate) = pomodoro_chime_samples(kind);
+            assert_eq!(rate, 24_000);
+            assert!(!samples.is_empty());
             assert!(samples.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
         }
     }

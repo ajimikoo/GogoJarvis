@@ -263,6 +263,9 @@ fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
         match event {
             QueueEvent::Push(item) => {
                 push_recent(&item.banner);
+                if crate::overlay::is_pomodoro_dnd_active() {
+                    continue;
+                }
                 if showing.is_none() {
                     show_banner(&app, item, &mut showing);
                 } else {
@@ -301,6 +304,12 @@ fn advance_queue(
     pending: &mut VecDeque<QueuedBanner>,
     showing: &mut Option<(u64, Instant)>,
 ) {
+    if crate::overlay::is_pomodoro_dnd_active() {
+        pending.clear();
+        *showing = None;
+        overlay::set_notification(None);
+        return;
+    }
     if let Some(next) = pending.pop_front() {
         show_banner(app, next, showing);
     } else {

@@ -100,16 +100,19 @@ pub const MINI_RIGHT_PAD: f32 = 16.0;
 pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 396.0;
-pub const MINI_MAX_WIDTH: f32 = 276.0;
+pub const MINI_MAX_WIDTH: f32 = 316.0;
+pub const MINI_LYRIC_MAX_WIDTH: f32 = 460.0;
 pub const NOTIFY_WIDTH: f32 = 396.0;
 pub const HUD_WIDTH: f32 = 232.0;
 pub const BT_HUD_WIDTH: f32 = 296.0;
-pub const HUB_WIDTH: f32 = 344.0;
+pub const HUB_WIDTH: f32 = 376.0;
 pub const SHELF_WIDTH: f32 = 448.0;
 pub const CALENDAR_WIDTH: f32 = 292.0;
 pub const DOWNLOAD_WIDTH: f32 = 274.0;
 pub const TIMER_COMPACT_WIDTH: f32 = 244.0;
-pub const TIMER_EXPANDED_WIDTH: f32 = 344.0;
+pub const TIMER_EXPANDED_WIDTH: f32 = 376.0;
+pub const POMODORO_COMPACT_WIDTH: f32 = 268.0;
+pub const POMODORO_EXPANDED_WIDTH: f32 = 376.0;
 pub const SPLIT_GAP: f32 = 6.0;
 pub const SPLIT_NOTCH_SIZE: f32 = 30.0;
 pub const SPLIT_CAPSULE_SIZE: f32 = 36.0;
@@ -236,13 +239,13 @@ pub fn window_region_bounds_px(
     )
 }
 
-/// Tinggi adaptif Drop Shelf hingga 3 baris (maks 234 DIP), sisanya di-scroll.
+/// Tinggi adaptif Drop Shelf hingga 3 baris (maks 254 DIP), sisanya di-scroll.
 pub fn shelf_target_height(file_count: usize) -> f32 {
     if file_count == 0 {
-        return 108.0;
+        return 128.0;
     }
     let rows = file_count.div_ceil(2).min(3) as f32;
-    (56.0 + rows * 52.0 + (rows - 1.0) * 8.0).min(234.0)
+    (76.0 + rows * 52.0 + (rows - 1.0) * 8.0).min(254.0)
 }
 
 /// Zona piksel di atas layar tempat seretan file OLE dari Explorer membuka Drop Shelf.
@@ -335,14 +338,14 @@ pub fn mini_right_layout(
         None
     };
     let battery_center_offset = if show_battery {
-        let center = if cursor > 0.0 { cursor + 16.5 } else { 20.0 };
-        cursor = center + 8.0;
-        Some(center)
+        let batt_right = if cursor > 0.0 { cursor + 8.0 } else { 16.0 };
+        cursor = batt_right + 36.0;
+        Some(batt_right + 18.0)
     } else {
         None
     };
     let clock_right_offset = if let Some(cw) = clock_w {
-        let right_off = if cursor > 0.0 { cursor + 10.0 } else { 16.0 };
+        let right_off = if cursor > 0.0 { cursor + 8.0 } else { 16.0 };
         cursor = right_off + cw.max(0.0);
         Some(right_off)
     } else {
@@ -363,12 +366,20 @@ pub fn mini_right_layout(
 
 /// Batas maksimum lebar teks judul/lirik pada pemutar mini agar tidak menabrak sisi kanan.
 pub fn mini_max_text_width(right: MiniRightLayout) -> f32 {
-    (MINI_MAX_WIDTH - MINI_LEFT_PAD - right.right_reserve).max(24.0)
+    mini_max_text_width_for(right, MINI_MAX_WIDTH)
+}
+
+pub fn mini_max_text_width_for(right: MiniRightLayout, max_w: f32) -> f32 {
+    (max_w - MINI_LEFT_PAD - right.right_reserve).max(24.0)
 }
 
 /// Lebar dinamis pemutar mini mengikuti panjang konten teks serta elemen sisi kanan yang aktif.
 pub fn mini_width(content_w: f32, right: MiniRightLayout) -> f32 {
-    (MINI_LEFT_PAD + content_w.max(0.0) + right.right_reserve).clamp(MINI_MIN_WIDTH, MINI_MAX_WIDTH)
+    mini_width_for(content_w, right, MINI_MAX_WIDTH)
+}
+
+pub fn mini_width_for(content_w: f32, right: MiniRightLayout, max_w: f32) -> f32 {
+    (MINI_LEFT_PAD + content_w.max(0.0) + right.right_reserve).clamp(MINI_MIN_WIDTH, max_w)
 }
 
 /// Lebar baris kabar pembaruan (36 px, satu baris).
@@ -477,6 +488,7 @@ pub enum Mode {
     /// Hitung mundur alarm/timer.
     Timer,
     Stopwatch,
+    Pomodoro,
     Calendar,
     Download,
     Shelf,
@@ -495,6 +507,10 @@ impl Mode {
 
     pub fn is_timer_or_sw(self) -> bool {
         matches!(self, Self::Timer | Self::Stopwatch)
+    }
+
+    pub fn is_pomodoro(self) -> bool {
+        self == Self::Pomodoro
     }
 
     pub fn player_target(self) -> f32 {
@@ -516,6 +532,7 @@ impl Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitSecondary {
+    Pomodoro,
     Timer,
     Privacy,
 }
@@ -524,7 +541,9 @@ pub fn split_secondary(m: &Model, mode: Mode) -> Option<SplitSecondary> {
     if mode != Mode::Mini {
         return None;
     }
-    if m.timer.is_some() || m.stopwatch.active {
+    if m.pomodoro.active {
+        Some(SplitSecondary::Pomodoro)
+    } else if m.timer.is_some() || m.stopwatch.active {
         Some(SplitSecondary::Timer)
     } else if m.privacy_enabled && m.privacy.any_visible() {
         Some(SplitSecondary::Privacy)
@@ -540,6 +559,7 @@ pub struct UiHints {
     pub line_hover: bool,
     pub hub_pinned: bool,
     pub timer_focus: bool,
+    pub pomodoro_focus: bool,
     pub shelf_drag: bool,
 }
 
@@ -649,6 +669,7 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
                 | Mode::Hub
                 | Mode::Timer
                 | Mode::Stopwatch
+                | Mode::Pomodoro
                 | Mode::Calendar
                 | Mode::HudPeek
                 | Mode::Download
@@ -710,6 +731,8 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         }
     } else if hints.hub_pinned {
         Mode::Hub
+    } else if hints.pomodoro_focus && m.pomodoro.active {
+        Mode::Pomodoro
     } else if hints.timer_focus && (m.timer.is_some() || m.stopwatch.active) {
         if m.timer.is_some() {
             Mode::Timer
@@ -722,6 +745,8 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         } else {
             Mode::Mini
         }
+    } else if m.pomodoro.active {
+        Mode::Pomodoro
     } else if m.timer.is_some() {
         Mode::Timer
     } else if m.stopwatch.active {
@@ -859,15 +884,15 @@ mod tests {
         assert_eq!(mini_width(20.0, play_clock), MINI_MIN_WIDTH);
         // Judul sangat panjang dibatasi MINI_MAX_WIDTH (lebih ramping daripada kartu Player penuh).
         assert_eq!(mini_width(500.0, play_clock), MINI_MAX_WIDTH);
-        assert_eq!(MINI_MAX_WIDTH, 276.0);
-        assert_eq!(mini_max_text_width(play_clock), 174.0);
+        assert_eq!(MINI_MAX_WIDTH, 316.0);
+        assert_eq!(mini_max_text_width(play_clock), 214.0);
 
         // Saat dijeda + jam + baterai, ruang sisi kanan bertambah secara berurutan tanpa bertumpuk.
         let paused_all = mini_right_layout(Some(32.0), true, true);
         assert_eq!(paused_all.paused_center_offset, Some(22.0));
-        assert_eq!(paused_all.battery_center_offset, Some(46.0));
-        assert_eq!(paused_all.clock_right_offset, Some(64.0));
-        assert_eq!(paused_all.right_reserve, 110.0);
+        assert_eq!(paused_all.battery_center_offset, Some(55.5));
+        assert_eq!(paused_all.clock_right_offset, Some(81.5));
+        assert_eq!(paused_all.right_reserve, 127.5);
     }
 
     #[test]
@@ -1188,6 +1213,18 @@ mod tests {
             total: std::time::Duration::from_secs(300),
         });
         assert_eq!(split_secondary(&m, Mode::Mini), Some(SplitSecondary::Timer));
+
+        m.pomodoro.active = true;
+        assert_eq!(
+            split_secondary(&m, Mode::Mini),
+            Some(SplitSecondary::Pomodoro)
+        );
+        m.media = None;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Pomodoro
+        );
+        m.pomodoro.active = false;
 
         m.shelf_open = true;
         assert_eq!(

@@ -451,6 +451,20 @@
               <div class="seg" id="island_content" role="group" aria-label="Isi tampilan Dynamic Island"><button data-value="mascot">Maskot saja</button><button data-value="clock">Maskot + Jam</button><button data-value="battery">Maskot + Baterai</button><button data-value="all">Lengkap</button></div></div>
           </div>
         </section>
+
+        <section class="group-sec" data-group-title="Pomodoro Fokus">
+          <h2 class="group-title">Pomodoro Fokus</h2>
+          <div class="group">
+            <div class="row stack"><div class="lbl"><b>Preset durasi fokus / istirahat</b><span>Dipakai saat memulai sesi Pomodoro dari halaman Smart Stack Dynamic Island.</span></div>
+              <div class="seg" id="pomodoro_preset" role="group" aria-label="Preset durasi Pomodoro"><button data-value="15/3">15 / 3 mnt</button><button data-value="25/5">25 / 5 mnt</button><button data-value="50/10">50 / 10 mnt</button></div></div>
+            <div class="row"><div class="lbl"><b>Jangan Ganggu saat sesi Fokus</b><span>Menahan banner notifikasi di Dynamic Island selama fase Fokus aktif agar konsentrasi tidak terputus.</span></div>
+              <button class="switch" role="switch" id="pomodoro_dnd" aria-checked="true" aria-label="Jangan Ganggu saat Fokus"></button></div>
+            <div class="row"><div class="lbl"><b>Lanjut fase otomatis</b><span>Langsung memulai hitungan Istirahat atau Fokus berikutnya setelah suara chime selesai.</span></div>
+              <button class="switch" role="switch" id="pomodoro_auto_next" aria-checked="true" aria-label="Lanjut fase otomatis"></button></div>
+            <div class="row"><div class="lbl"><b>Suara chime Pomodoro</b><span>Memutar nada lonceng lembut saat mulai, jeda, selesai fokus, atau menuntaskan siklus 4/4.</span></div>
+              <button class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Suara chime Pomodoro"></button></div>
+          </div>
+        </section>
       </section>
 
       <!-- Dynamic Island > Gogo & Notif -->

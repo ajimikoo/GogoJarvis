@@ -11,7 +11,7 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -66,17 +66,19 @@ use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
     backdrop_alpha, collapsed_line_watch_px, drop_drag_zone_px, effective_island_fps,
     frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
-    mini_max_text_width, mini_right_layout, mini_width, mode_with_hints, ms_until_next_minute,
-    player_reveal, shape_corner_radius, shelf_target_height, split_bubble_bounds_px,
-    split_bubble_dip_rect, split_secondary, target_y, update_line_width, wave,
-    window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, UiHints,
+    mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width, mini_width_for,
+    mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius, shelf_target_height,
+    split_bubble_bounds_px, split_bubble_dip_rect, split_secondary, target_y, update_line_width,
+    wave, window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, UiHints,
     WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
     DOWNLOAD_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD,
-    MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH,
-    TIMER_EXPANDED_WIDTH,
+    MINI_LYRIC_MAX_WIDTH, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH,
+    POMODORO_EXPANDED_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
-use crate::overlay::{self, HudKind, Model, NotificationBanner, UpdateNotice, VolumeHud};
+use crate::overlay::{
+    self, HudKind, Model, NotificationBanner, PomodoroPhase, UpdateNotice, VolumeHud,
+};
 use crate::settings::{IslandMonitor, IslandStyle};
 
 const WIN_W: f32 = ISLAND_WIN_WIDTH;
@@ -570,7 +572,6 @@ const APPLE_RED: u32 = 0xFF453A;
 const APPLE_YELLOW: u32 = 0xFFD60A;
 const APPLE_BLUE: u32 = 0x6298EA;
 const APPLE_SKY: u32 = 0x93C5FD;
-const LOW_BATTERY_AMBER: u32 = APPLE_AMBER;
 const SIGNAL_RED: u32 = APPLE_RED;
 
 // ---------------------------------------------------------------- tampilan
@@ -706,6 +707,12 @@ impl Drop for FrameTimer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StackOrigin {
+    Hub,
+    Player,
+}
+
 struct View {
     hwnd: HWND,
     gfx: Option<Gfx>,
@@ -724,8 +731,14 @@ struct View {
     idle_hover: bool,
     hub_pinned: bool,
     timer_focus: bool,
+    pomodoro_focus: bool,
+    stack_page: u8,
+    stack_origin: StackOrigin,
+    pomo_quote: Option<(&'static str, Instant)>,
+    pomo_quote_seq: usize,
     split_hover: bool,
     show_output_menu: bool,
+    lyrics_enabled: bool,
     output_devices: Vec<crate::audio_out::AudioDevice>,
     shelf_scroll: f32,
     shelf_max_scroll: f32,
@@ -733,7 +746,7 @@ struct View {
     drag_files_over: bool,
     prev_battery: Option<BatteryInfo>,
     low_battery_warned: bool,
-    wheel_accum: i32,
+    wheel: WheelAccumulator,
     hover_btn: Option<HitAction>,
     tracking: bool,
     started: Instant,
@@ -780,6 +793,22 @@ struct Scene {
 struct BatteryInfo {
     percent: Option<u8>,
     plugged_in: bool,
+    charging: bool,
+}
+
+impl BatteryInfo {
+    fn display(self) -> (String, u32) {
+        let txt = self.percent.map_or_else(
+            || if self.plugged_in { "AC" } else { "--" }.to_string(),
+            |p| format!("{p}%"),
+        );
+        let col = if self.percent.is_some_and(|p| p <= 20) {
+            APPLE_AMBER
+        } else {
+            APPLE_GREEN
+        };
+        (txt, col)
+    }
 }
 
 fn read_battery_status() -> Option<BatteryInfo> {
@@ -796,11 +825,52 @@ fn read_battery_status() -> Option<BatteryInfo> {
     }
     let percent = (st.BatteryLifePercent <= 100).then_some(st.BatteryLifePercent);
     let plugged_in = st.ACLineStatus == 1;
+    let charging = st.BatteryFlag != 255 && (st.BatteryFlag & 8) != 0;
     Some(BatteryInfo {
         percent,
         plugged_in,
+        charging,
     })
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum WheelAction {
+    #[default]
+    None,
+    Pomodoro,
+    Stack,
+    Volume,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct WheelAccumulator {
+    action: WheelAction,
+    accum: i32,
+}
+
+impl WheelAccumulator {
+    fn take_notches(&mut self, action: WheelAction, delta: i32) -> i32 {
+        if self.action != action {
+            self.action = action;
+            self.accum = 0;
+        }
+        self.accum += delta;
+        let notches = self.accum / 120;
+        if notches != 0 {
+            self.accum %= 120;
+        }
+        notches
+    }
+}
+
+fn combine_interval(a: u32, b: u32) -> u32 {
+    match (a, b) {
+        (0, x) | (x, 0) => x,
+        (x, y) => x.min(y),
+    }
+}
+
+static POMO_PRESET_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 struct SceneFrame {
@@ -813,9 +883,12 @@ struct SceneFrame {
     battery: Option<BatteryInfo>,
     hover_btn: Option<HitAction>,
     show_output_menu: bool,
+    lyrics_enabled: bool,
     shelf_scroll: f32,
     drag_ready: bool,
     drag_files_over: bool,
+    stack_page: u8,
+    pomo_quote: Option<&'static str>,
 }
 
 struct FadingScene {
@@ -831,10 +904,23 @@ enum HitAction {
     MediaNext,
     OutputMenu,
     OutputCycle,
+    PlayerLyricsToggle,
     HubMic,
     HubTalk,
     HubSettings,
     HubGogo,
+    StackPrev,
+    StackNext,
+    StackDot(u8),
+    PomodoroStart,
+    PomodoroPresetCycle,
+    PomodoroToggle,
+    PomodoroSkip,
+    PomodoroStop,
+    PomodoroGogoPoke,
+    HubTimerStart,
+    HubStopwatchStart,
+    HubShelfOpen,
     PrivacyClose,
     TimerToggle,
     TimerPlus1m,
@@ -856,6 +942,8 @@ struct PlayerHit {
     /// Area tombol persegi panjang `(rect, aksi)` dalam DIP.
     rects: Vec<(D2D_RECT_F, HitAction)>,
     seek_area: Option<(D2D_RECT_F, u64)>,
+    stack_bar_rect: Option<D2D_RECT_F>,
+    pomo_adjust_rect: Option<D2D_RECT_F>,
     split_rect: Option<D2D_RECT_F>,
     shelf_viewport: Option<(D2D_RECT_F, f32)>,
 }
@@ -926,8 +1014,14 @@ fn run() -> Result<()> {
             idle_hover: false,
             hub_pinned: false,
             timer_focus: false,
+            pomodoro_focus: false,
+            stack_page: 0,
+            stack_origin: StackOrigin::Hub,
+            pomo_quote: None,
+            pomo_quote_seq: 0,
             split_hover: false,
             show_output_menu: false,
+            lyrics_enabled: true,
             output_devices: Vec::new(),
             shelf_scroll: 0.0,
             shelf_max_scroll: 0.0,
@@ -935,7 +1029,7 @@ fn run() -> Result<()> {
             drag_files_over: false,
             prev_battery: read_battery_status(),
             low_battery_warned: false,
-            wheel_accum: 0,
+            wheel: WheelAccumulator::default(),
             hover_btn: None,
             tracking: false,
             started: now,
@@ -1213,7 +1307,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | MOUSE_LEAVE
             | WM_LBUTTONDOWN
             | WM_LBUTTONUP
-            | WM_RBUTTONUP
     ) {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
@@ -1358,6 +1451,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             } else if view.scene.mode.is_timer_or_sw() && !view.timer_focus {
                 view.timer_focus = true;
                 view.on_model();
+            } else if view.scene.mode.is_pomodoro() && !view.pomodoro_focus {
+                view.pomodoro_focus = true;
+                view.on_model();
             }
             LRESULT(0)
         }
@@ -1383,10 +1479,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::Idle {
                 view.gaze_from_cursor_screen();
             }
-            if view.hover || view.line_hover || view.timer_focus {
+            if view.hover
+                || view.line_hover
+                || view.timer_focus
+                || view.pomodoro_focus
+                || view.hub_pinned
+                || view.stack_page != 0
+            {
                 view.hover = false;
                 view.line_hover = false;
                 view.timer_focus = false;
+                view.pomodoro_focus = false;
+                view.hub_pinned = false;
+                view.stack_page = 0;
                 view.on_model();
             }
             if view.hover_btn.is_some() || view.idle_hover {
@@ -1421,10 +1526,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let x = (lp.0 & 0xffff) as i16 as f32 / scale;
             let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
             view.click(x, y);
-            LRESULT(0)
-        }
-        WM_RBUTTONUP => {
-            view.show_context_menu();
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -1587,6 +1688,8 @@ impl View {
                 self.line_hover = false;
                 self.hover = false;
                 self.timer_focus = false;
+                self.pomodoro_focus = false;
+                self.stack_page = 0;
             }
             self.window_mode = mode;
             self.on_model();
@@ -1613,15 +1716,27 @@ impl View {
             line_hover: self.line_hover,
             hub_pinned: self.hub_pinned,
             timer_focus: self.timer_focus,
+            pomodoro_focus: self.pomodoro_focus,
             shelf_drag: self.drag_near,
         };
         let mode = mode_with_hints(&model, hints, self.window_mode);
+        if mode == Mode::Hub {
+            self.stack_origin = StackOrigin::Hub;
+        } else if mode.is_media() {
+            self.stack_origin = StackOrigin::Player;
+        }
         if !mode.is_media() {
             self.hover = false;
             self.show_output_menu = false;
         }
         if !mode.is_timer_or_sw() {
             self.timer_focus = false;
+        }
+        if !mode.is_pomodoro() {
+            self.pomodoro_focus = false;
+        }
+        if !matches!(mode, Mode::Hub | Mode::Player) {
+            self.stack_page = 0;
         }
         if mode != Mode::Shelf {
             self.shelf_scroll = 0.0;
@@ -1742,12 +1857,15 @@ impl View {
         };
         let place = match mode {
             Mode::Idle => idle_place(model.clock, show_batt, cam, mic),
-            Mode::Hub => Place {
-                dx: 30.0,
-                cy: 32.0,
-                size: 22.0,
-                alpha: 1.0,
-            },
+            Mode::Hub if self.stack_page == 0 => {
+                let has_priv = model.privacy_enabled && model.privacy.any_visible();
+                Place {
+                    dx: 30.0,
+                    cy: if has_priv { 66.0 } else { 68.0 },
+                    size: 22.0,
+                    alpha: 1.0,
+                }
+            }
             Mode::Compact | Mode::Greet => Place {
                 dx: 24.0,
                 cy: MINI_HEIGHT / 2.0,
@@ -1756,8 +1874,8 @@ impl View {
             },
             Mode::Card => Place {
                 dx: 28.0,
-                cy: 24.0,
-                size: 26.0,
+                cy: 44.0,
+                size: 24.0,
                 alpha: 1.0,
             },
             _ => Place {
@@ -1988,6 +2106,19 @@ impl View {
             return;
         }
         let now = Instant::now();
+        if self.pomo_quote.is_some_and(|(_, until)| until <= now) {
+            self.pomo_quote = None;
+        }
+        if let Some(next_phase) = overlay::tick_pomodoro(now, APP.get()) {
+            let msg = if next_phase == PomodoroPhase::Focus {
+                "Lanjut fokus!"
+            } else {
+                "Waktunya istirahat!"
+            };
+            self.pomo_quote = Some((msg, now + Duration::from_secs(3)));
+            self.on_model();
+            return;
+        }
         if mode == Mode::HudPeek
             && self
                 .scene
@@ -2051,7 +2182,12 @@ impl View {
                 }
             }
             Mode::Hub => {
-                let hub_h = if cam_priv || mic_priv { 142.0 } else { 108.0 };
+                let base_h = if self.stack_page == 1 { 136.0 } else { 114.0 };
+                let hub_h = if cam_priv || mic_priv {
+                    base_h + 34.0
+                } else {
+                    base_h
+                };
                 self.target_size(HUB_WIDTH, hub_h, 26.0);
             }
             Mode::Compact => self.target_size(self.scene.compact_width(), MINI_HEIGHT, 18.0),
@@ -2062,9 +2198,16 @@ impl View {
             Mode::Card => self.target_size(CARD_WIDTH, self.h.target, 28.0),
             Mode::Timer | Mode::Stopwatch => {
                 if self.hover || self.timer_focus {
-                    self.target_size(TIMER_EXPANDED_WIDTH, 80.0, 28.0)
+                    self.target_size(TIMER_EXPANDED_WIDTH, 108.0, 28.0)
                 } else {
                     self.target_size(TIMER_COMPACT_WIDTH, MINI_HEIGHT, 18.0)
+                }
+            }
+            Mode::Pomodoro => {
+                if self.hover || self.pomodoro_focus {
+                    self.target_size(POMODORO_EXPANDED_WIDTH, 136.0, 28.0)
+                } else {
+                    self.target_size(POMODORO_COMPACT_WIDTH, MINI_HEIGHT, 18.0)
                 }
             }
             Mode::Calendar => self.target_size(CALENDAR_WIDTH, MINI_HEIGHT, 18.0),
@@ -2083,7 +2226,7 @@ impl View {
                 }
             }
             Mode::Notify | Mode::UpdateCard => {
-                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(78.0, 148.0), 26.0)
+                self.target_size(NOTIFY_WIDTH, self.h.target.clamp(92.0, 178.0), 26.0)
             }
             Mode::UpdateLine => {
                 let width = self
@@ -2102,13 +2245,22 @@ impl View {
                 self.target_size(width, MINI_HEIGHT, 18.0);
             }
             Mode::Player => {
-                let base_h = if self.scene.model.lyrics.is_some() {
-                    196.0
+                if self.stack_page > 0 {
+                    let h = if self.stack_page == 1 { 136.0 } else { 114.0 };
+                    self.target_size(PLAYER_WIDTH, h, 26.0);
                 } else {
-                    142.0
-                };
-                let extra_out = if self.show_output_menu { 34.0 } else { 0.0 };
-                self.target_size(PLAYER_WIDTH, base_h + extra_out, 30.0);
+                    let is_yt = self
+                        .scene
+                        .model
+                        .media
+                        .as_ref()
+                        .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
+                    let show_lyrics =
+                        self.lyrics_enabled && !is_yt && self.scene.model.lyrics.is_some();
+                    let base_h = if show_lyrics { 216.0 } else { 164.0 };
+                    let extra_out = if self.show_output_menu { 34.0 } else { 0.0 };
+                    self.target_size(PLAYER_WIDTH, base_h + extra_out, 30.0);
+                }
             }
             Mode::Shelf => {
                 if self.drag_near {
@@ -2251,7 +2403,16 @@ impl View {
                         .unwrap_or(0)
                 }
                 Mode::Notify => self.clock_interval(clock_now),
-                Mode::Mini => self.mini_interval(status_refresh, frame.media_position),
+                Mode::Mini => {
+                    let media_ms = self.mini_interval(status_refresh, frame.media_position);
+                    let pomo_ms =
+                        if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused {
+                            1000
+                        } else {
+                            0
+                        };
+                    combine_interval(media_ms, pomo_ms)
+                }
                 Mode::HudPeek => self.scene.model.volume_hud.as_ref().map_or(0, |h| {
                     h.until
                         .saturating_duration_since(now)
@@ -2263,19 +2424,53 @@ impl View {
                     if sw_running {
                         100
                     } else {
-                        0
+                        status_refresh
+                    }
+                }
+                Mode::Pomodoro => {
+                    if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused {
+                        1000
+                    } else {
+                        status_refresh
                     }
                 }
                 Mode::Calendar => 15_000,
                 Mode::UpdateCard => self.clock_interval(clock_now),
-                Mode::Player => self.player_interval(frame.media_position),
+                Mode::Player => {
+                    let mut ms = combine_interval(
+                        self.player_interval(frame.media_position),
+                        status_refresh,
+                    );
+                    if self.stack_page == 1
+                        && self.scene.model.pomodoro.active
+                        && !self.scene.model.pomodoro.paused
+                    {
+                        ms = combine_interval(ms, 1000);
+                    }
+                    ms
+                }
                 _ => 0,
             };
-            let next = match (next, mascot_next) {
-                (0, m) => m,
-                (n, 0) => n,
-                (n, m) => n.min(m),
+            let hub_pomo_ms = if mode == Mode::Hub
+                && self.stack_page == 1
+                && self.scene.model.pomodoro.active
+                && !self.scene.model.pomodoro.paused
+            {
+                1000
+            } else {
+                0
             };
+            let quote_ms = self.pomo_quote.map_or(0, |(_, until)| {
+                until
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(16, 3000) as u32
+            });
+            let next = [next, mascot_next, hub_pomo_ms, quote_ms]
+                .into_iter()
+                .filter(|&ms| ms > 0)
+                .min()
+                .unwrap_or(0);
             self.schedule_delay(next, now);
         }
     }
@@ -2690,6 +2885,11 @@ impl View {
                 self.on_model();
             }
             HitAction::SplitBubble => match split_secondary(&self.scene.model, self.scene.mode) {
+                Some(SplitSecondary::Pomodoro) => {
+                    self.hover = false;
+                    self.pomodoro_focus = true;
+                    self.on_model();
+                }
                 Some(SplitSecondary::Timer) => {
                     self.hover = false;
                     self.timer_focus = true;
@@ -2702,6 +2902,116 @@ impl View {
                 }
                 None => {}
             },
+            HitAction::StackPrev | HitAction::StackNext | HitAction::StackDot(_) => {
+                let cur = match self.scene.mode {
+                    Mode::Hub | Mode::Player => i32::from(self.stack_page),
+                    Mode::Pomodoro => 1,
+                    Mode::Timer | Mode::Stopwatch => 2,
+                    Mode::Shelf => 3,
+                    _ => 0,
+                };
+                match act {
+                    HitAction::StackPrev => self.go_stack_page(cur - 1, true),
+                    HitAction::StackNext => self.go_stack_page(cur + 1, true),
+                    HitAction::StackDot(idx) => self.go_stack_page(i32::from(idx), false),
+                    _ => {}
+                }
+            }
+            HitAction::PomodoroStart => {
+                overlay::pomodoro_start(APP.get());
+                if self.scene.mode == Mode::Hub {
+                    self.hub_pinned = false;
+                    self.pomodoro_focus = true;
+                    self.stack_page = 0;
+                }
+                self.on_model();
+            }
+            HitAction::PomodoroPresetCycle => {
+                let preset = overlay::pomodoro_cycle_preset().to_string();
+                let seq = POMO_PRESET_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+                if let Some(app) = APP.get().cloned() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        use tauri::Manager;
+                        if POMO_PRESET_SEQ.load(Ordering::Acquire) != seq {
+                            return;
+                        }
+                        let store = app.state::<crate::settings::SettingsStore>();
+                        let _ = store.update(|s| {
+                            if POMO_PRESET_SEQ.load(Ordering::Acquire) == seq {
+                                s.pomodoro_preset = preset.clone();
+                            }
+                        });
+                    });
+                }
+                self.on_model();
+            }
+            HitAction::PomodoroToggle => {
+                overlay::pomodoro_toggle_pause();
+                self.on_model();
+            }
+            HitAction::PomodoroSkip => {
+                let next_phase = overlay::pomodoro_skip(APP.get());
+                let msg = if next_phase == PomodoroPhase::Focus {
+                    "Lanjut fokus!"
+                } else {
+                    "Waktunya istirahat!"
+                };
+                self.pomo_quote = Some((msg, Instant::now() + Duration::from_secs(3)));
+                self.idle_since = Instant::now();
+                self.mascot.poke(Instant::now());
+                self.on_model();
+            }
+            HitAction::PomodoroStop => {
+                overlay::pomodoro_stop();
+                self.pomodoro_focus = false;
+                self.on_model();
+            }
+            HitAction::PomodoroGogoPoke => {
+                let now = Instant::now();
+                let focus_quotes = ["Fokus yuk!", "Gas dikit lagi!", "Mode serius ON"];
+                let break_quotes = ["Minum air dulu", "Tarik napas dulu", "Rileks sebentar"];
+                let pool = if self.scene.model.pomodoro.phase == PomodoroPhase::Focus {
+                    focus_quotes
+                } else {
+                    break_quotes
+                };
+                let quote = pool[self.pomo_quote_seq % pool.len()];
+                self.pomo_quote_seq = self.pomo_quote_seq.wrapping_add(1);
+                self.pomo_quote = Some((quote, now + Duration::from_secs(3)));
+                if self.scene.model.mascot_expressive {
+                    self.mascot.poke(now);
+                    self.mascot_due = now;
+                }
+                self.schedule_anim();
+            }
+            HitAction::HubTimerStart => {
+                if let Err(e) = crate::alarm::start_quick_timer(300, "Timer") {
+                    log::warn!("pulau timer: {e}");
+                    overlay::greet("Timer gagal dimulai");
+                } else if matches!(self.scene.mode, Mode::Hub | Mode::Player) {
+                    self.hover = false;
+                    self.hub_pinned = false;
+                    self.timer_focus = true;
+                    self.stack_page = 0;
+                }
+                self.on_model();
+            }
+            HitAction::HubStopwatchStart => {
+                overlay::stopwatch_start();
+                if matches!(self.scene.mode, Mode::Hub | Mode::Player) {
+                    self.hover = false;
+                    self.hub_pinned = false;
+                    self.timer_focus = true;
+                    self.stack_page = 0;
+                }
+                self.on_model();
+            }
+            HitAction::HubShelfOpen => {
+                self.stack_page = 0;
+                self.hub_pinned = false;
+                overlay::set_shelf_open(true);
+                self.on_model();
+            }
             HitAction::ShelfClear => {
                 overlay::clear_shelf();
                 self.shelf_scroll = 0.0;
@@ -2735,12 +3045,91 @@ impl View {
                 self.output_devices = crate::audio_out::list_render_devices();
                 self.on_model();
             }
+            HitAction::PlayerLyricsToggle => {
+                let is_yt = self
+                    .scene
+                    .model
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
+                if !is_yt {
+                    self.lyrics_enabled = !self.lyrics_enabled;
+                    self.on_model();
+                }
+            }
             HitAction::NotifyClose | HitAction::UpdateInstall | HitAction::UpdateLater => {}
+        }
+    }
+
+    fn go_stack_page(&mut self, raw_idx: i32, wrap: bool) {
+        let idx = if wrap {
+            raw_idx.rem_euclid(4) as u8
+        } else {
+            raw_idx.clamp(0, 3) as u8
+        };
+        if self.scene.mode == Mode::Shelf {
+            overlay::set_shelf_open(false);
+        }
+        self.stack_page = idx;
+        self.hit.pomo_adjust_rect = None;
+        self.pomodoro_focus = false;
+        self.timer_focus = false;
+        self.show_output_menu = false;
+        if self.stack_origin == StackOrigin::Player && self.scene.model.media.is_some() {
+            self.hover = true;
+            self.hub_pinned = false;
+        } else {
+            self.hover = false;
+            self.idle_hover = true;
+            self.hub_pinned = true;
+        }
+        self.on_model();
+        self.retarget_mascot(self.scene.mode, Instant::now());
+        self.schedule_anim();
+    }
+
+    fn current_stack_idx(&self) -> Option<i32> {
+        match self.scene.mode {
+            Mode::Hub | Mode::Player => Some(i32::from(self.stack_page)),
+            Mode::Pomodoro => Some(1),
+            Mode::Timer | Mode::Stopwatch => Some(2),
+            Mode::Shelf => Some(3),
+            _ => None,
+        }
+    }
+
+    fn wheel_flip_stack(&mut self, delta: i32, cur: i32) {
+        let notches = self.wheel.take_notches(WheelAction::Stack, delta);
+        if notches != 0 {
+            let step = if notches < 0 { 1 } else { -1 };
+            self.go_stack_page(cur + step, false);
         }
     }
 
     fn mouse_wheel(&mut self, x: f32, y: f32, delta: i32) {
         let ly = y - self.y.value;
+        if self
+            .hit
+            .pomo_adjust_rect
+            .is_some_and(|r| Self::point_in_rect(x, ly, r))
+        {
+            let notches = self.wheel.take_notches(WheelAction::Pomodoro, delta);
+            if notches != 0 {
+                overlay::pomodoro_adjust_minutes(i64::from(notches));
+                self.on_model();
+            }
+            return;
+        }
+        let over_stack_bar = self
+            .hit
+            .stack_bar_rect
+            .is_some_and(|r| Self::point_in_rect(x, ly, r));
+        if over_stack_bar {
+            if let Some(cur) = self.current_stack_idx() {
+                self.wheel_flip_stack(delta, cur);
+                return;
+            }
+        }
         if self.scene.mode == Mode::Shelf {
             let max_s = self
                 .hit
@@ -2758,9 +3147,12 @@ impl View {
             return;
         }
         if self.scene.mode == Mode::Player {
+            if self.stack_page > 0 {
+                self.wheel_flip_stack(delta, i32::from(self.stack_page));
+                return;
+            }
             if let Some((r, duration)) = self.hit.seek_area {
-                let over_bar = Self::point_in_rect(x, ly, r) || ly >= r.top - 10.0;
-                if over_bar && duration > 0 {
+                if Self::point_in_rect(x, ly, r) && duration > 0 {
                     let cur = self.scene.position_at(Instant::now());
                     let step_ms: i64 = if delta >= 0 { 5_000 } else { -5_000 };
                     let target = (cur as i64 + step_ms).clamp(0, duration as i64) as u64;
@@ -2773,17 +3165,20 @@ impl View {
                 }
             }
         }
-        if matches!(
+        if self.scene.mode == Mode::Hub {
+            self.wheel_flip_stack(delta, i32::from(self.stack_page));
+            return;
+        }
+        if allows_master_volume_scroll(
             self.scene.mode,
-            Mode::Hub | Mode::Mini | Mode::Player | Mode::HudPeek | Mode::Idle
+            self.stack_page,
+            self.scene.model.volume_hud.as_ref(),
         ) {
-            self.wheel_accum += delta;
-            let notches = self.wheel_accum / 120;
+            let notches = self.wheel.take_notches(WheelAction::Volume, delta);
             if notches != 0 {
-                self.wheel_accum %= 120;
                 let step = notches as f32 * 4.0;
                 if let Some((pct, muted)) = crate::audio_out::adjust_master_volume(step) {
-                    if self.scene.model.hardware_hud_enabled {
+                    if self.scene.model.hardware_hud_enabled && !self.scene.mode.is_media() {
                         overlay::show_hud(HudKind::Volume {
                             percent: pct,
                             muted,
@@ -2815,150 +3210,6 @@ impl View {
         self.prev_battery = cur;
     }
 
-    fn patch_setting(&self, key: &str, value: serde_json::Value) {
-        if let Some(app) = APP.get() {
-            let mut patch = serde_json::Map::new();
-            patch.insert(key.to_string(), value);
-            if let Err(e) = crate::commands::save_settings(app.clone(), patch) {
-                log::warn!("pulau: gagal menyimpan setelan {key}: {e}");
-            }
-        }
-    }
-
-    fn show_context_menu(&mut self) {
-        // SAFETY: popup menu Win32 dibuat dan langsung dibersihkan di thread UI pulau.
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else {
-                return;
-            };
-            let m = &self.scene.model;
-            let append = |id: usize, txt: &str, flags: MENU_ITEM_FLAGS| {
-                let wide: Vec<u16> = txt.encode_utf16().chain(Some(0)).collect();
-                let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
-            };
-            append(
-                101,
-                if self.hub_pinned {
-                    "Tutup Hub Kontrol"
-                } else {
-                    "Buka Hub Kontrol"
-                },
-                MF_STRING,
-            );
-            if m.shelf_enabled {
-                append(
-                    102,
-                    if m.shelf_open {
-                        "Tutup Rak Drop"
-                    } else {
-                        "Buka Rak Drop"
-                    },
-                    MF_STRING,
-                );
-            }
-            append(
-                103,
-                if m.stopwatch.active {
-                    if m.stopwatch.paused {
-                        "Lanjutkan Stopwatch"
-                    } else {
-                        "Jeda Stopwatch"
-                    }
-                } else {
-                    "Mulai Stopwatch"
-                },
-                MF_STRING,
-            );
-            if m.stopwatch.active {
-                append(104, "Reset Stopwatch", MF_STRING);
-            }
-            append(1000, "", MF_SEPARATOR);
-            append(
-                105,
-                if m.style == IslandStyle::Notch {
-                    "Ganti ke Kapsul Melayang"
-                } else {
-                    "Ganti ke Notch Menempel"
-                },
-                MF_STRING,
-            );
-            if m.jarvis_enabled {
-                append(
-                    106,
-                    if m.jarvis_mic_muted {
-                        "Aktifkan Mikrofon Jarvis"
-                    } else {
-                        "Bisukan Mikrofon Jarvis"
-                    },
-                    MF_STRING,
-                );
-                append(107, "Bicara dengan Jarvis", MF_STRING);
-            }
-            append(1001, "", MF_SEPARATOR);
-            append(108, "Buka Pengaturan", MF_STRING);
-            append(109, "Matikan Dynamic Island", MF_STRING);
-
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(self.hwnd);
-            let cmd = TrackPopupMenuEx(
-                menu,
-                (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY).0,
-                pt.x,
-                pt.y,
-                self.hwnd,
-                None,
-            );
-            let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            let _ = DestroyMenu(menu);
-
-            match cmd.0 {
-                101 => {
-                    self.hub_pinned = !self.hub_pinned;
-                    self.on_model();
-                }
-                102 => {
-                    overlay::set_shelf_open(!m.shelf_open);
-                    self.on_model();
-                }
-                103 => {
-                    overlay::stopwatch_toggle();
-                    self.on_model();
-                }
-                104 => {
-                    overlay::stopwatch_stop();
-                    self.on_model();
-                }
-                105 => {
-                    let val = if m.style == IslandStyle::Notch {
-                        "capsule"
-                    } else {
-                        "notch"
-                    };
-                    self.patch_setting("island_style", serde_json::json!(val));
-                }
-                106 => {
-                    let next = !m.jarvis_mic_muted;
-                    if let Some(app) = APP.get() {
-                        let _ = crate::tray::set_muted(app, next);
-                    }
-                }
-                107 => {
-                    if let Some(app) = APP.get() {
-                        crate::assistant::talk_from_island(app);
-                    }
-                }
-                108 => {
-                    if let Some(app) = APP.get() {
-                        crate::windows::show_settings(app);
-                    }
-                }
-                109 => self.patch_setting("island_enabled", serde_json::json!(false)),
-                _ => {}
-            }
-        }
-    }
-
     fn ensure_gfx(&mut self) -> Result<&mut Gfx> {
         if self.gfx.is_none() {
             self.gfx = Some(Gfx::new(self.hwnd, self.window_dpi())?);
@@ -2978,13 +3229,17 @@ impl View {
         }
         let gfx = self.gfx.as_mut()?;
         let media = self.scene.model.media.as_ref()?;
-        let active_lyric = self
-            .scene
-            .model
-            .lyrics
-            .as_ref()
-            .and_then(|l| crate::lyrics::active_window(&l.lines, media_pos))
-            .map(|(_, cur, _)| cur);
+        let is_yt = media.source.to_ascii_lowercase().contains("youtube");
+        let active_lyric = if self.lyrics_enabled && !is_yt {
+            self.scene
+                .model
+                .lyrics
+                .as_ref()
+                .and_then(|l| crate::lyrics::active_window(&l.lines, media_pos))
+                .map(|(_, cur, _)| cur)
+        } else {
+            None
+        };
         gfx.prepare_mini_metrics(
             media,
             active_lyric,
@@ -3019,6 +3274,9 @@ impl View {
         clock_now: DateTime<Local>,
         battery: Option<BatteryInfo>,
     ) -> SceneFrame {
+        let pomo_quote = self
+            .pomo_quote
+            .and_then(|(txt, until)| (until > now).then_some(txt));
         SceneFrame {
             width: self.w.value,
             time: now.duration_since(self.started).as_secs_f32(),
@@ -3029,9 +3287,12 @@ impl View {
             battery,
             hover_btn: self.hover_btn,
             show_output_menu: self.show_output_menu,
+            lyrics_enabled: self.lyrics_enabled,
             shelf_scroll: self.shelf_scroll,
             drag_ready: self.drag_near,
             drag_files_over: self.drag_files_over,
+            stack_page: self.stack_page,
+            pomo_quote,
         }
     }
 
@@ -3093,6 +3354,8 @@ impl View {
         self.hit.buttons.clear();
         self.hit.rects.clear();
         self.hit.seek_area = None;
+        self.hit.stack_bar_rect = None;
+        self.hit.pomo_adjust_rect = None;
         self.hit.split_rect = None;
         self.hit.shelf_viewport = None;
         let draw = (|| -> Result<Option<f32>> {
@@ -3249,7 +3512,9 @@ impl Gfx {
             .filter(|_| scene.mode == Mode::Notify);
         self.load_notify_icon(notify_icon.as_ref());
         let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
-        let lyric_win = media.and_then(|_| {
+        let is_youtube = media.is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
+        let lyrics_active = frame.lyrics_enabled && !is_youtube;
+        let lyric_win = media.filter(|_| lyrics_active).and_then(|_| {
             scene
                 .model
                 .lyrics
@@ -3319,16 +3584,7 @@ impl Gfx {
                     }
                     let mut cursor = x1 - 14.0;
                     if let Some(info) = batt {
-                        let pct_txt = info.percent.map_or_else(
-                            || {
-                                if info.plugged_in {
-                                    "AC".to_string()
-                                } else {
-                                    "--".to_string()
-                                }
-                            },
-                            |p| format!("{p}%"),
-                        );
+                        let (pct_txt, col) = info.display();
                         let pct = &scene
                             .text
                             .battery_pct
@@ -3341,13 +3597,8 @@ impl Gfx {
                                 false,
                             )?
                             .text;
-                        let col = if info.percent.is_some_and(|p| p <= 20) {
-                            APPLE_AMBER
-                        } else {
-                            APPLE_GREEN
-                        };
                         p.draw_text(pct, cursor - pct.w, (h - pct.h) / 2.0 - 0.5, col, 0.94)?;
-                        if info.plugged_in {
+                        if info.charging {
                             p.icon_bolt(cursor - pct.w - 7.0, cy, 4.2, col, 0.96)?;
                             cursor -= pct.w + 20.0;
                         } else {
@@ -3381,9 +3632,7 @@ impl Gfx {
             )?,
             Mode::Notify => {
                 if let Some(notif) = scene.model.notification.clone() {
-                    return p
-                        .notify(scene, &notif, frame.clock_now, frame.hover_btn, hit)
-                        .map(Some);
+                    return p.notify(scene, &notif, frame, hit).map(Some);
                 }
             }
             Mode::Compact => {
@@ -3393,7 +3642,15 @@ impl Gfx {
             }
             Mode::Card => {
                 let x = (WIN_W - frame.width.min(CARD_WIDTH)) / 2.0;
-                return p.card(scene, x, t).map(Some);
+                return p
+                    .card(
+                        scene,
+                        x,
+                        t,
+                        frame.clock_now,
+                        frame.battery.filter(|_| scene.model.battery),
+                    )
+                    .map(Some);
             }
             Mode::Greet => {
                 if let Some(g) = scene.model.greeting.as_ref() {
@@ -3421,7 +3678,7 @@ impl Gfx {
             }
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
-                let has_lyrics = scene.model.lyrics.is_some();
+                let has_lyrics = lyrics_active && scene.model.lyrics.is_some();
                 if reveal < 1.0 {
                     let (mini_w, mini_right) = mini_metrics.expect("ukuran mini");
                     let mini = Painter {
@@ -3449,20 +3706,20 @@ impl Gfx {
                         ..p
                     };
                     player.player(
+                        &scene.model,
                         &media,
-                        frame.media_position,
+                        frame,
                         has_lyrics,
                         lyric_win,
-                        frame.show_output_menu,
                         output_devices,
                         hit,
-                        frame.hover_btn,
-                        t,
                     )?;
                     if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
                         hit.buttons.clear();
                         hit.rects.clear();
                         hit.seek_area = None;
+                        hit.stack_bar_rect = None;
+                        hit.pomo_adjust_rect = None;
                     }
                 }
             }
@@ -3473,7 +3730,11 @@ impl Gfx {
             }
             Mode::Timer | Mode::Stopwatch => {
                 let expanded = frame.width > TIMER_COMPACT_WIDTH + 32.0;
-                p.timer_or_sw(&scene.model, expanded, frame.hover_btn, hit)?;
+                p.timer_or_sw(&scene.model, expanded, frame, hit)?;
+            }
+            Mode::Pomodoro => {
+                let expanded = frame.width > POMODORO_COMPACT_WIDTH + 32.0;
+                p.pomodoro(&scene.model, expanded, frame, hit)?;
             }
             Mode::Calendar => {
                 if let Some(ev) = scene.model.calendar.as_ref() {
@@ -3490,10 +3751,7 @@ impl Gfx {
             }
             Mode::UpdateCard => {
                 if let Some(notice) = scene.model.update.clone() {
-                    let clock = scene.model.clock.then_some(frame.clock_now);
-                    return p
-                        .update_card(&notice, clock, frame.hover_btn, &mut hit.rects)
-                        .map(Some);
+                    return p.update_card(&scene.model, &notice, frame, hit).map(Some);
                 }
             }
             Mode::UpdateLine => {
@@ -3515,6 +3773,26 @@ impl Gfx {
         show_battery: bool,
         text: &mut AssistantLayouts,
     ) -> Result<(f32, MiniRightLayout)> {
+        if let Some(line) = active_lyric {
+            let right = mini_right_layout(None, false, true);
+            let max_text_w = mini_max_text_width_for(right, MINI_LYRIC_MAX_WIDTH);
+            let content_w = text
+                .mini_lyric
+                .get(
+                    &self.dw,
+                    line,
+                    12.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    max_text_w,
+                    false,
+                )?
+                .text
+                .w;
+            return Ok((
+                mini_width_for(content_w, right, MINI_LYRIC_MAX_WIDTH),
+                right,
+            ));
+        }
         let clock_w = if show_clock {
             let now_txt = clock_now.format("%H:%M").to_string();
             Some(
@@ -3536,21 +3814,7 @@ impl Gfx {
         let right = mini_right_layout(clock_w, show_battery, true);
         let max_text_w = mini_max_text_width(right);
         self.load_mini_label(media, max_text_w)?;
-        let content_w = if let Some(line) = active_lyric {
-            text.mini_lyric
-                .get(
-                    &self.dw,
-                    line,
-                    12.5,
-                    DWRITE_FONT_WEIGHT_MEDIUM,
-                    max_text_w,
-                    false,
-                )?
-                .text
-                .w
-        } else {
-            self.mini_label.as_ref().expect("label").text.w
-        };
+        let content_w = self.mini_label.as_ref().expect("label").text.w;
         Ok((mini_width(content_w, right), right))
     }
 
@@ -4443,6 +4707,61 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn icon_lyrics(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let stroke = self.stroke()?;
+        let bubble = self.path(|s| {
+            // SAFETY: gelembung lirik + dua garis teks gaya Apple.
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 6.0,
+                        Y: cy - 5.2,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, cx + 6.0, cy - 5.2);
+                Self::line(s, cx + 6.0, cy + 3.0);
+                Self::line(s, cx - 2.2, cy + 3.0);
+                Self::line(s, cx - 5.6, cy + 6.0);
+                Self::line(s, cx - 5.6, cy + 3.0);
+                Self::line(s, cx - 6.0, cy + 3.0);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        // SAFETY: menggambar ikon lirik di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawGeometry(&bubble, &br, 1.5, &stroke);
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx - 3.2,
+                    Y: cy - 2.0,
+                },
+                Vector2 {
+                    X: cx + 3.2,
+                    Y: cy - 2.0,
+                },
+                &br,
+                1.5,
+                &stroke,
+            );
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx - 3.2,
+                    Y: cy + 0.6,
+                },
+                Vector2 {
+                    X: cx + 1.2,
+                    Y: cy + 0.6,
+                },
+                &br,
+                1.5,
+                &stroke,
+            );
+        }
+        Ok(())
+    }
+
     fn icon_wave_static(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
         let heights = [2.2_f32, 5.4, 3.8, 6.8];
         for (i, hh) in heights.iter().enumerate() {
@@ -4710,12 +5029,30 @@ impl Painter<'_> {
 
     /// Kartu: memproses, bicara, atau menunggu jawaban (dengan hitung mundur). Ucapanmu
     /// satu baris kecil di kepala, jawaban Jarvis memakai seluruh lebar.
-    fn card(&self, scene: &mut Scene, x0: f32, t: f32) -> Result<f32> {
+    fn card(
+        &self,
+        scene: &mut Scene,
+        x0: f32,
+        t: f32,
+        clock_now: DateTime<Local>,
+        battery: Option<BatteryInfo>,
+    ) -> Result<f32> {
+        let mut ignored = PlayerHit::default();
+        let hdr_bottom = self.ext_header(
+            &scene.model,
+            x0,
+            CARD_WIDTH,
+            clock_now,
+            battery,
+            None,
+            None,
+            &mut ignored,
+        )?;
         let a = &scene.model.assistant;
         let layouts = &mut scene.text;
         let x1 = x0 + CARD_WIDTH;
         let asking = a.state == AssistantState::Listening;
-        let (pad, top) = (18.0, 12.0);
+        let (pad, top) = (18.0, hdr_bottom + 4.0);
         let text_w = CARD_WIDTH - 2.0 * pad;
         let partial = a.partial.trim();
 
@@ -4826,7 +5163,7 @@ impl Painter<'_> {
             self.draw_text(chip, x0 + pad + 14.0, y, WHITE, 0.7)?;
             y += chip.h;
         }
-        Ok((y + 16.0).ceil())
+        Ok((y + 14.0).ceil())
     }
 
     fn ring(&self, cx: f32, cy: f32, left: f32) -> Result<()> {
@@ -4859,58 +5196,501 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Ikon baterai melingkar: busur progres halus dan ikon petir saat mengisi daya.
-    fn battery_ring(
+    fn icon_chevron(
         &self,
         cx: f32,
         cy: f32,
-        r: f32,
-        info: BatteryInfo,
-        pct_slot: &mut LayoutSlot,
-        show_pct: bool,
+        s: f32,
+        left: bool,
+        hex: u32,
+        alpha: f32,
     ) -> Result<()> {
-        let small = r < 8.5;
-        let ring_w: f32 = if small { 2.4 } else { 2.6 };
-        let r = if small { r } else { r - (ring_w - 2.0) / 2.0 };
-        let pct = info.percent.map(|p| p.min(100));
-        let (color, alpha) = if info.plugged_in {
-            (WHITE, 0.85)
-        } else {
-            match pct {
-                Some(p) if p <= 10 => (SIGNAL_RED, 1.0),
-                Some(p) if p <= 20 => (LOW_BATTERY_AMBER, 1.0),
-                Some(_) => (WHITE, 0.85),
-                None => (WHITE, 0.4),
+        let dx = if left { -s * 0.55 } else { s * 0.55 };
+        let g = self.path(|s_sink| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                s_sink.BeginFigure(
+                    Vector2 {
+                        X: cx - dx,
+                        Y: cy - s,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s_sink, cx + dx, cy);
+                Self::line(s_sink, cx - dx, cy + s);
+                s_sink.EndFigure(D2D1_FIGURE_END_OPEN);
             }
-        };
-        let frac = pct.map_or(0.0, |v| f32::from(v) / 100.0);
-        self.ring_progress(cx, cy, r, ring_w, frac, color, alpha, 0.16)?;
-        if info.plugged_in {
-            self.icon_bolt(cx, cy, r * 0.60, WHITE, 0.96)?;
-        } else if show_pct {
-            let (txt, font_size, alpha) = match pct {
-                Some(val) => (format!("{val}"), if val >= 100 { 6.2 } else { 7.4 }, 0.92),
-                None => ("?".to_string(), 7.4, 0.72),
-            };
-            let layout = &pct_slot
-                .get(
-                    self.dw,
-                    &txt,
-                    font_size,
-                    DWRITE_FONT_WEIGHT_BOLD,
-                    r * 2.4,
-                    false,
-                )?
-                .text;
-            self.draw_text(
-                layout,
-                cx - layout.w / 2.0,
-                cy - layout.h / 2.0 - 0.2,
-                WHITE,
-                alpha,
-            )?;
+        })?;
+        let br = self.brush(hex, alpha)?;
+        let st = self.stroke()?;
+        // SAFETY: menggambar ikon panah chevron.
+        unsafe { self.dc.DrawGeometry(&g, &br, 1.5, &st) };
+        Ok(())
+    }
+
+    fn icon_hourglass(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
+        let g = self.path(|s| {
+            // SAFETY: sink terbuka (jam pasir Apple Timer).
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 5.0,
+                        Y: cy - 6.0,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, cx + 5.0, cy - 6.0);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 5.0,
+                        Y: cy + 6.0,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, cx + 5.0, cy + 6.0);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 4.0,
+                        Y: cy - 6.0,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, cx + 4.0, cy + 6.0);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx + 4.0,
+                        Y: cy - 6.0,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, cx - 4.0, cy + 6.0);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+        })?;
+        let br = self.brush(hex, alpha)?;
+        let st = self.stroke()?;
+        // SAFETY: menggambar jam pasir.
+        unsafe { self.dc.DrawGeometry(&g, &br, 1.7, &st) };
+        Ok(())
+    }
+
+    fn icon_stopwatch(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let st = self.stroke()?;
+        // SAFETY: lingkaran dial + tombol atas stopwatch.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy + 1.0 },
+                    radiusX: 5.5,
+                    radiusY: 5.5,
+                },
+                &br,
+                1.6,
+                &st,
+            );
+            let lines = self.path(|s| {
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 2.2,
+                        Y: cy - 6.5,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, cx + 2.2, cy - 6.5);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.BeginFigure(Vector2 { X: cx, Y: cy + 1.0 }, D2D1_FIGURE_BEGIN_HOLLOW);
+                Self::line(s, cx, cy - 2.2);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            })?;
+            self.dc.DrawGeometry(&lines, &br, 1.6, &st);
         }
         Ok(())
+    }
+
+    fn icon_play_pause(
+        &self,
+        cx: f32,
+        cy: f32,
+        paused: bool,
+        size: f32,
+        hex: u32,
+        alpha: f32,
+    ) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let g = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                if paused {
+                    s.BeginFigure(
+                        Vector2 {
+                            X: cx - 0.65 * size,
+                            Y: cy - size,
+                        },
+                        D2D1_FIGURE_BEGIN_FILLED,
+                    );
+                    Self::line(s, cx + size, cy);
+                    Self::line(s, cx - 0.65 * size, cy + size);
+                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                } else {
+                    let bar_w = 0.48 * size;
+                    let gap = 0.28 * size;
+                    for lx in [cx - gap - bar_w, cx + gap] {
+                        s.BeginFigure(
+                            Vector2 {
+                                X: lx,
+                                Y: cy - 0.85 * size,
+                            },
+                            D2D1_FIGURE_BEGIN_FILLED,
+                        );
+                        Self::line(s, lx + bar_w, cy - 0.85 * size);
+                        Self::line(s, lx + bar_w, cy + 0.85 * size);
+                        Self::line(s, lx, cy + 0.85 * size);
+                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    }
+                }
+            }
+        })?;
+        // SAFETY: menggambar ikon play/pause.
+        unsafe { self.dc.FillGeometry(&g, &br, None) };
+        Ok(())
+    }
+
+    fn icon_next_track(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let g = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 5.0,
+                        Y: cy - 5.0,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(s, cx + 2.5, cy);
+                Self::line(s, cx - 5.0, cy + 5.0);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx + 3.2,
+                        Y: cy - 4.8,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(s, cx + 5.0, cy - 4.8);
+                Self::line(s, cx + 5.0, cy + 4.8);
+                Self::line(s, cx + 3.2, cy + 4.8);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        // SAFETY: menggambar ikon lewati fase.
+        unsafe { self.dc.FillGeometry(&g, &br, None) };
+        Ok(())
+    }
+
+    fn pomo_gogo(
+        &self,
+        cx: f32,
+        cy: f32,
+        phase: PomodoroPhase,
+        paused: bool,
+        poked: bool,
+        compact: bool,
+    ) -> Result<()> {
+        let s = if compact { 0.82 } else { 1.0 };
+        let st = self.stroke()?;
+        if poked {
+            let br = self.brush(mascot::COBALT_LIGHT, 1.0)?;
+            let arcs = self.path(|sink| {
+                // SAFETY: mata melengkung bahagia saat Gogo disentuh.
+                unsafe {
+                    for ex in [cx - 4.5 * s, cx + 4.5 * s] {
+                        sink.BeginFigure(
+                            Vector2 {
+                                X: ex - 2.6 * s,
+                                Y: cy + 1.2 * s,
+                            },
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                            point1: Vector2 {
+                                X: ex,
+                                Y: cy - 3.6 * s,
+                            },
+                            point2: Vector2 {
+                                X: ex + 2.6 * s,
+                                Y: cy + 1.2 * s,
+                            },
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                }
+            })?;
+            // SAFETY: menggambar mata Gogo.
+            unsafe { self.dc.DrawGeometry(&arcs, &br, 2.1 * s, &st) };
+            return Ok(());
+        }
+        if phase == PomodoroPhase::Focus {
+            let band_br = self.brush(APPLE_RED, 0.96)?;
+            let band = self.path(|sink| {
+                // SAFETY: ikat kepala fokus merah (#FF453A) + simpul kanan.
+                unsafe {
+                    sink.BeginFigure(
+                        Vector2 {
+                            X: cx - 8.2 * s,
+                            Y: cy - 4.8 * s,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                        point1: Vector2 {
+                            X: cx,
+                            Y: cy - 6.8 * s,
+                        },
+                        point2: Vector2 {
+                            X: cx + 7.6 * s,
+                            Y: cy - 4.8 * s,
+                        },
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink.BeginFigure(
+                        Vector2 {
+                            X: cx + 7.4 * s,
+                            Y: cy - 4.8 * s,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(sink, cx + 10.6 * s, cy - 6.6 * s);
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink.BeginFigure(
+                        Vector2 {
+                            X: cx + 7.4 * s,
+                            Y: cy - 4.5 * s,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    Self::line(sink, cx + 10.4 * s, cy - 2.6 * s);
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            // SAFETY: menggambar ikat kepala fokus.
+            unsafe { self.dc.DrawGeometry(&band, &band_br, 1.9 * s, &st) };
+            let eye_h = if paused { 4.8 * s } else { 7.6 * s };
+            let eye_w = 4.6 * s;
+            let eye_y = cy + if paused { 1.4 * s } else { 0.8 * s };
+            for ex in [cx - 4.6 * s, cx + 4.6 * s] {
+                self.fill_round(
+                    [
+                        ex - eye_w / 2.0,
+                        eye_y - eye_h / 2.0,
+                        ex + eye_w / 2.0,
+                        eye_y + eye_h / 2.0,
+                    ],
+                    eye_w / 2.0,
+                    mascot::COBALT_LIGHT,
+                    1.0,
+                )?;
+            }
+        } else {
+            let br = self.brush(APPLE_GREEN, 0.96)?;
+            let relax = self.path(|sink| {
+                // SAFETY: mata santai + uap teh saat istirahat.
+                unsafe {
+                    for ex in [cx - 4.4 * s, cx + 4.4 * s] {
+                        sink.BeginFigure(
+                            Vector2 {
+                                X: ex - 2.4 * s,
+                                Y: cy + 0.8 * s,
+                            },
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                            point1: Vector2 {
+                                X: ex,
+                                Y: cy - 2.2 * s,
+                            },
+                            point2: Vector2 {
+                                X: ex + 2.4 * s,
+                                Y: cy + 0.8 * s,
+                            },
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    sink.BeginFigure(
+                        Vector2 {
+                            X: cx + 9.2 * s,
+                            Y: cy + 0.6 * s,
+                        },
+                        D2D1_FIGURE_BEGIN_HOLLOW,
+                    );
+                    sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                        point1: Vector2 {
+                            X: cx + 7.8 * s,
+                            Y: cy - 1.8 * s,
+                        },
+                        point2: Vector2 {
+                            X: cx + 9.8 * s,
+                            Y: cy - 4.4 * s,
+                        },
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+            })?;
+            // SAFETY: menggambar ekspresi istirahat.
+            unsafe { self.dc.DrawGeometry(&relax, &br, 2.0 * s, &st) };
+        }
+        Ok(())
+    }
+
+    fn format_indonesian_date(now: DateTime<Local>) -> String {
+        let day_name = match now.weekday() {
+            Weekday::Mon => "Senin",
+            Weekday::Tue => "Selasa",
+            Weekday::Wed => "Rabu",
+            Weekday::Thu => "Kamis",
+            Weekday::Fri => "Jumat",
+            Weekday::Sat => "Sabtu",
+            Weekday::Sun => "Minggu",
+        };
+        let month_name = match now.month() {
+            1 => "Jan",
+            2 => "Feb",
+            3 => "Mar",
+            4 => "Apr",
+            5 => "Mei",
+            6 => "Jun",
+            7 => "Jul",
+            8 => "Agu",
+            9 => "Sep",
+            10 => "Okt",
+            11 => "Nov",
+            _ => "Des",
+        };
+        format!("{day_name}, {} {month_name}", now.day())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ext_header(
+        &self,
+        model: &Model,
+        x0: f32,
+        width: f32,
+        clock_now: DateTime<Local>,
+        battery: Option<BatteryInfo>,
+        stack_idx: Option<u8>,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
+    ) -> Result<f32> {
+        let x1 = x0 + width;
+        let cy = 18.0;
+        let date_str = Self::format_indonesian_date(clock_now);
+        let date_t = self.text(&date_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
+        self.draw_text(&date_t, x0 + 16.0, cy - date_t.h / 2.0, WHITE, 0.52)?;
+
+        if let Some(active) = stack_idx {
+            let mid = x0 + width / 2.0;
+            let bar_w = 96.0;
+            let bar_rect = [mid - bar_w / 2.0, cy - 8.5, mid + bar_w / 2.0, cy + 8.5];
+            let bar_hov = matches!(
+                hover_btn,
+                Some(HitAction::StackPrev | HitAction::StackNext | HitAction::StackDot(_))
+            );
+            self.fill_round(bar_rect, 8.5, WHITE, if bar_hov { 0.14 } else { 0.08 })?;
+            hit.stack_bar_rect = Some(D2D_RECT_F {
+                left: bar_rect[0],
+                top: bar_rect[1],
+                right: bar_rect[2],
+                bottom: bar_rect[3],
+            });
+
+            let prev_cx = mid - bar_w / 2.0 + 10.0;
+            let prev_hov = hover_btn == Some(HitAction::StackPrev);
+            self.icon_chevron(
+                prev_cx,
+                cy,
+                3.2,
+                true,
+                WHITE,
+                if prev_hov { 1.0 } else { 0.72 },
+            )?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: bar_rect[0],
+                    top: bar_rect[1],
+                    right: prev_cx + 7.0,
+                    bottom: bar_rect[3],
+                },
+                HitAction::StackPrev,
+            ));
+
+            let next_cx = mid + bar_w / 2.0 - 10.0;
+            let next_hov = hover_btn == Some(HitAction::StackNext);
+            self.icon_chevron(
+                next_cx,
+                cy,
+                3.2,
+                false,
+                WHITE,
+                if next_hov { 1.0 } else { 0.72 },
+            )?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: next_cx - 7.0,
+                    top: bar_rect[1],
+                    right: bar_rect[2],
+                    bottom: bar_rect[3],
+                },
+                HitAction::StackNext,
+            ));
+
+            let mut dx = mid - 20.0;
+            for idx in 0_u8..4 {
+                let is_cur = idx == active;
+                let dot_w = if is_cur { 11.0 } else { 4.5 };
+                let hov = hover_btn == Some(HitAction::StackDot(idx));
+                let a = if is_cur {
+                    0.96
+                } else if hov {
+                    0.65
+                } else {
+                    0.32
+                };
+                self.fill_round([dx, cy - 2.25, dx + dot_w, cy + 2.25], 2.25, WHITE, a)?;
+                hit.rects.push((
+                    D2D_RECT_F {
+                        left: dx - 2.0,
+                        top: bar_rect[1],
+                        right: dx + dot_w + 2.0,
+                        bottom: bar_rect[3],
+                    },
+                    HitAction::StackDot(idx),
+                ));
+                dx += dot_w + 5.0;
+            }
+        }
+
+        let mut cursor = x1 - 16.0;
+        if let Some(info) = battery {
+            let (pct_txt, col) = info.display();
+            let pct = self.text(&pct_txt, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 42.0, false)?;
+            self.draw_text(&pct, cursor - pct.w, cy - pct.h / 2.0, col, 0.95)?;
+            if info.charging {
+                self.icon_bolt(cursor - pct.w - 6.5, cy, 3.8, col, 0.95)?;
+                cursor -= pct.w + 18.0;
+            } else {
+                cursor -= pct.w + 8.0;
+            }
+        }
+        if model.clock {
+            let clk_str = clock_now.format("%H:%M").to_string();
+            let clk = self.text(&clk_str, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 48.0, false)?;
+            self.draw_text(&clk, cursor - clk.w, cy - clk.h / 2.0, WHITE, 0.82)?;
+        }
+        Ok(28.0)
     }
 
     fn split_bubble(
@@ -4925,6 +5705,26 @@ impl Painter<'_> {
         let cy = (rect.top + rect.bottom) / 2.0;
         let bh = rect.bottom - rect.top;
         match sec {
+            SplitSecondary::Pomodoro => {
+                let left = model.pomodoro.remaining_at(Instant::now());
+                let frac = (left.as_secs_f32() / model.pomodoro.total.as_secs_f32().max(1.0))
+                    .clamp(0.05, 1.0);
+                let col = if model.pomodoro.phase == PomodoroPhase::Focus {
+                    APPLE_RED
+                } else {
+                    APPLE_GREEN
+                };
+                self.ring_progress(
+                    cx,
+                    cy,
+                    (bh - 14.0).max(5.5) / 2.0,
+                    2.0,
+                    frac,
+                    col,
+                    1.0,
+                    0.20,
+                )?;
+            }
             SplitSecondary::Timer => {
                 if let Some(tv) = model.timer.as_ref() {
                     let left = tv.remaining(Instant::now());
@@ -4972,6 +5772,282 @@ impl Painter<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn pomodoro_body(
+        &self,
+        model: &Model,
+        x0: f32,
+        width: f32,
+        body_top: f32,
+        pomo_quote: Option<&str>,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
+    ) -> Result<()> {
+        let now = Instant::now();
+        let x1 = x0 + width;
+        let pomo = &model.pomodoro;
+        let preview = !pomo.active;
+        let is_focus = preview || pomo.phase == PomodoroPhase::Focus;
+        let accent = if is_focus { APPLE_RED } else { APPLE_GREEN };
+        let secs_dur = pomo.remaining_at(now);
+        let secs = secs_dur.as_secs() + u64::from(secs_dur.subsec_millis() > 0 && pomo.active);
+        let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.04, 1.0);
+        let cy = body_top + 42.0;
+
+        // Kiri: Cincin 1/4 non-interaktif klik (hanya display + scroll +-1m).
+        let ring_cx = x0 + 16.0 + 21.0;
+        self.ring_progress(ring_cx, cy, 17.0, 3.2, frac, accent, 1.0, 0.16)?;
+        let ses_txt = format!("{}/4", pomo.session);
+        let ses_lbl = self.text(&ses_txt, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
+        self.draw_text(
+            &ses_lbl,
+            ring_cx - ses_lbl.w / 2.0,
+            cy - ses_lbl.h / 2.0,
+            WHITE,
+            0.94,
+        )?;
+
+        // Tombol Gogo companion interaktif (bisa disentuh).
+        let gogo_cx = ring_cx + 38.0;
+        let gogo_hov = hover_btn == Some(HitAction::PomodoroGogoPoke);
+        self.circle(gogo_cx, cy, 16.0, WHITE, if gogo_hov { 0.18 } else { 0.07 })?;
+        self.pomo_gogo(
+            gogo_cx,
+            cy + 1.0,
+            if preview {
+                PomodoroPhase::Focus
+            } else {
+                pomo.phase
+            },
+            preview || pomo.paused,
+            pomo_quote.is_some(),
+            false,
+        )?;
+        hit.buttons
+            .push((gogo_cx - 16.0, cy - 16.0, 32.0, HitAction::PomodoroGogoPoke));
+
+        // Tombol kontrol sirkular (Play + Preset saat siap; Pause + Skip + Stop saat berjalan).
+        let mut bx = gogo_cx + 38.0;
+        if preview {
+            let start_hov = hover_btn == Some(HitAction::PomodoroStart);
+            self.circle(bx, cy, 18.0, accent, if start_hov { 0.34 } else { 0.22 })?;
+            self.icon_play_pause(bx, cy, true, 6.2, accent, 1.0)?;
+            hit.buttons
+                .push((bx - 18.0, cy - 18.0, 36.0, HitAction::PomodoroStart));
+
+            let preset_t = self.text(
+                pomo.preset.as_key(),
+                11.5,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                54.0,
+                false,
+            )?;
+            let px0 = bx + 24.0;
+            let pw = preset_t.w + 18.0;
+            let pre_hov = hover_btn == Some(HitAction::PomodoroPresetCycle);
+            self.fill_round(
+                [px0, cy - 15.0, px0 + pw, cy + 15.0],
+                15.0,
+                WHITE,
+                if pre_hov { 0.22 } else { 0.12 },
+            )?;
+            self.draw_text(
+                &preset_t,
+                px0 + (pw - preset_t.w) / 2.0,
+                cy - preset_t.h / 2.0,
+                WHITE,
+                0.92,
+            )?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: px0,
+                    top: cy - 15.0,
+                    right: px0 + pw,
+                    bottom: cy + 15.0,
+                },
+                HitAction::PomodoroPresetCycle,
+            ));
+        } else {
+            let toggle_hov = hover_btn == Some(HitAction::PomodoroToggle);
+            self.circle(bx, cy, 18.0, accent, if toggle_hov { 0.34 } else { 0.22 })?;
+            self.icon_play_pause(bx, cy, pomo.paused, 6.0, accent, 1.0)?;
+            hit.buttons
+                .push((bx - 18.0, cy - 18.0, 36.0, HitAction::PomodoroToggle));
+
+            bx += 40.0;
+            let skip_hov = hover_btn == Some(HitAction::PomodoroSkip);
+            self.circle(bx, cy, 16.0, WHITE, if skip_hov { 0.25 } else { 0.14 })?;
+            self.icon_next_track(bx, cy, WHITE, 0.94)?;
+            hit.buttons
+                .push((bx - 16.0, cy - 16.0, 32.0, HitAction::PomodoroSkip));
+
+            bx += 36.0;
+            let stop_hov = hover_btn == Some(HitAction::PomodoroStop);
+            self.circle(bx, cy, 16.0, WHITE, if stop_hov { 0.25 } else { 0.14 })?;
+            self.icon_close_x(bx, cy, 4.0, WHITE, 0.94)?;
+            hit.buttons
+                .push((bx - 16.0, cy - 16.0, 32.0, HitAction::PomodoroStop));
+        }
+
+        // Kanan: sublabel + angka besar + tracker tantangan harian.
+        let sub_str = if let Some(q) = pomo_quote {
+            q
+        } else if preview {
+            "Siap Fokus · Scroll ±1m"
+        } else {
+            match pomo.phase {
+                PomodoroPhase::Focus => "Fokus",
+                PomodoroPhase::Break => "Istirahat",
+                PomodoroPhase::LongBreak => "Istirahat Panjang",
+            }
+        };
+        let clock_str = format!("{}:{:02}", secs / 60, secs % 60);
+        let target_str = format!("{}/4 target", pomo.done_today);
+        let sub_t = self.text(sub_str, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 150.0, false)?;
+        let big_t = self.text(&clock_str, 24.0, DWRITE_FONT_WEIGHT_LIGHT, 120.0, false)?;
+        let tgt_t = self.text(&target_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 90.0, false)?;
+        let rx = x1 - 16.0;
+        let top_y = body_top + 6.0;
+        self.draw_text(
+            &sub_t,
+            rx - sub_t.w,
+            top_y,
+            if pomo_quote.is_some() {
+                APPLE_SKY
+            } else {
+                WHITE
+            },
+            if pomo_quote.is_some() { 0.96 } else { 0.72 },
+        )?;
+        self.draw_text(&big_t, rx - big_t.w, top_y + 15.0, accent, 1.0)?;
+        let dot_row_y = top_y + 50.0;
+        let mut dot_x = rx - 28.0;
+        for idx in 1_u8..=4 {
+            let filled = idx < pomo.session || (idx == pomo.session && is_focus);
+            self.circle(
+                dot_x,
+                dot_row_y,
+                2.6,
+                if filled { accent } else { WHITE },
+                if filled { 1.0 } else { 0.22 },
+            )?;
+            dot_x += 8.0;
+        }
+        self.draw_text(
+            &tgt_t,
+            rx - 36.0 - tgt_t.w,
+            dot_row_y - tgt_t.h / 2.0,
+            WHITE,
+            0.46,
+        )?;
+        hit.pomo_adjust_rect = Some(D2D_RECT_F {
+            left: rx - 120.0,
+            top: body_top,
+            right: x1,
+            bottom: body_top + 74.0,
+        });
+        Ok(())
+    }
+
+    fn timer_sw_page(
+        &self,
+        x0: f32,
+        width: f32,
+        cy: f32,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
+    ) -> Result<()> {
+        let x1 = x0 + width;
+        let title = self.text(
+            "Timer & Stopwatch",
+            13.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            180.0,
+            false,
+        )?;
+        let sub = self.text(
+            "Hitung mundur 05:00 · Stopwatch",
+            11.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            210.0,
+            false,
+        )?;
+        let top_t = cy - (title.h + sub.h) / 2.0;
+        self.draw_text(&title, x0 + 16.0, top_t, WHITE, 0.96)?;
+        self.draw_text(&sub, x0 + 16.0, top_t + title.h, WHITE, 0.60)?;
+
+        let sw_cx = x1 - 16.0 - 18.0;
+        let tm_cx = sw_cx - 44.0;
+        let tm_hov = hover_btn == Some(HitAction::HubTimerStart);
+        self.circle(
+            tm_cx,
+            cy,
+            18.0,
+            APPLE_AMBER,
+            if tm_hov { 0.34 } else { 0.22 },
+        )?;
+        self.icon_hourglass(tm_cx, cy, APPLE_AMBER, 1.0)?;
+        hit.buttons
+            .push((tm_cx - 18.0, cy - 18.0, 36.0, HitAction::HubTimerStart));
+
+        let sw_hov = hover_btn == Some(HitAction::HubStopwatchStart);
+        self.circle(
+            sw_cx,
+            cy,
+            18.0,
+            APPLE_GREEN,
+            if sw_hov { 0.34 } else { 0.22 },
+        )?;
+        self.icon_stopwatch(sw_cx, cy, APPLE_GREEN, 1.0)?;
+        hit.buttons
+            .push((sw_cx - 18.0, cy - 18.0, 36.0, HitAction::HubStopwatchStart));
+        Ok(())
+    }
+
+    fn shelf_page(
+        &self,
+        model: &Model,
+        x0: f32,
+        width: f32,
+        cy: f32,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
+    ) -> Result<()> {
+        let x1 = x0 + width;
+        let title = self.text(
+            "Drop Shelf",
+            13.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            180.0,
+            false,
+        )?;
+        let sub_str = if model.shelf.is_empty() {
+            "Rak kosong · seret file ke pulau".to_string()
+        } else {
+            format!("{} file tersimpan di rak", model.shelf.len())
+        };
+        let sub = self.text(&sub_str, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 210.0, false)?;
+        let top_t = cy - (title.h + sub.h) / 2.0;
+        self.draw_text(&title, x0 + 16.0, top_t, WHITE, 0.96)?;
+        self.draw_text(&sub, x0 + 16.0, top_t + title.h, WHITE, 0.60)?;
+
+        let open_cx = x1 - 16.0 - 18.0;
+        if !model.shelf.is_empty() {
+            let clr_cx = open_cx - 42.0;
+            let clr_hov = hover_btn == Some(HitAction::ShelfClear);
+            self.circle(clr_cx, cy, 16.0, WHITE, if clr_hov { 0.24 } else { 0.12 })?;
+            self.icon_close_x(clr_cx, cy, 3.8, WHITE, 0.85)?;
+            hit.buttons
+                .push((clr_cx - 16.0, cy - 16.0, 32.0, HitAction::ShelfClear));
+        }
+        let open_hov = hover_btn == Some(HitAction::HubShelfOpen);
+        self.circle(open_cx, cy, 18.0, WHITE, if open_hov { 0.25 } else { 0.15 })?;
+        self.icon_shelf(open_cx, cy, 0.85, WHITE, 0.94)?;
+        hit.buttons
+            .push((open_cx - 18.0, cy - 18.0, 36.0, HitAction::HubShelfOpen));
+        Ok(())
+    }
+
     fn hub(
         &self,
         model: &Model,
@@ -4982,148 +6058,130 @@ impl Painter<'_> {
     ) -> Result<()> {
         let x0 = (WIN_W - HUB_WIDTH) / 2.0;
         let x1 = x0 + HUB_WIDTH;
-        let cy = 32.0;
-        // Area klik Gogo kiri: posisi mengikuti Place::dx = 30, cy = 32 (tanpa lingkaran latar).
-        let gogo_cx = x0 + 30.0;
-        hit.buttons
-            .push((gogo_cx - 18.0, cy - 18.0, 36.0, HitAction::HubGogo));
-
-        let tx = x0 + 52.0;
-        let title = self.text(
-            "GogoJarvis",
-            13.0,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            120.0,
-            false,
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            HUB_WIDTH,
+            clock_now,
+            battery,
+            Some(frame.stack_page),
+            frame.hover_btn,
+            hit,
         )?;
-        let day_name = match clock_now.weekday() {
-            Weekday::Mon => "Senin",
-            Weekday::Tue => "Selasa",
-            Weekday::Wed => "Rabu",
-            Weekday::Thu => "Kamis",
-            Weekday::Fri => "Jumat",
-            Weekday::Sat => "Sabtu",
-            Weekday::Sun => "Minggu",
-        };
-        let month_name = match clock_now.month() {
-            1 => "Jan",
-            2 => "Feb",
-            3 => "Mar",
-            4 => "Apr",
-            5 => "Mei",
-            6 => "Jun",
-            7 => "Jul",
-            8 => "Agu",
-            9 => "Sep",
-            10 => "Okt",
-            11 => "Nov",
-            _ => "Des",
-        };
-        let date_str = format!("{day_name}, {} {month_name}", clock_now.day());
-        let date_t = self.text(&date_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 120.0, false)?;
-        let top_t = cy - (title.h + date_t.h) / 2.0;
-        self.draw_text(&title, tx, top_t, WHITE, 0.96)?;
-        self.draw_text(&date_t, tx, top_t + title.h, WHITE, 0.60)?;
-
-        let specs = [
-            HitAction::HubMic,
-            HitAction::HubTalk,
-            HitAction::HubSettings,
-        ];
-        let mut cx = x1 - 16.0 - 18.0 - 2.0 * 44.0;
-        for act in specs {
-            let enabled = act == HitAction::HubSettings || model.jarvis_enabled;
-            let hovered = enabled && frame.hover_btn == Some(act);
-            match act {
-                HitAction::HubMic => {
-                    let live = model.jarvis_enabled && !model.jarvis_mic_muted;
-                    let (fill_hex, fill_a) = if live {
-                        (APPLE_GREEN, if hovered { 0.90 } else { 1.0 })
-                    } else if !enabled {
-                        (WHITE, 0.06)
-                    } else {
-                        (WHITE, if hovered { 0.25 } else { 0.15 })
-                    };
-                    self.circle(cx, cy, 18.0, fill_hex, fill_a)?;
-                    let (fg, ink_a) = if live {
-                        (0x000000, 1.0)
-                    } else if !enabled {
-                        (WHITE, 0.28)
-                    } else {
-                        (WHITE, 0.90)
-                    };
-                    self.icon_mic(cx, cy, 0.88, fg, ink_a, model.jarvis_mic_muted)?;
-                }
-                HitAction::HubTalk => {
-                    let fill_a = if !enabled {
-                        0.12
-                    } else if hovered {
-                        0.90
-                    } else {
-                        1.0
-                    };
-                    self.circle(cx, cy, 18.0, COBALT, fill_a)?;
-                    self.icon_wave_static(cx, cy, 0x000000, if enabled { 1.0 } else { 0.35 })?;
-                }
-                HitAction::HubSettings => {
-                    self.circle(cx, cy, 18.0, WHITE, if hovered { 0.25 } else { 0.15 })?;
-                    self.icon_gear(cx, cy, 6.4, WHITE, 0.92)?;
-                }
-                _ => {}
-            }
-            if enabled {
-                hit.buttons.push((cx - 18.0, cy - 18.0, 36.0, act));
-            }
-            cx += 44.0;
-        }
-
         let has_priv = model.privacy_enabled && model.privacy.any_visible();
-        let row_cy = if has_priv { 74.0 } else { 80.0 };
-        let st_txt = if !model.jarvis_enabled {
-            "Jarvis nonaktif"
-        } else if !model.jarvis_mic_muted {
-            "Mic Jarvis mendengarkan"
-        } else {
-            "Mic Jarvis mati (klik ikon mic)"
-        };
-        let st = self.text(st_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 210.0, false)?;
-        self.draw_text(&st, x0 + 16.0, row_cy - st.h / 2.0, WHITE, 0.60)?;
 
-        let mut cursor = x1 - 16.0;
-        if let Some(info) = battery {
-            let pct_txt = info.percent.map_or_else(
-                || {
-                    if info.plugged_in {
-                        "AC".to_string()
-                    } else {
-                        "--".to_string()
+        match frame.stack_page {
+            0 => {
+                let cy = if has_priv { 66.0 } else { 68.0 };
+                let gogo_cx = x0 + 30.0;
+                hit.buttons
+                    .push((gogo_cx - 18.0, cy - 18.0, 36.0, HitAction::HubGogo));
+
+                let tx = x0 + 52.0;
+                let title = self.text(
+                    "GogoJarvis",
+                    13.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    120.0,
+                    false,
+                )?;
+                let st_txt = if !model.jarvis_enabled {
+                    "Nonaktif"
+                } else if !model.jarvis_mic_muted {
+                    "Mic mendengarkan"
+                } else {
+                    "Mic mati"
+                };
+                let sub = self.text(st_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 130.0, false)?;
+                let top_t = cy - (title.h + sub.h) / 2.0;
+                self.draw_text(&title, tx, top_t, WHITE, 0.96)?;
+                self.draw_text(&sub, tx, top_t + title.h, WHITE, 0.60)?;
+
+                let specs = [
+                    HitAction::HubMic,
+                    HitAction::HubTalk,
+                    HitAction::HubSettings,
+                ];
+                let mut cx = x1 - 16.0 - 18.0 - 2.0 * 44.0;
+                for act in specs {
+                    let enabled = act == HitAction::HubSettings || model.jarvis_enabled;
+                    let hovered = enabled && frame.hover_btn == Some(act);
+                    match act {
+                        HitAction::HubMic => {
+                            let live = model.jarvis_enabled && !model.jarvis_mic_muted;
+                            let (fill_hex, fill_a) = if live {
+                                (APPLE_GREEN, if hovered { 0.90 } else { 1.0 })
+                            } else if !enabled {
+                                (WHITE, 0.06)
+                            } else {
+                                (WHITE, if hovered { 0.25 } else { 0.15 })
+                            };
+                            self.circle(cx, cy, 18.0, fill_hex, fill_a)?;
+                            let (fg, ink_a) = if live {
+                                (0x000000, 1.0)
+                            } else if !enabled {
+                                (WHITE, 0.28)
+                            } else {
+                                (WHITE, 0.90)
+                            };
+                            self.icon_mic(cx, cy, 0.88, fg, ink_a, model.jarvis_mic_muted)?;
+                        }
+                        HitAction::HubTalk => {
+                            let fill_a = if !enabled {
+                                0.12
+                            } else if hovered {
+                                0.90
+                            } else {
+                                1.0
+                            };
+                            self.circle(cx, cy, 18.0, COBALT, fill_a)?;
+                            self.icon_wave_static(
+                                cx,
+                                cy,
+                                0x000000,
+                                if enabled { 1.0 } else { 0.35 },
+                            )?;
+                        }
+                        HitAction::HubSettings => {
+                            self.circle(cx, cy, 18.0, WHITE, if hovered { 0.25 } else { 0.15 })?;
+                            self.icon_gear(cx, cy, 6.4, WHITE, 0.92)?;
+                        }
+                        _ => {}
                     }
-                },
-                |p| format!("{p}%"),
-            );
-            let pct = self.text(&pct_txt, 11.5, DWRITE_FONT_WEIGHT_MEDIUM, 42.0, false)?;
-            let col = if info.percent.is_some_and(|p| p <= 20) {
-                APPLE_AMBER
-            } else {
-                APPLE_GREEN
-            };
-            self.draw_text(&pct, cursor - pct.w, row_cy - pct.h / 2.0, col, 0.96)?;
-            if info.plugged_in {
-                self.icon_bolt(cursor - pct.w - 7.0, row_cy, 4.0, col, 0.96)?;
-                cursor -= pct.w + 20.0;
-            } else {
-                cursor -= pct.w + 8.0;
+                    if enabled {
+                        hit.buttons.push((cx - 18.0, cy - 18.0, 36.0, act));
+                    }
+                    cx += 44.0;
+                }
             }
-        }
-        if model.clock {
-            let clk_str = clock_now.format("%H:%M").to_string();
-            let clk = self.text(&clk_str, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 56.0, false)?;
-            self.draw_text(&clk, cursor - clk.w, row_cy - clk.h / 2.0, WHITE, 0.95)?;
+            1 => {
+                self.pomodoro_body(
+                    model,
+                    x0,
+                    HUB_WIDTH,
+                    hdr_bottom + 4.0,
+                    frame.pomo_quote,
+                    frame.hover_btn,
+                    hit,
+                )?;
+            }
+            2 => {
+                self.timer_sw_page(x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
+            }
+            _ => {
+                self.shelf_page(model, x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
+            }
         }
 
         if has_priv {
-            self.fill_round([x0 + 16.0, 98.0, x1 - 16.0, 98.8], 0.4, WHITE, 0.10)?;
-            let pcy = 118.0;
+            let line_y = if frame.stack_page == 1 { 120.0 } else { 98.0 };
+            let pcy = line_y + 20.0;
+            self.fill_round(
+                [x0 + 16.0, line_y, x1 - 16.0, line_y + 0.8],
+                0.4,
+                WHITE,
+                0.10,
+            )?;
             let mut px = x0 + 22.0;
             let close_cx = x1 - 28.0;
             if model.privacy.visible_cam() {
@@ -5177,13 +6235,76 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn pomodoro(
+        &self,
+        model: &Model,
+        expanded: bool,
+        frame: SceneFrame,
+        hit: &mut PlayerHit,
+    ) -> Result<()> {
+        let now = Instant::now();
+        let pomo = &model.pomodoro;
+        let is_focus = pomo.phase == PomodoroPhase::Focus;
+        let accent = if is_focus { APPLE_RED } else { APPLE_GREEN };
+        if !expanded {
+            let x0 = (WIN_W - POMODORO_COMPACT_WIDTH) / 2.0;
+            let x1 = x0 + POMODORO_COMPACT_WIDTH;
+            let h = MINI_HEIGHT;
+            let cy = h / 2.0;
+            self.pomo_gogo(x0 + 20.0, cy + 1.0, pomo.phase, pomo.paused, false, true)?;
+            let left = pomo.remaining_at(now);
+            let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
+            let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.05, 1.0);
+            self.ring_progress(x0 + 40.0, cy, 6.2, 1.9, frac, accent, 1.0, 0.20)?;
+            let phase_lbl = match pomo.phase {
+                PomodoroPhase::Focus => "Fokus",
+                PomodoroPhase::Break => "Istirahat",
+                PomodoroPhase::LongBreak => "Rehat",
+            };
+            let clock = format!("{}:{:02}", secs / 60, secs % 60);
+            let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 68.0, false)?;
+            self.draw_text(&num, x1 - 14.0 - num.w, cy - num.h / 2.0, accent, 0.98)?;
+            let lbl = format!("{phase_lbl} {}/4", pomo.session);
+            let name = self.text(
+                &lbl,
+                12.0,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                (x1 - 14.0 - num.w - 8.0 - (x0 + 54.0)).max(24.0),
+                false,
+            )?;
+            return self.draw_text(&name, x0 + 54.0, cy - name.h / 2.0, WHITE, 0.88);
+        }
+
+        let x0 = (WIN_W - POMODORO_EXPANDED_WIDTH) / 2.0;
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            POMODORO_EXPANDED_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            Some(1),
+            frame.hover_btn,
+            hit,
+        )?;
+        self.pomodoro_body(
+            model,
+            x0,
+            POMODORO_EXPANDED_WIDTH,
+            hdr_bottom + 4.0,
+            frame.pomo_quote,
+            frame.hover_btn,
+            hit,
+        )
+    }
+
     fn timer_or_sw(
         &self,
         model: &Model,
         expanded: bool,
-        hover_btn: Option<HitAction>,
+        frame: SceneFrame,
         hit: &mut PlayerHit,
     ) -> Result<()> {
+        let hover_btn = frame.hover_btn;
         let now = Instant::now();
         let (is_sw, paused, label, clock) = if let Some(tv) = model.timer.as_ref() {
             let left = tv.remaining(now);
@@ -5224,7 +6345,17 @@ impl Painter<'_> {
 
         let x0 = (WIN_W - TIMER_EXPANDED_WIDTH) / 2.0;
         let x1 = x0 + TIMER_EXPANDED_WIDTH;
-        let cy = 40.0;
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            TIMER_EXPANDED_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            Some(2),
+            hover_btn,
+            hit,
+        )?;
+        let cy = hdr_bottom + 40.0;
         let mut bx = x0 + 16.0 + 20.0;
 
         let btns = [
@@ -5241,40 +6372,7 @@ impl Painter<'_> {
             self.circle(bx, cy, 20.0, hex, fill_a)?;
             match act {
                 HitAction::TimerToggle => {
-                    let icon_br = self.brush(accent, 1.0)?;
-                    let g = self.path(|s| {
-                        // SAFETY: ikon jeda/putar timer Apple Clock.
-                        unsafe {
-                            if paused {
-                                s.BeginFigure(
-                                    Vector2 {
-                                        X: bx - 4.0,
-                                        Y: cy - 6.5,
-                                    },
-                                    D2D1_FIGURE_BEGIN_FILLED,
-                                );
-                                Self::line(s, bx + 6.5, cy);
-                                Self::line(s, bx - 4.0, cy + 6.5);
-                                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                            } else {
-                                for off in [-5.0_f32, 1.8] {
-                                    s.BeginFigure(
-                                        Vector2 {
-                                            X: bx + off,
-                                            Y: cy - 5.5,
-                                        },
-                                        D2D1_FIGURE_BEGIN_FILLED,
-                                    );
-                                    Self::line(s, bx + off + 3.2, cy - 5.5);
-                                    Self::line(s, bx + off + 3.2, cy + 5.5);
-                                    Self::line(s, bx + off, cy + 5.5);
-                                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                                }
-                            }
-                        }
-                    })?;
-                    // SAFETY: menggambar ikon kontrol timer.
-                    unsafe { self.dc.FillGeometry(&g, &icon_br, None) };
+                    self.icon_play_pause(bx, cy, paused, 6.5, accent, 1.0)?;
                 }
                 HitAction::TimerStop => self.icon_close_x(bx, cy, 4.5, WHITE, 0.96)?,
                 _ => {}
@@ -5308,7 +6406,7 @@ impl Painter<'_> {
         let lbl = self.text(&label, 12.0, DWRITE_FONT_WEIGHT_NORMAL, 140.0, false)?;
         let big = self.text(&clock, 24.0, DWRITE_FONT_WEIGHT_LIGHT, 160.0, false)?;
         let rx = x1 - 16.0;
-        let top_y = (80.0 - (lbl.h + big.h - 2.0)) / 2.0;
+        let top_y = cy - (lbl.h + big.h - 2.0) / 2.0;
         self.draw_text(&lbl, rx - lbl.w, top_y, WHITE, 0.60)?;
         self.draw_text(&big, rx - big.w, top_y + lbl.h - 2.0, accent, 1.0)
     }
@@ -5700,6 +6798,16 @@ impl Painter<'_> {
 
         let x0 = (WIN_W - SHELF_WIDTH) / 2.0;
         let x1 = x0 + SHELF_WIDTH;
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            SHELF_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            Some(3),
+            frame.hover_btn,
+            hit,
+        )?;
         let hdr_str = if model.shelf.len() > 6 {
             format!(
                 "Drop Shelf ({} - scroll untuk lihat semua)",
@@ -5709,9 +6817,9 @@ impl Painter<'_> {
             format!("Drop Shelf ({})", model.shelf.len())
         };
         let hdr = self.text(&hdr_str, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, 290.0, false)?;
-        self.draw_text(&hdr, x0 + 16.0, 15.0, WHITE, 0.95)?;
+        self.draw_text(&hdr, x0 + 16.0, hdr_bottom + 7.0, WHITE, 0.95)?;
 
-        let (close_cx, close_cy) = (x1 - 28.0, 24.0);
+        let (close_cx, close_cy) = (x1 - 28.0, hdr_bottom + 16.0);
         let close_hov = frame.hover_btn == Some(HitAction::ShelfClose);
         self.circle(
             close_cx,
@@ -5736,7 +6844,13 @@ impl Painter<'_> {
                 SHELF_WIDTH - 48.0,
                 false,
             )?;
-            self.draw_text(&empty_t, WIN_W / 2.0 - empty_t.w / 2.0, 58.0, WHITE, 0.60)?;
+            self.draw_text(
+                &empty_t,
+                WIN_W / 2.0 - empty_t.w / 2.0,
+                hdr_bottom + 50.0,
+                WHITE,
+                0.60,
+            )?;
             return Ok(());
         }
 
@@ -5763,7 +6877,7 @@ impl Painter<'_> {
 
         let vp = D2D_RECT_F {
             left: x0 + 14.0,
-            top: 42.0,
+            top: hdr_bottom + 34.0,
             right: x1 - 14.0,
             bottom: total_h - 12.0,
         };
@@ -5930,7 +7044,7 @@ impl Painter<'_> {
         }
         let tx = x0 + MINI_LEFT_PAD;
         if let Some(line) = active_lyric {
-            let max_w = mini_max_text_width(right);
+            let max_w = mini_max_text_width_for(right, MINI_LYRIC_MAX_WIDTH);
             let lyric = &lyric_slot
                 .get(self.dw, line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?
                 .text;
@@ -5960,7 +7074,22 @@ impl Painter<'_> {
             }
         }
         if let (Some(info), Some(batt_offset)) = (battery, right.battery_center_offset) {
-            self.battery_ring(x1 - batt_offset, cy, 8.0, info, battery_slot, false)?;
+            let batt_right = x1 - (batt_offset - 18.0);
+            let (pct_txt, col) = info.display();
+            let pct = &battery_slot
+                .get(
+                    self.dw,
+                    &pct_txt,
+                    11.5,
+                    DWRITE_FONT_WEIGHT_MEDIUM,
+                    42.0,
+                    false,
+                )?
+                .text;
+            self.draw_text(pct, batt_right - pct.w, cy - pct.h / 2.0, col, 0.96)?;
+            if info.charging {
+                self.icon_bolt(batt_right - pct.w - 6.5, cy, 3.8, col, 0.96)?;
+            }
         }
         if let Some(ind_offset) = right.paused_center_offset {
             let accent = if np.accent != 0 {
@@ -5979,14 +7108,24 @@ impl Painter<'_> {
         &self,
         scene: &mut Scene,
         notif: &NotificationBanner,
-        clock_now: DateTime<Local>,
-        hover_btn: Option<HitAction>,
+        frame: SceneFrame,
         hit: &mut PlayerHit,
     ) -> Result<f32> {
-        let layouts = &mut scene.text;
+        let model = scene.model.clone();
         let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
         let x1 = x0 + NOTIFY_WIDTH;
-        let (pad, top) = (16.0, 12.0);
+        let hdr_bottom = self.ext_header(
+            &model,
+            x0,
+            NOTIFY_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            None,
+            frame.hover_btn,
+            hit,
+        )?;
+        let layouts = &mut scene.text;
+        let (pad, top) = (16.0, hdr_bottom + 4.0);
         let tile = 36.0;
 
         self.fill_round(
@@ -6035,7 +7174,7 @@ impl Painter<'_> {
         }
 
         let (close_cx, close_cy) = (x1 - pad - 10.0, top + 9.0);
-        let close_hov = hover_btn == Some(HitAction::NotifyClose);
+        let close_hov = frame.hover_btn == Some(HitAction::NotifyClose);
         self.circle(
             close_cx,
             close_cy,
@@ -6061,25 +7200,6 @@ impl Painter<'_> {
         let tx = x0 + pad + tile + 12.0;
         let tw = (right_edge - tx).max(1.0);
 
-        let clock_w = if scene.model.clock {
-            let now_txt = clock_now.format("%H:%M").to_string();
-            let clk = &layouts
-                .clock
-                .get(
-                    self.dw,
-                    &now_txt,
-                    11.0,
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    56.0,
-                    false,
-                )?
-                .text;
-            self.draw_text(clk, right_edge - clk.w, top + 1.0, WHITE, 0.48)?;
-            clk.w + 8.0
-        } else {
-            0.0
-        };
-
         let app_lbl = &layouts
             .notify_app
             .get(
@@ -6087,7 +7207,7 @@ impl Painter<'_> {
                 &notif.app,
                 11.5,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                (tw - clock_w).max(1.0),
+                tw,
                 false,
             )?
             .text;
@@ -6133,17 +7253,27 @@ impl Painter<'_> {
     /// Kartu "Update tersedia": maskot Jarvis, versi baru, lalu tombol Pasang (Cobalt) dan Nanti.
     fn update_card(
         &self,
+        model: &Model,
         notice: &UpdateNotice,
-        clock_now: Option<DateTime<Local>>,
-        hover: Option<HitAction>,
-        hits: &mut Vec<(D2D_RECT_F, HitAction)>,
+        frame: SceneFrame,
+        hit: &mut PlayerHit,
     ) -> Result<f32> {
         let UpdateNotice::Available { version, current } = notice else {
             return Ok(62.0);
         };
         let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
         let x1 = x0 + NOTIFY_WIDTH;
-        let (pad, top, tile) = (16.0, 12.0, 36.0);
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            NOTIFY_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            None,
+            frame.hover_btn,
+            hit,
+        )?;
+        let (pad, top, tile) = (16.0, hdr_bottom + 4.0, 36.0);
 
         // Badge: maskot Gogo-Sprout diam.
         self.mascot(
@@ -6156,26 +7286,7 @@ impl Painter<'_> {
 
         let tx = x0 + pad + tile + 12.0;
         let tw = (x1 - pad - tx).max(1.0);
-        let clock_w = if let Some(now) = clock_now {
-            let clk = self.text(
-                &now.format("%H:%M").to_string(),
-                11.0,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                56.0,
-                false,
-            )?;
-            self.draw_text(&clk, x1 - pad - clk.w, top + 1.0, WHITE, 0.45)?;
-            clk.w + 8.0
-        } else {
-            0.0
-        };
-        let app = self.text(
-            "GogoJarvis",
-            11.5,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            (tw - clock_w).max(1.0),
-            false,
-        )?;
+        let app = self.text("GogoJarvis", 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, tw, false)?;
         self.draw_text(&app, tx, top, WHITE, 0.6)?;
         let mut y = top + app.h + 1.0;
         let title = self.text(
@@ -6205,7 +7316,7 @@ impl Painter<'_> {
             let t = self.text(label, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
             let (bw, bh) = (t.w + 28.0, 26.0);
             let rect = [bx, y, bx + bw, y + bh];
-            let hovered = hover == Some(action);
+            let hovered = frame.hover_btn == Some(action);
             if primary {
                 self.fill_round(
                     rect,
@@ -6218,7 +7329,7 @@ impl Painter<'_> {
                 self.fill_round(rect, bh / 2.0, WHITE, if hovered { 0.16 } else { 0.1 })?;
                 self.draw_text(&t, bx + 14.0, y + (bh - t.h) / 2.0, WHITE, 0.92)?;
             }
-            hits.push((
+            hit.rects.push((
                 D2D_RECT_F {
                     left: rect[0],
                     top: rect[1],
@@ -6397,25 +7508,60 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Pemutar diperluas bergaya Apple Music: baris atas (sampul + info + spektrum),
-    /// baris tengah (seek bar putih), baris bawah (transport terpusat + AirPlay kanan),
-    /// serta menu output & lirik 2-baris opsional.
+    /// Pemutar diperluas bergaya Apple Music: header Smart Stack di atas, baris lagu,
+    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1–3.
     #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
+        model: &Model,
         np: &NowPlaying,
-        pos: u64,
+        frame: SceneFrame,
         has_lyrics: bool,
         lyric_win: Option<(Option<&str>, &str, Option<&str>)>,
-        show_output_menu: bool,
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
-        hover_btn: Option<HitAction>,
-        time: f32,
     ) -> Result<()> {
         let x0 = (WIN_W - PLAYER_WIDTH) / 2.0;
         let x1 = x0 + PLAYER_WIDTH;
-        let (pad, top) = (16.0, 14.0);
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            PLAYER_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            Some(frame.stack_page),
+            frame.hover_btn,
+            hit,
+        )?;
+        match frame.stack_page {
+            1 => {
+                return self.pomodoro_body(
+                    model,
+                    x0,
+                    PLAYER_WIDTH,
+                    hdr_bottom + 4.0,
+                    frame.pomo_quote,
+                    frame.hover_btn,
+                    hit,
+                );
+            }
+            2 => {
+                return self.timer_sw_page(x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
+            }
+            3 => {
+                return self.shelf_page(model, x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
+            }
+            _ => {}
+        }
+
+        let (pos, lyrics_enabled, show_output_menu, hover_btn, time) = (
+            frame.media_position,
+            frame.lyrics_enabled,
+            frame.show_output_menu,
+            frame.hover_btn,
+            frame.time,
+        );
+        let (pad, top) = (16.0, hdr_bottom + 6.0);
         let accent = if np.accent != 0 { np.accent } else { COBALT };
 
         // Baris 1: sampul 44x44 + judul / artis (sumber) + spektrum 5 batang kanan.
@@ -6463,7 +7609,7 @@ impl Painter<'_> {
         self.draw_text(&sub, tx, ty + title.h, WHITE, 0.65)?;
 
         // Baris 2: elapsed -- seek bar putih -- -remaining.
-        let seek_y = 66.0;
+        let seek_y = 86.0;
         let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
         let pos_str = if np.duration_ms > 0 {
             clock(pos)
@@ -6502,18 +7648,66 @@ impl Painter<'_> {
             self.fill_round(
                 [l, mid - 3.0, (l + (r - l) * frac).max(l + 6.0), mid + 3.0],
                 3.0,
-                accent,
+                WHITE,
                 1.0,
             )?;
         }
 
-        // Baris 3: transport terpusat (Prev / Play-Pause / Next) + tombol AirPlay kanan.
-        let ctrl_cy = 108.0;
+        // Baris 3: AirPlay kiri + transport terpusat + tombol Lirik & Pengaturan kanan.
+        let ctrl_cy = 128.0;
+        let air_cx = x0 + pad + 16.0;
+        let air_hov = hover_btn == Some(HitAction::OutputMenu);
+        if air_hov {
+            self.circle(air_cx, ctrl_cy, 16.0, WHITE, 0.15)?;
+        }
+        let stroke = self.stroke()?;
+        let air_br = self.brush(
+            if show_output_menu { COBALT } else { WHITE },
+            if show_output_menu { 1.0 } else { 0.80 },
+        )?;
+        let air_tri = self.path(|s| {
+            // SAFETY: ikon AirPlay (segitiga bawah + layar tipis).
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: air_cx,
+                        Y: ctrl_cy + 1.5,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(s, air_cx + 4.2, ctrl_cy + 6.0);
+                Self::line(s, air_cx - 4.2, ctrl_cy + 6.0);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        // SAFETY: menggambar ikon AirPlay.
+        unsafe {
+            self.dc.FillGeometry(&air_tri, &air_br, None);
+            let screen = self.path(|s| {
+                s.BeginFigure(
+                    Vector2 {
+                        X: air_cx - 4.8,
+                        Y: ctrl_cy + 3.2,
+                    },
+                    D2D1_FIGURE_BEGIN_HOLLOW,
+                );
+                Self::line(s, air_cx - 6.8, ctrl_cy + 3.2);
+                Self::line(s, air_cx - 6.8, ctrl_cy - 5.2);
+                Self::line(s, air_cx + 6.8, ctrl_cy - 5.2);
+                Self::line(s, air_cx + 6.8, ctrl_cy + 3.2);
+                Self::line(s, air_cx + 4.8, ctrl_cy + 3.2);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            })?;
+            self.dc.DrawGeometry(&screen, &air_br, 1.5, &stroke);
+        }
+        hit.buttons
+            .push((air_cx - 16.0, ctrl_cy - 16.0, 32.0, HitAction::OutputMenu));
+
         let mid_x = WIN_W / 2.0;
         let transports = [
-            (mid_x - 52.0, 16.0, HitAction::MediaPrev),
+            (mid_x - 48.0, 16.0, HitAction::MediaPrev),
             (mid_x, 18.0, HitAction::MediaToggle),
-            (mid_x + 52.0, 16.0, HitAction::MediaNext),
+            (mid_x + 48.0, 16.0, HitAction::MediaNext),
         ];
         for (cx, rad, action) in transports {
             let hovered = hover_btn == Some(action);
@@ -6596,55 +7790,52 @@ impl Painter<'_> {
                 .push((cx - rad, ctrl_cy - rad, rad * 2.0, action));
         }
 
-        let air_cx = x1 - pad - 16.0;
-        let air_hov = hover_btn == Some(HitAction::OutputMenu);
-        if air_hov {
-            self.circle(air_cx, ctrl_cy, 16.0, WHITE, 0.15)?;
-        }
-        let stroke = self.stroke()?;
-        let air_br = self.brush(
-            if show_output_menu { COBALT } else { WHITE },
-            if show_output_menu { 1.0 } else { 0.80 },
-        )?;
-        let air_tri = self.path(|s| {
-            // SAFETY: ikon AirPlay (segitiga bawah + layar tipis).
-            unsafe {
-                s.BeginFigure(
-                    Vector2 {
-                        X: air_cx,
-                        Y: ctrl_cy + 1.5,
-                    },
-                    D2D1_FIGURE_BEGIN_FILLED,
-                );
-                Self::line(s, air_cx + 4.2, ctrl_cy + 6.0);
-                Self::line(s, air_cx - 4.2, ctrl_cy + 6.0);
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        // Kanan: On/Off Lirik (nonaktif di YouTube) + Pengaturan.
+        let set_cx = x1 - pad - 16.0;
+        let lyr_cx = set_cx - 36.0;
+        let is_yt = np.source.to_ascii_lowercase().contains("youtube");
+        if is_yt {
+            self.icon_lyrics(lyr_cx, ctrl_cy, WHITE, 0.30)?;
+        } else {
+            let lyr_hov = hover_btn == Some(HitAction::PlayerLyricsToggle);
+            if lyrics_enabled {
+                self.circle(
+                    lyr_cx,
+                    ctrl_cy,
+                    16.0,
+                    WHITE,
+                    if lyr_hov { 0.25 } else { 0.15 },
+                )?;
+                self.icon_lyrics(lyr_cx, ctrl_cy, WHITE, 1.0)?;
+            } else {
+                if lyr_hov {
+                    self.circle(lyr_cx, ctrl_cy, 16.0, WHITE, 0.15)?;
+                }
+                self.icon_lyrics(lyr_cx, ctrl_cy, WHITE, if lyr_hov { 1.0 } else { 0.55 })?;
             }
-        })?;
-        // SAFETY: menggambar ikon AirPlay.
-        unsafe {
-            self.dc.FillGeometry(&air_tri, &air_br, None);
-            let screen = self.path(|s| {
-                s.BeginFigure(
-                    Vector2 {
-                        X: air_cx - 4.8,
-                        Y: ctrl_cy + 3.2,
-                    },
-                    D2D1_FIGURE_BEGIN_HOLLOW,
-                );
-                Self::line(s, air_cx - 6.8, ctrl_cy + 3.2);
-                Self::line(s, air_cx - 6.8, ctrl_cy - 5.2);
-                Self::line(s, air_cx + 6.8, ctrl_cy - 5.2);
-                Self::line(s, air_cx + 6.8, ctrl_cy + 3.2);
-                Self::line(s, air_cx + 4.8, ctrl_cy + 3.2);
-                s.EndFigure(D2D1_FIGURE_END_OPEN);
-            })?;
-            self.dc.DrawGeometry(&screen, &air_br, 1.5, &stroke);
+            hit.buttons.push((
+                lyr_cx - 16.0,
+                ctrl_cy - 16.0,
+                32.0,
+                HitAction::PlayerLyricsToggle,
+            ));
         }
-        hit.buttons
-            .push((air_cx - 16.0, ctrl_cy - 16.0, 32.0, HitAction::OutputMenu));
 
-        let mut next_y = 134.0;
+        let set_hov = hover_btn == Some(HitAction::HubSettings);
+        if set_hov {
+            self.circle(set_cx, ctrl_cy, 16.0, WHITE, 0.15)?;
+        }
+        self.icon_gear(
+            set_cx,
+            ctrl_cy,
+            6.2,
+            WHITE,
+            if set_hov { 1.0 } else { 0.80 },
+        )?;
+        hit.buttons
+            .push((set_cx - 16.0, ctrl_cy - 16.0, 32.0, HitAction::HubSettings));
+
+        let mut next_y = 154.0;
         if show_output_menu {
             self.fill_round([x0 + pad, next_y, x1 - pad, next_y + 0.8], 0.4, WHITE, 0.10)?;
             let out_cy = next_y + 18.0;
@@ -6659,8 +7850,8 @@ impl Painter<'_> {
                 &sw_txt,
                 sw_x,
                 out_cy - sw_txt.h / 2.0,
-                accent,
-                if sw_hov { 1.0 } else { 0.90 },
+                COBALT,
+                if sw_hov { 1.0 } else { 0.92 },
             )?;
             hit.rects.push((
                 D2D_RECT_F {
@@ -6686,12 +7877,12 @@ impl Painter<'_> {
             self.fill_round([x0 + pad, next_y, x1 - pad, next_y + 0.8], 0.4, WHITE, 0.10)?;
             let lw = (x1 - x0 - pad * 2.0).max(40.0);
             if let Some((_prev, cur, next)) = lyric_win {
-                let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_MEDIUM, lw, false)?;
+                let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                 self.draw_text(
                     &ct,
                     x0 + (PLAYER_WIDTH - ct.w) / 2.0,
                     next_y + 10.0,
-                    accent,
+                    WHITE,
                     0.98,
                 )?;
                 if let Some(n_txt) = next {
@@ -6701,7 +7892,7 @@ impl Painter<'_> {
                         x0 + (PLAYER_WIDTH - nt.w) / 2.0,
                         next_y + 28.0,
                         WHITE,
-                        0.55,
+                        0.45,
                     )?;
                 }
             } else {
@@ -6834,5 +8025,85 @@ mod timeline_tests {
 
         scene.model.media.as_mut().unwrap().duration_ms = 0;
         assert_eq!(scene.timeline_interval(scene.position_at(now), 16), 0);
+    }
+}
+
+fn allows_master_volume_scroll(
+    mode: Mode,
+    stack_page: u8,
+    hud: Option<&crate::overlay::VolumeHud>,
+) -> bool {
+    match mode {
+        Mode::Mini => true,
+        Mode::Player => stack_page == 0,
+        Mode::HudPeek => hud.is_some_and(|h| matches!(h.kind, HudKind::Volume { .. })),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn volume_scroll_only_runs_in_media_modes_or_volume_hud() {
+        let vol_hud = crate::overlay::VolumeHud {
+            kind: HudKind::Volume {
+                percent: 50,
+                muted: false,
+            },
+            until: Instant::now() + Duration::from_secs(2),
+        };
+        let bright_hud = crate::overlay::VolumeHud {
+            kind: HudKind::Brightness { percent: 80 },
+            until: Instant::now() + Duration::from_secs(2),
+        };
+
+        assert!(allows_master_volume_scroll(Mode::Mini, 0, None));
+        assert!(allows_master_volume_scroll(Mode::Player, 0, None));
+        assert!(!allows_master_volume_scroll(Mode::Player, 1, None));
+        assert!(!allows_master_volume_scroll(Mode::Player, 2, None));
+        assert!(!allows_master_volume_scroll(Mode::Player, 3, None));
+        assert!(allows_master_volume_scroll(
+            Mode::HudPeek,
+            0,
+            Some(&vol_hud)
+        ));
+        assert!(!allows_master_volume_scroll(
+            Mode::HudPeek,
+            0,
+            Some(&bright_hud)
+        ));
+
+        for mode in [
+            Mode::Idle,
+            Mode::Hub,
+            Mode::Pomodoro,
+            Mode::Timer,
+            Mode::Stopwatch,
+            Mode::Shelf,
+            Mode::Card,
+            Mode::Notify,
+        ] {
+            assert!(
+                !allows_master_volume_scroll(mode, 0, Some(&vol_hud)),
+                "unexpected volume scroll allowed in {mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wheel_accumulator_resets_when_switching_controls_and_merges_half_notches() {
+        let mut wheel = WheelAccumulator::default();
+        assert_eq!(wheel.take_notches(WheelAction::Pomodoro, 60), 0);
+        assert_eq!(wheel.take_notches(WheelAction::Pomodoro, 60), 1);
+        assert_eq!(wheel.take_notches(WheelAction::Pomodoro, 60), 0);
+        // Pindah kontrol mereset sisa 60 agar tidak bocor ke volume atau stack.
+        assert_eq!(wheel.take_notches(WheelAction::Volume, 60), 0);
+        assert_eq!(wheel.take_notches(WheelAction::Volume, 60), 1);
+        assert_eq!(combine_interval(0, 42_000), 42_000);
+        assert_eq!(combine_interval(1_000, 42_000), 1_000);
+        assert_eq!(combine_interval(500, 0), 500);
     }
 }
