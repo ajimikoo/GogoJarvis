@@ -8,36 +8,9 @@ if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "$tag" ]]; then
   exit 1
 fi
 
-find_release() {
-  local response
-  if response=$(gh release view "$@" --json body,isDraft,tagName,targetCommitish 2>&1); then
-    printf '%s\n' "$response"
-  elif [[ "$response" != 'release not found' ]]; then
-    printf '%s\n' "$response" >&2
-    return 1
-  fi
-}
-
-release_marker() {
-  sed -nE "s/^<!-- jarvis-$1: ([0-9a-f]{40}) -->$/\1/p" <<< "$2" | tail -n 1
-}
-
-release_commit() {
-  local release_info="$1" ref
-  ref=$(release_marker build "$(jq -r '.body // ""' <<< "$release_info")")
-  if [[ -z "$ref" ]]; then
-    if [[ $(jq -r '.isDraft' <<< "$release_info") == true ]]; then
-      # Draft lama mungkin belum punya tag. Target-nya bisa berupa SHA atau nama cabang.
-      ref=$(jq -er '.targetCommitish | select(. != "")' <<< "$release_info")
-      if git show-ref --verify --quiet "refs/remotes/origin/$ref"; then
-        ref="refs/remotes/origin/$ref"
-      fi
-    else
-      ref="refs/tags/$(jq -r '.tagName' <<< "$release_info")"
-    fi
-  fi
-  git rev-parse --verify --end-of-options "$ref^{commit}"
-}
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release-helpers.sh
+source "$SCRIPT_DIR/release-helpers.sh"
 
 # gh release view juga menemukan draft jika publikasi terputus saat upload.
 release=$(find_release "$tag")
@@ -88,15 +61,18 @@ if [[ ! -s "$notes_file" ]]; then
 fi
 printf '\n<!-- jarvis-build: %s -->\n' "$GITHUB_SHA" >> "$notes_file"
 
+publish_draft=${PUBLISH_DRAFT:-false}
 latest=false
-# Hanya build dari riwayat main yang dapat menjadi target auto-update.
-if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
-  latest=true
-  latest_release=$(find_release)
-  if [[ -n "$latest_release" ]]; then
-    latest_commit=$(release_commit "$latest_release")
-    if ! git merge-base --is-ancestor "$latest_commit" "$GITHUB_SHA"; then
-      latest=false
+if [[ "$publish_draft" != true ]]; then
+  # Hanya build dari riwayat main yang dapat menjadi target auto-update.
+  if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+    latest=true
+    latest_release=$(find_release)
+    if [[ -n "$latest_release" ]]; then
+      latest_commit=$(release_commit "$latest_release")
+      if ! git merge-base --is-ancestor "$latest_commit" "$GITHUB_SHA"; then
+        latest=false
+      fi
     fi
   fi
 fi
@@ -112,8 +88,12 @@ if [[ -n "$release" ]]; then
   fi
   publish_options=()
   if [[ "$draft" == true ]]; then
-    publish_options=(--target "$GITHUB_SHA" --draft=false --latest="$latest")
-  elif [[ "$latest" == true ]]; then
+    if [[ "$publish_draft" == true ]]; then
+      publish_options=(--target "$GITHUB_SHA" --draft=true)
+    else
+      publish_options=(--target "$GITHUB_SHA" --draft=false --latest="$latest")
+    fi
+  elif [[ "$latest" == true && "$publish_draft" != true ]]; then
     publish_options=(--latest)
   fi
   gh release edit "$tag" "${publish_options[@]}" --notes-file "$notes_file"
@@ -121,8 +101,17 @@ else
   if [[ -f dist/latest.json ]]; then
     assets+=(dist/latest.json)
   fi
-  gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
-    --title "GogoJarvis $tag" --notes-file "$notes_file" --latest="$latest"
+  create_options=(--target "$GITHUB_SHA" --title "GogoJarvis $tag" --notes-file "$notes_file")
+  if [[ "$publish_draft" == true ]]; then
+    create_options+=(--draft)
+  else
+    create_options+=(--latest="$latest")
+  fi
+  gh release create "$tag" "${assets[@]}" "${create_options[@]}"
+fi
+
+if [[ "$publish_draft" == true && ( -z "$release" || "$draft" == true ) ]]; then
+  echo "Draft rilis $tag disimpan (belum dikirim ke user). Jalankan workflow 'Kirim Notif Update ke User' untuk merilis ke user."
 fi
 
 # Pra-rilis lama "terbaru" diganti rilis bernomor versi.

@@ -168,4 +168,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.installer.outputs.version }}
+          PUBLISH_DRAFT: ${{ github.ref == 'refs/heads/main' && 'true' || 'false' }}
         run: bash scripts/publish-release.sh
