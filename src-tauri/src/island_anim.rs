@@ -100,7 +100,8 @@ pub const MINI_RIGHT_PAD: f32 = 16.0;
 pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 396.0;
-pub const MINI_MAX_WIDTH: f32 = 276.0;
+pub const MINI_MAX_WIDTH: f32 = 316.0;
+pub const MINI_LYRIC_MAX_WIDTH: f32 = 460.0;
 pub const NOTIFY_WIDTH: f32 = 396.0;
 pub const HUD_WIDTH: f32 = 232.0;
 pub const BT_HUD_WIDTH: f32 = 296.0;
@@ -335,14 +336,14 @@ pub fn mini_right_layout(
         None
     };
     let battery_center_offset = if show_battery {
-        let center = if cursor > 0.0 { cursor + 16.5 } else { 20.0 };
-        cursor = center + 8.0;
-        Some(center)
+        let batt_right = if cursor > 0.0 { cursor + 8.0 } else { 16.0 };
+        cursor = batt_right + 36.0;
+        Some(batt_right + 18.0)
     } else {
         None
     };
     let clock_right_offset = if let Some(cw) = clock_w {
-        let right_off = if cursor > 0.0 { cursor + 10.0 } else { 16.0 };
+        let right_off = if cursor > 0.0 { cursor + 8.0 } else { 16.0 };
         cursor = right_off + cw.max(0.0);
         Some(right_off)
     } else {
@@ -363,12 +364,20 @@ pub fn mini_right_layout(
 
 /// Batas maksimum lebar teks judul/lirik pada pemutar mini agar tidak menabrak sisi kanan.
 pub fn mini_max_text_width(right: MiniRightLayout) -> f32 {
-    (MINI_MAX_WIDTH - MINI_LEFT_PAD - right.right_reserve).max(24.0)
+    mini_max_text_width_for(right, MINI_MAX_WIDTH)
+}
+
+pub fn mini_max_text_width_for(right: MiniRightLayout, max_w: f32) -> f32 {
+    (max_w - MINI_LEFT_PAD - right.right_reserve).max(24.0)
 }
 
 /// Lebar dinamis pemutar mini mengikuti panjang konten teks serta elemen sisi kanan yang aktif.
 pub fn mini_width(content_w: f32, right: MiniRightLayout) -> f32 {
-    (MINI_LEFT_PAD + content_w.max(0.0) + right.right_reserve).clamp(MINI_MIN_WIDTH, MINI_MAX_WIDTH)
+    mini_width_for(content_w, right, MINI_MAX_WIDTH)
+}
+
+pub fn mini_width_for(content_w: f32, right: MiniRightLayout, max_w: f32) -> f32 {
+    (MINI_LEFT_PAD + content_w.max(0.0) + right.right_reserve).clamp(MINI_MIN_WIDTH, max_w)
 }
 
 /// Lebar baris kabar pembaruan (36 px, satu baris).
@@ -859,15 +868,15 @@ mod tests {
         assert_eq!(mini_width(20.0, play_clock), MINI_MIN_WIDTH);
         // Judul sangat panjang dibatasi MINI_MAX_WIDTH (lebih ramping daripada kartu Player penuh).
         assert_eq!(mini_width(500.0, play_clock), MINI_MAX_WIDTH);
-        assert_eq!(MINI_MAX_WIDTH, 276.0);
-        assert_eq!(mini_max_text_width(play_clock), 174.0);
+        assert_eq!(MINI_MAX_WIDTH, 316.0);
+        assert_eq!(mini_max_text_width(play_clock), 214.0);
 
         // Saat dijeda + jam + baterai, ruang sisi kanan bertambah secara berurutan tanpa bertumpuk.
         let paused_all = mini_right_layout(Some(32.0), true, true);
         assert_eq!(paused_all.paused_center_offset, Some(22.0));
-        assert_eq!(paused_all.battery_center_offset, Some(46.0));
-        assert_eq!(paused_all.clock_right_offset, Some(64.0));
-        assert_eq!(paused_all.right_reserve, 110.0);
+        assert_eq!(paused_all.battery_center_offset, Some(55.5));
+        assert_eq!(paused_all.clock_right_offset, Some(81.5));
+        assert_eq!(paused_all.right_reserve, 127.5);
     }
 
     #[test]
