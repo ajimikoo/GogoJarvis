@@ -101,7 +101,7 @@ pub const MINI_CONTENT_GAP: f32 = 14.0;
 pub const MINI_MIN_WIDTH: f32 = 148.0;
 pub const PLAYER_WIDTH: f32 = 396.0;
 pub const MINI_MAX_WIDTH: f32 = 316.0;
-pub const MINI_LYRIC_MAX_WIDTH: f32 = 460.0;
+pub const MINI_LYRIC_MAX_WIDTH: f32 = 560.0;
 pub const NOTIFY_WIDTH: f32 = 396.0;
 pub const HUD_WIDTH: f32 = 232.0;
 pub const BT_HUD_WIDTH: f32 = 296.0;
@@ -120,7 +120,7 @@ pub const DROP_WIDTH: f32 = 448.0;
 pub const DROP_REACH: f32 = 88.0;
 pub const CAPSULE_TOP_GAP: f32 = 8.0;
 pub const CAPSULE_LINE_GAP: f32 = 6.0;
-pub const ISLAND_WIN_WIDTH: f32 = 600.0;
+pub const ISLAND_WIN_WIDTH: f32 = 720.0;
 pub const ISLAND_EAR: f32 = 14.0;
 pub const COLLAPSED_LINE_WIDTH: f32 = 84.0;
 pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
@@ -1150,14 +1150,18 @@ mod tests {
             CAPSULE_TOP_GAP,
             1.0,
         );
-        // x0 = 102, x1 = 498, pad_x = 4 => [98, 502), top = 8 - 4 = 4, bottom = 104 + 8 + 10 = 122.
-        assert_eq!((l, t, r, b), (98, 4, 502, 122));
+        let cx = ISLAND_WIN_WIDTH / 2.0;
+        let expected_l = (cx - PLAYER_WIDTH / 2.0 - 4.0) as i32;
+        let expected_r = (cx + PLAYER_WIDTH / 2.0 + 4.0).ceil() as i32;
+        assert_eq!((l, t, r, b), (expected_l, 4, expected_r, 122));
     }
 
     #[test]
     fn line_hover_watch_px_unions_strip_and_open_island_region() {
         let win_left = 100;
         let win_top = 0;
+        let cx = (ISLAND_WIN_WIDTH / 2.0) as i32;
+        let half_edge = (PLAYER_WIDTH / 2.0 + 4.0) as i32;
         let region = window_region_bounds_px(
             IslandStyle::Capsule,
             Mode::Player,
@@ -1168,11 +1172,35 @@ mod tests {
             1.0,
         );
         let box_px = line_hover_watch_px(IslandStyle::Capsule, win_left, win_top, region, 1.0);
-        // Strip mencakup top=0, sedangkan Player melebar ke [96..503, 0..121].
-        assert!(box_px.contains(win_left + 300, 0));
-        assert!(box_px.contains(win_left + 100, 100));
-        assert!(!box_px.contains(win_left + 95, 100));
-        assert!(!box_px.contains(win_left + 300, 122));
+        assert!(box_px.contains(win_left + cx, 0));
+        assert!(box_px.contains(win_left + cx - half_edge + 2, 100));
+        assert!(!box_px.contains(win_left + cx - half_edge - 3, 100));
+        assert!(!box_px.contains(win_left + cx, 122));
+    }
+
+    #[test]
+    fn mini_lyric_layout_fits_inside_window_even_with_split_bubble() {
+        let lyric_right = mini_right_layout(None, false, false);
+        assert_eq!(lyric_right.paused_center_offset, None);
+        assert_eq!(lyric_right.right_reserve, MINI_RIGHT_PAD);
+        assert_eq!(
+            mini_max_text_width_for(lyric_right, MINI_LYRIC_MAX_WIDTH),
+            504.0
+        );
+        let (rl, _, rr, _) = window_region_bounds_px(
+            IslandStyle::Notch,
+            Mode::Mini,
+            false,
+            MINI_LYRIC_MAX_WIDTH,
+            36.0,
+            0.0,
+            1.0,
+        );
+        assert!(rl >= 0);
+        assert!(rr <= ISLAND_WIN_WIDTH as i32);
+        let (_, _, split_r, _) =
+            split_bubble_bounds_px(IslandStyle::Notch, MINI_LYRIC_MAX_WIDTH, 0.0, true, 1.0);
+        assert!(split_r <= ISLAND_WIN_WIDTH as i32);
     }
 
     #[test]

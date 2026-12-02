@@ -3899,7 +3899,8 @@ impl Gfx {
         text: &mut AssistantLayouts,
     ) -> Result<(f32, MiniRightLayout)> {
         if let Some(line) = active_lyric {
-            let right = mini_right_layout(None, false, true);
+            // Mode lirik menyembunyikan wave kanan supaya baris panjang tidak sempit/terpotong.
+            let right = mini_right_layout(None, false, false);
             let max_text_w = mini_max_text_width_for(right, MINI_LYRIC_MAX_WIDTH);
             let content_w = text
                 .mini_lyric
@@ -7270,19 +7271,20 @@ impl Painter<'_> {
             )?;
         }
         let tx = x0 + MINI_LEFT_PAD;
-        let text_r = (x1 - right.right_reserve - 4.0).max(tx + 8.0);
+        let content_r = (x1 - right.right_reserve).max(tx + 8.0);
         if let Some((pct, muted)) = inline_vol {
-            self.draw_inline_volume_bar([tx, text_r, cy], pct, muted, 11.5, 0.85)?;
+            self.draw_inline_volume_bar([tx, content_r, cy], pct, muted, 11.5, 0.85)?;
         } else {
             let (active_lyric, prev_lyric, ease) = lyric_anim;
-            // Klip teks lirik agar geseran vertikal saat ganti baris tetap rapi di dalam pil 36 px.
+            // Beri 2 px kelonggaran kanan agar huruf/elipsis ujung tidak terpotong klip vertikal.
+            let text_clip_r = (content_r + 2.0).min(x1 - 4.0).max(tx + 8.0);
             // SAFETY: Push/PopAxisAlignedClip dipasangkan di dalam BeginDraw/EndDraw.
             unsafe {
                 self.dc.PushAxisAlignedClip(
                     &D2D_RECT_F {
                         left: tx,
                         top: 2.0,
-                        right: text_r,
+                        right: text_clip_r,
                         bottom: MINI_HEIGHT - 2.0,
                     },
                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
