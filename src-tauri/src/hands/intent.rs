@@ -1750,9 +1750,7 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         );
         let explicit_set = has_any(&w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
         let bare_volume = !up && !down && has_any(&w, &["volume", "volumenya"]) && w.len() <= 3;
-        if let Some(level) =
-            extract_target_percent(&w).filter(|_| explicit_set || bare_volume)
-        {
+        if let Some(level) = extract_target_percent(&w).filter(|_| explicit_set || bare_volume) {
             return Intent::VolumeSet(level.min(100));
         }
         if (explicit_set || bare_volume)

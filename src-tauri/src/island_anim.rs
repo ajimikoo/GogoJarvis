@@ -1395,18 +1395,17 @@ mod tests {
         let mut retarget = Smooth::new(540.0);
         retarget.target = 200.0;
         for _ in 0..6 {
-            assert!(retarget.step_critically_damped(
-                1.0 / 60.0,
-                MINI_LYRIC_WIDTH_OMEGA,
-                0.25,
-                0.6
-            ));
+            assert!(retarget.step_critically_damped(1.0 / 60.0, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6));
         }
         retarget.target = 420.0;
         let mut r_frames = 0;
         while retarget.step_critically_damped(1.0 / 60.0, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6) {
             r_frames += 1;
-            assert!(retarget.value >= 420.0, "overshoot retarget ke {}", retarget.value);
+            assert!(
+                retarget.value >= 420.0,
+                "overshoot retarget ke {}",
+                retarget.value
+            );
             assert!(r_frames < 120, "animasi retarget tidak selesai");
         }
         assert_eq!(retarget.value, 420.0);

@@ -2887,13 +2887,13 @@ impl View {
         };
         self.pressed_notify_close = self.pressed_notify_id.is_some()
             && self.hit_test(x, ly) == Some(HitAction::NotifyClose);
-        self.pressed_alarm_id =
-            if self.scene.mode == Mode::Alarm && self.hit_test(x, ly) == Some(HitAction::AlarmStop)
-            {
-                self.painted_alarm_id
-            } else {
-                None
-            };
+        self.pressed_alarm_id = if self.scene.mode == Mode::Alarm
+            && self.hit_test(x, ly) == Some(HitAction::AlarmStop)
+        {
+            self.painted_alarm_id
+        } else {
+            None
+        };
         self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
     }
 
@@ -3489,9 +3489,7 @@ impl View {
                 .lyrics
                 .as_ref()
                 .and_then(|l| crate::lyrics::active_window_indexed(&l.lines, pos))
-                .map(|(idx, _, cur, next)| {
-                    (idx, cur.to_string(), next.map(|(_, t)| t.to_string()))
-                })
+                .map(|(idx, _, cur, next)| (idx, cur.to_string(), next.map(|(_, t)| t.to_string())))
         };
         let (next_idx, cur_line, next_line) = match active {
             Some((idx, cur, next)) => (Some(idx), Some(cur), next),
@@ -3790,13 +3788,12 @@ impl Gfx {
         let media = scene.model.media.as_ref().filter(|_| scene.mode.is_media());
         let is_youtube = media.is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
         let lyrics_active = frame.lyrics_enabled && !is_youtube;
-        let lyric_win = media.filter(|_| lyrics_active).and_then(|_| {
-            scene
-                .model
-                .lyrics
-                .as_ref()
-                .and_then(|l| crate::lyrics::active_window_indexed(&l.lines, frame.media_position))
-        });
+        let lyric_win =
+            media.filter(|_| lyrics_active).and_then(|_| {
+                scene.model.lyrics.as_ref().and_then(|l| {
+                    crate::lyrics::active_window_indexed(&l.lines, frame.media_position)
+                })
+            });
         let mut mini_metrics = None;
         if let Some(media) = media {
             // Cover dipakai juga oleh mode ringkas (22 px).

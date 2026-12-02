@@ -581,8 +581,7 @@ pub fn start(app: &AppHandle) {
                 if !ring_alive(job.gen) {
                     break;
                 }
-                if attempt < RING_REPEATS
-                    && !sleep_while_alive(RING_PAUSE, &|| ring_alive(job.gen))
+                if attempt < RING_REPEATS && !sleep_while_alive(RING_PAUSE, &|| ring_alive(job.gen))
                 {
                     break;
                 }
