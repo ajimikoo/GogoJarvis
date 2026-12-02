@@ -11,7 +11,7 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -746,7 +746,7 @@ struct View {
     drag_files_over: bool,
     prev_battery: Option<BatteryInfo>,
     low_battery_warned: bool,
-    wheel_accum: i32,
+    wheel: WheelAccumulator,
     hover_btn: Option<HitAction>,
     tracking: bool,
     started: Instant,
@@ -793,6 +793,22 @@ struct Scene {
 struct BatteryInfo {
     percent: Option<u8>,
     plugged_in: bool,
+    charging: bool,
+}
+
+impl BatteryInfo {
+    fn display(self) -> (String, u32) {
+        let txt = self.percent.map_or_else(
+            || if self.plugged_in { "AC" } else { "--" }.to_string(),
+            |p| format!("{p}%"),
+        );
+        let col = if self.percent.is_some_and(|p| p <= 20) {
+            APPLE_AMBER
+        } else {
+            APPLE_GREEN
+        };
+        (txt, col)
+    }
 }
 
 fn read_battery_status() -> Option<BatteryInfo> {
@@ -809,11 +825,52 @@ fn read_battery_status() -> Option<BatteryInfo> {
     }
     let percent = (st.BatteryLifePercent <= 100).then_some(st.BatteryLifePercent);
     let plugged_in = st.ACLineStatus == 1;
+    let charging = st.BatteryFlag != 255 && (st.BatteryFlag & 8) != 0;
     Some(BatteryInfo {
         percent,
         plugged_in,
+        charging,
     })
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum WheelAction {
+    #[default]
+    None,
+    Pomodoro,
+    Stack,
+    Volume,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct WheelAccumulator {
+    action: WheelAction,
+    accum: i32,
+}
+
+impl WheelAccumulator {
+    fn take_notches(&mut self, action: WheelAction, delta: i32) -> i32 {
+        if self.action != action {
+            self.action = action;
+            self.accum = 0;
+        }
+        self.accum += delta;
+        let notches = self.accum / 120;
+        if notches != 0 {
+            self.accum %= 120;
+        }
+        notches
+    }
+}
+
+fn combine_interval(a: u32, b: u32) -> u32 {
+    match (a, b) {
+        (0, x) | (x, 0) => x,
+        (x, y) => x.min(y),
+    }
+}
+
+static POMO_PRESET_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 struct SceneFrame {
@@ -972,7 +1029,7 @@ fn run() -> Result<()> {
             drag_files_over: false,
             prev_battery: read_battery_status(),
             low_battery_warned: false,
-            wheel_accum: 0,
+            wheel: WheelAccumulator::default(),
             hover_btn: None,
             tracking: false,
             started: now,
@@ -2354,11 +2411,7 @@ impl View {
                         } else {
                             0
                         };
-                    match (media_ms, pomo_ms) {
-                        (0, p) => p,
-                        (m, 0) => m,
-                        (m, p) => m.min(p),
-                    }
+                    combine_interval(media_ms, pomo_ms)
                 }
                 Mode::HudPeek => self.scene.model.volume_hud.as_ref().map_or(0, |h| {
                     h.until
@@ -2371,7 +2424,7 @@ impl View {
                     if sw_running {
                         100
                     } else {
-                        0
+                        status_refresh
                     }
                 }
                 Mode::Pomodoro => {
@@ -2384,17 +2437,17 @@ impl View {
                 Mode::Calendar => 15_000,
                 Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => {
+                    let mut ms = combine_interval(
+                        self.player_interval(frame.media_position),
+                        status_refresh,
+                    );
                     if self.stack_page == 1
                         && self.scene.model.pomodoro.active
                         && !self.scene.model.pomodoro.paused
                     {
-                        match (self.player_interval(frame.media_position), 1000) {
-                            (0, p) => p,
-                            (m, p) => m.min(p),
-                        }
-                    } else {
-                        self.player_interval(frame.media_position)
+                        ms = combine_interval(ms, 1000);
                     }
+                    ms
                 }
                 _ => 0,
             };
@@ -2875,13 +2928,19 @@ impl View {
             }
             HitAction::PomodoroPresetCycle => {
                 let preset = overlay::pomodoro_cycle_preset().to_string();
+                let seq = POMO_PRESET_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
                 if let Some(app) = APP.get().cloned() {
                     tauri::async_runtime::spawn_blocking(move || {
                         use tauri::Manager;
+                        if POMO_PRESET_SEQ.load(Ordering::Acquire) != seq {
+                            return;
+                        }
                         let store = app.state::<crate::settings::SettingsStore>();
-                        let mut next = store.get();
-                        next.pomodoro_preset = preset;
-                        let _ = store.set(next);
+                        let _ = store.update(|s| {
+                            if POMO_PRESET_SEQ.load(Ordering::Acquire) == seq {
+                                s.pomodoro_preset = preset.clone();
+                            }
+                        });
                     });
                 }
                 self.on_model();
@@ -2928,7 +2987,9 @@ impl View {
             HitAction::HubTimerStart => {
                 if let Err(e) = crate::alarm::start_quick_timer(300, "Timer") {
                     log::warn!("pulau timer: {e}");
-                } else if self.scene.mode == Mode::Hub {
+                    overlay::greet("Timer gagal dimulai");
+                } else if matches!(self.scene.mode, Mode::Hub | Mode::Player) {
+                    self.hover = false;
                     self.hub_pinned = false;
                     self.timer_focus = true;
                     self.stack_page = 0;
@@ -2937,7 +2998,8 @@ impl View {
             }
             HitAction::HubStopwatchStart => {
                 overlay::stopwatch_start();
-                if self.scene.mode == Mode::Hub {
+                if matches!(self.scene.mode, Mode::Hub | Mode::Player) {
+                    self.hover = false;
                     self.hub_pinned = false;
                     self.timer_focus = true;
                     self.stack_page = 0;
@@ -3009,6 +3071,7 @@ impl View {
             overlay::set_shelf_open(false);
         }
         self.stack_page = idx;
+        self.hit.pomo_adjust_rect = None;
         self.pomodoro_focus = false;
         self.timer_focus = false;
         self.show_output_menu = false;
@@ -3035,17 +3098,8 @@ impl View {
         }
     }
 
-    fn take_wheel_notches(&mut self, delta: i32) -> i32 {
-        self.wheel_accum += delta;
-        let notches = self.wheel_accum / 120;
-        if notches != 0 {
-            self.wheel_accum %= 120;
-        }
-        notches
-    }
-
     fn wheel_flip_stack(&mut self, delta: i32, cur: i32) {
-        let notches = self.take_wheel_notches(delta);
+        let notches = self.wheel.take_notches(WheelAction::Stack, delta);
         if notches != 0 {
             let step = if notches < 0 { 1 } else { -1 };
             self.go_stack_page(cur + step, false);
@@ -3059,7 +3113,7 @@ impl View {
             .pomo_adjust_rect
             .is_some_and(|r| Self::point_in_rect(x, ly, r))
         {
-            let notches = self.take_wheel_notches(delta);
+            let notches = self.wheel.take_notches(WheelAction::Pomodoro, delta);
             if notches != 0 {
                 overlay::pomodoro_adjust_minutes(i64::from(notches));
                 self.on_model();
@@ -3120,7 +3174,7 @@ impl View {
             self.stack_page,
             self.scene.model.volume_hud.as_ref(),
         ) {
-            let notches = self.take_wheel_notches(delta);
+            let notches = self.wheel.take_notches(WheelAction::Volume, delta);
             if notches != 0 {
                 let step = notches as f32 * 4.0;
                 if let Some((pct, muted)) = crate::audio_out::adjust_master_volume(step) {
@@ -3530,16 +3584,7 @@ impl Gfx {
                     }
                     let mut cursor = x1 - 14.0;
                     if let Some(info) = batt {
-                        let pct_txt = info.percent.map_or_else(
-                            || {
-                                if info.plugged_in {
-                                    "AC".to_string()
-                                } else {
-                                    "--".to_string()
-                                }
-                            },
-                            |p| format!("{p}%"),
-                        );
+                        let (pct_txt, col) = info.display();
                         let pct = &scene
                             .text
                             .battery_pct
@@ -3552,13 +3597,8 @@ impl Gfx {
                                 false,
                             )?
                             .text;
-                        let col = if info.percent.is_some_and(|p| p <= 20) {
-                            APPLE_AMBER
-                        } else {
-                            APPLE_GREEN
-                        };
                         p.draw_text(pct, cursor - pct.w, (h - pct.h) / 2.0 - 0.5, col, 0.94)?;
-                        if info.plugged_in {
+                        if info.charging {
                             p.icon_bolt(cursor - pct.w - 7.0, cy, 4.2, col, 0.96)?;
                             cursor -= pct.w + 20.0;
                         } else {
@@ -5635,24 +5675,10 @@ impl Painter<'_> {
 
         let mut cursor = x1 - 16.0;
         if let Some(info) = battery {
-            let pct_txt = info.percent.map_or_else(
-                || {
-                    if info.plugged_in {
-                        "AC".to_string()
-                    } else {
-                        "--".to_string()
-                    }
-                },
-                |p| format!("{p}%"),
-            );
+            let (pct_txt, col) = info.display();
             let pct = self.text(&pct_txt, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 42.0, false)?;
-            let col = if info.percent.is_some_and(|p| p <= 20) {
-                APPLE_AMBER
-            } else {
-                APPLE_GREEN
-            };
             self.draw_text(&pct, cursor - pct.w, cy - pct.h / 2.0, col, 0.95)?;
-            if info.plugged_in {
+            if info.charging {
                 self.icon_bolt(cursor - pct.w - 6.5, cy, 3.8, col, 0.95)?;
                 cursor -= pct.w + 18.0;
             } else {
@@ -7049,16 +7075,7 @@ impl Painter<'_> {
         }
         if let (Some(info), Some(batt_offset)) = (battery, right.battery_center_offset) {
             let batt_right = x1 - (batt_offset - 18.0);
-            let pct_txt = info.percent.map_or_else(
-                || {
-                    if info.plugged_in {
-                        "AC".to_string()
-                    } else {
-                        "--".to_string()
-                    }
-                },
-                |p| format!("{p}%"),
-            );
+            let (pct_txt, col) = info.display();
             let pct = &battery_slot
                 .get(
                     self.dw,
@@ -7069,13 +7086,8 @@ impl Painter<'_> {
                     false,
                 )?
                 .text;
-            let col = if info.percent.is_some_and(|p| p <= 20) {
-                APPLE_AMBER
-            } else {
-                APPLE_GREEN
-            };
             self.draw_text(pct, batt_right - pct.w, cy - pct.h / 2.0, col, 0.96)?;
-            if info.plugged_in {
+            if info.charging {
                 self.icon_bolt(batt_right - pct.w - 6.5, cy, 3.8, col, 0.96)?;
             }
         }
@@ -8079,5 +8091,19 @@ mod interaction_tests {
                 "unexpected volume scroll allowed in {mode:?}"
             );
         }
+    }
+
+    #[test]
+    fn wheel_accumulator_resets_when_switching_controls_and_merges_half_notches() {
+        let mut wheel = WheelAccumulator::default();
+        assert_eq!(wheel.take_notches(WheelAction::Pomodoro, 60), 0);
+        assert_eq!(wheel.take_notches(WheelAction::Pomodoro, 60), 1);
+        assert_eq!(wheel.take_notches(WheelAction::Pomodoro, 60), 0);
+        // Pindah kontrol mereset sisa 60 agar tidak bocor ke volume atau stack.
+        assert_eq!(wheel.take_notches(WheelAction::Volume, 60), 0);
+        assert_eq!(wheel.take_notches(WheelAction::Volume, 60), 1);
+        assert_eq!(combine_interval(0, 42_000), 42_000);
+        assert_eq!(combine_interval(1_000, 42_000), 1_000);
+        assert_eq!(combine_interval(500, 0), 500);
     }
 }

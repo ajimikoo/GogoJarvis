@@ -579,6 +579,7 @@ impl Settings {
 pub struct SettingsStore {
     path: PathBuf,
     current: Mutex<Settings>,
+    write_lock: Mutex<()>,
 }
 
 impl SettingsStore {
@@ -596,6 +597,7 @@ impl SettingsStore {
         Self {
             path,
             current: Mutex::new(current),
+            write_lock: Mutex::new(()),
         }
     }
 
@@ -604,6 +606,18 @@ impl SettingsStore {
     }
 
     pub fn set(&self, settings: Settings) -> Result<Settings, String> {
+        let _guard = self.write_lock.lock().unwrap();
+        self.write_sanitized(settings)
+    }
+
+    pub fn update(&self, mutate: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+        let _guard = self.write_lock.lock().unwrap();
+        let mut next = self.get();
+        mutate(&mut next);
+        self.write_sanitized(next)
+    }
+
+    fn write_sanitized(&self, settings: Settings) -> Result<Settings, String> {
         let settings = settings.sanitized();
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("Gagal membuat folder pengaturan: {e}"))?;

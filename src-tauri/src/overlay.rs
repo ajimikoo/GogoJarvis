@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
@@ -204,6 +204,7 @@ pub struct PomodoroState {
     pub total: Duration,
     pub done_today: u32,
     pub focus_mins_today: u32,
+    pub stats_date: Option<chrono::NaiveDate>,
     pub dnd: bool,
     pub auto_next: bool,
     pub sound: bool,
@@ -223,6 +224,7 @@ impl Default for PomodoroState {
             total: focus,
             done_today: 0,
             focus_mins_today: 0,
+            stats_date: None,
             dnd: true,
             auto_next: true,
             sound: true,
@@ -241,8 +243,25 @@ impl PomodoroState {
         }
     }
 
+    pub fn is_dnd_blocking_at(&self, now: Instant) -> bool {
+        self.active
+            && !self.paused
+            && self.phase == PomodoroPhase::Focus
+            && self.dnd
+            && !self.remaining_at(now).is_zero()
+    }
+
+    #[cfg(test)]
     pub fn is_dnd_blocking(&self) -> bool {
-        self.active && !self.paused && self.phase == PomodoroPhase::Focus && self.dnd
+        self.is_dnd_blocking_at(Instant::now())
+    }
+
+    pub fn rollover_stats_for(&mut self, today: chrono::NaiveDate) {
+        if self.stats_date != Some(today) {
+            self.done_today = 0;
+            self.focus_mins_today = 0;
+            self.stats_date = Some(today);
+        }
     }
 
     fn apply_preset(&mut self, preset: PomodoroPreset) {
@@ -257,7 +276,8 @@ impl PomodoroState {
         }
     }
 
-    fn start(&mut self, now: Instant) {
+    fn start_on(&mut self, now: Instant, today: chrono::NaiveDate) {
+        self.rollover_stats_for(today);
         let base = if self.remaining.as_secs() >= 60 {
             self.remaining
         } else {
@@ -312,8 +332,14 @@ impl PomodoroState {
         }
     }
 
-    /// Transisi ke fase berikutnya dan kembalikan jenis chime yang cocok.
-    fn advance(&mut self, from_timer: bool, now: Instant) -> crate::voice::PomodoroChimeKind {
+    /// Transisi ke fase berikutnya pada tanggal tertentu dan kembalikan jenis chime yang cocok.
+    fn advance_on(
+        &mut self,
+        from_timer: bool,
+        now: Instant,
+        today: chrono::NaiveDate,
+    ) -> crate::voice::PomodoroChimeKind {
+        self.rollover_stats_for(today);
         let (focus_s, brk_s, long_s, mins) = self.preset.durations();
         let was_focus = self.phase == PomodoroPhase::Focus;
         let was_fourth = self.session >= 4;
@@ -566,6 +592,7 @@ pub fn setup(
     battery: bool,
     style: IslandStyle,
 ) {
+    let _ = POMO_APP.set(app.clone());
     update(|m| {
         m.visibility = visibility;
         m.fullscreen_line = visibility == IslandVisibility::CollapseOnMaximize;
@@ -575,8 +602,6 @@ pub fn setup(
     });
     #[cfg(windows)]
     crate::island_view::start(app.clone());
-    #[cfg(not(windows))]
-    let _ = app;
 }
 
 /// Sinkronkan seluruh setelan Dynamic Island dan status Jarvis dari `Settings`.
@@ -601,8 +626,12 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         m.pomodoro.dnd = s.pomodoro_dnd;
         m.pomodoro.auto_next = s.pomodoro_auto_next;
         m.pomodoro.sound = s.pomodoro_sound;
+        let preset = PomodoroPreset::from_key(&s.pomodoro_preset);
+        if preset != m.pomodoro.preset {
+            m.pomodoro.apply_preset(preset);
+        }
         m.pomodoro
-            .apply_preset(PomodoroPreset::from_key(&s.pomodoro_preset));
+            .rollover_stats_for(chrono::Local::now().date_naive());
         if !s.island_shelf {
             m.shelf_open = false;
         }
@@ -953,21 +982,77 @@ pub fn toggled_locally() {
     });
 }
 
+static POMO_APP: OnceLock<AppHandle> = OnceLock::new();
+static POMO_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+static POMO_WATCHER_STARTED: OnceLock<()> = OnceLock::new();
+
+fn pomodoro_signal() -> &'static (Mutex<u64>, Condvar) {
+    POMO_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
+    if let Some(app) = app {
+        let _ = POMO_APP.set(app.clone());
+    }
+    POMO_WATCHER_STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("jarvis-pomodoro".into())
+            .spawn(|| {
+                let (lock, cvar) = pomodoro_signal();
+                loop {
+                    let wake_seq = *lock.lock().unwrap();
+                    let wait_dur = {
+                        let guard = model().lock().unwrap();
+                        if guard.pomodoro.active && !guard.pomodoro.paused {
+                            Some(guard.pomodoro.remaining_at(Instant::now()))
+                        } else {
+                            None
+                        }
+                    };
+                    match wait_dur {
+                        Some(d) if d.is_zero() => {
+                            let _ = tick_pomodoro(Instant::now(), POMO_APP.get());
+                        }
+                        Some(d) => {
+                            let guard = lock.lock().unwrap();
+                            if *guard == wake_seq {
+                                let _ = cvar.wait_timeout(guard, d.max(Duration::from_millis(5)));
+                            }
+                        }
+                        None => {
+                            let mut guard = lock.lock().unwrap();
+                            while *guard == wake_seq {
+                                guard = cvar.wait(guard).unwrap();
+                            }
+                        }
+                    }
+                }
+            });
+    });
+    let (lock, cvar) = pomodoro_signal();
+    let mut guard = lock.lock().unwrap();
+    *guard = guard.wrapping_add(1);
+    cvar.notify_all();
+}
+
 /// Benarkah banner notifikasi pulau harus ditahan karena sesi Fokus Pomodoro sedang aktif?
 pub fn is_pomodoro_dnd_active() -> bool {
-    model().lock().unwrap().pomodoro.is_dnd_blocking()
+    let now = Instant::now();
+    model().lock().unwrap().pomodoro.is_dnd_blocking_at(now)
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn pomodoro_start(app: Option<&AppHandle>) {
     let now = Instant::now();
+    let today = chrono::Local::now().date_naive();
     let sound_on = {
         let mut guard = model().lock().unwrap();
-        guard.pomodoro.start(now);
+        guard.pomodoro.start_on(now, today);
         guard.pomodoro.sound
     };
     #[cfg(windows)]
     crate::island_view::wake();
+    wake_pomodoro_watcher(app);
     if sound_on {
         if let Some(app) = app {
             crate::voice::pomodoro_chime(app, crate::voice::PomodoroChimeKind::Start);
@@ -979,17 +1064,20 @@ pub fn pomodoro_start(app: Option<&AppHandle>) {
 pub fn pomodoro_toggle_pause() {
     let now = Instant::now();
     update(|m| m.pomodoro.toggle_pause(now));
+    wake_pomodoro_watcher(None);
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn pomodoro_stop() {
     update(|m| m.pomodoro.stop());
+    wake_pomodoro_watcher(None);
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn pomodoro_adjust_minutes(delta_mins: i64) {
     let now = Instant::now();
     update(|m| m.pomodoro.adjust_minutes(delta_mins, now));
+    wake_pomodoro_watcher(None);
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1006,13 +1094,15 @@ pub fn pomodoro_cycle_preset() -> &'static str {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn pomodoro_skip(app: Option<&AppHandle>) -> PomodoroPhase {
     let now = Instant::now();
+    let today = chrono::Local::now().date_naive();
     let (phase, chime, sound_on) = {
         let mut guard = model().lock().unwrap();
-        let chime = guard.pomodoro.advance(false, now);
+        let chime = guard.pomodoro.advance_on(false, now, today);
         (guard.pomodoro.phase, chime, guard.pomodoro.sound)
     };
     #[cfg(windows)]
     crate::island_view::wake();
+    wake_pomodoro_watcher(app);
     if sound_on {
         if let Some(app) = app {
             crate::voice::pomodoro_chime(app, chime);
@@ -1023,13 +1113,14 @@ pub fn pomodoro_skip(app: Option<&AppHandle>) -> PomodoroPhase {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn tick_pomodoro(now: Instant, app: Option<&AppHandle>) -> Option<PomodoroPhase> {
+    let today = chrono::Local::now().date_naive();
     let outcome = {
         let mut guard = model().lock().unwrap();
         if guard.pomodoro.active
             && !guard.pomodoro.paused
             && guard.pomodoro.remaining_at(now).is_zero()
         {
-            let chime = guard.pomodoro.advance(true, now);
+            let chime = guard.pomodoro.advance_on(true, now, today);
             Some((guard.pomodoro.phase, chime, guard.pomodoro.sound))
         } else {
             None
@@ -1038,6 +1129,7 @@ pub fn tick_pomodoro(now: Instant, app: Option<&AppHandle>) -> Option<PomodoroPh
     if let Some((phase, chime, sound_on)) = outcome {
         #[cfg(windows)]
         crate::island_view::wake();
+        wake_pomodoro_watcher(app);
         if sound_on {
             if let Some(app) = app {
                 crate::voice::pomodoro_chime(app, chime);
@@ -1056,6 +1148,8 @@ mod pomodoro_tests {
     #[test]
     fn pomodoro_preset_cycle_adjust_and_dnd_work() {
         let mut p = PomodoroState::default();
+        let day1 = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let day2 = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
         assert_eq!(p.preset, PomodoroPreset::Classic25_5);
         assert_eq!(p.remaining, Duration::from_secs(1500));
         assert!(!p.is_dnd_blocking());
@@ -1071,11 +1165,12 @@ mod pomodoro_tests {
         let t0 = Instant::now();
         p.adjust_minutes(-2, t0);
         assert_eq!(p.remaining, Duration::from_secs(780));
-        p.start(t0);
+        p.start_on(t0, day1);
         assert!(p.active);
-        assert!(p.is_dnd_blocking());
+        assert!(p.is_dnd_blocking_at(t0));
+        assert!(!p.is_dnd_blocking_at(t0 + Duration::from_secs(780)));
 
-        let chime1 = p.advance(true, t0 + Duration::from_secs(780));
+        let chime1 = p.advance_on(true, t0 + Duration::from_secs(780), day1);
         assert_eq!(chime1, crate::voice::PomodoroChimeKind::FocusDone);
         assert_eq!(p.phase, PomodoroPhase::Break);
         assert_eq!(p.done_today, 1);
@@ -1084,9 +1179,33 @@ mod pomodoro_tests {
 
         p.session = 4;
         p.phase = PomodoroPhase::Focus;
-        let chime4 = p.advance(true, t0 + Duration::from_secs(1200));
+        let chime4 = p.advance_on(true, t0 + Duration::from_secs(1200), day1);
         assert_eq!(chime4, crate::voice::PomodoroChimeKind::CycleDone);
         assert_eq!(p.phase, PomodoroPhase::LongBreak);
         assert_eq!(p.done_today, 2);
+        assert_eq!(p.focus_mins_today, 30);
+
+        // Lewat tengah malam lokal, counter harian reset bersih sebelum inkremen hari baru.
+        p.phase = PomodoroPhase::Focus;
+        p.advance_on(true, t0 + Duration::from_secs(2000), day2);
+        assert_eq!(p.done_today, 1);
+        assert_eq!(p.focus_mins_today, 15);
+        assert_eq!(p.stats_date, Some(day2));
+    }
+
+    #[test]
+    fn apply_settings_keeps_custom_prepared_duration_when_preset_unchanged() {
+        let now = Instant::now();
+        update(|m| m.pomodoro = PomodoroState::default());
+        pomodoro_adjust_minutes(5);
+        let s = crate::settings::Settings {
+            pomodoro_dnd: false,
+            ..Default::default()
+        };
+        apply_settings(&s, true);
+        let snap = snapshot();
+        assert_eq!(snap.pomodoro.remaining_at(now), Duration::from_secs(1800));
+        assert!(!snap.pomodoro.dnd);
+        assert_eq!(snap.pomodoro.preset, PomodoroPreset::Classic25_5);
     }
 }
