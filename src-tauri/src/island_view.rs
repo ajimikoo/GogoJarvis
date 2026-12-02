@@ -66,18 +66,19 @@ use crate::island::{self, Artwork, NowPlaying};
 use crate::island_anim::{
     backdrop_alpha, collapsed_line_watch_px, drop_drag_zone_px, effective_island_fps,
     frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
-    mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width, mini_width_for,
-    mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius, shelf_target_height,
-    split_bubble_bounds_px, split_bubble_dip_rect, split_secondary, target_y, update_line_width,
-    wave, window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, UiHints,
-    WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
-    DOWNLOAD_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, MINI_LEFT_PAD,
-    MINI_LYRIC_MAX_WIDTH, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH,
+    lyric_curve, mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width,
+    mini_width_for, mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius,
+    shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect, split_secondary, target_y,
+    update_line_width, wave, window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth,
+    SplitSecondary, UiHints, WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT,
+    COLLAPSED_LINE_WIDTH, DOWNLOAD_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR,
+    ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH,
+    MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH,
     POMODORO_EXPANDED_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{
-    self, HudKind, Model, NotificationBanner, PomodoroPhase, UpdateNotice, VolumeHud,
+    self, AlarmRinging, HudKind, Model, NotificationBanner, PomodoroPhase, UpdateNotice, VolumeHud,
 };
 use crate::settings::{IslandMonitor, IslandStyle};
 
@@ -738,8 +739,12 @@ struct View {
     pomo_quote_seq: usize,
     inline_vol: Option<(u8, bool, Instant)>,
     lyric_track_key: String,
+    lyric_line_idx: Option<usize>,
     lyric_prev_cur: Option<String>,
+    lyric_prev_next: Option<String>,
     lyric_cur_cached: Option<String>,
+    lyric_next_cached: Option<String>,
+    lyric_dir: f32,
     lyric_anim_started: Option<Instant>,
     split_hover: bool,
     /// Melindungi fokus hasil klik gelembung Split dari `MOUSE_LEAVE` sesaat saat transisi lebar.
@@ -775,6 +780,8 @@ struct View {
     painted_notify_id: Option<u64>,
     pressed_notify_id: Option<u64>,
     pressed_notify_close: bool,
+    painted_alarm_id: Option<u64>,
+    pressed_alarm_id: Option<u64>,
     /// Tombol mouse ditekan di atas kartu "Update tersedia".
     pressed_update: bool,
     /// Tombol kiri ditekan di pulau (bukan di jendela lain lalu dilepas di sini).
@@ -878,7 +885,6 @@ fn combine_interval(a: u32, b: u32) -> u32 {
 }
 
 static POMO_PRESET_SEQ: AtomicU64 = AtomicU64::new(0);
-const LYRIC_TRANSITION_SECS: f32 = 0.28;
 
 fn lyric_ease(started: Option<Instant>, now: Instant) -> f32 {
     let Some(t0) = started else {
@@ -886,7 +892,7 @@ fn lyric_ease(started: Option<Instant>, now: Instant) -> f32 {
     };
     let raw =
         (now.saturating_duration_since(t0).as_secs_f32() / LYRIC_TRANSITION_SECS).clamp(0.0, 1.0);
-    1.0 - (1.0 - raw).powi(3)
+    lyric_curve(raw)
 }
 
 #[derive(Clone, Copy)]
@@ -908,6 +914,7 @@ struct SceneFrame {
     pomo_quote: Option<&'static str>,
     inline_vol: Option<(u8, bool)>,
     lyric_ease: f32,
+    lyric_dir: f32,
 }
 
 struct FadingScene {
@@ -949,6 +956,7 @@ enum HitAction {
     ShelfClose,
     ShelfAsk(usize),
     ShelfDel(usize),
+    AlarmStop,
     NotifyClose,
     UpdateInstall,
     UpdateLater,
@@ -1040,8 +1048,12 @@ fn run() -> Result<()> {
             pomo_quote_seq: 0,
             inline_vol: None,
             lyric_track_key: String::new(),
+            lyric_line_idx: None,
             lyric_prev_cur: None,
+            lyric_prev_next: None,
             lyric_cur_cached: None,
+            lyric_next_cached: None,
+            lyric_dir: 1.0,
             lyric_anim_started: None,
             split_hover: false,
             split_focus_until: None,
@@ -1074,6 +1086,8 @@ fn run() -> Result<()> {
             painted_notify_id: None,
             pressed_notify_id: None,
             pressed_notify_close: false,
+            painted_alarm_id: None,
+            pressed_alarm_id: None,
             pressed_update: false,
             pressed_here: false,
             transparent: true,
@@ -1526,6 +1540,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             view.tracking = false;
             view.pressed_notify_id = None;
             view.pressed_notify_close = false;
+            view.pressed_alarm_id = None;
             view.pressed_update = false;
             view.pressed_here = false;
             view.split_hover = false;
@@ -2289,7 +2304,7 @@ impl View {
                     self.target_size(HUD_WIDTH, 36.0, 18.0);
                 }
             }
-            Mode::Notify | Mode::UpdateCard => {
+            Mode::Alarm | Mode::Notify | Mode::UpdateCard => {
                 self.target_size(NOTIFY_WIDTH, self.h.target.clamp(92.0, 178.0), 26.0)
             }
             Mode::UpdateLine => {
@@ -2339,7 +2354,23 @@ impl View {
             }
             Mode::None => {}
         }
-        for s in [&mut self.w, &mut self.h, &mut self.r, &mut self.y] {
+        let mini_lyric_resize = mode == Mode::Mini
+            && !self.opacity.moving()
+            && self.lyrics_enabled
+            && self.scene.model.lyrics.is_some()
+            && !self
+                .scene
+                .model
+                .media
+                .as_ref()
+                .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
+        if mini_lyric_resize {
+            self.w
+                .step_critically_damped(dt, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6);
+        } else {
+            self.w.step_with(dt, self.scene.model.physics);
+        }
+        for s in [&mut self.h, &mut self.r, &mut self.y] {
             s.step_with(dt, self.scene.model.physics);
         }
         self.opacity.step_to(dt, 0.01);
@@ -2363,6 +2394,8 @@ impl View {
             overlay::set_update_visible(false);
             self.painted_notify_id = None;
             self.pressed_notify_id = None;
+            self.painted_alarm_id = None;
+            self.pressed_alarm_id = None;
             self.outgoing.clear();
             self.schedule_delay(0, now);
             return;
@@ -2436,6 +2469,7 @@ impl View {
             || lyric_ease(self.lyric_anim_started, now) < 1.0;
         if busy
             || mode == Mode::Card
+            || mode == Mode::Alarm
             || mode == Mode::Download
             || media_playing
             || (mascot_next > 0 && mascot_next <= frame_ms)
@@ -2851,18 +2885,33 @@ impl View {
         };
         self.pressed_notify_close = self.pressed_notify_id.is_some()
             && self.hit_test(x, ly) == Some(HitAction::NotifyClose);
+        self.pressed_alarm_id = if self.scene.mode == Mode::Alarm && inside_main {
+            self.painted_alarm_id
+        } else {
+            None
+        };
         self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
     }
 
     fn click(&mut self, x: f32, y: f32) {
         let pressed = self.pressed_notify_id.take();
         let pressed_close = std::mem::take(&mut self.pressed_notify_close);
+        let pressed_alarm = self.pressed_alarm_id.take();
         let pressed_update = std::mem::take(&mut self.pressed_update);
         if !std::mem::take(&mut self.pressed_here) {
             return;
         }
         let ly = y - self.y.value;
         let action = self.hit_test(x, ly);
+        if self.scene.mode == Mode::Alarm {
+            if let Some(id) = pressed_alarm
+                .filter(|&id| Some(id) == self.painted_alarm_id)
+                .filter(|_| self.is_inside_main(x, ly))
+            {
+                overlay::stop_alarm_ringing(id);
+            }
+            return;
+        }
         if self.scene.mode == Mode::UpdateCard {
             if pressed_update && self.is_inside_main(x, ly) {
                 let kind = match action {
@@ -2894,7 +2943,7 @@ impl View {
             }
             return;
         }
-        if pressed.is_some() || pressed_update {
+        if pressed.is_some() || pressed_alarm.is_some() || pressed_update {
             return;
         }
         if let Some(act) = action {
@@ -3192,7 +3241,10 @@ impl View {
                     self.on_model();
                 }
             }
-            HitAction::NotifyClose | HitAction::UpdateInstall | HitAction::UpdateLater => {}
+            HitAction::AlarmStop
+            | HitAction::NotifyClose
+            | HitAction::UpdateInstall
+            | HitAction::UpdateLater => {}
         }
     }
 
@@ -3424,7 +3476,7 @@ impl View {
             .filter(|_| lyrics_active)
             .and_then(|_| self.scene.model.lyrics.as_ref().map(|l| l.key.clone()))
             .unwrap_or_default();
-        let cur_line = if track_key.is_empty() {
+        let active = if track_key.is_empty() {
             None
         } else {
             let pos = self.scene.position_at(now);
@@ -3432,17 +3484,34 @@ impl View {
                 .model
                 .lyrics
                 .as_ref()
-                .and_then(|l| crate::lyrics::active_window(&l.lines, pos))
-                .map(|(_, cur, _)| cur.to_string())
+                .and_then(|l| crate::lyrics::active_window_indexed(&l.lines, pos))
+                .map(|(idx, _, cur, next)| {
+                    (idx, cur.to_string(), next.map(str::to_string))
+                })
+        };
+        let (next_idx, cur_line, next_line) = match active {
+            Some((idx, cur, next)) => (Some(idx), Some(cur), next),
+            None => (None, None, None),
         };
         if track_key != self.lyric_track_key {
             self.lyric_track_key = track_key;
+            self.lyric_line_idx = next_idx;
             self.lyric_prev_cur = None;
+            self.lyric_prev_next = None;
             self.lyric_cur_cached = cur_line;
+            self.lyric_next_cached = next_line;
+            self.lyric_dir = 1.0;
             self.lyric_anim_started = None;
-        } else if cur_line != self.lyric_cur_cached {
+        } else if next_idx != self.lyric_line_idx || cur_line != self.lyric_cur_cached {
+            self.lyric_dir = match (self.lyric_line_idx, next_idx) {
+                (Some(old), Some(new)) if new < old => -1.0,
+                _ => 1.0,
+            };
             self.lyric_prev_cur = self.lyric_cur_cached.take();
+            self.lyric_prev_next = self.lyric_next_cached.take();
+            self.lyric_line_idx = next_idx;
             self.lyric_cur_cached = cur_line;
+            self.lyric_next_cached = next_line;
             self.lyric_anim_started = Some(now);
         }
     }
@@ -3477,6 +3546,7 @@ impl View {
             pomo_quote,
             inline_vol,
             lyric_ease: lyric_ease(self.lyric_anim_started, now),
+            lyric_dir: self.lyric_dir,
         }
     }
 
@@ -3550,7 +3620,7 @@ impl View {
                 g.draw_scene(
                     &mut previous.scene,
                     frame,
-                    None,
+                    (None, None),
                     &self.output_devices,
                     &mut ignored,
                 )?;
@@ -3558,7 +3628,10 @@ impl View {
             let want = g.draw_scene(
                 &mut self.scene,
                 frame,
-                self.lyric_prev_cur.as_deref(),
+                (
+                    self.lyric_prev_cur.as_deref(),
+                    self.lyric_prev_next.as_deref(),
+                ),
                 &self.output_devices,
                 &mut self.hit,
             )?;
@@ -3631,6 +3704,9 @@ impl View {
             self.painted_notify_id = (self.scene.mode == Mode::Notify)
                 .then(|| self.scene.model.notification.as_ref().map(|n| n.id))
                 .flatten();
+            self.painted_alarm_id = (self.scene.mode == Mode::Alarm)
+                .then(|| self.scene.model.alarm_ringing.as_ref().map(|a| a.id))
+                .flatten();
             if self.outgoing.is_empty() && self.scene.model.media.is_none() {
                 g.cover = None;
                 g.mini_label = None;
@@ -3689,7 +3765,7 @@ impl Gfx {
         &mut self,
         scene: &mut Scene,
         frame: SceneFrame,
-        prev_lyric: Option<&str>,
+        prev_lyrics: (Option<&str>, Option<&str>),
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
@@ -3820,6 +3896,11 @@ impl Gfx {
                 frame.battery.filter(|_| scene.model.battery),
                 hit,
             )?,
+            Mode::Alarm => {
+                if let Some(alarm) = scene.model.alarm_ringing.clone() {
+                    return p.alarm_card(&scene.model, &alarm, frame, hit).map(Some);
+                }
+            }
             Mode::Notify => {
                 if let Some(notif) = scene.model.notification.clone() {
                     return p.notify(scene, &notif, frame, hit).map(Some);
@@ -3869,8 +3950,14 @@ impl Gfx {
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
                 let has_lyrics = lyrics_active && scene.model.lyrics.is_some();
+                let (prev_lyric, prev_next_lyric) = prev_lyrics;
                 if reveal < 1.0 {
                     let (mini_w, mini_right) = mini_metrics.expect("ukuran mini");
+                    let live_mini_w = if scene.mode == Mode::Mini {
+                        frame.width.max(MINI_MIN_WIDTH)
+                    } else {
+                        mini_w
+                    };
                     let mini = Painter {
                         opacity: frame.opacity * (1.0 - reveal),
                         ..p
@@ -3878,12 +3965,13 @@ impl Gfx {
                     mini.mini(
                         &media,
                         self.mini_label.as_ref().expect("label"),
-                        mini_w,
+                        live_mini_w,
                         mini_right,
                         (
                             lyric_win.map(|(_, cur, _)| cur),
                             prev_lyric,
                             frame.lyric_ease,
+                            frame.lyric_dir,
                         ),
                         frame.inline_vol,
                         &mut scene.text.mini_lyric,
@@ -3906,7 +3994,7 @@ impl Gfx {
                         frame,
                         has_lyrics,
                         lyric_win,
-                        prev_lyric,
+                        (prev_lyric, prev_next_lyric),
                         output_devices,
                         hit,
                     )?;
@@ -7628,7 +7716,7 @@ impl Painter<'_> {
         label: &MiniLabel,
         w: f32,
         right: MiniRightLayout,
-        lyric_anim: (Option<&str>, Option<&str>, f32),
+        lyric_anim: (Option<&str>, Option<&str>, f32, f32),
         inline_vol: Option<(u8, bool)>,
         lyric_slot: &mut LayoutSlot,
         show_clock: bool,
@@ -7669,7 +7757,8 @@ impl Painter<'_> {
         if let Some((pct, muted)) = inline_vol {
             self.draw_inline_volume_bar([tx, content_r, cy], pct, muted, 11.5, 0.85)?;
         } else {
-            let (active_lyric, prev_lyric, ease) = lyric_anim;
+            let (active_lyric, prev_lyric, ease, dir) = lyric_anim;
+            let slide = 9.0 * dir;
             // Beri 2 px kelonggaran kanan agar huruf/elipsis ujung tidak terpotong klip vertikal.
             let text_clip_r = (content_r + 2.0).min(x1 - 4.0).max(tx + 8.0);
             // SAFETY: Push/PopAxisAlignedClip dipasangkan di dalam BeginDraw/EndDraw.
@@ -7690,7 +7779,7 @@ impl Painter<'_> {
                     if let Some(prev) = prev_lyric {
                         let prev_t =
                             self.text(prev, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?;
-                        let dy = -8.0 * ease;
+                        let dy = -slide * ease;
                         self.draw_text(
                             &prev_t,
                             tx,
@@ -7698,13 +7787,27 @@ impl Painter<'_> {
                             WHITE,
                             0.94 * (1.0 - ease),
                         )?;
+                    } else if active_lyric.is_some() {
+                        if let Some(brush) = &label.artist_brush {
+                            // SAFETY: brush milik device context ini, masih dipakai oleh layout.
+                            unsafe { brush.SetOpacity(self.opacity * (1.0 - ease)) };
+                        }
+                        let base_a = if np.playing { 1.0 } else { 0.7 };
+                        let dy = -slide * ease;
+                        self.draw_text(
+                            &label.text,
+                            tx,
+                            cy - label.text.h / 2.0 + dy,
+                            WHITE,
+                            base_a * (1.0 - ease),
+                        )?;
                     }
                 }
                 if let Some(line) = active_lyric {
                     let lyric = &lyric_slot
                         .get(self.dw, line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?
                         .text;
-                    let dy = 8.0 * (1.0 - ease);
+                    let dy = slide * (1.0 - ease);
                     self.draw_text(lyric, tx, cy - lyric.h / 2.0 + dy, WHITE, 0.94 * ease)?;
                 } else {
                     if let Some(brush) = &label.artist_brush {
@@ -7712,7 +7815,12 @@ impl Painter<'_> {
                         unsafe { brush.SetOpacity(self.opacity * ease) };
                     }
                     let a = (if np.playing { 1.0 } else { 0.7 }) * ease;
-                    self.draw_text(&label.text, tx, cy - label.text.h / 2.0, WHITE, a)?;
+                    let dy = if ease < 1.0 {
+                        slide * (1.0 - ease)
+                    } else {
+                        0.0
+                    };
+                    self.draw_text(&label.text, tx, cy - label.text.h / 2.0 + dy, WHITE, a)?;
                 }
                 Ok(())
             })();
@@ -7763,6 +7871,150 @@ impl Painter<'_> {
             self.icon_waveform(x1 - ind_offset, cy, accent, np.playing, time)?;
         }
         Ok(())
+    }
+
+    fn icon_alarm_bell(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let stroke = self.stroke()?;
+        let bell = self.path(|s| {
+            // SAFETY: sink terbuka untuk ikon lonceng alarm.
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: cx - 5.2,
+                        Y: cy + 3.2,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(s, cx - 3.8, cy - 0.5);
+                s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                    point1: Vector2 {
+                        X: cx - 3.5,
+                        Y: cy - 5.5,
+                    },
+                    point2: Vector2 {
+                        X: cx,
+                        Y: cy - 5.8,
+                    },
+                });
+                s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                    point1: Vector2 {
+                        X: cx + 3.5,
+                        Y: cy - 5.5,
+                    },
+                    point2: Vector2 {
+                        X: cx + 3.8,
+                        Y: cy - 0.5,
+                    },
+                });
+                Self::line(s, cx + 5.2, cy + 3.2);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.FillGeometry(&bell, &br, None);
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx - 1.6,
+                    Y: cy + 4.8,
+                },
+                Vector2 {
+                    X: cx + 1.6,
+                    Y: cy + 4.8,
+                },
+                &br,
+                1.8,
+                &stroke,
+            );
+            self.dc.DrawLine(
+                Vector2 {
+                    X: cx,
+                    Y: cy - 7.4,
+                },
+                Vector2 {
+                    X: cx,
+                    Y: cy - 5.6,
+                },
+                &br,
+                1.8,
+                &stroke,
+            );
+        }
+        Ok(())
+    }
+
+    /// Kartu alarm berbunyi di Dynamic Island: ikon berdenyut, penghitung 1/5..5/5,
+    /// teks pengingat, dan tombol Hentikan yang langsung membungkam alarm.
+    fn alarm_card(
+        &self,
+        model: &Model,
+        alarm: &AlarmRinging,
+        frame: SceneFrame,
+        hit: &mut PlayerHit,
+    ) -> Result<f32> {
+        let x0 = (WIN_W - NOTIFY_WIDTH) / 2.0;
+        let x1 = x0 + NOTIFY_WIDTH;
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            NOTIFY_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            None,
+            frame.hover_btn,
+            hit,
+        )?;
+        let (pad, top, tile) = (16.0, hdr_bottom + 4.0, 36.0);
+        let pulse = wave(frame.time, 0.9, 0.0);
+
+        self.fill_round(
+            [x0 + pad, top + 2.0, x0 + pad + tile, top + 2.0 + tile],
+            11.0,
+            SIGNAL_RED,
+            0.18 + 0.16 * pulse,
+        )?;
+        self.icon_alarm_bell(
+            x0 + pad + tile / 2.0,
+            top + 2.0 + tile / 2.0,
+            APPLE_AMBER,
+            0.85 + 0.15 * pulse,
+        )?;
+
+        let tx = x0 + pad + tile + 12.0;
+        let full_w = (x1 - pad - tx).max(1.0);
+        let step_txt = format!("{}/{}", alarm.attempt, alarm.total);
+        let step_lbl = self.text(&step_txt, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
+        self.draw_text(&step_lbl, x1 - pad - step_lbl.w, top, WHITE, 0.55)?;
+
+        let title_w = (full_w - step_lbl.w - 8.0).max(1.0);
+        let title = self.text(&alarm.title, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, title_w, false)?;
+        self.draw_text(&title, tx, top, APPLE_AMBER, 0.96)?;
+
+        let mut y = top + title.h + 2.0;
+        let body_txt = truncate_preview(&alarm.body, 110);
+        let body = self.text(&body_txt, 13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, full_w, true)?;
+        self.draw_text(&body, tx, y, WHITE, 1.0)?;
+        y += body.h.min(40.0) + 10.0;
+
+        let stop_label = if alarm.en { "Stop" } else { "Hentikan" };
+        let t = self.text(stop_label, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
+        let (bw, bh) = (t.w + 28.0, 26.0);
+        let rect = [tx, y, tx + bw, y + bh];
+        let hovered = frame.hover_btn == Some(HitAction::AlarmStop);
+        self.fill_round(rect, bh / 2.0, SIGNAL_RED, if hovered { 0.88 } else { 1.0 })?;
+        self.draw_text(&t, tx + 14.0, y + (bh - t.h) / 2.0, WHITE, 1.0)?;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: rect[0],
+                top: rect[1],
+                right: rect[2],
+                bottom: rect[3],
+            },
+            HitAction::AlarmStop,
+        ));
+        y += bh;
+        Ok((y + 12.0).max(top + tile + 14.0).ceil())
     }
 
     /// Banner notifikasi Windows di Dynamic Island: badge aplikasi, nama + jam, tombol tutup,
@@ -8185,7 +8437,7 @@ impl Painter<'_> {
         frame: SceneFrame,
         has_lyrics: bool,
         lyric_win: Option<(Option<&str>, &str, Option<&str>)>,
-        prev_lyric: Option<&str>,
+        prev_lyrics: (Option<&str>, Option<&str>),
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<()> {
@@ -8555,7 +8807,9 @@ impl Painter<'_> {
             self.fill_round([x0 + pad, next_y, x1 - pad, next_y + 0.8], 0.4, WHITE, 0.10)?;
             let lw = (x1 - x0 - pad * 2.0).max(40.0);
             let ease = frame.lyric_ease;
-            // SAFETY: klip panel lirik agar animasi geser naik ala Apple Music tetap bersih.
+            let dir = frame.lyric_dir;
+            let (prev_lyric, prev_next_lyric) = prev_lyrics;
+            // SAFETY: klip panel lirik agar animasi geser naik/turun ala Apple Music tetap bersih.
             unsafe {
                 self.dc.PushAxisAlignedClip(
                     &D2D_RECT_F {
@@ -8568,46 +8822,127 @@ impl Painter<'_> {
                 );
             }
             let draw_res = (|| -> Result<()> {
-                if ease < 1.0 {
-                    if let Some(prev) = prev_lyric {
-                        let pt = self.text(prev, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
-                        self.draw_text(
-                            &pt,
-                            x0 + (PLAYER_WIDTH - pt.w) / 2.0,
-                            next_y + 10.0 - 16.0 * ease,
-                            WHITE,
-                            0.98 * (1.0 - ease),
-                        )?;
+                if dir >= 0.0 {
+                    if ease < 1.0 {
+                        if let Some(prev) = prev_lyric {
+                            let pt =
+                                self.text(prev, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                            self.draw_text(
+                                &pt,
+                                x0 + (PLAYER_WIDTH - pt.w) / 2.0,
+                                next_y + 10.0 - 18.0 * ease,
+                                WHITE,
+                                0.98 * (1.0 - ease),
+                            )?;
+                        } else if lyric_win.is_some() {
+                            let idle =
+                                self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                            self.draw_text(
+                                &idle,
+                                x0 + (PLAYER_WIDTH - idle.w) / 2.0,
+                                next_y + 16.0 - 12.0 * ease,
+                                WHITE,
+                                0.45 * (1.0 - ease),
+                            )?;
+                        }
                     }
-                }
-                if let Some((_prev, cur, next)) = lyric_win {
-                    let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
-                    self.draw_text(
-                        &ct,
-                        x0 + (PLAYER_WIDTH - ct.w) / 2.0,
-                        next_y + 28.0 - 18.0 * ease,
-                        WHITE,
-                        0.45 + 0.53 * ease,
-                    )?;
-                    if let Some(n_txt) = next {
-                        let nt = self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                    if let Some((_prev, cur, next)) = lyric_win {
+                        let cur_alpha = if ease < 1.0 && prev_lyric.is_none() {
+                            0.98 * ease
+                        } else {
+                            0.45 + 0.53 * ease
+                        };
+                        let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                         self.draw_text(
-                            &nt,
-                            x0 + (PLAYER_WIDTH - nt.w) / 2.0,
-                            next_y + 42.0 - 14.0 * ease,
+                            &ct,
+                            x0 + (PLAYER_WIDTH - ct.w) / 2.0,
+                            next_y + 28.0 - 18.0 * ease,
+                            WHITE,
+                            cur_alpha,
+                        )?;
+                        if let Some(n_txt) = next {
+                            let nt =
+                                self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                            self.draw_text(
+                                &nt,
+                                x0 + (PLAYER_WIDTH - nt.w) / 2.0,
+                                next_y + 44.0 - 16.0 * ease,
+                                WHITE,
+                                0.45 * ease,
+                            )?;
+                        }
+                    } else {
+                        if ease < 1.0 {
+                            if let Some(pn) = prev_next_lyric {
+                                let pnt =
+                                    self.text(pn, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                                self.draw_text(
+                                    &pnt,
+                                    x0 + (PLAYER_WIDTH - pnt.w) / 2.0,
+                                    next_y + 28.0 - 14.0 * ease,
+                                    WHITE,
+                                    0.45 * (1.0 - ease),
+                                )?;
+                            }
+                        }
+                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        self.draw_text(
+                            &idle,
+                            x0 + (PLAYER_WIDTH - idle.w) / 2.0,
+                            next_y + 16.0 + 6.0 * (1.0 - ease),
                             WHITE,
                             0.45 * ease,
                         )?;
                     }
                 } else {
-                    let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
-                    self.draw_text(
-                        &idle,
-                        x0 + (PLAYER_WIDTH - idle.w) / 2.0,
-                        next_y + 16.0,
-                        WHITE,
-                        0.45 * ease,
-                    )?;
+                    // Seek mundur: baris meluncur halus ke bawah.
+                    if ease < 1.0 {
+                        if let Some(pn) = prev_next_lyric {
+                            let pnt = self.text(pn, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                            self.draw_text(
+                                &pnt,
+                                x0 + (PLAYER_WIDTH - pnt.w) / 2.0,
+                                next_y + 28.0 + 16.0 * ease,
+                                WHITE,
+                                0.45 * (1.0 - ease),
+                            )?;
+                        }
+                    }
+                    if let Some((_prev, cur, next)) = lyric_win {
+                        let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                        self.draw_text(
+                            &ct,
+                            x0 + (PLAYER_WIDTH - ct.w) / 2.0,
+                            next_y + 10.0 - 18.0 * (1.0 - ease),
+                            WHITE,
+                            0.98 * ease,
+                        )?;
+                        if let Some(n_txt) = next {
+                            let next_alpha = if ease < 1.0 && prev_lyric == Some(n_txt) {
+                                0.98 - 0.53 * ease
+                            } else {
+                                0.45 * ease
+                            };
+                            let nt =
+                                self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                            self.draw_text(
+                                &nt,
+                                x0 + (PLAYER_WIDTH - nt.w) / 2.0,
+                                next_y + 10.0 + 18.0 * ease,
+                                WHITE,
+                                next_alpha,
+                            )?;
+                        }
+                    } else {
+                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        self.draw_text(
+                            &idle,
+                            x0 + (PLAYER_WIDTH - idle.w) / 2.0,
+                            next_y + 16.0 - 6.0 * (1.0 - ease),
+                            WHITE,
+                            0.45 * ease,
+                        )?;
+                    }
                 }
                 Ok(())
             })();
@@ -9061,9 +9396,9 @@ mod interaction_tests {
         let now = Instant::now();
         assert_eq!(lyric_ease(None, now), 1.0);
         assert_eq!(lyric_ease(Some(now), now), 0.0);
-        let mid = lyric_ease(Some(now), now + Duration::from_millis(140));
-        assert!(mid > 0.7 && mid < 1.0, "unexpected mid easing: {mid}");
-        assert_eq!(lyric_ease(Some(now), now + Duration::from_millis(300)), 1.0);
+        let mid = lyric_ease(Some(now), now + Duration::from_millis(190));
+        assert!(mid > 0.65 && mid < 0.9, "unexpected mid easing: {mid}");
+        assert_eq!(lyric_ease(Some(now), now + Duration::from_millis(400)), 1.0);
     }
 
     #[test]

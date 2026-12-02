@@ -9,8 +9,9 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,89 @@ use tauri::{AppHandle, Manager};
 use crate::settings::SettingsStore;
 
 pub const MAX: usize = 20;
+/// Jumlah pengulangan bunyi & pengingat suara tiap kali alarm berbunyi.
+pub const RING_REPEATS: usize = 5;
+const RING_PAUSE: Duration = Duration::from_millis(1200);
+const RECENT_STOP_WINDOW: Duration = Duration::from_secs(12);
+
+static RING_GEN: AtomicU64 = AtomicU64::new(0);
+static RINGING: AtomicBool = AtomicBool::new(false);
+static LAST_STOPPED_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+fn last_stopped() -> &'static Mutex<Option<Instant>> {
+    LAST_STOPPED_AT.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn is_ringing() -> bool {
+    RINGING.load(Ordering::SeqCst)
+}
+
+/// Hentikan bunyi alarm yang sedang berlangsung (dari barge-in, pintasan, atau perintah suara).
+/// Mengembalikan `true` bila saat itu ada alarm yang sedang berbunyi.
+pub fn stop_ringing() -> bool {
+    RING_GEN.fetch_add(1, Ordering::SeqCst);
+    let was_ringing = RINGING.swap(false, Ordering::SeqCst);
+    crate::overlay::set_alarm_ringing(None);
+    if was_ringing {
+        *last_stopped().lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        log::info!("alarm dihentikan pengguna");
+    }
+    was_ringing
+}
+
+/// Hentikan hanya bila sesi bunyi aktif masih ber-ID `id` (mencegah klik terlambat menutup
+/// alarm berikutnya yang kebetulan berbunyi).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stop_ringing_id(id: u64) -> bool {
+    if RINGING.load(Ordering::SeqCst) && RING_GEN.load(Ordering::SeqCst) == id {
+        stop_ringing()
+    } else {
+        false
+    }
+}
+
+/// True sekali bila pengguna baru saja memotong bunyi alarm (via wake word/pintasan)
+/// dan langsung mengucapkan "berhenti" / "matikan alarm".
+pub fn take_recently_stopped() -> bool {
+    let mut guard = last_stopped().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .take()
+        .is_some_and(|at| at.elapsed() < RECENT_STOP_WINDOW)
+}
+
+pub fn clear_recently_stopped() {
+    *last_stopped().lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn ring_alive(gen: u64) -> bool {
+    RINGING.load(Ordering::SeqCst) && RING_GEN.load(Ordering::SeqCst) == gen
+}
+
+fn sleep_while_alive(dur: Duration, alive: &impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + dur;
+    while alive() {
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        std::thread::sleep((deadline - now).min(Duration::from_millis(50)));
+    }
+    false
+}
+
+struct RingGuard {
+    gen: u64,
+}
+
+impl Drop for RingGuard {
+    fn drop(&mut self) {
+        if RING_GEN.load(Ordering::SeqCst) == self.gen {
+            RINGING.store(false, Ordering::SeqCst);
+            crate::overlay::set_alarm_ringing(None);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Alarm {
@@ -377,8 +461,7 @@ fn take_due(now: i64) -> Vec<Alarm> {
 }
 
 /// Mulai pemantau alarm di latar belakang.
-/// Setiap alarm yang jatuh tempo diumumkan sampai tuntas secara berurutan lewat
-/// `assistant::say_blocking` agar alarm berikutnya tidak memotong pengingat sebelumnya.
+/// Setiap alarm yang jatuh tempo diulang hingga `RING_REPEATS` (5×) atau hingga dihentikan pengguna.
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     let app = app.clone();
@@ -407,6 +490,19 @@ pub fn start(app: &AppHandle) {
             }
             let s = app.state::<SettingsStore>().get();
             let en = s.language == "en";
+            let first_clock = format_clock(due[0].fire_at, en);
+            let title = if due.len() == 1 {
+                let lbl = due[0].label.trim();
+                if lbl.is_empty() {
+                    format!("Alarm {first_clock}")
+                } else {
+                    format!("Alarm {first_clock} · {lbl}")
+                }
+            } else if en {
+                format!("{} Alarms · {first_clock}", due.len())
+            } else {
+                format!("{} Alarm · {first_clock}", due.len())
+            };
             let msgs: Vec<String> = due
                 .into_iter()
                 .map(|a| {
@@ -426,14 +522,47 @@ pub fn start(app: &AppHandle) {
                 .collect();
             let combined = msgs.join(" ");
             log::info!("alarm berbunyi: {combined}");
-            crate::voice::play_alarm_ringtone(
-                &app,
-                &s.alarm_ringtone,
-                &s.alarm_custom_tones,
-                6,
-                false,
-            );
-            crate::assistant::say_blocking(&app, &combined);
+
+            let gen = RING_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+            RINGING.store(true, Ordering::SeqCst);
+            clear_recently_stopped();
+            let _guard = RingGuard { gen };
+
+            for attempt in 1..=RING_REPEATS {
+                if !ring_alive(gen) {
+                    break;
+                }
+                let s = app.state::<SettingsStore>().get();
+                let en = s.language == "en";
+                crate::overlay::set_alarm_ringing(Some(crate::overlay::AlarmRinging {
+                    id: gen,
+                    title: title.clone(),
+                    body: combined.clone(),
+                    en,
+                    attempt: attempt as u8,
+                    total: RING_REPEATS as u8,
+                }));
+                crate::voice::play_alarm_ringtone_until(
+                    &app,
+                    &s.alarm_ringtone,
+                    &s.alarm_custom_tones,
+                    6,
+                    false,
+                    || ring_alive(gen),
+                );
+                if !ring_alive(gen) {
+                    break;
+                }
+                if let Err(e) = crate::voice::speak(&app, &combined, || ring_alive(gen)) {
+                    log::warn!("alarm suara: {e}");
+                }
+                if !ring_alive(gen) {
+                    break;
+                }
+                if attempt < RING_REPEATS && !sleep_while_alive(RING_PAUSE, &|| ring_alive(gen)) {
+                    break;
+                }
+            }
         })
         .ok();
 }
@@ -510,5 +639,30 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn repeat_and_stop_controls_work() {
+        assert_eq!(RING_REPEATS, 5);
+        clear_recently_stopped();
+
+        let gen = RING_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        RINGING.store(true, Ordering::SeqCst);
+        assert!(ring_alive(gen));
+        assert!(is_ringing());
+
+        // ID sesi lama tidak boleh menghentikan alarm baru.
+        assert!(!stop_ringing_id(gen.saturating_sub(1)));
+        assert!(is_ringing());
+
+        assert!(stop_ringing_id(gen));
+        assert!(!is_ringing());
+        assert!(!ring_alive(gen));
+        assert!(take_recently_stopped());
+        assert!(!take_recently_stopped());
+
+        // `sleep_while_alive` langsung keluar saat kondisi mati.
+        assert!(!sleep_while_alive(Duration::from_secs(5), &|| false));
+        assert!(sleep_while_alive(Duration::from_millis(1), &|| true));
     }
 }

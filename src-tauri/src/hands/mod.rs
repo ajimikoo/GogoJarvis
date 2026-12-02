@@ -116,6 +116,26 @@ impl Lang {
     }
 }
 
+fn is_bare_alarm_stop(text: &str) -> bool {
+    matches!(
+        intent::normalize(text).as_str(),
+        "berhenti"
+            | "hentikan"
+            | "hentiin"
+            | "stop"
+            | "diam"
+            | "matikan"
+            | "matiin"
+            | "sudah"
+            | "cukup"
+            | "dismiss"
+            | "silence"
+            | "stop it"
+            | "turn off"
+            | "turn it off"
+    )
+}
+
 /// Jalankan perintah. `pending` = aksi berisiko yang sedang menunggu "ya".
 pub fn handle(
     text: &str,
@@ -124,6 +144,18 @@ pub fn handle(
     alive: &dyn Fn() -> bool,
 ) -> Outcome {
     let mut intent = intent::parse(text, &settings.commands);
+    let mentions_all = intent::normalize(text)
+        .split_whitespace()
+        .any(|w| matches!(w, "semua" | "all"));
+    if pending.is_none()
+        && ((matches!(&intent, Intent::CancelAlarm(None)) && !mentions_all)
+            || is_bare_alarm_stop(text))
+        && (crate::alarm::stop_ringing() || crate::alarm::take_recently_stopped())
+    {
+        let l = Lang(settings.language == "en");
+        return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm");
+    }
+    crate::alarm::clear_recently_stopped();
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
     // yang tidak dikenal, seluruh kalimat dianggap tidak dikenal (bukan digabung jadi
@@ -147,6 +179,9 @@ pub fn handle(
             | Intent::Remember(_)
             | Intent::Weather(_)
             | Intent::CopyText(_)
+            | Intent::VolumeUp(_)
+            | Intent::VolumeDown(_)
+            | Intent::VolumeSet(_)
             | Intent::BrightnessUp(_)
             | Intent::BrightnessDown(_)
             | Intent::BrightnessSet(_) => !has_sequence_joiner(text),
@@ -569,6 +604,17 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
             };
             reply.with_action(format!("Volume −{amount}"))
         }
+        Intent::VolumeSet(target) => match system::set_volume(target) {
+            Ok(level) => {
+                let msg = if l.0 {
+                    format!("Volume set to {level} percent.")
+                } else {
+                    format!("Volume diatur ke {level} persen.")
+                };
+                Outcome::say(msg).with_action(format!("Volume · {level}%"))
+            }
+            Err(e) => Outcome::say(e),
+        },
         Intent::Mute => {
             system::press(Key::Mute, 1);
             say("mute", &[])
@@ -1229,11 +1275,16 @@ fn list_alarms(l: &Lang) -> Outcome {
 }
 
 fn cancel_alarms(filter: Option<&str>, l: &Lang) -> Outcome {
+    let stopped = filter.is_none() && crate::alarm::stop_ringing();
     let n = match crate::alarm::cancel(filter) {
         Ok(n) => n,
         Err(e) => return Outcome::say(e),
     };
     if n == 0 {
+        if stopped {
+            return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped."))
+                .with_action("Alarm");
+        }
         return Outcome::say(l.t(
             "Tidak ada alarm yang cocok untuk dibatalkan.",
             "No matching alarm to cancel.",

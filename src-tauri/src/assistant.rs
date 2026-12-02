@@ -156,6 +156,7 @@ fn emit(app: &AppHandle, payload: &StatePayload) {
 /// Kalau Jarvis sedang berpikir atau bicara, sesi itu langsung dipotong (barge-in):
 /// sesi baru membuat `alive()` sesi lama jadi false, jadi suaranya berhenti dalam ~30 ms.
 pub fn talk_now(app: &AppHandle) {
+    crate::alarm::stop_ringing();
     let assistant = app.state::<Assistant>();
     if !app.state::<SettingsStore>().get().jarvis_enabled || assistant.is_muted() {
         return;
@@ -183,6 +184,7 @@ pub fn talk_from_island(app: &AppHandle) {
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
 pub fn listening(app: &AppHandle, heard: &str) {
+    crate::alarm::stop_ringing();
     let assistant = app.state::<Assistant>();
     assistant.dictating.store(false, Ordering::SeqCst);
     assistant.next_generation();
@@ -631,13 +633,6 @@ pub fn say(app: &AppHandle, message: &str) {
     std::thread::spawn(move || finish_say(&app, gen, &reply));
 }
 
-/// Tampilkan dan ucapkan pesan singkat secara berurutan hingga selesai (atau terpotong sesi baru).
-/// Dipakai pemantau alarm agar pengingat yang jatuh berdekatan tidak saling memotong.
-pub fn say_blocking(app: &AppHandle, message: &str) {
-    let (gen, reply) = begin_say(app, message);
-    finish_say(app, gen, &reply);
-}
-
 fn begin_say(app: &AppHandle, message: &str) -> (u64, String) {
     let gen = app.state::<Assistant>().next_generation();
     let p = StatePayload {
@@ -675,6 +670,7 @@ fn finish_say(app: &AppHandle, gen: u64, reply: &str) {
 
 /// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
+    crate::alarm::stop_ringing();
     let assistant = app.state::<Assistant>();
     assistant.dictating.store(false, Ordering::SeqCst);
     assistant.next_generation();

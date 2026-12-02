@@ -119,11 +119,11 @@ pub fn on_track(media: Option<&NowPlaying>, enabled: bool) {
     });
 }
 
-/// Pilih baris lirik (sebelumnya, aktif, berikutnya) untuk posisi lagu `pos_ms`.
-pub fn active_window(
+/// Pilih `(indeks_aktif, sebelumnya, aktif, berikutnya)` untuk posisi lagu `pos_ms`.
+pub fn active_window_indexed(
     lines: &[LyricLine],
     pos_ms: u64,
-) -> Option<(Option<&str>, &str, Option<&str>)> {
+) -> Option<(usize, Option<&str>, &str, Option<&str>)> {
     let idx = lines.partition_point(|l| l.time_ms <= pos_ms);
     if idx == 0 {
         return None;
@@ -142,7 +142,15 @@ pub fn active_window(
         .iter()
         .find(|l| !l.text.is_empty())
         .map(|l| l.text.as_str());
-    Some((prev, current, next))
+    Some((cur_idx, prev, current, next))
+}
+
+/// Pilih baris lirik (sebelumnya, aktif, berikutnya) untuk posisi lagu `pos_ms`.
+pub fn active_window(
+    lines: &[LyricLine],
+    pos_ms: u64,
+) -> Option<(Option<&str>, &str, Option<&str>)> {
+    active_window_indexed(lines, pos_ms).map(|(_, prev, cur, next)| (prev, cur, next))
 }
 
 /// Bersihkan judul lagu dari tag umum YouTube/platform lain.
@@ -485,6 +493,15 @@ mod tests {
         assert_eq!(
             active_window(&lines, 26_000),
             Some((Some("Baris dua"), "Baris ulang", None))
+        );
+        // Baris teks yang sama pada waktu berbeda tetap memiliki indeks berbeda.
+        assert_eq!(
+            active_window_indexed(&lines, 11_000),
+            Some((1, Some("Baris satu"), "Baris ulang", Some("Baris dua")))
+        );
+        assert_eq!(
+            active_window_indexed(&lines, 26_000),
+            Some((4, Some("Baris dua"), "Baris ulang", None))
         );
     }
 

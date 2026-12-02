@@ -22,6 +22,7 @@ pub enum Intent {
     Date,
     VolumeUp(u8),
     VolumeDown(u8),
+    VolumeSet(u8),
     Mute,
     PlayPause,
     /// Putar di Spotify: buka kalau belum jalan, tunggu siap, lalu Play. Isinya judul
@@ -713,6 +714,7 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
         &[
             "naik",
             "naikkan",
+            "naikan",
             "naikin",
             "tingkatkan",
             "besarkan",
@@ -1024,7 +1026,10 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         return None;
     }
 
-    let mentions_alarm = has_any(time_words, &["alarm", "timer", "weker"]);
+    let mentions_alarm = has_any(
+        time_words,
+        &["alarm", "alarmnya", "timer", "timernya", "weker", "wekernya"],
+    );
     let wake_verb = has_any(
         time_words,
         &["bangunkan", "bangunin", "ingatkan", "ingetin"],
@@ -1056,15 +1061,62 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         && has_any(
             time_words,
             &[
-                "batalkan", "batal", "hapus", "matikan", "matiin", "cancel", "delete", "stop",
-                "clear", "remove",
+                "batalkan",
+                "batal",
+                "hapus",
+                "matikan",
+                "matiin",
+                "hentikan",
+                "hentiin",
+                "berhenti",
+                "berhentikan",
+                "diam",
+                "cancel",
+                "delete",
+                "stop",
+                "clear",
+                "remove",
+                "dismiss",
+                "silence",
             ],
         )
     {
         let skip = [
-            "tolong", "coba", "please", "oke", "ok", "batalkan", "batal", "hapus", "matikan",
-            "matiin", "cancel", "delete", "stop", "clear", "remove", "semua", "all", "alarm",
-            "alarmnya", "timer", "timernya", "weker", "yang", "untuk", "buat", "for", "jam",
+            "tolong",
+            "coba",
+            "please",
+            "oke",
+            "ok",
+            "batalkan",
+            "batal",
+            "hapus",
+            "matikan",
+            "matiin",
+            "hentikan",
+            "hentiin",
+            "berhenti",
+            "berhentikan",
+            "diam",
+            "cancel",
+            "delete",
+            "stop",
+            "clear",
+            "remove",
+            "dismiss",
+            "silence",
+            "semua",
+            "all",
+            "alarm",
+            "alarmnya",
+            "timer",
+            "timernya",
+            "weker",
+            "wekernya",
+            "yang",
+            "untuk",
+            "buat",
+            "for",
+            "jam",
             "pukul",
         ];
         let rest: Vec<&str> = raw.iter().copied().filter(|w| !skip.contains(w)).collect();
@@ -1667,35 +1719,53 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if has_any(&w, &["bisukan", "mute", "unmute", "senyap"]) {
         return Intent::Mute;
     }
-    if volume
-        && has_any(
+    if volume {
+        let up = has_any(
             &w,
             &[
                 "naikkan",
+                "naikan",
                 "naikin",
                 "besarkan",
                 "kencangkan",
                 "keraskan",
+                "tingkatkan",
                 "naik",
                 "up",
                 "louder",
+                "increase",
+                "raise",
                 "tambah",
+                "tambahkan",
                 "gedein",
             ],
-        )
-    {
-        return Intent::VolumeUp(parse_volume_amount(&w));
-    }
-    if volume
-        && has_any(
+        );
+        let down = has_any(
             &w,
             &[
-                "turunkan", "turunin", "kecilkan", "pelankan", "turun", "down", "kurangi",
-                "kecilin", "quieter",
+                "turunkan", "turunan", "turunin", "kecilkan", "pelankan", "turun", "down",
+                "kurangi", "kecilin", "quieter", "decrease", "lower",
             ],
-        )
-    {
-        return Intent::VolumeDown(parse_volume_amount(&w));
+        );
+        let explicit_set = has_any(&w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
+        let bare_volume = !up && !down && has_any(&w, &["volume", "volumenya"]) && w.len() <= 3;
+        if let Some(level) = extract_percent(&w).filter(|_| explicit_set || bare_volume) {
+            return Intent::VolumeSet(level.min(100));
+        }
+        if (explicit_set || bare_volume)
+            && has_any(
+                &w,
+                &["maksimal", "maksimum", "penuh", "full", "max", "tertinggi"],
+            )
+        {
+            return Intent::VolumeSet(100);
+        }
+        if up && !down {
+            return Intent::VolumeUp(parse_volume_amount(&w));
+        }
+        if down && !up {
+            return Intent::VolumeDown(parse_volume_amount(&w));
+        }
     }
     if has_any(&w, &["lagu", "musik", "music", "track", "song", "video"]) {
         if has_any(
@@ -1838,8 +1908,17 @@ mod tests {
         assert_eq!(p("restart laptop"), Intent::Restart);
         assert_eq!(p("kunci komputer"), Intent::Lock);
         assert_eq!(p("naikkan volume"), Intent::VolumeUp(10));
+        assert_eq!(p("naikan volume"), Intent::VolumeUp(10));
         assert_eq!(p("naikkan volume 20"), Intent::VolumeUp(20));
         assert_eq!(p("naikin volume 30 persen"), Intent::VolumeUp(30));
+        assert_eq!(p("naikan volume ke 60%"), Intent::VolumeSet(60));
+        assert_eq!(p("Naikkan volume ke 60%."), Intent::VolumeSet(60));
+        assert_eq!(p("turunkan volume ke 30%"), Intent::VolumeSet(30));
+        assert_eq!(p("atur volume 50 persen"), Intent::VolumeSet(50));
+        assert_eq!(p("set volume to 40%"), Intent::VolumeSet(40));
+        assert_eq!(p("volume 60%"), Intent::VolumeSet(60));
+        assert_eq!(p("volume maksimal"), Intent::VolumeSet(100));
+        assert_eq!(p("naikkan volume ke maksimal"), Intent::VolumeSet(100));
         assert_eq!(p("turunkan suara 5"), Intent::VolumeDown(5));
         assert_eq!(p("kecilkan volume dua puluh lima"), Intent::VolumeDown(25));
         assert_eq!(p("besarkan suara setengah"), Intent::VolumeUp(50));
@@ -2092,6 +2171,9 @@ mod tests {
         assert_eq!(p("set timer 0 minutes"), Intent::Unknown);
         assert_eq!(p("set alarm 7:60 am"), Intent::Unknown);
         assert_eq!(p("pasang alarm jam 07.60"), Intent::Unknown);
+        assert_eq!(p("matikan alarmnya"), Intent::CancelAlarm(None));
+        assert_eq!(p("hentikan alarm"), Intent::CancelAlarm(None));
+        assert_eq!(p("stop alarm"), Intent::CancelAlarm(None));
         assert_eq!(p("jam berapa sekarang"), Intent::Time);
     }
 

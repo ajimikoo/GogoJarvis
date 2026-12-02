@@ -235,6 +235,7 @@ fn assistant_name(prefix: &str) -> &str {
 const SYSTEM_ACTIONS: &[&str] = &[
     "volume_up",
     "volume_down",
+    "volume_set",
     "mute",
     "brightness_up",
     "brightness_down",
@@ -307,7 +308,7 @@ fn tools(s: &Settings) -> Value {
         }}),
         json!({"type": "function", "function": {
             "name": "system_action",
-            "description": "Aksi sistem Windows. shutdown dan restart akan meminta konfirmasi pengguna. Untuk volume_up/volume_down/brightness_up/brightness_down/brightness_set, isi amount (0-100) bila pengguna menyebut angka persen.",
+            "description": "Aksi sistem Windows. shutdown dan restart akan meminta konfirmasi pengguna. Untuk volume_up/volume_down/volume_set/brightness_up/brightness_down/brightness_set, isi amount (0-100) bila pengguna menyebut angka persen.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": SYSTEM_ACTIONS},
                 "amount": {"type": "integer", "description": "Persentase volume atau kecerahan layar (0-100)"}
@@ -536,6 +537,7 @@ pub fn tool_intent(name: &str, args: &Value, s: &Settings) -> Option<Intent> {
             Some(match arg("action") {
                 "volume_up" => Intent::VolumeUp(vol_amount),
                 "volume_down" => Intent::VolumeDown(vol_amount),
+                "volume_set" => Intent::VolumeSet(raw_amount?.min(100) as u8),
                 "mute" => Intent::Mute,
                 "brightness_up" => Intent::BrightnessUp(bright_step),
                 "brightness_down" => Intent::BrightnessDown(bright_step),
@@ -1540,6 +1542,14 @@ mod tests {
                 &s
             ),
             Some(Intent::BrightnessSet(65))
+        );
+        assert_eq!(
+            tool_intent(
+                "system_action",
+                &json!({"action": "volume_set", "amount": 60}),
+                &s
+            ),
+            Some(Intent::VolumeSet(60))
         );
         // Rantai RCE via prompt injection (shell, URL bebas, newline Enter) ditolak / disanitasi.
         assert_eq!(
