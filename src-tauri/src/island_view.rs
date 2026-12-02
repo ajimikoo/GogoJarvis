@@ -3996,26 +3996,28 @@ impl Gfx {
                         opacity: frame.opacity * (1.0 - reveal),
                         ..p
                     };
-                    mini.mini(
-                        &media,
-                        self.mini_label.as_ref().expect("label"),
-                        live_mini_w,
-                        mini_right,
-                        (
-                            lyric_win.map(|(_, _, cur, _)| cur),
-                            prev_lyrics.cur,
-                            frame.lyric_ease,
-                            frame.lyric_dir,
-                        ),
-                        frame.inline_vol,
-                        &mut scene.text.mini_lyric,
-                        scene.model.clock,
-                        frame.clock_now,
-                        &mut scene.text.clock,
-                        frame.battery.filter(|_| scene.model.battery),
-                        &mut scene.text.battery_pct,
-                        t,
-                    )?;
+                    if let Some(label) = self.mini_label.as_ref() {
+                        mini.mini(
+                            &media,
+                            label,
+                            live_mini_w,
+                            mini_right,
+                            (
+                                lyric_win.map(|(_, _, cur, _)| cur),
+                                prev_lyrics.cur,
+                                frame.lyric_ease,
+                                frame.lyric_dir,
+                            ),
+                            frame.inline_vol,
+                            &mut scene.text.mini_lyric,
+                            scene.model.clock,
+                            frame.clock_now,
+                            &mut scene.text.clock,
+                            frame.battery.filter(|_| scene.model.battery),
+                            &mut scene.text.battery_pct,
+                            t,
+                        )?;
+                    }
                 }
                 if reveal > 0.0 {
                     let player = Painter {
@@ -4095,6 +4097,7 @@ impl Gfx {
             // Mode lirik menyembunyikan wave kanan supaya baris panjang tidak sempit/terpotong.
             let right = mini_right_layout(None, false, false);
             let max_text_w = mini_max_text_width_for(right, MINI_LYRIC_MAX_WIDTH);
+            self.load_mini_label(media, max_text_w)?;
             let content_w = text
                 .mini_lyric
                 .get(
