@@ -2217,7 +2217,10 @@ mod tests {
         assert_eq!(p("silence the alarm"), Intent::StopAlarmRing);
         assert_eq!(p("silence the alarm now"), Intent::StopAlarmRing);
         assert_eq!(p("matikan semua alarm"), Intent::CancelAlarm(None));
-        assert_eq!(p("batalkan semua alarm sekarang"), Intent::CancelAlarm(None));
+        assert_eq!(
+            p("batalkan semua alarm sekarang"),
+            Intent::CancelAlarm(None)
+        );
         assert_eq!(
             p("matikan alarm rapat"),
             Intent::CancelAlarm(Some("rapat".into()))
