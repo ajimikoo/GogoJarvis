@@ -593,17 +593,14 @@ mod imp {
     /// Ada aplikasi layar penuh (game, video, presentasi) di depan?
     pub fn fullscreen_busy() -> bool {
         use windows_sys::Win32::UI::Shell::{
-            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-            QUNS_RUNNING_D3D_FULL_SCREEN,
+            SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
         };
         let mut state = 0;
         // SAFETY: menulis satu nilai enum ke variabel lokal.
         let hr = unsafe { SHQueryUserNotificationState(&mut state) };
-        hr == 0
-            && matches!(
-                state,
-                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
-            )
+        // Hindari `QUNS_BUSY`: Windows sering mengembalikannya saat Focus Assist / DND aktif
+        // atau video/app lain di monitor lain bukan layar penuh sesungguhnya di monitor pulau.
+        hr == 0 && matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
     }
 }
 

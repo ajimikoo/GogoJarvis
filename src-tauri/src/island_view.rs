@@ -742,6 +742,8 @@ struct View {
     lyric_cur_cached: Option<String>,
     lyric_anim_started: Option<Instant>,
     split_hover: bool,
+    /// Melindungi fokus hasil klik gelembung Split dari `MOUSE_LEAVE` sesaat saat transisi lebar.
+    split_focus_until: Option<Instant>,
     show_output_menu: bool,
     lyrics_enabled: bool,
     output_devices: Vec<crate::audio_out::AudioDevice>,
@@ -1042,6 +1044,7 @@ fn run() -> Result<()> {
             lyric_cur_cached: None,
             lyric_anim_started: None,
             split_hover: false,
+            split_focus_until: None,
             show_output_menu: false,
             lyrics_enabled: true,
             output_devices: Vec::new(),
@@ -1185,6 +1188,21 @@ unsafe extern "system" fn on_window_event(
     }
 }
 
+fn is_window_cloaked(hwnd: HWND) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    let mut cloaked: u32 = 0;
+    // SAFETY: `cloaked` adalah u32 lokal berukuran tepat 4 byte sesuai `DWMWA_CLOAKED`.
+    let hr = unsafe {
+        DwmGetWindowAttribute(
+            hwnd.0 as _,
+            DWMWA_CLOAKED as u32,
+            std::ptr::addr_of_mut!(cloaked).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    hr == 0 && cloaked != 0
+}
+
 fn is_shell_desktop_window(hwnd: HWND) -> bool {
     let mut class = [0u16; 64];
     // SAFETY: membaca nama kelas jendela Windows ke buffer stack valid.
@@ -1268,6 +1286,7 @@ fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
             || IsIconic(foreground).as_bool()
             || MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) != monitor
             || is_shell_desktop_window(foreground)
+            || is_window_cloaked(foreground)
         {
             return WindowMode::Desktop;
         }
@@ -1420,6 +1439,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER if wp.0 == WINDOW_MODE_FALLBACK_TIMER => {
             view.refresh_window_mode();
+            if view.shown && view.scene.mode != Mode::None {
+                view.ensure_topmost();
+            }
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
@@ -1446,7 +1468,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let scale = view.scale();
             let x = (lp.0 & 0xffff) as i16 as f32 / scale;
             let y = ((lp.0 >> 16) & 0xffff) as i16 as f32 / scale;
+            let ly = y - view.y.value;
             view.pointer_moved(x, y);
+            let inside_main = view.is_inside_main(x, ly);
+            if view.split_focus_until.is_some()
+                && !view.w.moving()
+                && !view.h.moving()
+                && inside_main
+            {
+                view.split_focus_until = None;
+            }
             if view.scene.mode == Mode::CollapsedLine {
                 view.line_hover = true;
                 view.on_model();
@@ -1460,18 +1491,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     view.schedule_anim();
                 }
                 view.gaze_for_window_dip(x, y);
-            } else if view.scene.mode == Mode::Mini {
-                // Jangan buka Player penuh jika hanya menunjuk Split Bubble sekunder.
-                if !view.split_hover {
-                    view.hover = true;
-                    view.on_model();
+            } else if should_expand_main_on_hover(view.scene.mode, view.split_hover, inside_main) {
+                match view.scene.mode {
+                    Mode::Mini => {
+                        view.hover = true;
+                        view.on_model();
+                    }
+                    m if m.is_timer_or_sw() && !view.timer_focus => {
+                        view.timer_focus = true;
+                        view.on_model();
+                    }
+                    m if m.is_pomodoro() && !view.pomodoro_focus => {
+                        view.pomodoro_focus = true;
+                        view.on_model();
+                    }
+                    _ => {}
                 }
-            } else if view.scene.mode.is_timer_or_sw() && !view.timer_focus && !view.split_hover {
-                view.timer_focus = true;
-                view.on_model();
-            } else if view.scene.mode.is_pomodoro() && !view.pomodoro_focus && !view.split_hover {
-                view.pomodoro_focus = true;
-                view.on_model();
             }
             LRESULT(0)
         }
@@ -1497,12 +1532,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if view.scene.mode == Mode::Idle {
                 view.gaze_from_cursor_screen();
             }
-            if view.hover
-                || view.line_hover
-                || view.timer_focus
-                || view.pomodoro_focus
-                || view.hub_pinned
-                || view.stack_page != 0
+            let split_protected = view
+                .split_focus_until
+                .is_some_and(|until| Instant::now() < until);
+            if !split_protected
+                && (view.hover
+                    || view.line_hover
+                    || view.timer_focus
+                    || view.pomodoro_focus
+                    || view.hub_pinned
+                    || view.stack_page != 0)
             {
                 view.hover = false;
                 view.line_hover = false;
@@ -1831,19 +1870,8 @@ impl View {
         } else {
             if !self.shown {
                 self.appear();
-            } else if mode == Mode::CollapsedLine && was != Mode::CollapsedLine {
-                // SAFETY: pertahankan garis di atas jendela aktif tanpa mengambil fokus.
-                unsafe {
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        Some(HWND_TOPMOST),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
-                    );
-                }
+            } else if mode != was || mode == Mode::CollapsedLine {
+                self.ensure_topmost();
             }
             self.y.target = target_y(self.scene.model.style, mode, self.h.value);
         }
@@ -1853,7 +1881,7 @@ impl View {
         ) && !self.drag_near
             && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
-        if mode != Mode::None {
+        if mode != Mode::None && (self.region_pixels.is_none() || self.line_hover) {
             self.region();
         }
         self.retarget_mascot(was, now);
@@ -1962,14 +1990,9 @@ impl View {
         }
     }
 
-    /// Tampilkan jendela di monitor target, mulai dari luar layar (turun).
-    fn appear(&mut self) {
-        self.position_on_target_monitor();
-        self.y = Smooth::new(-(self.h.value + 30.0));
-        self.region();
-        // SAFETY: jendela milik thread ini.
+    fn ensure_topmost(&self) {
+        // SAFETY: menjaga z-order `HWND_TOPMOST` tanpa merebut fokus atau mengubah posisi/ukuran.
         unsafe {
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
@@ -1980,6 +2003,18 @@ impl View {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
+    }
+
+    /// Tampilkan jendela di monitor target, mulai dari luar layar (turun).
+    fn appear(&mut self) {
+        self.position_on_target_monitor();
+        self.y = Smooth::new(-(self.h.value + 30.0));
+        self.region();
+        // SAFETY: jendela milik thread ini.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.ensure_topmost();
         self.shown = true;
     }
 
@@ -2138,6 +2173,16 @@ impl View {
         }
         if self.inline_vol.is_some_and(|(_, _, until)| until <= now) {
             self.inline_vol = None;
+        }
+        if self.split_focus_until.is_some_and(|until| now >= until) {
+            self.split_focus_until = None;
+            if !self.tracking {
+                self.pomodoro_focus = false;
+                self.timer_focus = false;
+                self.hub_pinned = false;
+                self.on_model();
+                return;
+            }
         }
         if self.lyric_anim_started.is_some_and(|t0| {
             now.saturating_duration_since(t0).as_secs_f32() >= LYRIC_TRANSITION_SECS
@@ -2492,11 +2537,26 @@ impl View {
                     combine_interval(sw_ms, pomo_ms)
                 }
                 Mode::Pomodoro => {
-                    if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused {
+                    let pomo_ms =
+                        if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused {
+                            1000
+                        } else {
+                            status_refresh
+                        };
+                    let split_sec_ms = if (self.scene.model.stopwatch.active
+                        && !self.scene.model.stopwatch.paused)
+                        || self
+                            .scene
+                            .model
+                            .timer
+                            .as_ref()
+                            .is_some_and(|t| t.paused_left.is_none())
+                    {
                         1000
                     } else {
-                        status_refresh
-                    }
+                        0
+                    };
+                    combine_interval(pomo_ms, split_sec_ms)
                 }
                 Mode::Calendar => 15_000,
                 Mode::UpdateCard => self.clock_interval(clock_now),
@@ -2517,11 +2577,24 @@ impl View {
                     .as_millis()
                     .clamp(16, 2000) as u32
             });
-            let next = [next, mascot_next, page_timer_ms, quote_ms, vol_ms]
-                .into_iter()
-                .filter(|&ms| ms > 0)
-                .min()
-                .unwrap_or(0);
+            let split_focus_ms = self.split_focus_until.map_or(0, |until| {
+                until
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(16, 6000) as u32
+            });
+            let next = [
+                next,
+                mascot_next,
+                page_timer_ms,
+                quote_ms,
+                vol_ms,
+                split_focus_ms,
+            ]
+            .into_iter()
+            .filter(|&ms| ms > 0)
+            .min()
+            .unwrap_or(0);
             self.schedule_delay(next, now);
         }
     }
@@ -2712,6 +2785,11 @@ impl View {
         }
     }
 
+    fn is_inside_main(&self, x: f32, ly: f32) -> bool {
+        let x0 = (WIN_W - self.w.value) / 2.0;
+        (0.0..=self.h.value).contains(&ly) && (x0..=x0 + self.w.value).contains(&x)
+    }
+
     fn point_in_rect(x: f32, y: f32, r: D2D_RECT_F) -> bool {
         (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y)
     }
@@ -2744,10 +2822,7 @@ impl View {
     fn pointer_moved(&mut self, x: f32, y: f32) {
         let ly = y - self.y.value;
         let btn = self.hit_test(x, ly);
-        let split_hover = self
-            .hit
-            .split_rect
-            .is_some_and(|r| Self::point_in_rect(x, ly, r));
+        let split_hover = btn == Some(HitAction::SplitBubble);
         let idle = matches!(self.scene.mode, Mode::Idle | Mode::Hub);
         let changed_btn = btn != self.hover_btn || split_hover != self.split_hover;
         self.hover_btn = btn;
@@ -2763,9 +2838,7 @@ impl View {
     fn press(&mut self, x: f32, y: f32) {
         self.pressed_here = true;
         let ly = y - self.y.value;
-        let x0 = (WIN_W - self.w.value) / 2.0;
-        let inside_main =
-            (0.0..=self.h.value).contains(&ly) && (x0..=x0 + self.w.value).contains(&x);
+        let inside_main = self.is_inside_main(x, ly);
         let inside_split = self
             .hit
             .split_rect
@@ -2791,11 +2864,7 @@ impl View {
         let ly = y - self.y.value;
         let action = self.hit_test(x, ly);
         if self.scene.mode == Mode::UpdateCard {
-            let x0 = (WIN_W - self.w.value) / 2.0;
-            if pressed_update
-                && (x0..=x0 + self.w.value).contains(&x)
-                && (0.0..=self.h.value).contains(&ly)
-            {
+            if pressed_update && self.is_inside_main(x, ly) {
                 let kind = match action {
                     Some(HitAction::UpdateInstall) => "install",
                     Some(HitAction::UpdateLater) => "later",
@@ -2806,12 +2875,9 @@ impl View {
             return;
         }
         if self.scene.mode == Mode::Notify {
-            let x0 = (WIN_W - self.w.value) / 2.0;
             if let Some(id) = pressed
                 .filter(|&id| Some(id) == self.painted_notify_id)
-                .filter(|_| {
-                    (x0..=x0 + self.w.value).contains(&x) && (0.0..=self.h.value).contains(&ly)
-                })
+                .filter(|_| self.is_inside_main(x, ly))
             {
                 if !pressed_close && action != Some(HitAction::NotifyClose) {
                     if let Some(notif) = self.scene.model.notification.as_ref() {
@@ -2951,17 +3017,22 @@ impl View {
                     self.hover = false;
                     self.timer_focus = false;
                     self.pomodoro_focus = true;
+                    self.split_focus_until = Some(Instant::now() + Duration::from_secs(6));
                     self.on_model();
                 }
                 Some(SplitSecondary::Timer) => {
                     self.hover = false;
                     self.pomodoro_focus = false;
                     self.timer_focus = true;
+                    self.split_focus_until = Some(Instant::now() + Duration::from_secs(6));
                     self.on_model();
                 }
                 Some(SplitSecondary::Privacy) => {
                     self.hover = false;
                     self.hub_pinned = !self.hub_pinned;
+                    self.split_focus_until = self
+                        .hub_pinned
+                        .then(|| Instant::now() + Duration::from_secs(6));
                     self.on_model();
                 }
                 None => {}
@@ -8352,6 +8423,12 @@ fn allows_master_volume_scroll(
     }
 }
 
+fn should_expand_main_on_hover(mode: Mode, split_hover: bool, inside_main: bool) -> bool {
+    !split_hover
+        && inside_main
+        && (mode == Mode::Mini || mode.is_timer_or_sw() || mode.is_pomodoro())
+}
+
 #[cfg(test)]
 mod interaction_tests {
     use super::*;
@@ -8426,5 +8503,19 @@ mod interaction_tests {
         let mid = lyric_ease(Some(now), now + Duration::from_millis(140));
         assert!(mid > 0.7 && mid < 1.0, "unexpected mid easing: {mid}");
         assert_eq!(lyric_ease(Some(now), now + Duration::from_millis(300)), 1.0);
+    }
+
+    #[test]
+    fn hovering_split_bubble_or_gap_never_expands_main_island() {
+        assert!(!should_expand_main_on_hover(Mode::Mini, true, true));
+        assert!(!should_expand_main_on_hover(Mode::Mini, false, false));
+        assert!(!should_expand_main_on_hover(Mode::Pomodoro, false, false));
+        assert!(!should_expand_main_on_hover(Mode::Timer, false, false));
+        assert!(!should_expand_main_on_hover(Mode::Stopwatch, false, false));
+
+        assert!(should_expand_main_on_hover(Mode::Mini, false, true));
+        assert!(should_expand_main_on_hover(Mode::Pomodoro, false, true));
+        assert!(should_expand_main_on_hover(Mode::Timer, false, true));
+        assert!(should_expand_main_on_hover(Mode::Stopwatch, false, true));
     }
 }
