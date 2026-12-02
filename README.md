@@ -123,7 +123,7 @@ Tanpa API key pun GogoJarvis tetap bisa menjalankan perintah Windows dan menjawa
 | Info & Log | **History** | 300 percakapan terakhir, tersimpan lokal |
 | Info & Log | **Changelog** | Catatan perubahan tiap versi |
 
-GogoJarvis mengecek rilis baru saat mulai dan setiap 6 jam. Kalau *Perbarui otomatis* aktif, versi baru dipasang saat GogoJarvis sedang diam.
+GogoJarvis mengecek rilis baru saat mulai dan setiap 3 jam. Kalau *Perbarui otomatis* aktif, versi baru dipasang saat GogoJarvis sedang diam.
 
 ## Privasi
 
