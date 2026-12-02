@@ -711,7 +711,7 @@ pub fn set_volume(level: u8) -> Result<u8, String> {
             let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
             endpoint.SetMasterVolumeLevelScalar(f32::from(target) / 100.0, std::ptr::null())?;
             if target > 0 {
-                let _ = endpoint.SetMute(false, std::ptr::null());
+                endpoint.SetMute(false, std::ptr::null())?;
             }
             Ok(())
         })();

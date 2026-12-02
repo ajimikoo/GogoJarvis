@@ -69,6 +69,8 @@ pub enum Intent {
     ListAlarms,
     /// Batalkan alarm yang cocok (atau semua bila `None`).
     CancelAlarm(Option<String>),
+    /// Hentikan alarm yang sedang berbunyi tanpa menghapus alarm terjadwal.
+    StopAlarmRing,
     /// "ketik …": ketik teks (huruf besar dan tanda baca apa adanya) ke jendela aktif.
     Type(String),
     /// "kirim pesan …" / "kirim pesan … ke Budi di WhatsApp": minta konfirmasi dulu, lalu kirim.
@@ -738,10 +740,10 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
         ],
     );
     let explicit_set = has_any(w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
-    let amount = extract_percent(w);
-    if let Some(pct) = amount.filter(|_| explicit_set || (!up && !down)) {
+    if let Some(pct) = extract_target_percent(w).filter(|_| explicit_set || (!up && !down)) {
         return Some(Intent::BrightnessSet(pct.min(100)));
     }
+    let amount = extract_percent(w);
     if up && !down {
         return Some(Intent::BrightnessUp(
             amount.unwrap_or(DEFAULT_BRIGHTNESS_STEP),
@@ -753,6 +755,13 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
         ));
     }
     amount.map(|p| Intent::BrightnessSet(p.min(100)))
+}
+
+fn extract_target_percent(words: &[&str]) -> Option<u8> {
+    match words.iter().rposition(|&w| matches!(w, "ke" | "to")) {
+        Some(pos) => extract_percent(&words[pos + 1..]),
+        None => extract_percent(words),
+    }
 }
 
 fn extract_percent(words: &[&str]) -> Option<u8> {
@@ -1058,86 +1067,76 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         ],
     );
 
-    if mentions_alarm
-        && !has_set_verb
-        && has_any(
-            time_words,
-            &[
-                "batalkan",
-                "batal",
-                "hapus",
-                "matikan",
-                "matiin",
-                "hentikan",
-                "hentiin",
-                "berhenti",
-                "berhentikan",
-                "diam",
-                "cancel",
-                "delete",
-                "stop",
-                "clear",
-                "remove",
-                "dismiss",
-                "silence",
-            ],
-        )
-    {
-        let skip = [
-            "tolong",
-            "coba",
-            "please",
-            "oke",
-            "ok",
-            "batalkan",
-            "batal",
-            "hapus",
-            "matikan",
-            "matiin",
-            "hentikan",
-            "hentiin",
-            "berhenti",
-            "berhentikan",
-            "diam",
-            "cancel",
-            "delete",
-            "stop",
-            "clear",
-            "remove",
-            "dismiss",
-            "silence",
-            "semua",
-            "all",
-            "alarm",
-            "alarmnya",
-            "timer",
-            "timernya",
-            "weker",
-            "wekernya",
-            "yang",
-            "untuk",
-            "buat",
-            "for",
-            "jam",
-            "pukul",
+    let cancel_verbs = [
+        "batalkan", "batal", "hapus", "cancel", "delete", "clear", "remove",
+    ];
+    let stop_ring_verbs = [
+        "matikan",
+        "matiin",
+        "hentikan",
+        "hentiin",
+        "berhenti",
+        "berhentikan",
+        "diam",
+        "stop",
+        "dismiss",
+        "silence",
+    ];
+    let has_cancel = has_any(time_words, &cancel_verbs);
+    let has_stop_ring = has_any(time_words, &stop_ring_verbs);
+
+    if mentions_alarm && !has_set_verb && (has_cancel || has_stop_ring) {
+        let alarm_nouns = [
+            "alarm", "alarmnya", "timer", "timernya", "weker", "wekernya",
         ];
-        let rest: Vec<&str> = raw.iter().copied().filter(|w| !skip.contains(w)).collect();
-        let filter = match rest.as_slice() {
-            [] => None,
-            [h, m]
-                if h.parse::<u32>().is_ok_and(|x| x < 24)
-                    && m.parse::<u32>().is_ok_and(|x| x < 60) =>
+        let skip = [
+            "tolong", "coba", "please", "oke", "ok", "semua", "all", "yang", "untuk", "buat",
+            "for", "jam", "pukul",
+        ];
+        let mut rest: Vec<&str> = Vec::new();
+        for (i, &w) in time_words.iter().enumerate() {
+            let next_is_alarm = time_words
+                .get(i + 1)
+                .is_some_and(|n| alarm_nouns.contains(n));
+            if skip.contains(&w)
+                || alarm_nouns.contains(&w)
+                || cancel_verbs.contains(&w)
+                || stop_ring_verbs.contains(&w)
+                || (w == "the" && next_is_alarm)
             {
-                let h = h.parse::<u32>().unwrap();
-                let m = m.parse::<u32>().unwrap();
-                Some(format!("{h:02}.{m:02}"))
+                continue;
             }
-            [h] if h.parse::<u32>().is_ok_and(|x| x < 24) => {
-                let h = h.parse::<u32>().unwrap();
-                Some(format!("{h:02}."))
+            rest.push(w);
+        }
+        let filter = if !label.is_empty() {
+            let trimmed = label.trim();
+            if rest.is_empty() {
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            } else {
+                Some(format!("{} {trimmed}", rest.join(" ")))
             }
-            _ => Some(rest.join(" ")),
+        } else {
+            match rest.as_slice() {
+                [] => None,
+                [h, m]
+                    if h.parse::<u32>().is_ok_and(|x| x < 24)
+                        && m.parse::<u32>().is_ok_and(|x| x < 60) =>
+                {
+                    let h = h.parse::<u32>().unwrap();
+                    let m = m.parse::<u32>().unwrap();
+                    Some(format!("{h:02}.{m:02}"))
+                }
+                [h] if h.parse::<u32>().is_ok_and(|x| x < 24) => {
+                    let h = h.parse::<u32>().unwrap();
+                    Some(format!("{h:02}."))
+                }
+                _ => Some(rest.join(" ")),
+            }
         };
+        let mentions_all = has_any(time_words, &["semua", "all"]);
+        if filter.is_none() && !mentions_all && !has_cancel && has_stop_ring {
+            return Some(Intent::StopAlarmRing);
+        }
         return Some(Intent::CancelAlarm(filter));
     }
 
@@ -1751,7 +1750,9 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
         );
         let explicit_set = has_any(&w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
         let bare_volume = !up && !down && has_any(&w, &["volume", "volumenya"]) && w.len() <= 3;
-        if let Some(level) = extract_percent(&w).filter(|_| explicit_set || bare_volume) {
+        if let Some(level) =
+            extract_target_percent(&w).filter(|_| explicit_set || bare_volume)
+        {
             return Intent::VolumeSet(level.min(100));
         }
         if (explicit_set || bare_volume)
@@ -1918,6 +1919,15 @@ mod tests {
         assert_eq!(p("turunkan volume ke 30%"), Intent::VolumeSet(30));
         assert_eq!(p("atur volume 50 persen"), Intent::VolumeSet(50));
         assert_eq!(p("set volume to 40%"), Intent::VolumeSet(40));
+        assert_eq!(p("set volume 60 percent"), Intent::VolumeSet(60));
+        assert_eq!(
+            p("raise volume from 20 to 60 percent"),
+            Intent::VolumeSet(60)
+        );
+        assert_eq!(
+            p("naikkan volume dari 20 ke 60 persen"),
+            Intent::VolumeSet(60)
+        );
         assert_eq!(p("volume 60%"), Intent::VolumeSet(60));
         assert_eq!(p("volume maksimal"), Intent::VolumeSet(100));
         assert_eq!(p("naikkan volume ke maksimal"), Intent::VolumeSet(100));
@@ -2173,9 +2183,19 @@ mod tests {
         assert_eq!(p("set timer 0 minutes"), Intent::Unknown);
         assert_eq!(p("set alarm 7:60 am"), Intent::Unknown);
         assert_eq!(p("pasang alarm jam 07.60"), Intent::Unknown);
-        assert_eq!(p("matikan alarmnya"), Intent::CancelAlarm(None));
-        assert_eq!(p("hentikan alarm"), Intent::CancelAlarm(None));
-        assert_eq!(p("stop alarm"), Intent::CancelAlarm(None));
+        assert_eq!(p("matikan alarmnya"), Intent::StopAlarmRing);
+        assert_eq!(p("hentikan alarm"), Intent::StopAlarmRing);
+        assert_eq!(p("stop alarm"), Intent::StopAlarmRing);
+        assert_eq!(p("silence the alarm"), Intent::StopAlarmRing);
+        assert_eq!(p("matikan semua alarm"), Intent::CancelAlarm(None));
+        assert_eq!(
+            p("hapus alarm untuk berhenti"),
+            Intent::CancelAlarm(Some("berhenti".into()))
+        );
+        assert_eq!(
+            p("cancel alarm for the meeting"),
+            Intent::CancelAlarm(Some("the meeting".into()))
+        );
         assert_eq!(p("jam berapa sekarang"), Intent::Time);
     }
 

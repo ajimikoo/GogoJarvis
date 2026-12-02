@@ -739,6 +739,7 @@ struct View {
     pomo_quote_seq: usize,
     inline_vol: Option<(u8, bool, Instant)>,
     lyric_track_key: String,
+    lyric_prev_idx: Option<usize>,
     lyric_line_idx: Option<usize>,
     lyric_prev_cur: Option<String>,
     lyric_prev_next: Option<String>,
@@ -1048,6 +1049,7 @@ fn run() -> Result<()> {
             pomo_quote_seq: 0,
             inline_vol: None,
             lyric_track_key: String::new(),
+            lyric_prev_idx: None,
             lyric_line_idx: None,
             lyric_prev_cur: None,
             lyric_prev_next: None,
@@ -2885,11 +2887,13 @@ impl View {
         };
         self.pressed_notify_close = self.pressed_notify_id.is_some()
             && self.hit_test(x, ly) == Some(HitAction::NotifyClose);
-        self.pressed_alarm_id = if self.scene.mode == Mode::Alarm && inside_main {
-            self.painted_alarm_id
-        } else {
-            None
-        };
+        self.pressed_alarm_id =
+            if self.scene.mode == Mode::Alarm && self.hit_test(x, ly) == Some(HitAction::AlarmStop)
+            {
+                self.painted_alarm_id
+            } else {
+                None
+            };
         self.pressed_update = self.scene.mode == Mode::UpdateCard && inside;
     }
 
@@ -2906,7 +2910,7 @@ impl View {
         if self.scene.mode == Mode::Alarm {
             if let Some(id) = pressed_alarm
                 .filter(|&id| Some(id) == self.painted_alarm_id)
-                .filter(|_| self.is_inside_main(x, ly))
+                .filter(|_| action == Some(HitAction::AlarmStop))
             {
                 overlay::stop_alarm_ringing(id);
             }
@@ -3485,7 +3489,9 @@ impl View {
                 .lyrics
                 .as_ref()
                 .and_then(|l| crate::lyrics::active_window_indexed(&l.lines, pos))
-                .map(|(idx, _, cur, next)| (idx, cur.to_string(), next.map(str::to_string)))
+                .map(|(idx, _, cur, next)| {
+                    (idx, cur.to_string(), next.map(|(_, t)| t.to_string()))
+                })
         };
         let (next_idx, cur_line, next_line) = match active {
             Some((idx, cur, next)) => (Some(idx), Some(cur), next),
@@ -3493,6 +3499,7 @@ impl View {
         };
         if track_key != self.lyric_track_key {
             self.lyric_track_key = track_key;
+            self.lyric_prev_idx = None;
             self.lyric_line_idx = next_idx;
             self.lyric_prev_cur = None;
             self.lyric_prev_next = None;
@@ -3505,6 +3512,7 @@ impl View {
                 (Some(old), Some(new)) if new < old => -1.0,
                 _ => 1.0,
             };
+            self.lyric_prev_idx = self.lyric_line_idx;
             self.lyric_prev_cur = self.lyric_cur_cached.take();
             self.lyric_prev_next = self.lyric_next_cached.take();
             self.lyric_line_idx = next_idx;
@@ -3618,7 +3626,7 @@ impl View {
                 g.draw_scene(
                     &mut previous.scene,
                     frame,
-                    (None, None),
+                    (None, None, None),
                     &self.output_devices,
                     &mut ignored,
                 )?;
@@ -3627,6 +3635,7 @@ impl View {
                 &mut self.scene,
                 frame,
                 (
+                    self.lyric_prev_idx,
                     self.lyric_prev_cur.as_deref(),
                     self.lyric_prev_next.as_deref(),
                 ),
@@ -3758,12 +3767,15 @@ impl Scene {
     }
 }
 
+type LyricWindow<'a> = (usize, Option<&'a str>, &'a str, Option<(usize, &'a str)>);
+type PrevLyrics<'a> = (Option<usize>, Option<&'a str>, Option<&'a str>);
+
 impl Gfx {
     fn draw_scene(
         &mut self,
         scene: &mut Scene,
         frame: SceneFrame,
-        prev_lyrics: (Option<&str>, Option<&str>),
+        prev_lyrics: PrevLyrics<'_>,
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
@@ -3783,7 +3795,7 @@ impl Gfx {
                 .model
                 .lyrics
                 .as_ref()
-                .and_then(|l| crate::lyrics::active_window(&l.lines, frame.media_position))
+                .and_then(|l| crate::lyrics::active_window_indexed(&l.lines, frame.media_position))
         });
         let mut mini_metrics = None;
         if let Some(media) = media {
@@ -3793,7 +3805,7 @@ impl Gfx {
                 let show_batt = frame.battery.filter(|_| scene.model.battery).is_some();
                 mini_metrics = Some(self.prepare_mini_metrics(
                     media,
-                    lyric_win.map(|(_, cur, _)| cur),
+                    lyric_win.map(|(_, _, cur, _)| cur),
                     scene.model.clock,
                     frame.clock_now,
                     show_batt,
@@ -3948,7 +3960,7 @@ impl Gfx {
             Mode::Mini | Mode::Player => {
                 let media = media.expect("media").clone();
                 let has_lyrics = lyrics_active && scene.model.lyrics.is_some();
-                let (prev_lyric, prev_next_lyric) = prev_lyrics;
+                let (prev_lyric_idx, prev_lyric, prev_next_lyric) = prev_lyrics;
                 if reveal < 1.0 {
                     let (mini_w, mini_right) = mini_metrics.expect("ukuran mini");
                     let live_mini_w = if scene.mode == Mode::Mini {
@@ -3966,7 +3978,7 @@ impl Gfx {
                         live_mini_w,
                         mini_right,
                         (
-                            lyric_win.map(|(_, cur, _)| cur),
+                            lyric_win.map(|(_, _, cur, _)| cur),
                             prev_lyric,
                             frame.lyric_ease,
                             frame.lyric_dir,
@@ -3992,7 +4004,7 @@ impl Gfx {
                         frame,
                         has_lyrics,
                         lyric_win,
-                        (prev_lyric, prev_next_lyric),
+                        (prev_lyric_idx, prev_lyric, prev_next_lyric),
                         output_devices,
                         hit,
                     )?;
@@ -8431,8 +8443,8 @@ impl Painter<'_> {
         np: &NowPlaying,
         frame: SceneFrame,
         has_lyrics: bool,
-        lyric_win: Option<(Option<&str>, &str, Option<&str>)>,
-        prev_lyrics: (Option<&str>, Option<&str>),
+        lyric_win: Option<LyricWindow<'_>>,
+        prev_lyrics: PrevLyrics<'_>,
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<()> {
@@ -8803,7 +8815,7 @@ impl Painter<'_> {
             let lw = (x1 - x0 - pad * 2.0).max(40.0);
             let ease = frame.lyric_ease;
             let dir = frame.lyric_dir;
-            let (prev_lyric, prev_next_lyric) = prev_lyrics;
+            let (prev_idx, prev_lyric, prev_next_lyric) = prev_lyrics;
             // SAFETY: klip panel lirik agar animasi geser naik/turun ala Apple Music tetap bersih.
             unsafe {
                 self.dc.PushAxisAlignedClip(
@@ -8841,7 +8853,7 @@ impl Painter<'_> {
                             )?;
                         }
                     }
-                    if let Some((_prev, cur, next)) = lyric_win {
+                    if let Some((_idx, _prev, cur, next)) = lyric_win {
                         let cur_alpha = if ease < 1.0 && prev_lyric.is_none() {
                             0.98 * ease
                         } else {
@@ -8855,7 +8867,7 @@ impl Painter<'_> {
                             WHITE,
                             cur_alpha,
                         )?;
-                        if let Some(n_txt) = next {
+                        if let Some((_n_idx, n_txt)) = next {
                             let nt =
                                 self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                             self.draw_text(
@@ -8891,7 +8903,22 @@ impl Painter<'_> {
                     }
                 } else {
                     // Seek mundur: baris meluncur halus ke bawah.
+                    let new_next_idx = lyric_win.and_then(|(_, _, _, next)| next.map(|(i, _)| i));
+                    let prev_became_next = prev_idx.is_some() && prev_idx == new_next_idx;
                     if ease < 1.0 {
+                        if !prev_became_next {
+                            if let Some(prev) = prev_lyric {
+                                let pt =
+                                    self.text(prev, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                                self.draw_text(
+                                    &pt,
+                                    x0 + (PLAYER_WIDTH - pt.w) / 2.0,
+                                    next_y + 10.0 + 18.0 * ease,
+                                    WHITE,
+                                    0.98 * (1.0 - ease),
+                                )?;
+                            }
+                        }
                         if let Some(pn) = prev_next_lyric {
                             let pnt = self.text(pn, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                             self.draw_text(
@@ -8903,7 +8930,7 @@ impl Painter<'_> {
                             )?;
                         }
                     }
-                    if let Some((_prev, cur, next)) = lyric_win {
+                    if let Some((_idx, _prev, cur, next)) = lyric_win {
                         let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                         self.draw_text(
                             &ct,
@@ -8912,8 +8939,8 @@ impl Painter<'_> {
                             WHITE,
                             0.98 * ease,
                         )?;
-                        if let Some(n_txt) = next {
-                            let next_alpha = if ease < 1.0 && prev_lyric == Some(n_txt) {
+                        if let Some((n_idx, n_txt)) = next {
+                            let next_alpha = if ease < 1.0 && prev_idx == Some(n_idx) {
                                 0.98 - 0.53 * ease
                             } else {
                                 0.45 * ease

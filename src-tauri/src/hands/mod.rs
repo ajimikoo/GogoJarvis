@@ -144,18 +144,13 @@ pub fn handle(
     alive: &dyn Fn() -> bool,
 ) -> Outcome {
     let mut intent = intent::parse(text, &settings.commands);
-    let mentions_all = intent::normalize(text)
-        .split_whitespace()
-        .any(|w| matches!(w, "semua" | "all"));
     if pending.is_none()
-        && ((matches!(&intent, Intent::CancelAlarm(None)) && !mentions_all)
-            || is_bare_alarm_stop(text))
+        && is_bare_alarm_stop(text)
         && (crate::alarm::stop_ringing() || crate::alarm::take_recently_stopped())
     {
         let l = Lang(settings.language == "en");
         return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm");
     }
-    crate::alarm::clear_recently_stopped();
 
     // Perintah majemuk: "buka Spotify dan putar musik" → dua langkah. Kalau ada langkah
     // yang tidak dikenal, seluruh kalimat dianggap tidak dikenal (bukan digabung jadi
@@ -196,9 +191,14 @@ pub fn handle(
                     intent = Intent::Unknown;
                 }
             }
-            Some(CompoundPlan::All(steps)) => return run_steps(steps, settings, alive),
+            Some(CompoundPlan::All(steps)) => {
+                let out = run_steps(steps, settings, alive);
+                crate::alarm::clear_recently_stopped();
+                return out;
+            }
             Some(CompoundPlan::Mixed { local, remainder }) if !keep_single => {
                 let mut out = run_steps(local, settings, alive);
+                crate::alarm::clear_recently_stopped();
                 if out.confirm.is_none() && out.after.is_none() {
                     out.remainder = Some(remainder);
                 }
@@ -206,6 +206,10 @@ pub fn handle(
             }
             Some(CompoundPlan::Mixed { .. }) | None => {}
         }
+    }
+
+    if !matches!(intent, Intent::StopAlarmRing) {
+        crate::alarm::clear_recently_stopped();
     }
 
     if !alive() {
@@ -697,6 +701,7 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
         }
         Intent::ListAlarms => list_alarms(l),
         Intent::CancelAlarm(filter) => cancel_alarms(filter.as_deref(), l),
+        Intent::StopAlarmRing => stop_alarm_ring(l),
         Intent::Type(text) if text.trim().is_empty() => {
             Outcome::say(l.t("Mau saya ketik apa?", "What should I type?"))
         }
@@ -1274,6 +1279,18 @@ fn list_alarms(l: &Lang) -> Outcome {
     Outcome::say(reply).with_action("Alarm")
 }
 
+fn stop_alarm_ring(l: &Lang) -> Outcome {
+    if crate::alarm::stop_ringing() || crate::alarm::take_recently_stopped() {
+        Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm")
+    } else {
+        Outcome::say(l.t(
+            "Tidak ada alarm yang sedang berbunyi.",
+            "No alarm is currently ringing.",
+        ))
+        .with_action("Alarm")
+    }
+}
+
 fn cancel_alarms(filter: Option<&str>, l: &Lang) -> Outcome {
     let stopped = filter.is_none() && crate::alarm::stop_ringing();
     let n = match crate::alarm::cancel(filter) {
@@ -1566,5 +1583,20 @@ mod tests {
         let ask = handle("kirim pesan ke Alvin", &s, None, &|| true);
         assert!(ask.reply.contains("Alvin"));
         assert!(ask.reply.contains("Pesan apa"));
+    }
+
+    #[test]
+    fn stop_alarm_ring_does_not_touch_scheduled_alarms() {
+        let s = Settings::default();
+        crate::alarm::clear_recently_stopped();
+
+        let single = handle("matikan alarmnya", &s, None, &|| true);
+        assert!(!single.unknown);
+        assert_eq!(single.action.as_deref(), Some("Alarm"));
+        assert!(single.reply.contains("sedang berbunyi"));
+
+        let combo = handle("matikan alarmnya dan cek alarm", &s, None, &|| true);
+        assert!(!combo.unknown);
+        assert!(combo.reply.contains("sedang berbunyi"));
     }
 }

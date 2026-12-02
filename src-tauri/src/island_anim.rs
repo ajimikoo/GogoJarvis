@@ -95,10 +95,21 @@ impl Smooth {
     ) -> bool {
         let dt = dt.min(0.05);
         let x = self.value - self.target;
-        let v = self.vel;
+        if x.abs() < f32::EPSILON {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        // Jika target baru berada di arah berlawanan atau laju lama bakal melompati target, jangan overshoot.
+        let v = if x * self.vel > 0.0 { 0.0 } else { self.vel };
         let e = (-omega * dt).exp();
         let next_x = (x + (v + omega * x) * dt) * e;
         let next_v = (v - (v + omega * x) * omega * dt) * e;
+        if next_x == 0.0 || (x > 0.0) != (next_x > 0.0) {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
         self.value = self.target + next_x;
         self.vel = next_v;
         if next_x.abs() < pos_tol && next_v.abs() < vel_tol {
@@ -1379,6 +1390,26 @@ mod tests {
             assert!(frames < 120, "animasi lebar lirik tidak selesai");
         }
         assert_eq!(w.value, 200.0);
+
+        // Saat target berubah di tengah penyusutan (mis. seek ke baris sedang), tetap tidak overshoot.
+        let mut retarget = Smooth::new(540.0);
+        retarget.target = 200.0;
+        for _ in 0..6 {
+            assert!(retarget.step_critically_damped(
+                1.0 / 60.0,
+                MINI_LYRIC_WIDTH_OMEGA,
+                0.25,
+                0.6
+            ));
+        }
+        retarget.target = 420.0;
+        let mut r_frames = 0;
+        while retarget.step_critically_damped(1.0 / 60.0, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6) {
+            r_frames += 1;
+            assert!(retarget.value >= 420.0, "overshoot retarget ke {}", retarget.value);
+            assert!(r_frames < 120, "animasi retarget tidak selesai");
+        }
+        assert_eq!(retarget.value, 420.0);
 
         assert_eq!(lyric_curve(0.0), 0.0);
         assert_eq!(lyric_curve(1.0), 1.0);

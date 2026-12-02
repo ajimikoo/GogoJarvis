@@ -184,7 +184,9 @@ pub fn talk_from_island(app: &AppHandle) {
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
 pub fn listening(app: &AppHandle, heard: &str) {
-    crate::alarm::stop_ringing();
+    if heard.is_empty() {
+        crate::alarm::stop_ringing();
+    }
     let assistant = app.state::<Assistant>();
     assistant.dictating.store(false, Ordering::SeqCst);
     assistant.next_generation();

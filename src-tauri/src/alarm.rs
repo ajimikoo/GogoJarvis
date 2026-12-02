@@ -9,8 +9,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeZone, Timelike};
@@ -25,58 +24,125 @@ pub const RING_REPEATS: usize = 5;
 const RING_PAUSE: Duration = Duration::from_millis(1200);
 const RECENT_STOP_WINDOW: Duration = Duration::from_secs(12);
 
-static RING_GEN: AtomicU64 = AtomicU64::new(0);
-static RINGING: AtomicBool = AtomicBool::new(false);
-static LAST_STOPPED_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+#[derive(Default)]
+struct RingState {
+    gen: u64,
+    active: bool,
+    queued: Option<RingJob>,
+    last_stopped: Option<Instant>,
+}
 
-fn last_stopped() -> &'static Mutex<Option<Instant>> {
-    LAST_STOPPED_AT.get_or_init(|| Mutex::new(None))
+struct RingJob {
+    gen: u64,
+    title: String,
+    body: String,
+}
+
+struct RingCtrl {
+    mu: Mutex<RingState>,
+    cv: Condvar,
+}
+
+static RING_CTRL: OnceLock<RingCtrl> = OnceLock::new();
+
+fn ring_ctrl() -> &'static RingCtrl {
+    RING_CTRL.get_or_init(|| RingCtrl {
+        mu: Mutex::new(RingState::default()),
+        cv: Condvar::new(),
+    })
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn is_ringing() -> bool {
-    RINGING.load(Ordering::SeqCst)
+    ring_ctrl()
+        .mu
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .active
 }
 
 /// Hentikan bunyi alarm yang sedang berlangsung (dari barge-in, pintasan, atau perintah suara).
 /// Mengembalikan `true` bila saat itu ada alarm yang sedang berbunyi.
 pub fn stop_ringing() -> bool {
-    RING_GEN.fetch_add(1, Ordering::SeqCst);
-    let was_ringing = RINGING.swap(false, Ordering::SeqCst);
-    crate::overlay::set_alarm_ringing(None);
-    if was_ringing {
-        *last_stopped().lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        log::info!("alarm dihentikan pengguna");
-    }
-    was_ringing
+    stop_ringing_if(None)
 }
 
 /// Hentikan hanya bila sesi bunyi aktif masih ber-ID `id` (mencegah klik terlambat menutup
 /// alarm berikutnya yang kebetulan berbunyi).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn stop_ringing_id(id: u64) -> bool {
-    if RINGING.load(Ordering::SeqCst) && RING_GEN.load(Ordering::SeqCst) == id {
-        stop_ringing()
-    } else {
-        false
+    stop_ringing_if(Some(id))
+}
+
+fn stop_ringing_if(expected_id: Option<u64>) -> bool {
+    let mut guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+    if expected_id.is_some_and(|id| !guard.active || guard.gen != id) {
+        return false;
     }
+    guard.gen = guard.gen.saturating_add(1);
+    let was_ringing = guard.active;
+    guard.active = false;
+    guard.queued = None;
+    if was_ringing {
+        guard.last_stopped = Some(Instant::now());
+    }
+    crate::overlay::set_alarm_ringing(None);
+    ring_ctrl().cv.notify_all();
+    drop(guard);
+    if was_ringing {
+        log::info!("alarm dihentikan pengguna");
+    }
+    was_ringing
 }
 
 /// True sekali bila pengguna baru saja memotong bunyi alarm (via wake word/pintasan)
 /// dan langsung mengucapkan "berhenti" / "matikan alarm".
 pub fn take_recently_stopped() -> bool {
-    let mut guard = last_stopped().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
     guard
+        .last_stopped
         .take()
         .is_some_and(|at| at.elapsed() < RECENT_STOP_WINDOW)
 }
 
 pub fn clear_recently_stopped() {
-    *last_stopped().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    ring_ctrl()
+        .mu
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .last_stopped = None;
 }
 
 fn ring_alive(gen: u64) -> bool {
-    RINGING.load(Ordering::SeqCst) && RING_GEN.load(Ordering::SeqCst) == gen
+    let guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+    guard.active && guard.gen == gen
+}
+
+fn enqueue_ring_job(title: String, body: String) -> u64 {
+    let mut guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+    guard.gen = guard.gen.saturating_add(1);
+    let gen = guard.gen;
+    guard.active = true;
+    guard.last_stopped = None;
+    guard.queued = Some(RingJob { gen, title, body });
+    ring_ctrl().cv.notify_all();
+    gen
+}
+
+fn publish_ringing_card(gen: u64, title: &str, body: &str, en: bool, attempt: u8) -> bool {
+    let guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.active || guard.gen != gen {
+        return false;
+    }
+    crate::overlay::set_alarm_ringing(Some(crate::overlay::AlarmRinging {
+        id: gen,
+        title: title.to_string(),
+        body: body.to_string(),
+        en,
+        attempt,
+        total: RING_REPEATS as u8,
+    }));
+    true
 }
 
 fn sleep_while_alive(dur: Duration, alive: &impl Fn() -> bool) -> bool {
@@ -97,8 +163,9 @@ struct RingGuard {
 
 impl Drop for RingGuard {
     fn drop(&mut self) {
-        if RING_GEN.load(Ordering::SeqCst) == self.gen {
-            RINGING.store(false, Ordering::SeqCst);
+        let mut guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.active && guard.gen == self.gen {
+            guard.active = false;
             crate::overlay::set_alarm_ringing(None);
         }
     }
@@ -461,108 +528,120 @@ fn take_due(now: i64) -> Vec<Alarm> {
 }
 
 /// Mulai pemantau alarm di latar belakang.
-/// Setiap alarm yang jatuh tempo diulang hingga `RING_REPEATS` (5×) atau hingga dihentikan pengguna.
+/// Pemantauan jadwal dipisahkan dari pemutaran ulang 5× agar alarm berikutnya tidak tertunda.
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
-    let app = app.clone();
     // Alarm dari alarms.json yang sudah dekat langsung tampil di pulau.
     {
         let s = store().lock().unwrap_or_else(|e| e.into_inner());
         notify(&s.alarms, &s.paused);
     }
+
+    let ring_app = app.clone();
     std::thread::Builder::new()
-        .name("jarvis-alarm".into())
+        .name("jarvis-alarm-ring".into())
         .spawn(move || loop {
-            let due = take_due(Local::now().timestamp());
-            if due.is_empty() {
-                // Alarm jauh baru masuk jendela satu jam: tampilkan di pulau (sekali per menit cukup).
-                if Local::now().second() == 0 {
-                    // Dipegang kuncinya supaya tidak menimpa hasil batal/tambah yang bersamaan.
-                    let s = store().lock().unwrap_or_else(|e| e.into_inner());
-                    crate::overlay::set_timer(island_timer_with_paused(
-                        &s.alarms,
-                        &s.paused,
-                        Local::now().timestamp(),
-                    ));
+            let job = {
+                let mut guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+                while guard.queued.is_none() {
+                    guard = ring_ctrl()
+                        .cv
+                        .wait(guard)
+                        .unwrap_or_else(|e| e.into_inner());
                 }
-                std::thread::sleep(Duration::from_secs(1));
-                continue;
-            }
-            let s = app.state::<SettingsStore>().get();
-            let en = s.language == "en";
-            let first_clock = format_clock(due[0].fire_at, en);
-            let title = if due.len() == 1 {
-                let lbl = due[0].label.trim();
-                if lbl.is_empty() {
-                    format!("Alarm {first_clock}")
-                } else {
-                    format!("Alarm {first_clock} · {lbl}")
-                }
-            } else if en {
-                format!("{} Alarms · {first_clock}", due.len())
-            } else {
-                format!("{} Alarm · {first_clock}", due.len())
+                guard.queued.take()
             };
-            let msgs: Vec<String> = due
-                .into_iter()
-                .map(|a| {
-                    let clock = format_clock(a.fire_at, en);
-                    if a.label.is_empty() {
-                        if en {
-                            format!("Alarm for {clock}!")
-                        } else {
-                            format!("Alarm jam {clock} berbunyi!")
-                        }
-                    } else if en {
-                        format!("Alarm for {clock}: {}!", a.label)
-                    } else {
-                        format!("Alarm jam {clock}: {}!", a.label)
-                    }
-                })
-                .collect();
-            let combined = msgs.join(" ");
-            log::info!("alarm berbunyi: {combined}");
-
-            let gen = RING_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-            RINGING.store(true, Ordering::SeqCst);
-            clear_recently_stopped();
-            let _guard = RingGuard { gen };
-
+            let Some(job) = job else {
+                continue;
+            };
+            let _guard = RingGuard { gen: job.gen };
             for attempt in 1..=RING_REPEATS {
-                if !ring_alive(gen) {
+                if !ring_alive(job.gen) {
                     break;
                 }
-                let s = app.state::<SettingsStore>().get();
+                let s = ring_app.state::<SettingsStore>().get();
                 let en = s.language == "en";
-                crate::overlay::set_alarm_ringing(Some(crate::overlay::AlarmRinging {
-                    id: gen,
-                    title: title.clone(),
-                    body: combined.clone(),
-                    en,
-                    attempt: attempt as u8,
-                    total: RING_REPEATS as u8,
-                }));
+                if !publish_ringing_card(job.gen, &job.title, &job.body, en, attempt as u8) {
+                    break;
+                }
                 crate::voice::play_alarm_ringtone_until(
-                    &app,
+                    &ring_app,
                     &s.alarm_ringtone,
                     &s.alarm_custom_tones,
                     6,
                     false,
-                    || ring_alive(gen),
+                    || ring_alive(job.gen),
                 );
-                if !ring_alive(gen) {
+                if !ring_alive(job.gen) {
                     break;
                 }
-                if let Err(e) = crate::voice::speak(&app, &combined, || ring_alive(gen)) {
+                if let Err(e) = crate::voice::speak(&ring_app, &job.body, || ring_alive(job.gen)) {
                     log::warn!("alarm suara: {e}");
                 }
-                if !ring_alive(gen) {
+                if !ring_alive(job.gen) {
                     break;
                 }
-                if attempt < RING_REPEATS && !sleep_while_alive(RING_PAUSE, &|| ring_alive(gen)) {
+                if attempt < RING_REPEATS
+                    && !sleep_while_alive(RING_PAUSE, &|| ring_alive(job.gen))
+                {
                     break;
                 }
             }
+        })
+        .ok();
+
+    let tick_app = app.clone();
+    std::thread::Builder::new()
+        .name("jarvis-alarm".into())
+        .spawn(move || loop {
+            let due = take_due(Local::now().timestamp());
+            if !due.is_empty() {
+                let s = tick_app.state::<SettingsStore>().get();
+                let en = s.language == "en";
+                let first_clock = format_clock(due[0].fire_at, en);
+                let title = if due.len() == 1 {
+                    let lbl = due[0].label.trim();
+                    if lbl.is_empty() {
+                        format!("Alarm {first_clock}")
+                    } else {
+                        format!("Alarm {first_clock} · {lbl}")
+                    }
+                } else if en {
+                    format!("{} Alarms · {first_clock}", due.len())
+                } else {
+                    format!("{} Alarm · {first_clock}", due.len())
+                };
+                let msgs: Vec<String> = due
+                    .into_iter()
+                    .map(|a| {
+                        let clock = format_clock(a.fire_at, en);
+                        if a.label.is_empty() {
+                            if en {
+                                format!("Alarm for {clock}!")
+                            } else {
+                                format!("Alarm jam {clock} berbunyi!")
+                            }
+                        } else if en {
+                            format!("Alarm for {clock}: {}!", a.label)
+                        } else {
+                            format!("Alarm jam {clock}: {}!", a.label)
+                        }
+                    })
+                    .collect();
+                let combined = msgs.join(" ");
+                log::info!("alarm berbunyi: {combined}");
+                enqueue_ring_job(title, combined);
+            } else if Local::now().second() == 0 {
+                // Alarm jauh baru masuk jendela satu jam: tampilkan di pulau (sekali per menit cukup).
+                // Dipegang kuncinya supaya tidak menimpa hasil batal/tambah yang bersamaan.
+                let s = store().lock().unwrap_or_else(|e| e.into_inner());
+                crate::overlay::set_timer(island_timer_with_paused(
+                    &s.alarms,
+                    &s.paused,
+                    Local::now().timestamp(),
+                ));
+            }
+            std::thread::sleep(Duration::from_secs(1));
         })
         .ok();
 }
@@ -646,18 +725,39 @@ mod tests {
         assert_eq!(RING_REPEATS, 5);
         clear_recently_stopped();
 
-        let gen = RING_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-        RINGING.store(true, Ordering::SeqCst);
+        let gen = enqueue_ring_job("Alarm 07.00".into(), "Alarm jam 07.00 berbunyi!".into());
         assert!(ring_alive(gen));
         assert!(is_ringing());
+        assert!(publish_ringing_card(
+            gen,
+            "Alarm 07.00",
+            "Alarm jam 07.00 berbunyi!",
+            false,
+            1
+        ));
 
         // ID sesi lama tidak boleh menghentikan alarm baru.
         assert!(!stop_ringing_id(gen.saturating_sub(1)));
         assert!(is_ringing());
 
-        assert!(stop_ringing_id(gen));
-        assert!(!is_ringing());
+        // Alarm kedua yang masuk menggeser sesi lama sehingga kartu lama tak bisa dipublikasikan lagi.
+        let gen2 = enqueue_ring_job("Alarm 07.01".into(), "Alarm jam 07.01 berbunyi!".into());
+        assert_ne!(gen, gen2);
         assert!(!ring_alive(gen));
+        assert!(!publish_ringing_card(gen, "Alarm 07.00", "lama", false, 2));
+        assert!(!stop_ringing_id(gen));
+        assert!(ring_alive(gen2));
+
+        assert!(stop_ringing_id(gen2));
+        assert!(!is_ringing());
+        assert!(!ring_alive(gen2));
+        assert!(!publish_ringing_card(
+            gen2,
+            "Alarm 07.01",
+            "setelah stop",
+            false,
+            2
+        ));
         assert!(take_recently_stopped());
         assert!(!take_recently_stopped());
 
