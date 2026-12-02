@@ -785,6 +785,7 @@ struct View {
     pressed_notify_close: bool,
     painted_alarm_id: Option<crate::alarm::RingSessionId>,
     pressed_alarm_id: Option<crate::alarm::RingSessionId>,
+    pressed_mode: Option<Mode>,
     /// Tombol mouse ditekan di atas kartu "Update tersedia".
     pressed_update: bool,
     /// Tombol kiri ditekan di pulau (bukan di jendela lain lalu dilepas di sini).
@@ -1094,6 +1095,7 @@ fn run() -> Result<()> {
             pressed_notify_close: false,
             painted_alarm_id: None,
             pressed_alarm_id: None,
+            pressed_mode: None,
             pressed_update: false,
             pressed_here: false,
             transparent: true,
@@ -1547,6 +1549,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             view.pressed_notify_id = None;
             view.pressed_notify_close = false;
             view.pressed_alarm_id = None;
+            view.pressed_mode = None;
             view.pressed_update = false;
             view.pressed_here = false;
             view.split_hover = false;
@@ -2402,6 +2405,7 @@ impl View {
             self.pressed_notify_id = None;
             self.painted_alarm_id = None;
             self.pressed_alarm_id = None;
+            self.pressed_mode = None;
             self.outgoing.clear();
             self.schedule_delay(0, now);
             return;
@@ -2877,6 +2881,7 @@ impl View {
 
     fn press(&mut self, x: f32, y: f32) {
         self.pressed_here = true;
+        self.pressed_mode = Some(self.scene.mode);
         let ly = y - self.y.value;
         let inside_main = self.is_inside_main(x, ly);
         let inside_split = self
@@ -2905,8 +2910,9 @@ impl View {
         let pressed = self.pressed_notify_id.take();
         let pressed_close = std::mem::take(&mut self.pressed_notify_close);
         let pressed_alarm = self.pressed_alarm_id.take();
+        let pressed_mode = self.pressed_mode.take();
         let pressed_update = std::mem::take(&mut self.pressed_update);
-        if !std::mem::take(&mut self.pressed_here) {
+        if !std::mem::take(&mut self.pressed_here) || pressed_mode != Some(self.scene.mode) {
             return;
         }
         let ly = y - self.y.value;

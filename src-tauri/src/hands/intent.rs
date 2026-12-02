@@ -764,61 +764,73 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
 
 fn percent_after_marker(words: &[&str]) -> Option<u8> {
     words.iter().enumerate().rev().find_map(|(pos, &w)| {
-        matches!(w, "ke" | "to")
-            .then(|| extract_percent(&words[pos + 1..(pos + 4).min(words.len())]))
+        if !matches!(w, "ke" | "to") {
+            return None;
+        }
+        let next = pos + 1;
+        let start = if words
+            .get(next)
+            .is_some_and(|&t| matches!(t, "sekitar" | "about" | "level"))
+        {
+            next + 1
+        } else {
+            next
+        };
+        (start < words.len())
+            .then(|| parse_percent_at(words, start))
             .flatten()
     })
 }
 
 fn extract_percent(words: &[&str]) -> Option<u8> {
-    for (i, &w) in words.iter().enumerate() {
-        let stripped = w.trim_end_matches('%');
-        if let Ok(n) = stripped.parse::<u16>() {
-            return Some(n.min(100) as u8);
-        }
-        let val = match w {
-            "nol" | "zero" => Some(0),
-            "setengah" | "half" => Some(50),
-            "seratus" | "hundred" => Some(100),
-            "sepuluh" | "ten" => Some(10),
-            "sebelas" | "eleven" => Some(11),
-            "twelve" => Some(12),
-            "thirteen" => Some(13),
-            "fourteen" => Some(14),
-            "fifteen" => Some(15),
-            "sixteen" => Some(16),
-            "seventeen" => Some(17),
-            "eighteen" => Some(18),
-            "nineteen" => Some(19),
-            "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" => {
-                let tens = match w {
-                    "twenty" => 20,
-                    "thirty" => 30,
-                    "forty" => 40,
-                    "fifty" => 50,
-                    "sixty" => 60,
-                    "seventy" => 70,
-                    "eighty" => 80,
-                    _ => 90,
-                };
-                let ones = words.get(i + 1).and_then(|&n| unit_word(n)).unwrap_or(0);
-                Some((tens + ones).min(100))
-            }
-            _ => unit_word(w).map(|u| match words.get(i + 1).copied() {
-                Some("belas") => 10 + u,
-                Some("puluh") => {
-                    let ones = words.get(i + 2).and_then(|&n| unit_word(n)).unwrap_or(0);
-                    (u * 10 + ones).min(100)
-                }
-                Some("ratus" | "hundred") => 100,
-                _ => u,
-            }),
-        };
-        if let Some(n) = val {
-            return Some(n.min(100));
-        }
+    (0..words.len()).find_map(|i| parse_percent_at(words, i))
+}
+
+fn parse_percent_at(words: &[&str], i: usize) -> Option<u8> {
+    let w = *words.get(i)?;
+    let stripped = w.trim_end_matches('%');
+    if let Ok(n) = stripped.parse::<u16>() {
+        return Some(n.min(100) as u8);
     }
-    None
+    let val = match w {
+        "nol" | "zero" => Some(0),
+        "setengah" | "half" => Some(50),
+        "seratus" | "hundred" => Some(100),
+        "sepuluh" | "ten" => Some(10),
+        "sebelas" | "eleven" => Some(11),
+        "twelve" => Some(12),
+        "thirteen" => Some(13),
+        "fourteen" => Some(14),
+        "fifteen" => Some(15),
+        "sixteen" => Some(16),
+        "seventeen" => Some(17),
+        "eighteen" => Some(18),
+        "nineteen" => Some(19),
+        "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" => {
+            let tens = match w {
+                "twenty" => 20,
+                "thirty" => 30,
+                "forty" => 40,
+                "fifty" => 50,
+                "sixty" => 60,
+                "seventy" => 70,
+                "eighty" => 80,
+                _ => 90,
+            };
+            let ones = words.get(i + 1).and_then(|&n| unit_word(n)).unwrap_or(0);
+            Some((tens + ones).min(100))
+        }
+        _ => unit_word(w).map(|u| match words.get(i + 1).copied() {
+            Some("belas") => 10 + u,
+            Some("puluh") => {
+                let ones = words.get(i + 2).and_then(|&n| unit_word(n)).unwrap_or(0);
+                (u * 10 + ones).min(100)
+            }
+            Some("ratus" | "hundred") => 100,
+            _ => u,
+        }),
+    };
+    val.map(|n| n.min(100))
 }
 
 /// Perubahan volume bawaan (persen) bila pengguna tidak menyebut angka.
@@ -1105,12 +1117,21 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         ];
         let mentions_all = has_any(time_words, &["semua", "all"]);
         let first_noun = time_words.iter().position(|w| alarm_nouns.contains(w));
+        let has_leading_verb = first_noun.is_some_and(|n| {
+            time_words[..n]
+                .iter()
+                .any(|w| cancel_verbs.contains(w) || stop_ring_verbs.contains(w))
+        });
         let mut rest: Vec<&str> = Vec::new();
         for (i, &w) in time_words.iter().enumerate() {
             let before_or_at_noun = first_noun.map_or(true, |n| i <= n);
             let next_is_alarm = time_words
                 .get(i + 1)
                 .is_some_and(|n| alarm_nouns.contains(n));
+            let skip_ring_tail = !before_or_at_noun
+                && (!has_cancel || mentions_all)
+                && (ring_modifiers.contains(&w)
+                    || (!has_cancel && !has_leading_verb && stop_ring_verbs.contains(&w)));
             if alarm_nouns.contains(&w)
                 || common_fillers.contains(&w)
                 || (w == "the" && next_is_alarm)
@@ -1118,9 +1139,7 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
                     && (prefix_fillers.contains(&w)
                         || cancel_verbs.contains(&w)
                         || stop_ring_verbs.contains(&w)))
-                || (!before_or_at_noun
-                    && (!has_cancel || mentions_all)
-                    && ring_modifiers.contains(&w))
+                || skip_ring_tail
             {
                 continue;
             }
@@ -1949,6 +1968,14 @@ mod tests {
             Intent::VolumeSet(60)
         );
         assert_eq!(
+            p("raise volume to 60 percent to answer two calls"),
+            Intent::VolumeSet(60)
+        );
+        assert_eq!(
+            p("set volume to twenty five percent"),
+            Intent::VolumeSet(25)
+        );
+        assert_eq!(
             p("raise volume 20 to avoid missing calls"),
             Intent::VolumeUp(20)
         );
@@ -2216,6 +2243,8 @@ mod tests {
         assert_eq!(p("stop alarm"), Intent::StopAlarmRing);
         assert_eq!(p("silence the alarm"), Intent::StopAlarmRing);
         assert_eq!(p("silence the alarm now"), Intent::StopAlarmRing);
+        assert_eq!(p("alarmnya matikan"), Intent::StopAlarmRing);
+        assert_eq!(p("alarmnya matikan sekarang"), Intent::StopAlarmRing);
         assert_eq!(p("matikan semua alarm"), Intent::CancelAlarm(None));
         assert_eq!(
             p("batalkan semua alarm sekarang"),

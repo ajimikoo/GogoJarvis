@@ -33,6 +33,8 @@ struct RingState {
     gen: u64,
     active: bool,
     pending_due: Vec<Alarm>,
+    /// Batch yang sudah diambil worker, namun pemutaran percobaan ke-1 belum dimulai.
+    unstarted_due: Option<(u64, Vec<Alarm>)>,
     last_stopped: Option<Instant>,
 }
 
@@ -54,10 +56,11 @@ impl RingCtrl {
     }
 
     fn publish_if_alive(&self, id: RingSessionId, publish: impl FnOnce()) -> bool {
-        let guard = self.mu.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.mu.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.active || guard.gen != id.0 {
             return false;
         }
+        guard.unstarted_due = None;
         publish();
         true
     }
@@ -68,7 +71,14 @@ impl RingCtrl {
         let id = RingSessionId(guard.gen);
         guard.active = true;
         guard.last_stopped = None;
-        guard.pending_due.extend(due);
+        let mut merged = guard
+            .unstarted_due
+            .take()
+            .map(|(_, prev)| prev)
+            .unwrap_or_default();
+        merged.append(&mut guard.pending_due);
+        merged.extend(due);
+        guard.pending_due = merged;
         self.cv.notify_all();
         id
     }
@@ -79,6 +89,7 @@ impl RingCtrl {
             guard = self.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
         let due = std::mem::take(&mut guard.pending_due);
+        guard.unstarted_due = Some((guard.gen, due.clone()));
         Some((RingSessionId(guard.gen), due))
     }
 
@@ -91,6 +102,7 @@ impl RingCtrl {
         let was_ringing = guard.active;
         guard.active = false;
         guard.pending_due.clear();
+        guard.unstarted_due = None;
         if was_ringing {
             guard.last_stopped = Some(Instant::now());
         }
@@ -110,6 +122,7 @@ impl RingCtrl {
             guard.gen = guard.gen.saturating_add(1);
             guard.active = false;
             guard.pending_due.clear();
+            guard.unstarted_due = None;
             guard.last_stopped = None;
             on_clear();
             self.cv.notify_all();
@@ -227,6 +240,13 @@ struct RingGuard {
 impl Drop for RingGuard {
     fn drop(&mut self) {
         let mut guard = ring_ctrl().mu.lock().unwrap_or_else(|e| e.into_inner());
+        if guard
+            .unstarted_due
+            .as_ref()
+            .is_some_and(|(g, _)| *g == self.id.0)
+        {
+            guard.unstarted_due = None;
+        }
         if guard.active && guard.gen == self.id.0 {
             guard.active = false;
             crate::overlay::set_alarm_ringing(None);
@@ -796,7 +816,18 @@ mod tests {
             created_at: 900,
         };
 
-        let gen = ctrl.enqueue_due(vec![alarm_b.clone()]);
+        // Alarm yang sudah diambil worker tapi belum sempat mulai diputar ikut terbawa ke batch baru.
+        let taken_early = ctrl.enqueue_due(vec![alarm_b.clone()]);
+        let (early_id, early_batch) = ctrl.take_pending_due().unwrap();
+        assert_eq!(early_id, taken_early);
+        assert_eq!(early_batch.len(), 1);
+        let gen = ctrl.enqueue_due(vec![alarm_c.clone()]);
+        let (taken_id, batch) = ctrl.take_pending_due().unwrap();
+        assert_eq!(taken_id, gen);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].label, "B");
+        assert_eq!(batch[1].label, "C");
+
         assert!(ctrl.alive(gen));
         assert!(ctrl.is_active());
         assert!(ctrl.publish_if_alive(gen, || {}));
@@ -805,17 +836,16 @@ mod tests {
         assert!(!ctrl.stop_if(Some(RingSessionId(gen.0.saturating_sub(1))), || {}));
         assert!(ctrl.is_active());
 
-        // Alarm C yang datang menyusul tetap menggabungkan B + C sampai diambil worker.
+        // Alarm baru setelah pemutaran dimulai menggantikan sesi lama tanpa membawa alarm yang sudah diputar.
         let gen2 = ctrl.enqueue_due(vec![alarm_c]);
         assert_ne!(gen, gen2);
         assert!(!ctrl.alive(gen));
         assert!(!ctrl.publish_if_alive(gen, || {}));
         assert!(!ctrl.stop_if(Some(gen), || {}));
         assert!(ctrl.alive(gen2));
-
-        let (taken_id, batch) = ctrl.take_pending_due().unwrap();
-        assert_eq!(taken_id, gen2);
-        assert_eq!(batch.len(), 2);
+        let (taken2, batch2) = ctrl.take_pending_due().unwrap();
+        assert_eq!(taken2, gen2);
+        assert_eq!(batch2.len(), 1);
 
         // Wake word memotong lalu suara menyusul dalam satu penguncian atomik.
         assert!(ctrl.stop_if(Some(gen2), || {}));

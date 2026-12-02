@@ -705,6 +705,8 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
             )
         {
             mode
+        } else if m.alarm_ringing.is_some() {
+            Mode::Alarm
         } else {
             Mode::CollapsedLine
         }
@@ -1374,6 +1376,12 @@ mod tests {
             mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
             Mode::Alarm
         );
+        m.assistant = AssistantState::Thinking;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
+            Mode::Alarm
+        );
+        m.assistant = AssistantState::Idle;
         m.visibility = IslandVisibility::HideOnApp;
         assert_eq!(
             mode_with_hints(&m, UiHints::default(), WindowMode::Fullscreen),
