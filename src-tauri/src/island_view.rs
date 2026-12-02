@@ -8839,7 +8839,19 @@ fn classify_system_notify_icon(
             "tws",
         ],
     ) {
-        let connected = has_any_phrase(&text, &["terhubung", "connected", "tersambung", "siap"]);
+        let disconnected = has_any_phrase(
+            &text,
+            &[
+                "disconnected",
+                "tidak terhubung",
+                "tak terhubung",
+                "terputus",
+                "terlepas",
+                "not connected",
+            ],
+        );
+        let connected = !disconnected
+            && has_any_phrase(&text, &["terhubung", "connected", "tersambung", "siap"]);
         return Some(SystemNotifyIcon::Headset { connected });
     }
     if id.contains("usb")
@@ -9087,6 +9099,24 @@ mod interaction_tests {
                 "Headset terhubung"
             ),
             Some(SystemNotifyIcon::Headset { connected: true })
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Bthprops",
+                "Windows",
+                "Headset Bluetooth",
+                "Headset tidak terhubung"
+            ),
+            Some(SystemNotifyIcon::Headset { connected: false })
+        );
+        assert_eq!(
+            classify_system_notify_icon(
+                "Windows.SystemToast.Bthprops",
+                "Windows",
+                "Bluetooth Headset",
+                "Device disconnected"
+            ),
+            Some(SystemNotifyIcon::Headset { connected: false })
         );
         assert_eq!(
             classify_system_notify_icon(

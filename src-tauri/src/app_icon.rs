@@ -158,9 +158,27 @@ unsafe fn load_from_shell_item(parsing_name: &str) -> Option<Artwork> {
 }
 
 #[cfg(windows)]
+fn read_bounded_bytes(path: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).ok()?;
+    if file
+        .metadata()
+        .ok()
+        .is_some_and(|m| m.len() > max_bytes as u64)
+    {
+        return None;
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes as u64 + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() <= max_bytes).then_some(buf)
+}
+
+#[cfg(windows)]
 unsafe fn load_from_registry(app_id: &str) -> Option<Artwork> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
+    const MAX_ICON_BYTES: usize = 8 * 1024 * 1024;
     if app_id.trim().is_empty() || app_id.contains(['\\', '\0']) || app_id.contains("..") {
         return None;
     }
@@ -184,10 +202,12 @@ unsafe fn load_from_registry(app_id: &str) -> Option<Artwork> {
         let Some(path) = resolve_icon_uri(&raw_uri) else {
             continue;
         };
-        let mut art = std::fs::read(&path)
-            .ok()
+        let Some(mut art) = read_bounded_bytes(&path, MAX_ICON_BYTES)
             .and_then(|bytes| crate::island::decode_artwork_bytes(&bytes, SIDE as u32))
-            .or_else(|| load_from_shell_item(&path))?;
+            .or_else(|| load_from_shell_item(&path))
+        else {
+            continue;
+        };
         ensure_dark_bg_visible(&mut art.pixels);
         return Some(art);
     }
