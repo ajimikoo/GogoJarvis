@@ -1356,7 +1356,7 @@ mod tests {
         let mut m = Model {
             media: Some(NowPlaying::default()),
             alarm_ringing: Some(crate::overlay::AlarmRinging {
-                id: 1,
+                id: crate::alarm::RingSessionId(1),
                 title: "Alarm 07.00".into(),
                 body: "Alarm jam 07.00 berbunyi!".into(),
                 en: false,

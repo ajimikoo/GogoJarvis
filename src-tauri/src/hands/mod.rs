@@ -144,10 +144,8 @@ pub fn handle(
     alive: &dyn Fn() -> bool,
 ) -> Outcome {
     let mut intent = intent::parse(text, &settings.commands);
-    if pending.is_none()
-        && is_bare_alarm_stop(text)
-        && (crate::alarm::stop_ringing() || crate::alarm::take_recently_stopped())
-    {
+    let stop_token = crate::alarm::recent_stop_token();
+    if pending.is_none() && is_bare_alarm_stop(text) && crate::alarm::stop_or_ack_recent_ringing() {
         let l = Lang(settings.language == "en");
         return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm");
     }
@@ -192,13 +190,19 @@ pub fn handle(
                 }
             }
             Some(CompoundPlan::All(steps)) => {
+                let has_stop_step = steps.iter().any(|s| matches!(s, Intent::StopAlarmRing));
                 let out = run_steps(steps, settings, alive);
-                crate::alarm::clear_recently_stopped();
+                if alive() && !has_stop_step {
+                    crate::alarm::clear_recently_stopped_if(stop_token);
+                }
                 return out;
             }
             Some(CompoundPlan::Mixed { local, remainder }) if !keep_single => {
+                let has_stop_step = local.iter().any(|s| matches!(s, Intent::StopAlarmRing));
                 let mut out = run_steps(local, settings, alive);
-                crate::alarm::clear_recently_stopped();
+                if alive() && !has_stop_step {
+                    crate::alarm::clear_recently_stopped_if(stop_token);
+                }
                 if out.confirm.is_none() && out.after.is_none() {
                     out.remainder = Some(remainder);
                 }
@@ -208,12 +212,11 @@ pub fn handle(
         }
     }
 
-    if !matches!(intent, Intent::StopAlarmRing) {
-        crate::alarm::clear_recently_stopped();
-    }
-
     if !alive() {
         return Outcome::default();
+    }
+    if !matches!(intent, Intent::StopAlarmRing) {
+        crate::alarm::clear_recently_stopped_if(stop_token);
     }
     if let Some(waiting) = pending {
         let confirm_send = matches!(waiting, Intent::SendMessageConfirmed { .. })
@@ -1280,7 +1283,7 @@ fn list_alarms(l: &Lang) -> Outcome {
 }
 
 fn stop_alarm_ring(l: &Lang) -> Outcome {
-    if crate::alarm::stop_ringing() || crate::alarm::take_recently_stopped() {
+    if crate::alarm::stop_or_ack_recent_ringing() {
         Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm")
     } else {
         Outcome::say(l.t(
@@ -1588,7 +1591,8 @@ mod tests {
     #[test]
     fn stop_alarm_ring_does_not_touch_scheduled_alarms() {
         let s = Settings::default();
-        crate::alarm::clear_recently_stopped();
+        let tok = crate::alarm::recent_stop_token();
+        crate::alarm::clear_recently_stopped_if(tok);
 
         let single = handle("matikan alarmnya", &s, None, &|| true);
         assert!(!single.unknown);

@@ -739,8 +739,13 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
             "lower",
         ],
     );
-    let explicit_set = has_any(w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
-    if let Some(pct) = extract_target_percent(w).filter(|_| explicit_set || (!up && !down)) {
+    let has_set_verb = has_any(w, &["atur", "set", "ubah", "jadikan", "jadi"]);
+    let target_pct = percent_after_marker(w).or_else(|| {
+        (has_set_verb || (!up && !down))
+            .then(|| extract_percent(w))
+            .flatten()
+    });
+    if let Some(pct) = target_pct {
         return Some(Intent::BrightnessSet(pct.min(100)));
     }
     let amount = extract_percent(w);
@@ -757,11 +762,12 @@ fn parse_brightness(w: &[&str]) -> Option<Intent> {
     amount.map(|p| Intent::BrightnessSet(p.min(100)))
 }
 
-fn extract_target_percent(words: &[&str]) -> Option<u8> {
-    match words.iter().rposition(|&w| matches!(w, "ke" | "to")) {
-        Some(pos) => extract_percent(&words[pos + 1..]),
-        None => extract_percent(words),
-    }
+fn percent_after_marker(words: &[&str]) -> Option<u8> {
+    words.iter().enumerate().rev().find_map(|(pos, &w)| {
+        matches!(w, "ke" | "to")
+            .then(|| extract_percent(&words[pos + 1..(pos + 4).min(words.len())]))
+            .flatten()
+    })
 }
 
 fn extract_percent(words: &[&str]) -> Option<u8> {
@@ -1089,20 +1095,32 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
         let alarm_nouns = [
             "alarm", "alarmnya", "timer", "timernya", "weker", "wekernya",
         ];
-        let skip = [
-            "tolong", "coba", "please", "oke", "ok", "semua", "all", "yang", "untuk", "buat",
-            "for", "jam", "pukul",
+        let prefix_fillers = [
+            "tolong", "coba", "please", "oke", "ok", "untuk", "buat", "for",
         ];
+        let common_fillers = ["semua", "all", "yang", "jam", "pukul"];
+        let ring_modifiers = [
+            "sekarang", "now", "cepat", "cepet", "langsung", "please", "dong", "deh", "ya",
+            "aja", "saja",
+        ];
+        let mentions_all = has_any(time_words, &["semua", "all"]);
+        let first_noun = time_words.iter().position(|w| alarm_nouns.contains(w));
         let mut rest: Vec<&str> = Vec::new();
         for (i, &w) in time_words.iter().enumerate() {
+            let before_or_at_noun = first_noun.map_or(true, |n| i <= n);
             let next_is_alarm = time_words
                 .get(i + 1)
                 .is_some_and(|n| alarm_nouns.contains(n));
-            if skip.contains(&w)
-                || alarm_nouns.contains(&w)
-                || cancel_verbs.contains(&w)
-                || stop_ring_verbs.contains(&w)
+            if alarm_nouns.contains(&w)
+                || common_fillers.contains(&w)
                 || (w == "the" && next_is_alarm)
+                || (before_or_at_noun
+                    && (prefix_fillers.contains(&w)
+                        || cancel_verbs.contains(&w)
+                        || stop_ring_verbs.contains(&w)))
+                || (!before_or_at_noun
+                    && (!has_cancel || mentions_all)
+                    && ring_modifiers.contains(&w))
             {
                 continue;
             }
@@ -1748,17 +1766,21 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
                 "kurangi", "kecilin", "quieter", "decrease", "lower",
             ],
         );
-        let explicit_set = has_any(&w, &["atur", "set", "ubah", "jadikan", "jadi", "ke", "to"]);
+        let has_set_verb = has_any(&w, &["atur", "set", "ubah", "jadikan", "jadi"]);
         let bare_volume = !up && !down && has_any(&w, &["volume", "volumenya"]) && w.len() <= 3;
-        if let Some(level) = extract_target_percent(&w).filter(|_| explicit_set || bare_volume) {
+        let target_level = percent_after_marker(&w).or_else(|| {
+            (has_set_verb || bare_volume)
+                .then(|| extract_percent(&w))
+                .flatten()
+        });
+        if let Some(level) = target_level {
             return Intent::VolumeSet(level.min(100));
         }
-        if (explicit_set || bare_volume)
-            && has_any(
-                &w,
-                &["maksimal", "maksimum", "penuh", "full", "max", "tertinggi"],
-            )
-        {
+        let max_words = ["maksimal", "maksimum", "penuh", "full", "max", "tertinggi"];
+        let marker_max = w.iter().enumerate().any(|(pos, &tok)| {
+            matches!(tok, "ke" | "to") && has_any(&w[pos + 1..(pos + 3).min(w.len())], &max_words)
+        });
+        if ((has_set_verb || bare_volume) && has_any(&w, &max_words)) || marker_max {
             return Intent::VolumeSet(100);
         }
         if up && !down {
@@ -1921,6 +1943,14 @@ mod tests {
         assert_eq!(
             p("raise volume from 20 to 60 percent"),
             Intent::VolumeSet(60)
+        );
+        assert_eq!(
+            p("raise volume to 60 percent to avoid missing calls"),
+            Intent::VolumeSet(60)
+        );
+        assert_eq!(
+            p("raise volume 20 to avoid missing calls"),
+            Intent::VolumeUp(20)
         );
         assert_eq!(
             p("naikkan volume dari 20 ke 60 persen"),
@@ -2185,7 +2215,12 @@ mod tests {
         assert_eq!(p("hentikan alarm"), Intent::StopAlarmRing);
         assert_eq!(p("stop alarm"), Intent::StopAlarmRing);
         assert_eq!(p("silence the alarm"), Intent::StopAlarmRing);
+        assert_eq!(p("silence the alarm now"), Intent::StopAlarmRing);
         assert_eq!(p("matikan semua alarm"), Intent::CancelAlarm(None));
+        assert_eq!(
+            p("hapus alarm silence"),
+            Intent::CancelAlarm(Some("silence".into()))
+        );
         assert_eq!(
             p("hapus alarm untuk berhenti"),
             Intent::CancelAlarm(Some("berhenti".into()))

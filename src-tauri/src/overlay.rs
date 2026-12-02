@@ -68,7 +68,7 @@ pub struct NotificationBanner {
 /// Alarm yang sedang berbunyi di Dynamic Island (dapat diklik untuk dihentikan).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlarmRinging {
-    pub id: u64,
+    pub id: crate::alarm::RingSessionId,
     pub title: String,
     pub body: String,
     pub en: bool,
@@ -578,7 +578,7 @@ pub fn set_alarm_ringing(alarm: Option<AlarmRinging>) {
 
 /// Hentikan alarm yang sedang berbunyi berdasarkan ID sesi bunyi (dari tombol Hentikan di pulau).
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn stop_alarm_ringing(id: u64) {
+pub fn stop_alarm_ringing(id: crate::alarm::RingSessionId) {
     crate::alarm::stop_ringing_id(id);
 }
 
