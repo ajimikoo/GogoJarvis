@@ -538,17 +538,39 @@ pub enum SplitSecondary {
 }
 
 pub fn split_secondary(m: &Model, mode: Mode) -> Option<SplitSecondary> {
-    if mode != Mode::Mini {
-        return None;
-    }
-    if m.pomodoro.active {
-        Some(SplitSecondary::Pomodoro)
-    } else if m.timer.is_some() || m.stopwatch.active {
-        Some(SplitSecondary::Timer)
-    } else if m.privacy_enabled && m.privacy.any_visible() {
-        Some(SplitSecondary::Privacy)
-    } else {
-        None
+    let privacy = m.privacy_enabled && m.privacy.any_visible();
+    let timer_active = m.timer.is_some() || m.stopwatch.active;
+    match mode {
+        Mode::Mini => {
+            if m.pomodoro.active {
+                Some(SplitSecondary::Pomodoro)
+            } else if timer_active {
+                Some(SplitSecondary::Timer)
+            } else if privacy {
+                Some(SplitSecondary::Privacy)
+            } else {
+                None
+            }
+        }
+        Mode::Pomodoro => {
+            if timer_active {
+                Some(SplitSecondary::Timer)
+            } else if privacy {
+                Some(SplitSecondary::Privacy)
+            } else {
+                None
+            }
+        }
+        Mode::Timer | Mode::Stopwatch => {
+            if m.pomodoro.active {
+                Some(SplitSecondary::Pomodoro)
+            } else if privacy {
+                Some(SplitSecondary::Privacy)
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 
@@ -1223,6 +1245,15 @@ mod tests {
         assert_eq!(
             mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
             Mode::Pomodoro
+        );
+        // Dual-slot ala Apple: Pomodoro utama + Timer/Stopwatch aktif muncul sebagai Split Bubble.
+        assert_eq!(
+            split_secondary(&m, Mode::Pomodoro),
+            Some(SplitSecondary::Timer)
+        );
+        assert_eq!(
+            split_secondary(&m, Mode::Stopwatch),
+            Some(SplitSecondary::Pomodoro)
         );
         m.pomodoro.active = false;
 

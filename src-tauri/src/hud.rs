@@ -3,10 +3,35 @@
 //! Menggunakan Core Audio `IAudioEndpointVolumeCallback`, `IMMNotificationClient`, serta sinyal
 //! perubahan Caps Lock dari hook keyboard sehingga penggunaan CPU mendekati 0% saat diam.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static HARDWARE_ENABLED: AtomicBool = AtomicBool::new(true);
+static SUPPRESS_EPOCH: OnceLock<Instant> = OnceLock::new();
+static SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+fn suppress_epoch() -> Instant {
+    *SUPPRESS_EPOCH.get_or_init(Instant::now)
+}
+
+/// Tahan sebentar HUD volume eksternal saat scroll volume langsung terjadi di mode media pulau.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn suppress_volume_hud(dur: Duration) {
+    let until_ms = (Instant::now() + dur)
+        .saturating_duration_since(suppress_epoch())
+        .as_millis() as u64;
+    SUPPRESS_UNTIL_MS.store(until_ms, Ordering::Relaxed);
+}
+
+#[cfg(windows)]
+fn volume_hud_suppressed() -> bool {
+    let now_ms = Instant::now()
+        .saturating_duration_since(suppress_epoch())
+        .as_millis() as u64;
+    now_ms < SUPPRESS_UNTIL_MS.load(Ordering::Relaxed)
+}
 
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
@@ -69,7 +94,10 @@ mod imp {
 
     impl IAudioEndpointVolumeCallback_Impl for VolumeCallback_Impl {
         fn OnNotify(&self, pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
-            if !ENABLED.load(Ordering::Relaxed) || pnotify.is_null() {
+            if !ENABLED.load(Ordering::Relaxed)
+                || super::volume_hud_suppressed()
+                || pnotify.is_null()
+            {
                 return Ok(());
             }
             // SAFETY: pointer valid selama panggilan callback Core Audio.

@@ -736,6 +736,11 @@ struct View {
     stack_origin: StackOrigin,
     pomo_quote: Option<(&'static str, Instant)>,
     pomo_quote_seq: usize,
+    inline_vol: Option<(u8, bool, Instant)>,
+    lyric_track_key: String,
+    lyric_prev_cur: Option<String>,
+    lyric_cur_cached: Option<String>,
+    lyric_anim_started: Option<Instant>,
     split_hover: bool,
     show_output_menu: bool,
     lyrics_enabled: bool,
@@ -871,6 +876,16 @@ fn combine_interval(a: u32, b: u32) -> u32 {
 }
 
 static POMO_PRESET_SEQ: AtomicU64 = AtomicU64::new(0);
+const LYRIC_TRANSITION_SECS: f32 = 0.28;
+
+fn lyric_ease(started: Option<Instant>, now: Instant) -> f32 {
+    let Some(t0) = started else {
+        return 1.0;
+    };
+    let raw =
+        (now.saturating_duration_since(t0).as_secs_f32() / LYRIC_TRANSITION_SECS).clamp(0.0, 1.0);
+    1.0 - (1.0 - raw).powi(3)
+}
 
 #[derive(Clone, Copy)]
 struct SceneFrame {
@@ -889,6 +904,8 @@ struct SceneFrame {
     drag_files_over: bool,
     stack_page: u8,
     pomo_quote: Option<&'static str>,
+    inline_vol: Option<(u8, bool)>,
+    lyric_ease: f32,
 }
 
 struct FadingScene {
@@ -1019,6 +1036,11 @@ fn run() -> Result<()> {
             stack_origin: StackOrigin::Hub,
             pomo_quote: None,
             pomo_quote_seq: 0,
+            inline_vol: None,
+            lyric_track_key: String::new(),
+            lyric_prev_cur: None,
+            lyric_cur_cached: None,
+            lyric_anim_started: None,
             split_hover: false,
             show_output_menu: false,
             lyrics_enabled: true,
@@ -1080,8 +1102,10 @@ fn run() -> Result<()> {
         });
         if hooks.iter().any(|hook| hook.is_invalid()) {
             log::warn!("pulau: sebagian notifikasi keadaan jendela tidak dapat dipasang");
-            SetTimer(Some(hwnd), WINDOW_MODE_FALLBACK_TIMER, 2000, None);
         }
+        // Selalu pasang fallback periodik ringan agar pulau tidak pernah macet tersembunyi
+        // bila aplikasi elevated atau overlay keluar tanpa memicu WinEvent foreground.
+        SetTimer(Some(hwnd), WINDOW_MODE_FALLBACK_TIMER, 1500, None);
         let _ = PostMessageW(Some(hwnd), WM_WINDOW_MODE, WPARAM(0), LPARAM(0));
         let mut msg = MSG::default();
         'msg_loop: loop {
@@ -1233,9 +1257,14 @@ fn resolve_monitor(choice: IslandMonitor) -> HMONITOR {
 fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
     // SAFETY: hanya membaca jendela foreground dan geometri monitor Windows.
     unsafe {
+        if island::fullscreen_busy() {
+            return WindowMode::Fullscreen;
+        }
         let foreground = GetForegroundWindow();
         let self_raw = HWND_RAW.load(Ordering::Relaxed);
         if foreground.is_invalid()
+            || !IsWindowVisible(foreground).as_bool()
+            || (GetWindowLongPtrW(foreground, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as isize) != 0
             || (self_raw != 0 && foreground.0 as isize == self_raw)
             || foreground == GetDesktopWindow()
             || foreground == GetShellWindow()
@@ -1245,14 +1274,7 @@ fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
         {
             return WindowMode::Desktop;
         }
-        if island::fullscreen_busy() {
-            return WindowMode::Fullscreen;
-        }
-        let maximized = IsZoomed(foreground).as_bool();
-        if maximized
-            && GetWindowLongPtrW(foreground, GWL_STYLE) & WS_CAPTION.0 as isize
-                == WS_CAPTION.0 as isize
-        {
+        if IsZoomed(foreground).as_bool() {
             return WindowMode::Maximized;
         }
         let mut info = MONITORINFO {
@@ -1272,11 +1294,7 @@ fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
                 return WindowMode::Fullscreen;
             }
         }
-        if maximized {
-            WindowMode::Maximized
-        } else {
-            WindowMode::Normal
-        }
+        WindowMode::Normal
     }
 }
 
@@ -1448,10 +1466,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     view.hover = true;
                     view.on_model();
                 }
-            } else if view.scene.mode.is_timer_or_sw() && !view.timer_focus {
+            } else if view.scene.mode.is_timer_or_sw() && !view.timer_focus && !view.split_hover {
                 view.timer_focus = true;
                 view.on_model();
-            } else if view.scene.mode.is_pomodoro() && !view.pomodoro_focus {
+            } else if view.scene.mode.is_pomodoro() && !view.pomodoro_focus && !view.split_hover {
                 view.pomodoro_focus = true;
                 view.on_model();
             }
@@ -1754,7 +1772,7 @@ impl View {
             self.scene.mode = mode;
             self.scene.player_open.target = mode.player_target();
             self.scene.media_at = media_at;
-            if mode == Mode::CollapsedLine {
+            if mode == Mode::CollapsedLine && self.shown && !style_changed {
                 return;
             }
         } else {
@@ -1952,6 +1970,15 @@ impl View {
         // SAFETY: jendela milik thread ini.
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
         self.shown = true;
     }
@@ -2108,6 +2135,14 @@ impl View {
         let now = Instant::now();
         if self.pomo_quote.is_some_and(|(_, until)| until <= now) {
             self.pomo_quote = None;
+        }
+        if self.inline_vol.is_some_and(|(_, _, until)| until <= now) {
+            self.inline_vol = None;
+        }
+        if self.lyric_anim_started.is_some_and(|t0| {
+            now.saturating_duration_since(t0).as_secs_f32() >= LYRIC_TRANSITION_SECS
+        }) {
+            self.lyric_anim_started = None;
         }
         if let Some(next_phase) = overlay::tick_pomodoro(now, APP.get()) {
             let msg = if next_phase == PomodoroPhase::Focus {
@@ -2338,6 +2373,7 @@ impl View {
         if self.mascot.target_mood() != was_target_mood {
             self.sync_cursor_watch();
         }
+        self.sync_lyric_transition(now);
         let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
@@ -2367,7 +2403,8 @@ impl View {
             || self.scene.player_open.moving()
             || self.gaze.iter().any(Smooth::moving)
             || self.place.moving(now)
-            || !self.outgoing.is_empty();
+            || !self.outgoing.is_empty()
+            || lyric_ease(self.lyric_anim_started, now) < 1.0;
         if busy
             || mode == Mode::Card
             || mode == Mode::Download
@@ -2377,6 +2414,30 @@ impl View {
             self.schedule_next_frame(now);
         } else {
             let status_refresh = self.status_interval(clock_now);
+            let page_timer_ms = if matches!(mode, Mode::Hub | Mode::Player) {
+                match self.stack_page {
+                    1 if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused => {
+                        1000
+                    }
+                    2 if self.scene.model.stopwatch.active
+                        && !self.scene.model.stopwatch.paused =>
+                    {
+                        100
+                    }
+                    2 if self
+                        .scene
+                        .model
+                        .timer
+                        .as_ref()
+                        .is_some_and(|t| t.paused_left.is_none()) =>
+                    {
+                        1000
+                    }
+                    _ => 0,
+                }
+            } else {
+                0
+            };
             let next = match mode {
                 Mode::Greet => self.scene.model.greeting.as_ref().map_or(0, |g| {
                     g.until
@@ -2437,28 +2498,9 @@ impl View {
                 Mode::Calendar => 15_000,
                 Mode::UpdateCard => self.clock_interval(clock_now),
                 Mode::Player => {
-                    let mut ms = combine_interval(
-                        self.player_interval(frame.media_position),
-                        status_refresh,
-                    );
-                    if self.stack_page == 1
-                        && self.scene.model.pomodoro.active
-                        && !self.scene.model.pomodoro.paused
-                    {
-                        ms = combine_interval(ms, 1000);
-                    }
-                    ms
+                    combine_interval(self.player_interval(frame.media_position), status_refresh)
                 }
                 _ => 0,
-            };
-            let hub_pomo_ms = if mode == Mode::Hub
-                && self.stack_page == 1
-                && self.scene.model.pomodoro.active
-                && !self.scene.model.pomodoro.paused
-            {
-                1000
-            } else {
-                0
             };
             let quote_ms = self.pomo_quote.map_or(0, |(_, until)| {
                 until
@@ -2466,7 +2508,13 @@ impl View {
                     .as_millis()
                     .clamp(16, 3000) as u32
             });
-            let next = [next, mascot_next, hub_pomo_ms, quote_ms]
+            let vol_ms = self.inline_vol.map_or(0, |(_, _, until)| {
+                until
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(16, 2000) as u32
+            });
+            let next = [next, mascot_next, page_timer_ms, quote_ms, vol_ms]
                 .into_iter()
                 .filter(|&ms| ms > 0)
                 .min()
@@ -2602,27 +2650,38 @@ impl View {
         self.r.target = r;
     }
 
+    fn active_split(&self) -> Option<SplitSecondary> {
+        if self.line_hover {
+            return None;
+        }
+        let compact_now = match self.scene.mode {
+            Mode::Mini => true,
+            Mode::Pomodoro => !self.hover && !self.pomodoro_focus,
+            Mode::Timer | Mode::Stopwatch => !self.hover && !self.timer_focus,
+            _ => false,
+        };
+        compact_now
+            .then(|| split_secondary(&self.scene.model, self.scene.mode))
+            .flatten()
+    }
+
     /// Potong region jendela seukuran pulau (+ gelembung Split bila aktif): di luar itu klik
     /// tembus ke jendela di bawahnya.
     fn region(&mut self) {
         let bounds = self.expected_region_bounds();
-        let split_bounds = if !self.line_hover {
-            split_secondary(&self.scene.model, self.scene.mode).map(|sec| {
-                let both_priv = sec == SplitSecondary::Privacy
-                    && self.scene.model.privacy_enabled
-                    && self.scene.model.privacy.visible_cam()
-                    && self.scene.model.privacy.visible_mic();
-                split_bubble_bounds_px(
-                    self.scene.model.style,
-                    self.w.value,
-                    self.y.value,
-                    both_priv,
-                    self.scale(),
-                )
-            })
-        } else {
-            None
-        };
+        let split_bounds = self.active_split().map(|sec| {
+            let both_priv = sec == SplitSecondary::Privacy
+                && self.scene.model.privacy_enabled
+                && self.scene.model.privacy.visible_cam()
+                && self.scene.model.privacy.visible_mic();
+            split_bubble_bounds_px(
+                self.scene.model.style,
+                self.w.value,
+                self.y.value,
+                both_priv,
+                self.scale(),
+            )
+        });
         if self.region_pixels == Some(bounds) && self.region_split_pixels == split_bounds {
             return;
         }
@@ -2884,14 +2943,16 @@ impl View {
                 self.timer_focus = false;
                 self.on_model();
             }
-            HitAction::SplitBubble => match split_secondary(&self.scene.model, self.scene.mode) {
+            HitAction::SplitBubble => match self.active_split() {
                 Some(SplitSecondary::Pomodoro) => {
                     self.hover = false;
+                    self.timer_focus = false;
                     self.pomodoro_focus = true;
                     self.on_model();
                 }
                 Some(SplitSecondary::Timer) => {
                     self.hover = false;
+                    self.pomodoro_focus = false;
                     self.timer_focus = true;
                     self.on_model();
                 }
@@ -3177,8 +3238,16 @@ impl View {
             let notches = self.wheel.take_notches(WheelAction::Volume, delta);
             if notches != 0 {
                 let step = notches as f32 * 4.0;
+                if self.scene.mode.is_media() {
+                    crate::hud::suppress_volume_hud(Duration::from_millis(1800));
+                    overlay::clear_volume_hud();
+                }
                 if let Some((pct, muted)) = crate::audio_out::adjust_master_volume(step) {
-                    if self.scene.model.hardware_hud_enabled && !self.scene.mode.is_media() {
+                    if self.scene.mode.is_media() {
+                        self.inline_vol =
+                            Some((pct, muted, Instant::now() + Duration::from_millis(1600)));
+                        self.schedule_anim();
+                    } else if self.scene.model.hardware_hud_enabled {
                         overlay::show_hud(HudKind::Volume {
                             percent: pct,
                             muted,
@@ -3268,6 +3337,42 @@ impl View {
         }
     }
 
+    fn sync_lyric_transition(&mut self, now: Instant) {
+        let media = self
+            .scene
+            .model
+            .media
+            .as_ref()
+            .filter(|_| self.scene.mode.is_media());
+        let is_yt = media.is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
+        let lyrics_active = self.lyrics_enabled && !is_yt;
+        let track_key = media
+            .filter(|_| lyrics_active)
+            .and_then(|_| self.scene.model.lyrics.as_ref().map(|l| l.key.clone()))
+            .unwrap_or_default();
+        let cur_line = if track_key.is_empty() {
+            None
+        } else {
+            let pos = self.scene.position_at(now);
+            self.scene
+                .model
+                .lyrics
+                .as_ref()
+                .and_then(|l| crate::lyrics::active_window(&l.lines, pos))
+                .map(|(_, cur, _)| cur.to_string())
+        };
+        if track_key != self.lyric_track_key {
+            self.lyric_track_key = track_key;
+            self.lyric_prev_cur = None;
+            self.lyric_cur_cached = cur_line;
+            self.lyric_anim_started = None;
+        } else if cur_line != self.lyric_cur_cached {
+            self.lyric_prev_cur = self.lyric_cur_cached.take();
+            self.lyric_cur_cached = cur_line;
+            self.lyric_anim_started = Some(now);
+        }
+    }
+
     fn scene_frame(
         &self,
         now: Instant,
@@ -3277,6 +3382,9 @@ impl View {
         let pomo_quote = self
             .pomo_quote
             .and_then(|(txt, until)| (until > now).then_some(txt));
+        let inline_vol = self
+            .inline_vol
+            .and_then(|(pct, muted, until)| (until > now).then_some((pct, muted)));
         SceneFrame {
             width: self.w.value,
             time: now.duration_since(self.started).as_secs_f32(),
@@ -3293,10 +3401,14 @@ impl View {
             drag_files_over: self.drag_files_over,
             stack_page: self.stack_page,
             pomo_quote,
+            inline_vol,
+            lyric_ease: lyric_ease(self.lyric_anim_started, now),
         }
     }
 
     fn draw_inner(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
+        let split = self.active_split();
+        let split_active = split.is_some();
         let g = self.gfx.as_mut().expect("gfx");
         let dc = g.dc.clone();
         let p = Painter {
@@ -3309,10 +3421,6 @@ impl View {
         let style = self.scene.model.style;
         let (w, h, r) = (self.w.value, self.h.value, self.r.value);
         let (pose, place) = (self.pose, self.place_now);
-        let split = (!self.line_hover)
-            .then(|| split_secondary(&self.scene.model, self.scene.mode))
-            .flatten();
-        let split_active = split.is_some();
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let size = (style, w, h, r, split_active);
@@ -3368,11 +3476,18 @@ impl View {
                 g.draw_scene(
                     &mut previous.scene,
                     frame,
+                    None,
                     &self.output_devices,
                     &mut ignored,
                 )?;
             }
-            let want = g.draw_scene(&mut self.scene, frame, &self.output_devices, &mut self.hit)?;
+            let want = g.draw_scene(
+                &mut self.scene,
+                frame,
+                self.lyric_prev_cur.as_deref(),
+                &self.output_devices,
+                &mut self.hit,
+            )?;
             if place.alpha > 0.01 {
                 let p = Painter {
                     dc: &dc,
@@ -3500,6 +3615,7 @@ impl Gfx {
         &mut self,
         scene: &mut Scene,
         frame: SceneFrame,
+        prev_lyric: Option<&str>,
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
@@ -3690,7 +3806,12 @@ impl Gfx {
                         self.mini_label.as_ref().expect("label"),
                         mini_w,
                         mini_right,
-                        lyric_win.map(|(_, cur, _)| cur),
+                        (
+                            lyric_win.map(|(_, cur, _)| cur),
+                            prev_lyric,
+                            frame.lyric_ease,
+                        ),
+                        frame.inline_vol,
                         &mut scene.text.mini_lyric,
                         scene.model.clock,
                         frame.clock_now,
@@ -3711,6 +3832,7 @@ impl Gfx {
                         frame,
                         has_lyrics,
                         lyric_win,
+                        prev_lyric,
                         output_devices,
                         hit,
                     )?;
@@ -5951,12 +6073,16 @@ impl Painter<'_> {
 
     fn timer_sw_page(
         &self,
+        model: &Model,
         x0: f32,
         width: f32,
         cy: f32,
         hover_btn: Option<HitAction>,
         hit: &mut PlayerHit,
     ) -> Result<()> {
+        if model.timer.is_some() || model.stopwatch.active {
+            return self.timer_or_sw_body(model, x0, width, cy, hover_btn, hit);
+        }
         let x1 = x0 + width;
         let title = self.text(
             "Timer & Stopwatch",
@@ -6166,7 +6292,7 @@ impl Painter<'_> {
                 )?;
             }
             2 => {
-                self.timer_sw_page(x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
+                self.timer_sw_page(model, x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
             }
             _ => {
                 self.shelf_page(model, x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
@@ -6297,16 +6423,8 @@ impl Painter<'_> {
         )
     }
 
-    fn timer_or_sw(
-        &self,
-        model: &Model,
-        expanded: bool,
-        frame: SceneFrame,
-        hit: &mut PlayerHit,
-    ) -> Result<()> {
-        let hover_btn = frame.hover_btn;
-        let now = Instant::now();
-        let (is_sw, paused, label, clock) = if let Some(tv) = model.timer.as_ref() {
+    fn timer_sw_snapshot(model: &Model, now: Instant) -> (bool, bool, String, String, u32) {
+        if let Some(tv) = model.timer.as_ref() {
             let left = tv.remaining(now);
             let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
             let clock = if secs >= 3600 {
@@ -6314,7 +6432,13 @@ impl Painter<'_> {
             } else {
                 format!("{}:{:02}", secs / 60, secs % 60)
             };
-            (false, tv.paused_left.is_some(), tv.label.clone(), clock)
+            (
+                false,
+                tv.paused_left.is_some(),
+                tv.label.clone(),
+                clock,
+                APPLE_AMBER,
+            )
         } else {
             let el = model.stopwatch.elapsed(now);
             let total_tenths = el.as_millis() / 100;
@@ -6322,40 +6446,27 @@ impl Painter<'_> {
             let secs = (total_tenths / 10) % 60;
             let tenths = total_tenths % 10;
             let clock = format!("{mins:02}:{secs:02}.{tenths}");
-            (true, model.stopwatch.paused, "Stopwatch".to_string(), clock)
-        };
-        let accent = if is_sw { APPLE_GREEN } else { APPLE_AMBER };
-
-        if !expanded {
-            let x0 = (WIN_W - TIMER_COMPACT_WIDTH) / 2.0;
-            let x1 = x0 + TIMER_COMPACT_WIDTH;
-            let h = MINI_HEIGHT;
-            self.circle(x0 + 19.0, h / 2.0, 5.0, accent, 1.0)?;
-            let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 92.0, false)?;
-            self.draw_text(&num, x1 - 16.0 - num.w, (h - num.h) / 2.0, accent, 0.98)?;
-            let name = self.text(
-                &label,
-                12.5,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                (x1 - 16.0 - num.w - 10.0 - (x0 + 32.0)).max(1.0),
-                false,
-            )?;
-            return self.draw_text(&name, x0 + 32.0, (h - name.h) / 2.0, WHITE, 0.80);
+            (
+                true,
+                model.stopwatch.paused,
+                "Stopwatch".to_string(),
+                clock,
+                APPLE_GREEN,
+            )
         }
+    }
 
-        let x0 = (WIN_W - TIMER_EXPANDED_WIDTH) / 2.0;
-        let x1 = x0 + TIMER_EXPANDED_WIDTH;
-        let hdr_bottom = self.ext_header(
-            model,
-            x0,
-            TIMER_EXPANDED_WIDTH,
-            frame.clock_now,
-            frame.battery.filter(|_| model.battery),
-            Some(2),
-            hover_btn,
-            hit,
-        )?;
-        let cy = hdr_bottom + 40.0;
+    fn timer_or_sw_body(
+        &self,
+        model: &Model,
+        x0: f32,
+        width: f32,
+        cy: f32,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
+    ) -> Result<()> {
+        let (is_sw, paused, label, clock, accent) = Self::timer_sw_snapshot(model, Instant::now());
+        let x1 = x0 + width;
         let mut bx = x0 + 16.0 + 20.0;
 
         let btns = [
@@ -6409,6 +6520,53 @@ impl Painter<'_> {
         let top_y = cy - (lbl.h + big.h - 2.0) / 2.0;
         self.draw_text(&lbl, rx - lbl.w, top_y, WHITE, 0.60)?;
         self.draw_text(&big, rx - big.w, top_y + lbl.h - 2.0, accent, 1.0)
+    }
+
+    fn timer_or_sw(
+        &self,
+        model: &Model,
+        expanded: bool,
+        frame: SceneFrame,
+        hit: &mut PlayerHit,
+    ) -> Result<()> {
+        if !expanded {
+            let (_is_sw, _paused, label, clock, accent) =
+                Self::timer_sw_snapshot(model, Instant::now());
+            let x0 = (WIN_W - TIMER_COMPACT_WIDTH) / 2.0;
+            let x1 = x0 + TIMER_COMPACT_WIDTH;
+            let h = MINI_HEIGHT;
+            self.circle(x0 + 19.0, h / 2.0, 5.0, accent, 1.0)?;
+            let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 92.0, false)?;
+            self.draw_text(&num, x1 - 16.0 - num.w, (h - num.h) / 2.0, accent, 0.98)?;
+            let name = self.text(
+                &label,
+                12.5,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                (x1 - 16.0 - num.w - 10.0 - (x0 + 32.0)).max(1.0),
+                false,
+            )?;
+            return self.draw_text(&name, x0 + 32.0, (h - name.h) / 2.0, WHITE, 0.80);
+        }
+
+        let x0 = (WIN_W - TIMER_EXPANDED_WIDTH) / 2.0;
+        let hdr_bottom = self.ext_header(
+            model,
+            x0,
+            TIMER_EXPANDED_WIDTH,
+            frame.clock_now,
+            frame.battery.filter(|_| model.battery),
+            Some(2),
+            frame.hover_btn,
+            hit,
+        )?;
+        self.timer_or_sw_body(
+            model,
+            x0,
+            TIMER_EXPANDED_WIDTH,
+            hdr_bottom + 40.0,
+            frame.hover_btn,
+            hit,
+        )
     }
 
     fn calendar(&self, ev: &crate::overlay::CalendarEvent, now: DateTime<Local>) -> Result<()> {
@@ -6502,6 +6660,81 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn icon_speaker(&self, sx: f32, cy: f32, percent: u8, muted: bool, scale: f32) -> Result<()> {
+        let silent = muted || percent == 0;
+        let (ink, ink_a) = if silent {
+            (SIGNAL_RED, 0.95)
+        } else {
+            (WHITE, 0.92)
+        };
+        let stroke = self.stroke()?;
+        let speaker = self.path(|s| {
+            // SAFETY: sink terbuka.
+            unsafe {
+                s.BeginFigure(
+                    Vector2 {
+                        X: sx,
+                        Y: cy - 3.0 * scale,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                Self::line(s, sx + 4.0 * scale, cy - 3.0 * scale);
+                Self::line(s, sx + 8.5 * scale, cy - 6.5 * scale);
+                Self::line(s, sx + 8.5 * scale, cy + 6.5 * scale);
+                Self::line(s, sx + 4.0 * scale, cy + 3.0 * scale);
+                Self::line(s, sx, cy + 3.0 * scale);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        })?;
+        let icon_br = self.brush(ink, ink_a)?;
+        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+        unsafe { self.dc.FillGeometry(&speaker, &icon_br, None) };
+        if silent {
+            self.icon_close_x(sx + 14.2 * scale, cy, 3.0 * scale, ink, ink_a)?;
+        } else {
+            let waves: &[f32] = if percent >= 50 { &[3.5, 6.5] } else { &[3.5] };
+            let (c, sn) = (
+                std::f32::consts::FRAC_PI_4.cos(),
+                std::f32::consts::FRAC_PI_4.sin(),
+            );
+            for &r in waves {
+                let rad = r * scale;
+                let wp = self.path(|s| {
+                    // SAFETY: sink terbuka.
+                    unsafe {
+                        s.BeginFigure(
+                            Vector2 {
+                                X: sx + 10.0 * scale + rad * c,
+                                Y: cy - rad * sn,
+                            },
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        s.AddArc(&D2D1_ARC_SEGMENT {
+                            point: Vector2 {
+                                X: sx + 10.0 * scale + rad * c,
+                                Y: cy + rad * sn,
+                            },
+                            size: D2D_SIZE_F {
+                                width: rad,
+                                height: rad,
+                            },
+                            rotationAngle: 0.0,
+                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            arcSize: D2D1_ARC_SIZE_SMALL,
+                        });
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                })?;
+                // SAFETY: menggambar gelombang speaker.
+                unsafe {
+                    self.dc
+                        .DrawGeometry(&wp, &icon_br, 1.5 * scale.max(0.8), &stroke)
+                };
+            }
+        }
+        Ok(())
+    }
+
     /// Semua 6 HUD hardware & sistem (Volume, Kecerahan, Charger, Baterai Lemah, Bluetooth, Caps Lock).
     fn hud_peek(&self, hud: &VolumeHud) -> Result<()> {
         let is_bt = matches!(hud.kind, HudKind::Bluetooth { .. });
@@ -6513,67 +6746,7 @@ impl Painter<'_> {
 
         match &hud.kind {
             HudKind::Volume { percent, muted } => {
-                let silent = *muted || *percent == 0;
-                let (ink, ink_a) = if silent {
-                    (SIGNAL_RED, 0.95)
-                } else {
-                    (WHITE, 0.92)
-                };
-                let sx = x0 + 18.0;
-                let speaker = self.path(|s| {
-                    // SAFETY: sink terbuka.
-                    unsafe {
-                        s.BeginFigure(Vector2 { X: sx, Y: cy - 3.0 }, D2D1_FIGURE_BEGIN_FILLED);
-                        Self::line(s, sx + 4.0, cy - 3.0);
-                        Self::line(s, sx + 8.5, cy - 6.5);
-                        Self::line(s, sx + 8.5, cy + 6.5);
-                        Self::line(s, sx + 4.0, cy + 3.0);
-                        Self::line(s, sx, cy + 3.0);
-                        s.EndFigure(D2D1_FIGURE_END_CLOSED);
-                    }
-                })?;
-                let icon_br = self.brush(ink, ink_a)?;
-                // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-                unsafe { self.dc.FillGeometry(&speaker, &icon_br, None) };
-                if silent {
-                    self.icon_close_x(sx + 14.2, cy, 3.0, ink, ink_a)?;
-                } else {
-                    let waves: &[f32] = if *percent >= 50 { &[3.5, 6.5] } else { &[3.5] };
-                    let (c, sn) = (
-                        std::f32::consts::FRAC_PI_4.cos(),
-                        std::f32::consts::FRAC_PI_4.sin(),
-                    );
-                    for &rad in waves {
-                        let wp = self.path(|s| {
-                            // SAFETY: sink terbuka.
-                            unsafe {
-                                s.BeginFigure(
-                                    Vector2 {
-                                        X: sx + 10.0 + rad * c,
-                                        Y: cy - rad * sn,
-                                    },
-                                    D2D1_FIGURE_BEGIN_HOLLOW,
-                                );
-                                s.AddArc(&D2D1_ARC_SEGMENT {
-                                    point: Vector2 {
-                                        X: sx + 10.0 + rad * c,
-                                        Y: cy + rad * sn,
-                                    },
-                                    size: D2D_SIZE_F {
-                                        width: rad,
-                                        height: rad,
-                                    },
-                                    rotationAngle: 0.0,
-                                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                                    arcSize: D2D1_ARC_SIZE_SMALL,
-                                });
-                                s.EndFigure(D2D1_FIGURE_END_OPEN);
-                            }
-                        })?;
-                        // SAFETY: menggambar gelombang speaker.
-                        unsafe { self.dc.DrawGeometry(&wp, &icon_br, 1.5, &stroke) };
-                    }
-                }
+                self.icon_speaker(x0 + 18.0, cy, *percent, *muted, 1.0)?;
                 let (txt, a) = if *muted {
                     ("Mute".to_string(), 0.6)
                 } else {
@@ -6998,8 +7171,8 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik), equalizer live aksen album,
-    /// jam & baterai opsional.
+    /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik transisi halus),
+    /// equalizer live aksen album, jam & baterai opsional, serta bar volume inline saat scroll.
     #[allow(clippy::too_many_arguments)]
     fn mini(
         &self,
@@ -7007,7 +7180,8 @@ impl Painter<'_> {
         label: &MiniLabel,
         w: f32,
         right: MiniRightLayout,
-        active_lyric: Option<&str>,
+        lyric_anim: (Option<&str>, Option<&str>, f32),
+        inline_vol: Option<(u8, bool)>,
         lyric_slot: &mut LayoutSlot,
         show_clock: bool,
         clock_now: DateTime<Local>,
@@ -7043,19 +7217,80 @@ impl Painter<'_> {
             )?;
         }
         let tx = x0 + MINI_LEFT_PAD;
-        if let Some(line) = active_lyric {
-            let max_w = mini_max_text_width_for(right, MINI_LYRIC_MAX_WIDTH);
-            let lyric = &lyric_slot
-                .get(self.dw, line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?
-                .text;
-            self.draw_text(lyric, tx, cy - lyric.h / 2.0, WHITE, 0.94)?;
-        } else {
-            if let Some(brush) = &label.artist_brush {
-                // SAFETY: brush milik device context ini, masih dipakai oleh layout.
-                unsafe { brush.SetOpacity(self.opacity) };
+        let text_r = (x1 - right.right_reserve - 4.0).max(tx + 8.0);
+        if let Some((pct, muted)) = inline_vol {
+            self.icon_speaker(tx, cy, pct, muted, 0.85)?;
+            let bar_l = tx + 21.0;
+            let txt_str = if muted {
+                "Mute".to_string()
+            } else {
+                format!("{pct}%")
+            };
+            let val_t = self.text(&txt_str, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 38.0, false)?;
+            let bar_r = (text_r - val_t.w - 6.0).max(bar_l + 16.0);
+            self.fill_round([bar_l, cy - 2.0, bar_r, cy + 2.0], 2.0, WHITE, 0.16)?;
+            if !muted && pct > 0 {
+                let frac = f32::from(pct.min(100)) / 100.0;
+                let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 4.0, bar_r);
+                self.fill_round([bar_l, cy - 2.0, fill_r, cy + 2.0], 2.0, COBALT, 1.0)?;
             }
-            let a = if np.playing { 1.0 } else { 0.7 };
-            self.draw_text(&label.text, tx, cy - label.text.h / 2.0, WHITE, a)?;
+            self.draw_text(
+                &val_t,
+                text_r - val_t.w,
+                cy - val_t.h / 2.0,
+                if muted { SIGNAL_RED } else { WHITE },
+                0.95,
+            )?;
+        } else {
+            let (active_lyric, prev_lyric, ease) = lyric_anim;
+            // Klip teks lirik agar geseran vertikal saat ganti baris tetap rapi di dalam pil 36 px.
+            // SAFETY: Push/PopAxisAlignedClip dipasangkan di dalam BeginDraw/EndDraw.
+            unsafe {
+                self.dc.PushAxisAlignedClip(
+                    &D2D_RECT_F {
+                        left: tx,
+                        top: 2.0,
+                        right: text_r,
+                        bottom: MINI_HEIGHT - 2.0,
+                    },
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+            }
+            let draw_res = (|| -> Result<()> {
+                let max_w = mini_max_text_width_for(right, MINI_LYRIC_MAX_WIDTH);
+                if ease < 1.0 {
+                    if let Some(prev) = prev_lyric {
+                        let prev_t =
+                            self.text(prev, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?;
+                        let dy = -8.0 * ease;
+                        self.draw_text(
+                            &prev_t,
+                            tx,
+                            cy - prev_t.h / 2.0 + dy,
+                            WHITE,
+                            0.94 * (1.0 - ease),
+                        )?;
+                    }
+                }
+                if let Some(line) = active_lyric {
+                    let lyric = &lyric_slot
+                        .get(self.dw, line, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?
+                        .text;
+                    let dy = 8.0 * (1.0 - ease);
+                    self.draw_text(lyric, tx, cy - lyric.h / 2.0 + dy, WHITE, 0.94 * ease)?;
+                } else {
+                    if let Some(brush) = &label.artist_brush {
+                        // SAFETY: brush milik device context ini, masih dipakai oleh layout.
+                        unsafe { brush.SetOpacity(self.opacity * ease) };
+                    }
+                    let a = (if np.playing { 1.0 } else { 0.7 }) * ease;
+                    self.draw_text(&label.text, tx, cy - label.text.h / 2.0, WHITE, a)?;
+                }
+                Ok(())
+            })();
+            // SAFETY: selalu pop clip yang baru dipush di atas.
+            unsafe { self.dc.PopAxisAlignedClip() };
+            draw_res?;
         }
         if show_clock {
             if let Some(right_offset) = right.clock_right_offset {
@@ -7518,6 +7753,7 @@ impl Painter<'_> {
         frame: SceneFrame,
         has_lyrics: bool,
         lyric_win: Option<(Option<&str>, &str, Option<&str>)>,
+        prev_lyric: Option<&str>,
         output_devices: &[crate::audio_out::AudioDevice],
         hit: &mut PlayerHit,
     ) -> Result<()> {
@@ -7546,12 +7782,44 @@ impl Painter<'_> {
                 );
             }
             2 => {
-                return self.timer_sw_page(x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
+                return self.timer_sw_page(model, x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
             }
             3 => {
                 return self.shelf_page(model, x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
             }
             _ => {}
+        }
+        if let Some((pct, muted)) = frame.inline_vol {
+            // Tampilkan pil volume inline di bagian atas-tengah Player tanpa mengganggu kontrol/scroll.
+            let vw = 122.0;
+            let vx0 = WIN_W / 2.0 - vw / 2.0;
+            let vx1 = vx0 + vw;
+            let rect = [vx0, 6.0, vx1, 26.0];
+            self.fill_round(rect, 10.0, ISL, 0.96)?;
+            self.stroke_round(rect, 10.0, WHITE, 0.16, 1.0)?;
+            let cy = 16.0;
+            self.icon_speaker(vx0 + 10.0, cy, pct, muted, 0.78)?;
+            let bar_l = vx0 + 28.0;
+            let txt = if muted {
+                "Mute".to_string()
+            } else {
+                format!("{pct}%")
+            };
+            let vt = self.text(&txt, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
+            let bar_r = (vx1 - 8.0 - vt.w - 5.0).max(bar_l + 12.0);
+            self.fill_round([bar_l, cy - 1.8, bar_r, cy + 1.8], 1.8, WHITE, 0.18)?;
+            if !muted && pct > 0 {
+                let frac = f32::from(pct.min(100)) / 100.0;
+                let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 3.6, bar_r);
+                self.fill_round([bar_l, cy - 1.8, fill_r, cy + 1.8], 1.8, COBALT, 1.0)?;
+            }
+            self.draw_text(
+                &vt,
+                vx1 - 8.0 - vt.w,
+                cy - vt.h / 2.0,
+                if muted { SIGNAL_RED } else { WHITE },
+                0.96,
+            )?;
         }
 
         let (pos, lyrics_enabled, show_output_menu, hover_btn, time) = (
@@ -7876,35 +8144,66 @@ impl Painter<'_> {
         if has_lyrics {
             self.fill_round([x0 + pad, next_y, x1 - pad, next_y + 0.8], 0.4, WHITE, 0.10)?;
             let lw = (x1 - x0 - pad * 2.0).max(40.0);
-            if let Some((_prev, cur, next)) = lyric_win {
-                let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
-                self.draw_text(
-                    &ct,
-                    x0 + (PLAYER_WIDTH - ct.w) / 2.0,
-                    next_y + 10.0,
-                    WHITE,
-                    0.98,
-                )?;
-                if let Some(n_txt) = next {
-                    let nt = self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+            let ease = frame.lyric_ease;
+            // SAFETY: klip panel lirik agar animasi geser naik ala Apple Music tetap bersih.
+            unsafe {
+                self.dc.PushAxisAlignedClip(
+                    &D2D_RECT_F {
+                        left: x0 + pad,
+                        top: next_y + 2.0,
+                        right: x1 - pad,
+                        bottom: next_y + 52.0,
+                    },
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+            }
+            let draw_res = (|| -> Result<()> {
+                if ease < 1.0 {
+                    if let Some(prev) = prev_lyric {
+                        let pt = self.text(prev, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                        self.draw_text(
+                            &pt,
+                            x0 + (PLAYER_WIDTH - pt.w) / 2.0,
+                            next_y + 10.0 - 16.0 * ease,
+                            WHITE,
+                            0.98 * (1.0 - ease),
+                        )?;
+                    }
+                }
+                if let Some((_prev, cur, next)) = lyric_win {
+                    let ct = self.text(cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                     self.draw_text(
-                        &nt,
-                        x0 + (PLAYER_WIDTH - nt.w) / 2.0,
-                        next_y + 28.0,
+                        &ct,
+                        x0 + (PLAYER_WIDTH - ct.w) / 2.0,
+                        next_y + 28.0 - 18.0 * ease,
                         WHITE,
-                        0.45,
+                        0.45 + 0.53 * ease,
+                    )?;
+                    if let Some(n_txt) = next {
+                        let nt = self.text(n_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        self.draw_text(
+                            &nt,
+                            x0 + (PLAYER_WIDTH - nt.w) / 2.0,
+                            next_y + 42.0 - 14.0 * ease,
+                            WHITE,
+                            0.45 * ease,
+                        )?;
+                    }
+                } else {
+                    let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                    self.draw_text(
+                        &idle,
+                        x0 + (PLAYER_WIDTH - idle.w) / 2.0,
+                        next_y + 16.0,
+                        WHITE,
+                        0.45 * ease,
                     )?;
                 }
-            } else {
-                let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
-                self.draw_text(
-                    &idle,
-                    x0 + (PLAYER_WIDTH - idle.w) / 2.0,
-                    next_y + 16.0,
-                    WHITE,
-                    0.45,
-                )?;
-            }
+                Ok(())
+            })();
+            // SAFETY: selalu pop clip yang baru dipush.
+            unsafe { self.dc.PopAxisAlignedClip() };
+            draw_res?;
         }
         Ok(())
     }
@@ -8105,5 +8404,15 @@ mod interaction_tests {
         assert_eq!(combine_interval(0, 42_000), 42_000);
         assert_eq!(combine_interval(1_000, 42_000), 1_000);
         assert_eq!(combine_interval(500, 0), 500);
+    }
+
+    #[test]
+    fn lyric_ease_follows_smooth_cubic_progress() {
+        let now = Instant::now();
+        assert_eq!(lyric_ease(None, now), 1.0);
+        assert_eq!(lyric_ease(Some(now), now), 0.0);
+        let mid = lyric_ease(Some(now), now + Duration::from_millis(140));
+        assert!(mid > 0.7 && mid < 1.0, "unexpected mid easing: {mid}");
+        assert_eq!(lyric_ease(Some(now), now + Duration::from_millis(300)), 1.0);
     }
 }
