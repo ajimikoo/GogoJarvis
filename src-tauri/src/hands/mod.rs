@@ -1282,8 +1282,7 @@ fn cancel_alarms(filter: Option<&str>, l: &Lang) -> Outcome {
     };
     if n == 0 {
         if stopped {
-            return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped."))
-                .with_action("Alarm");
+            return Outcome::say(l.t("Alarm dihentikan.", "Alarm stopped.")).with_action("Alarm");
         }
         return Outcome::say(l.t(
             "Tidak ada alarm yang cocok untuk dibatalkan.",

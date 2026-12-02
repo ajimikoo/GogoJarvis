@@ -1028,7 +1028,9 @@ fn parse_alarm(raw: &[&str]) -> Option<Intent> {
 
     let mentions_alarm = has_any(
         time_words,
-        &["alarm", "alarmnya", "timer", "timernya", "weker", "wekernya"],
+        &[
+            "alarm", "alarmnya", "timer", "timernya", "weker", "wekernya",
+        ],
     );
     let wake_verb = has_any(
         time_words,

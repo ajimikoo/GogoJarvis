@@ -3485,9 +3485,7 @@ impl View {
                 .lyrics
                 .as_ref()
                 .and_then(|l| crate::lyrics::active_window_indexed(&l.lines, pos))
-                .map(|(idx, _, cur, next)| {
-                    (idx, cur.to_string(), next.map(str::to_string))
-                })
+                .map(|(idx, _, cur, next)| (idx, cur.to_string(), next.map(str::to_string)))
         };
         let (next_idx, cur_line, next_line) = match active {
             Some((idx, cur, next)) => (Some(idx), Some(cur), next),
@@ -7892,10 +7890,7 @@ impl Painter<'_> {
                         X: cx - 3.5,
                         Y: cy - 5.5,
                     },
-                    point2: Vector2 {
-                        X: cx,
-                        Y: cy - 5.8,
-                    },
+                    point2: Vector2 { X: cx, Y: cy - 5.8 },
                 });
                 s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
                     point1: Vector2 {
@@ -7928,14 +7923,8 @@ impl Painter<'_> {
                 &stroke,
             );
             self.dc.DrawLine(
-                Vector2 {
-                    X: cx,
-                    Y: cy - 7.4,
-                },
-                Vector2 {
-                    X: cx,
-                    Y: cy - 5.6,
-                },
+                Vector2 { X: cx, Y: cy - 7.4 },
+                Vector2 { X: cx, Y: cy - 5.6 },
                 &br,
                 1.8,
                 &stroke,
@@ -7988,7 +7977,13 @@ impl Painter<'_> {
         self.draw_text(&step_lbl, x1 - pad - step_lbl.w, top, WHITE, 0.55)?;
 
         let title_w = (full_w - step_lbl.w - 8.0).max(1.0);
-        let title = self.text(&alarm.title, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, title_w, false)?;
+        let title = self.text(
+            &alarm.title,
+            11.5,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            title_w,
+            false,
+        )?;
         self.draw_text(&title, tx, top, APPLE_AMBER, 0.96)?;
 
         let mut y = top + title.h + 2.0;
