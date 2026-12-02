@@ -625,6 +625,8 @@ pub fn friendly_app_name(primary_id: &str, display_name: &str) -> String {
         ("immersivecontrolpanel", "Windows"),
         ("windows.systemtoast", "Windows"),
         ("windows.system", "Windows"),
+        ("windows.actioncenter", "Windows"),
+        ("microsoft.windows.", "Windows"),
     ];
     if let Some((_, name)) = known.iter().find(|(k, _)| lower.contains(k)) {
         return (*name).to_string();
@@ -1939,6 +1941,14 @@ mod tests {
         );
         assert_eq!(
             friendly_app_name("Windows.SystemToast.CameraTroubleshooter", ""),
+            "Windows"
+        );
+        assert_eq!(
+            friendly_app_name("Microsoft.Windows.InputSwitchToastHandler", ""),
+            "Windows"
+        );
+        assert_eq!(
+            friendly_app_name("Windows.ActionCenter.QuietHours", ""),
             "Windows"
         );
         assert_eq!(friendly_app_name("Some.Custom.AppId", "My App"), "My App");

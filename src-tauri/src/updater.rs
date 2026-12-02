@@ -1,6 +1,6 @@
 //! Pembaruan otomatis dari GitHub Releases (`latest.json` yang diterbitkan CI).
 //!
-//! - Saat Jarvis mulai (dan setiap 6 jam), cek versi terbaru.
+//! - Saat Jarvis mulai (dan setiap 3 jam), cek versi terbaru.
 //! - Kalau "Perbarui otomatis" aktif dan Jarvis sedang diam, unduh lalu pasang tanpa bertanya.
 //!   Installer berjalan dalam mode pasif lalu Jarvis dibuka lagi.
 //! - Kalau tidak, tab Umum menampilkan tombol "Pasang versi X".
@@ -26,7 +26,7 @@ use crate::settings::SettingsStore;
 
 pub const EVENT: &str = "update://status";
 const FIRST_CHECK: Duration = Duration::from_secs(20);
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 /// Kartu "Update tersedia" hilang sendiri setelah ini (ditawarkan lagi di cek berikutnya).
 const CARD_FOR: Duration = Duration::from_secs(8);
 /// Lama baris "Diperbarui ke vX" dan "Update gagal".
@@ -246,7 +246,7 @@ pub fn start(app: &AppHandle) {
                 let mut auto = app.state::<SettingsStore>().get().auto_update;
                 if auto && !is_idle(&app) {
                     // Jika pada cek awal Jarvis sedang sibuk (mis. mengunduh model), tunggu hingga
-                    // diam alih-alih melewatkan pembaruan otomatis selama 6 jam.
+                    // diam alih-alih melewatkan pembaruan otomatis selama 3 jam.
                     let _ = wait_until_idle(&app, 900).await;
                     auto = app.state::<SettingsStore>().get().auto_update;
                 }
