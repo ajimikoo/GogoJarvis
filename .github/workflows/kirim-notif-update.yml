@@ -27,10 +27,12 @@ on:
 jobs:
   kirim-update:
     name: Publikasikan draft & aktifkan notifikasi update
-    # Pakai grup concurrency yang sama agar menunggu build/upload draft CI yang sedang berjalan.
+    if: github.ref == 'refs/heads/main'
+    # Pakai grup concurrency dan queue yang sama agar antre di belakang build/upload CI tanpa membatalkannya.
     concurrency:
       group: ci-windows-installer
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: write

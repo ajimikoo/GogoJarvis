@@ -52,10 +52,10 @@ semver_lt() {
 
 validate_release_assets() {
   local release_json="$1" tag="$2" version="$3"
-  local has_exe latest_api_url
-  has_exe=$(jq -r '[.assets[] | select((.name | endswith(".exe")) and (.state // "uploaded") == "uploaded")] | length > 0' <<< "$release_json")
+  local exe_urls latest_api_url
+  exe_urls=$(jq -c '[.assets[] | select((.name | endswith(".exe")) and (.state // "uploaded") == "uploaded") | .url]' <<< "$release_json")
   latest_api_url=$(jq -r '[.assets[] | select(.name == "latest.json" and (.state // "uploaded") == "uploaded")] | .[0].apiUrl // ""' <<< "$release_json")
-  if [[ "$has_exe" != true || -z "$latest_api_url" ]]; then
+  if [[ "$exe_urls" == "[]" || -z "$latest_api_url" ]]; then
     return 1
   fi
 
@@ -64,15 +64,23 @@ validate_release_assets() {
     return 1
   fi
 
-  jq -e --arg ver "$version" --arg tag "$tag" '
-    .version == $ver and
-    ((.platforms["windows-x86_64"].url // "") | (startswith("https://") and contains("/releases/download/\($tag)/"))) and
-    ((.platforms["windows-x86_64"].signature // "") | length > 0)
+  jq -e --arg ver "$version" --arg tag "$tag" --argjson exe_urls "$exe_urls" '
+    (.version == $ver) and
+    ((.platforms["windows-x86_64"].url // "") as $win_url |
+      ($win_url | (startswith("https://") and contains("/releases/download/\($tag)/"))) and
+      ($win_url | IN($exe_urls[]))) and
+    ((.platforms // {} | to_entries | map(.value.url // "")) as $all_urls |
+      ($all_urls | length > 0) and ($all_urls | all(IN($exe_urls[])))) and
+    (.platforms // {} | to_entries | all((.value.signature // "") | length > 0))
   ' "$tmp_dir/latest.json" >/dev/null 2>&1
 }
 
+latest_release_json=$(find_release)
+latest_published_tag=""
+if [[ -n "$latest_release_json" ]]; then
+  latest_published_tag=$(jq -r '.tagName // ""' <<< "$latest_release_json")
+fi
 releases_list=$(gh release list --limit 100 --json createdAt,isDraft,isLatest,name,publishedAt,tagName)
-latest_published_tag=$(jq -r '[.[] | select(.isLatest == true and .isDraft == false)] | .[0].tagName // ""' <<< "$releases_list")
 
 trimmed_target=$(TARGET_VERSION_RAW="$target_version_raw" node -e 'process.stdout.write((process.env.TARGET_VERSION_RAW || "").trim())')
 
@@ -148,15 +156,18 @@ if [[ "$set_latest" == true ]]; then
     fail_with_summary "Commit \`$target_sha\` untuk rilis \`$tag\` bukan bagian dari cabang \`main\`, sehingga tidak boleh dijadikan \`Latest\` untuk auto-update user."
   fi
   if [[ -n "$latest_published_tag" && "$latest_published_tag" != "$tag" ]]; then
-    latest_published_sha=$(git rev-parse --verify --end-of-options "refs/tags/$latest_published_tag^{commit}" 2>/dev/null || true)
-    if [[ -n "$latest_published_sha" ]] && ! git merge-base --is-ancestor "$latest_published_sha" "$target_sha"; then
+    latest_ver="${latest_published_tag#v}"
+    if [[ "$latest_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && semver_lt "$version" "$latest_ver"; then
+      fail_with_summary "Versi \`$tag\` lebih rendah daripada rilis \`Latest\` saat ini (\`$latest_published_tag\`). Batalkan agar versi user tidak turun."
+    fi
+    if ! latest_published_sha=$(release_commit "$latest_release_json" 2>/dev/null); then
+      fail_with_summary "Commit untuk rilis \`Latest\` saat ini (\`$latest_published_tag\`) tidak dapat diverifikasi. Batalkan demi keamanan saluran update."
+    fi
+    if ! git merge-base --is-ancestor "$latest_published_sha" "$target_sha"; then
       fail_with_summary "Rilis \`$tag\` (\`${target_sha:0:7}\`) lebih lama daripada rilis \`Latest\` saat ini (\`$latest_published_tag\`). Batalkan agar versi user tidak turun."
     fi
   fi
 fi
-
-trimmed_extra=$(EXTRA_NOTES="$extra_notes" node -e 'process.stdout.write((process.env.EXTRA_NOTES || "").trim())')
-manual_notes=$(node "$SCRIPT_DIR/changelog-notes.js" "$version" || true)
 
 prev_tag=""
 if git rev-parse --verify --quiet --end-of-options "$target_sha~1^{commit}" >/dev/null; then
@@ -166,6 +177,9 @@ if git rev-parse --verify --quiet --end-of-options "$target_sha~1^{commit}" >/de
       head -n 1 || true
   )
 fi
+
+trimmed_extra=$(EXTRA_NOTES="$extra_notes" node -e 'process.stdout.write((process.env.EXTRA_NOTES || "").trim())')
+manual_notes=$(node "$SCRIPT_DIR/changelog-notes.js" "$version" "${prev_tag#v}" || true)
 
 generated_notes=""
 if [[ -n "$prev_tag" ]]; then
@@ -213,7 +227,7 @@ else
 fi
 
 cleaned_count=0
-if [[ "$cleanup_old_drafts" == true ]]; then
+if [[ "$cleanup_old_drafts" == true && "$set_latest" == true ]]; then
   mapfile -t remaining_drafts < <(
     jq -r '.[] | select(.isDraft == true) | .tagName' <<< "$releases_list" |
       grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true
@@ -221,6 +235,14 @@ if [[ "$cleanup_old_drafts" == true ]]; then
   for old_tag in "${remaining_drafts[@]}"; do
     [[ "$old_tag" == "$tag" ]] && continue
     if semver_lt "${old_tag#v}" "$version"; then
+      old_json=$(find_release "$old_tag")
+      if [[ -n "$old_json" ]]; then
+        old_body=$(jq -r '.body // ""' <<< "$old_json")
+        if [[ -n $(release_marker pending-build "$old_body") ]]; then
+          echo "::warning::Draft $old_tag dilewati saat pembersihan karena upload CI masih tertunda."
+          continue
+        fi
+      fi
       if gh release delete "$old_tag" --yes; then
         cleaned_count=$((cleaned_count + 1))
       fi
