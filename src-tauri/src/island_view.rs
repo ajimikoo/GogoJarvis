@@ -6502,7 +6502,7 @@ impl Painter<'_> {
             self.fill_round(
                 [l, mid - 3.0, (l + (r - l) * frac).max(l + 6.0), mid + 3.0],
                 3.0,
-                WHITE,
+                accent,
                 1.0,
             )?;
         }
