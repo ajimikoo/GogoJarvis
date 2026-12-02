@@ -52,27 +52,59 @@ semver_lt() {
 
 validate_release_assets() {
   local release_json="$1" tag="$2" version="$3"
-  local exe_urls latest_api_url
-  exe_urls=$(jq -c '[.assets[] | select((.name | endswith(".exe")) and (.state // "uploaded") == "uploaded") | .url]' <<< "$release_json")
-  latest_api_url=$(jq -r '[.assets[] | select(.name == "latest.json" and (.state // "uploaded") == "uploaded")] | .[0].apiUrl // ""' <<< "$release_json")
-  if [[ "$exe_urls" == "[]" || -z "$latest_api_url" ]]; then
+  local latest_api_url
+  printf '%s\n' "$release_json" > "$tmp_dir/release.json"
+  # Asset draft di API GitHub masih memakai URL sementara "untagged-...", jadi validasi harus
+  # mencocokkan nama .exe yang terunggah dengan URL target rilis final di latest.json.
+  latest_api_url=$(jq -r '[.assets[] | select(.name == "latest.json" and (.state // "uploaded") == "uploaded")] | .[0].apiUrl // ""' "$tmp_dir/release.json")
+  if [[ -z "$latest_api_url" ]]; then
+    echo "::warning::Aset latest.json pada $tag belum berstatus uploaded." >&2
     return 1
   fi
 
   rm -f "$tmp_dir/latest.json"
-  if ! gh api -H "Accept: application/octet-stream" "$latest_api_url" > "$tmp_dir/latest.json" 2>/dev/null; then
+  if ! gh api -H "Accept: application/octet-stream" "$latest_api_url" > "$tmp_dir/latest.json"; then
+    echo "::warning::Gagal mengunduh latest.json dari $tag." >&2
     return 1
   fi
 
-  jq -e --arg ver "$version" --arg tag "$tag" --argjson exe_urls "$exe_urls" '
-    (.version == $ver) and
-    ((.platforms["windows-x86_64"].url // "") as $win_url |
-      ($win_url | (startswith("https://") and contains("/releases/download/\($tag)/"))) and
-      ($win_url | IN($exe_urls[]))) and
-    ((.platforms // {} | to_entries | map(.value.url // "")) as $all_urls |
-      ($all_urls | length > 0) and ($all_urls | all(IN($exe_urls[])))) and
-    (.platforms // {} | to_entries | all((.value.signature // "") | length > 0))
-  ' "$tmp_dir/latest.json" >/dev/null 2>&1
+  node - "$tmp_dir/release.json" "$tmp_dir/latest.json" "$repo" "$tag" "$version" <<'EOF'
+const fs = require("node:fs");
+
+const [releasePath, manifestPath, repo, tag, version] = process.argv.slice(2);
+const release = JSON.parse(fs.readFileSync(releasePath, "utf8"));
+const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+
+const baseUrl = `https://github.com/${repo}/releases/download/${tag}/`;
+const uploadedExeUrls = new Set(
+  (release.assets || [])
+    .filter((a) => typeof a?.name === "string" && a.name.endsWith(".exe") && (a.state ?? "uploaded") === "uploaded")
+    .map((a) => `${baseUrl}${encodeURIComponent(a.name)}`),
+);
+
+if (!uploadedExeUrls.size) {
+  console.error(`Tidak ada aset .exe berstatus uploaded pada ${tag}.`);
+  process.exit(1);
+}
+if (manifest.version !== version) {
+  console.error(`Versi latest.json (${manifest.version}) tidak cocok dengan ${version}.`);
+  process.exit(1);
+}
+
+const platforms = manifest.platforms && typeof manifest.platforms === "object" ? Object.values(manifest.platforms) : [];
+const winUrl = manifest.platforms?.["windows-x86_64"]?.url || "";
+if (!uploadedExeUrls.has(winUrl)) {
+  console.error(`URL windows-x86_64 (${winUrl}) tidak cocok dengan aset .exe yang diunggah untuk ${tag}.`);
+  process.exit(1);
+}
+const allValid = platforms.length > 0 && platforms.every(
+  (p) => uploadedExeUrls.has(p?.url) && typeof p?.signature === "string" && p.signature.length > 0,
+);
+if (!allValid) {
+  console.error(`Platform URL atau signature di latest.json pada ${tag} tidak valid.`);
+  process.exit(1);
+}
+EOF
 }
 
 latest_release_json=$(find_release)
@@ -237,6 +269,10 @@ if [[ "$cleanup_old_drafts" == true && "$set_latest" == true ]]; then
     if semver_lt "${old_tag#v}" "$version"; then
       old_json=$(find_release "$old_tag")
       if [[ -n "$old_json" ]]; then
+        if [[ $(jq -r '.isDraft' <<< "$old_json") != true ]]; then
+          echo "::warning::Draft $old_tag dilewati saat pembersihan karena sudah dipublikasikan."
+          continue
+        fi
         old_body=$(jq -r '.body // ""' <<< "$old_json")
         if [[ -n $(release_marker pending-build "$old_body") ]]; then
           echo "::warning::Draft $old_tag dilewati saat pembersihan karena upload CI masih tertunda."
