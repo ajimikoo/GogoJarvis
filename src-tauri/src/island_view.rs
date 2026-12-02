@@ -1257,9 +1257,6 @@ fn resolve_monitor(choice: IslandMonitor) -> HMONITOR {
 fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
     // SAFETY: hanya membaca jendela foreground dan geometri monitor Windows.
     unsafe {
-        if island::fullscreen_busy() {
-            return WindowMode::Fullscreen;
-        }
         let foreground = GetForegroundWindow();
         let self_raw = HWND_RAW.load(Ordering::Relaxed);
         if foreground.is_invalid()
@@ -1273,6 +1270,9 @@ fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
             || is_shell_desktop_window(foreground)
         {
             return WindowMode::Desktop;
+        }
+        if island::fullscreen_busy() {
+            return WindowMode::Fullscreen;
         }
         if IsZoomed(foreground).as_bool() {
             return WindowMode::Maximized;
@@ -2482,11 +2482,14 @@ impl View {
                 }),
                 Mode::Timer => 1000,
                 Mode::Stopwatch => {
-                    if sw_running {
-                        100
-                    } else {
-                        status_refresh
-                    }
+                    let sw_ms = if sw_running { 100 } else { status_refresh };
+                    let pomo_ms =
+                        if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused {
+                            1000
+                        } else {
+                            0
+                        };
+                    combine_interval(sw_ms, pomo_ms)
                 }
                 Mode::Pomodoro => {
                     if self.scene.model.pomodoro.active && !self.scene.model.pomodoro.paused {
@@ -7171,6 +7174,56 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn draw_inline_volume_bar(
+        &self,
+        bounds: [f32; 3],
+        pct: u8,
+        muted: bool,
+        font_size: f32,
+        icon_scale: f32,
+    ) -> Result<()> {
+        let [left, right, cy] = bounds;
+        self.icon_speaker(left, cy, pct, muted, icon_scale)?;
+        let txt_str = if muted {
+            "Mute".to_string()
+        } else {
+            format!("{pct}%")
+        };
+        let val_t = self.text(
+            &txt_str,
+            font_size,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            38.0,
+            false,
+        )?;
+        let bar_l = left + 23.0 * icon_scale;
+        let bar_r = (right - val_t.w - 5.0).max(bar_l + 10.0);
+        let half_h = 1.9;
+        self.fill_round(
+            [bar_l, cy - half_h, bar_r, cy + half_h],
+            half_h,
+            WHITE,
+            0.17,
+        )?;
+        if !muted && pct > 0 {
+            let frac = f32::from(pct.min(100)) / 100.0;
+            let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 3.6, bar_r);
+            self.fill_round(
+                [bar_l, cy - half_h, fill_r, cy + half_h],
+                half_h,
+                COBALT,
+                1.0,
+            )?;
+        }
+        self.draw_text(
+            &val_t,
+            right - val_t.w,
+            cy - val_t.h / 2.0,
+            if muted { SIGNAL_RED } else { WHITE },
+            0.95,
+        )
+    }
+
     /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik transisi halus),
     /// equalizer live aksen album, jam & baterai opsional, serta bar volume inline saat scroll.
     #[allow(clippy::too_many_arguments)]
@@ -7219,28 +7272,7 @@ impl Painter<'_> {
         let tx = x0 + MINI_LEFT_PAD;
         let text_r = (x1 - right.right_reserve - 4.0).max(tx + 8.0);
         if let Some((pct, muted)) = inline_vol {
-            self.icon_speaker(tx, cy, pct, muted, 0.85)?;
-            let bar_l = tx + 21.0;
-            let txt_str = if muted {
-                "Mute".to_string()
-            } else {
-                format!("{pct}%")
-            };
-            let val_t = self.text(&txt_str, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 38.0, false)?;
-            let bar_r = (text_r - val_t.w - 6.0).max(bar_l + 16.0);
-            self.fill_round([bar_l, cy - 2.0, bar_r, cy + 2.0], 2.0, WHITE, 0.16)?;
-            if !muted && pct > 0 {
-                let frac = f32::from(pct.min(100)) / 100.0;
-                let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 4.0, bar_r);
-                self.fill_round([bar_l, cy - 2.0, fill_r, cy + 2.0], 2.0, COBALT, 1.0)?;
-            }
-            self.draw_text(
-                &val_t,
-                text_r - val_t.w,
-                cy - val_t.h / 2.0,
-                if muted { SIGNAL_RED } else { WHITE },
-                0.95,
-            )?;
+            self.draw_inline_volume_bar([tx, text_r, cy], pct, muted, 11.5, 0.85)?;
         } else {
             let (active_lyric, prev_lyric, ease) = lyric_anim;
             // Klip teks lirik agar geseran vertikal saat ganti baris tetap rapi di dalam pil 36 px.
@@ -7789,38 +7821,6 @@ impl Painter<'_> {
             }
             _ => {}
         }
-        if let Some((pct, muted)) = frame.inline_vol {
-            // Tampilkan pil volume inline di bagian atas-tengah Player tanpa mengganggu kontrol/scroll.
-            let vw = 122.0;
-            let vx0 = WIN_W / 2.0 - vw / 2.0;
-            let vx1 = vx0 + vw;
-            let rect = [vx0, 6.0, vx1, 26.0];
-            self.fill_round(rect, 10.0, ISL, 0.96)?;
-            self.stroke_round(rect, 10.0, WHITE, 0.16, 1.0)?;
-            let cy = 16.0;
-            self.icon_speaker(vx0 + 10.0, cy, pct, muted, 0.78)?;
-            let bar_l = vx0 + 28.0;
-            let txt = if muted {
-                "Mute".to_string()
-            } else {
-                format!("{pct}%")
-            };
-            let vt = self.text(&txt, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
-            let bar_r = (vx1 - 8.0 - vt.w - 5.0).max(bar_l + 12.0);
-            self.fill_round([bar_l, cy - 1.8, bar_r, cy + 1.8], 1.8, WHITE, 0.18)?;
-            if !muted && pct > 0 {
-                let frac = f32::from(pct.min(100)) / 100.0;
-                let fill_r = (bar_l + (bar_r - bar_l) * frac).clamp(bar_l + 3.6, bar_r);
-                self.fill_round([bar_l, cy - 1.8, fill_r, cy + 1.8], 1.8, COBALT, 1.0)?;
-            }
-            self.draw_text(
-                &vt,
-                vx1 - 8.0 - vt.w,
-                cy - vt.h / 2.0,
-                if muted { SIGNAL_RED } else { WHITE },
-                0.96,
-            )?;
-        }
 
         let (pos, lyrics_enabled, show_output_menu, hover_btn, time) = (
             frame.media_position,
@@ -7970,6 +7970,16 @@ impl Painter<'_> {
         }
         hit.buttons
             .push((air_cx - 16.0, ctrl_cy - 16.0, 32.0, HitAction::OutputMenu));
+
+        if let Some((pct, muted)) = frame.inline_vol {
+            // Tempatkan pil volume di ruang kosong antara AirPlay (x0+48) dan Prev (x0+134) agar
+            // tidak menutupi kontrol Smart Stack di header atas maupun tombol transport.
+            let vx0 = air_cx + 20.0;
+            let vx1 = vx0 + 78.0;
+            let rect = [vx0, ctrl_cy - 10.0, vx1, ctrl_cy + 10.0];
+            self.fill_round(rect, 10.0, WHITE, 0.10)?;
+            self.draw_inline_volume_bar([vx0 + 7.0, vx1 - 7.0, ctrl_cy], pct, muted, 10.0, 0.72)?;
+        }
 
         let mid_x = WIN_W / 2.0;
         let transports = [
