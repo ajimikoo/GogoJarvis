@@ -1339,9 +1339,51 @@ fn window_mode_on_monitor(monitor: HMONITOR) -> WindowMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepositionKind {
+    DpiChanged,
+    DisplayChanged,
+}
+
+fn should_drop_graphics_on_reposition(
+    kind: RepositionKind,
+    current_gfx_dpi: Option<u32>,
+    new_dpi: u32,
+    prev_monitor: isize,
+    new_monitor: isize,
+) -> bool {
+    match kind {
+        RepositionKind::DisplayChanged => current_gfx_dpi.is_some(),
+        RepositionKind::DpiChanged => {
+            current_gfx_dpi.is_some_and(|dpi| dpi != new_dpi)
+                || (prev_monitor != 0 && prev_monitor != new_monitor && current_gfx_dpi.is_some())
+        }
+    }
+}
+
+fn target_window_rect(
+    monitor_left: i32,
+    monitor_top: i32,
+    monitor_right: i32,
+    dpi: u32,
+) -> (i32, i32, i32, i32) {
+    let scale = dpi.max(96) as f32 / 96.0;
+    let (pw, ph) = ((WIN_W * scale) as i32, (WIN_H * scale) as i32);
+    let x = monitor_left + ((monitor_right - monitor_left) - pw) / 2;
+    (x, monitor_top, pw, ph)
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SetWindowPos dapat mengirim WM_DPICHANGED saat posisi sedang diperbarui.
-    if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
+    if msg == WM_DISPLAYCHANGE {
+        // SAFETY: mengirim pesan internal ke antrean jendela milik thread ini.
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_REPOSITION, WPARAM(1), LPARAM(0));
+        }
+        return LRESULT(0);
+    }
+    if msg == WM_DPICHANGED {
+        // SAFETY: mengirim pesan internal ke antrean jendela milik thread ini.
         unsafe {
             let _ = PostMessageW(Some(hwnd), WM_REPOSITION, WPARAM(0), LPARAM(0));
         }
@@ -1380,11 +1422,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_REPOSITION => {
-            if view.shown {
-                view.position_on_target_monitor();
-                view.schedule_anim();
-            }
-            view.refresh_window_mode();
+            let kind = if wp.0 != 0 {
+                RepositionKind::DisplayChanged
+            } else {
+                RepositionKind::DpiChanged
+            };
+            view.on_reposition(kind);
             LRESULT(0)
         }
         WM_WINDOW_MODE => {
@@ -1467,8 +1510,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
-            view.check_battery_events();
-            view.frame();
+            if matches!(wp.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
+                view.on_power_resume();
+            } else {
+                view.check_battery_events();
+                view.frame();
+            }
             LRESULT(1)
         }
         // Klik di pulau tidak boleh merebut fokus dari aplikasi yang sedang dipakai.
@@ -2029,11 +2076,64 @@ impl View {
         self.shown = true;
     }
 
+    fn on_power_resume(&mut self) {
+        let now = Instant::now();
+        self.last_frame = now;
+        self.mascot_due = now;
+        self.frame_anchor = None;
+        self.frame_timer.cancel(self.hwnd);
+        // Reset DXGI/DirectComposition setelah sleep agar swapchain/output tidak macet
+        // jika GPU reset atau monitor eksternal dicabut saat komputer tidur.
+        self.drop_graphics();
+        self.hit = PlayerHit::default();
+        self.position_on_target_monitor();
+        self.refresh_window_mode();
+        self.sync_cursor_watch();
+        self.check_battery_events();
+        self.frame();
+    }
+
+    fn on_reposition(&mut self, kind: RepositionKind) {
+        if kind == RepositionKind::DisplayChanged && self.gfx.is_some() {
+            self.drop_graphics();
+            self.hit = PlayerHit::default();
+        }
+        if self.shown {
+            self.position_on_target_monitor();
+            self.schedule_anim();
+        } else {
+            let prev_monitor = self.current_monitor;
+            let next_monitor = resolve_monitor(self.scene.model.monitor).0 as isize;
+            self.current_monitor = next_monitor;
+            let dpi = self.window_dpi();
+            if should_drop_graphics_on_reposition(
+                kind,
+                self.gfx.as_ref().map(|g| g.dpi),
+                dpi,
+                prev_monitor,
+                next_monitor,
+            ) {
+                self.drop_graphics();
+                self.hit = PlayerHit::default();
+            }
+            self.sync_cursor_watch();
+        }
+        self.refresh_window_mode();
+    }
+
     fn position_on_target_monitor(&mut self) {
+        let prev_monitor = self.current_monitor;
         match self.place_on_target_monitor() {
             Ok((dpi, mon)) => {
-                self.current_monitor = mon.0 as isize;
-                if self.gfx.as_ref().is_some_and(|g| g.dpi != dpi) {
+                let next_monitor = mon.0 as isize;
+                self.current_monitor = next_monitor;
+                if should_drop_graphics_on_reposition(
+                    RepositionKind::DpiChanged,
+                    self.gfx.as_ref().map(|g| g.dpi),
+                    dpi,
+                    prev_monitor,
+                    next_monitor,
+                ) {
                     self.drop_graphics();
                     self.hit = PlayerHit::default();
                 }
@@ -2067,18 +2167,8 @@ impl View {
                 )?;
             }
             let dpi = self.window_dpi();
-            let scale = dpi as f32 / 96.0;
-            let (pw, ph) = ((WIN_W * scale) as i32, (WIN_H * scale) as i32);
-            let x = rc.left + ((rc.right - rc.left) - pw) / 2;
-            SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                rc.top,
-                pw,
-                ph,
-                SWP_NOACTIVATE,
-            )?;
+            let (x, y, pw, ph) = target_window_rect(rc.left, rc.top, rc.right, dpi);
+            SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE)?;
             Ok((dpi, mon))
         }
     }
@@ -3449,16 +3539,20 @@ impl View {
         } else {
             None
         };
-        gfx.prepare_mini_metrics(
+        match gfx.prepare_mini_metrics(
             media,
             active_lyric,
             self.scene.model.clock,
             clock_now,
             show_battery,
             &mut self.scene.text,
-        )
-        .ok()
-        .map(|(w, _)| w)
+        ) {
+            Ok((w, _)) => Some(w),
+            Err(_) => {
+                self.drop_graphics();
+                None
+            }
+        }
     }
 
     /// Gambar satu frame. Kartu mengembalikan tinggi kontennya.
@@ -3471,6 +3565,8 @@ impl View {
 
     fn drop_graphics(&mut self) {
         self.gfx = None;
+        self.region_pixels = None;
+        self.region_split_pixels = None;
         self.scene.text = AssistantLayouts::default();
         for previous in &mut self.outgoing {
             previous.scene.text = AssistantLayouts::default();
@@ -9582,5 +9678,59 @@ mod interaction_tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn reposition_drops_graphics_across_dpi_display_and_monitor_changes() {
+        // DPI berubah (mis. 100% -> 150% pada WM_DPICHANGED): wajib drop graphics.
+        assert!(should_drop_graphics_on_reposition(
+            RepositionKind::DpiChanged,
+            Some(96),
+            144,
+            10,
+            10,
+        ));
+        // Pindah monitor (mis. eksternal dicabut) meski DPI sama: wajib drop graphics.
+        assert!(should_drop_graphics_on_reposition(
+            RepositionKind::DpiChanged,
+            Some(96),
+            96,
+            10,
+            20,
+        ));
+        // Monitor dan DPI sama pada WM_DPICHANGED susulan: jangan buang berulang.
+        assert!(!should_drop_graphics_on_reposition(
+            RepositionKind::DpiChanged,
+            Some(96),
+            96,
+            10,
+            10,
+        ));
+        // WM_DISPLAYCHANGE saat graphics aktif: selalu buang agar swapchain diperbarui.
+        assert!(should_drop_graphics_on_reposition(
+            RepositionKind::DisplayChanged,
+            Some(96),
+            96,
+            10,
+            10,
+        ));
+        // Belum ada graphics yang dibuat -> tidak perlu drop.
+        assert!(!should_drop_graphics_on_reposition(
+            RepositionKind::DisplayChanged,
+            None,
+            144,
+            0,
+            10,
+        ));
+    }
+
+    #[test]
+    fn target_window_rect_centers_on_positive_and_negative_monitor_origins() {
+        // Primary 1920x1080 @ 100% DPI (WIN_W=720, WIN_H=300)
+        assert_eq!(target_window_rect(0, 0, 1920, 96), (600, 0, 720, 300));
+        // Secondary monitor di kiri (koordinat X negatif) @ 150% DPI (1080x450)
+        assert_eq!(target_window_rect(-2560, 0, 0, 144), (-1820, 0, 1080, 450));
+        // DPI di bawah 96 dijepit ke minimum 96 (scale >= 1.0)
+        assert_eq!(target_window_rect(0, 0, 1920, 0), (600, 0, 720, 300));
     }
 }
