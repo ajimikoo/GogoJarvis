@@ -2872,7 +2872,7 @@ impl View {
             _ => false,
         };
         compact_now
-            .then(|| split_secondary(&self.scene.model, self.scene.mode))
+            .then(|| split_secondary(&self.scene.model, self.scene.mode, self.window_mode))
             .flatten()
     }
 

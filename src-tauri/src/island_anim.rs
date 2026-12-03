@@ -585,7 +585,11 @@ pub enum SplitSecondary {
     Privacy,
 }
 
-pub fn split_secondary(m: &Model, mode: Mode) -> Option<SplitSecondary> {
+pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<SplitSecondary> {
+    // Visible lyrics can keep Mini on screen even when split destinations are suppressed.
+    if window == WindowMode::Fullscreen || window.shows_line(m.effective_visibility()) {
+        return None;
+    }
     let privacy = m.privacy_enabled && m.privacy.any_visible();
     let timer_active = m.timer.is_some() || m.stopwatch.active;
     match mode {
@@ -1297,6 +1301,8 @@ mod tests {
 
     #[test]
     fn spring_physics_settles_and_split_hub_shelf_modes_work() {
+        use WindowMode::Normal;
+
         let mut spring = Smooth::new(100.0);
         spring.target = 340.0;
         let mut frames = 0;
@@ -1319,7 +1325,7 @@ mod tests {
         m.media = Some(NowPlaying::default());
         m.privacy.mic_apps = vec!["Discord".into()];
         assert_eq!(
-            split_secondary(&m, Mode::Mini),
+            split_secondary(&m, Mode::Mini, Normal),
             Some(SplitSecondary::Privacy)
         );
         m.timer = Some(crate::overlay::IslandTimer {
@@ -1329,11 +1335,14 @@ mod tests {
             paused_left: None,
             total: std::time::Duration::from_secs(300),
         });
-        assert_eq!(split_secondary(&m, Mode::Mini), Some(SplitSecondary::Timer));
+        assert_eq!(
+            split_secondary(&m, Mode::Mini, Normal),
+            Some(SplitSecondary::Timer)
+        );
 
         m.pomodoro.active = true;
         assert_eq!(
-            split_secondary(&m, Mode::Mini),
+            split_secondary(&m, Mode::Mini, Normal),
             Some(SplitSecondary::Pomodoro)
         );
         m.media = None;
@@ -1343,11 +1352,11 @@ mod tests {
         );
         // Dual-slot ala Apple: Pomodoro utama + Timer/Stopwatch aktif muncul sebagai Split Bubble.
         assert_eq!(
-            split_secondary(&m, Mode::Pomodoro),
+            split_secondary(&m, Mode::Pomodoro, Normal),
             Some(SplitSecondary::Timer)
         );
         assert_eq!(
-            split_secondary(&m, Mode::Stopwatch),
+            split_secondary(&m, Mode::Stopwatch, Normal),
             Some(SplitSecondary::Pomodoro)
         );
         m.pomodoro.active = false;
@@ -1455,16 +1464,14 @@ mod tests {
             lyrics: lyrics.clone(),
             ..Model::default()
         };
+        m.pomodoro.active = true;
         use WindowMode::{Fullscreen, Maximized};
+        for window in [Maximized, Fullscreen] {
+            let mode = mode_with_hints(&m, UiHints::default(), window);
+            assert_eq!(mode, Mode::Mini);
+            assert_eq!(split_secondary(&m, mode, window), None);
+        }
         // Lirik aktif tetap tampil di Mini/Player meski CollapseOnMaximize atau Fullscreen.
-        assert_eq!(
-            mode_with_hints(&m, UiHints::default(), Maximized),
-            Mode::Mini
-        );
-        assert_eq!(
-            mode_with_hints(&m, UiHints::default(), Fullscreen),
-            Mode::Mini
-        );
         assert_eq!(
             mode_with_hints(
                 &m,
@@ -1479,9 +1486,13 @@ mod tests {
 
         // Sama halnya pada mode Always di Fullscreen.
         m.visibility = IslandVisibility::Always;
+        let mode = mode_with_hints(&m, UiHints::default(), Fullscreen);
+        assert_eq!(mode, Mode::Mini);
+        assert_eq!(split_secondary(&m, mode, Fullscreen), None);
+        let mode = mode_with_hints(&m, UiHints::default(), Maximized);
         assert_eq!(
-            mode_with_hints(&m, UiHints::default(), Fullscreen),
-            Mode::Mini
+            split_secondary(&m, mode, Maximized),
+            Some(SplitSecondary::Pomodoro)
         );
 
         // Bila lirik disembunyikan dari player, kembali mengecil jadi garis / tersembunyi.
