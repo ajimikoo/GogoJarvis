@@ -1,4 +1,4 @@
-﻿name: Update Badges
+name: Update Badges
 
 on:
   release:
@@ -16,7 +16,7 @@ jobs:
     name: Hitung unduhan installer (.exe)
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Hitung total unduhan .exe
         id: count
@@ -39,20 +39,29 @@ jobs:
           echo "total=$total" >> "$GITHUB_OUTPUT"
           echo "Total unduhan .exe: $total"
 
-      - name: Perbarui branch badges
+      - name: Perbarui Gist unduhan
         env:
-          GH_TOKEN: ${{ github.token }}
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          GIST_ID: 37edce0e3f04df2294130ff28432df2f
           TOTAL: ${{ steps.count.outputs.total }}
         run: |
-          work=$(mktemp -d)
-          cd "$work"
-          git init -q
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
-          if git fetch --depth=1 origin badges 2>/dev/null; then
-            git checkout -q -B badges FETCH_HEAD
-          else
-            git checkout -q --orphan badges
+          if [ -z "$GIST_TOKEN" ]; then
+            echo "::notice::Secret GIST_TOKEN belum diatur; lewati pembaruan Gist."
+            exit 0
           fi
+          export GH_TOKEN="$GIST_TOKEN"
+          current=$(gh api "gists/$GIST_ID" --jq '.files["downloads.json"].content // ""' | node -e '
+            const fs = require("fs");
+            try {
+              const j = JSON.parse(fs.readFileSync(0, "utf8"));
+              process.stdout.write(String(j.message ?? ""));
+            } catch {}
+          ')
+          if [ "$current" = "$TOTAL" ]; then
+            echo "Jumlah unduhan tidak berubah ($TOTAL)."
+            exit 0
+          fi
+          tmp=$(mktemp -d)
           node -e '
             const fs = require("fs");
             const payload = {
@@ -61,14 +70,6 @@ jobs:
               message: process.env.TOTAL,
               color: "2563eb",
             };
-            fs.writeFileSync("downloads.json", JSON.stringify(payload) + "\n");
-          '
-          if git diff --quiet -- downloads.json && git ls-files --error-unmatch downloads.json >/dev/null 2>&1; then
-            echo "Jumlah unduhan tidak berubah ($TOTAL)."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add downloads.json
-          git commit -m "chore(badges): perbarui total unduhan exe ($TOTAL)"
-          git push origin HEAD:badges
+            fs.writeFileSync(process.argv[1], JSON.stringify(payload) + "\n");
+          ' "$tmp/downloads.json"
+          gh gist edit "$GIST_ID" "$tmp/downloads.json"
