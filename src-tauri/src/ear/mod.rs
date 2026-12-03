@@ -52,8 +52,72 @@ const PARTIAL_EVERY: Duration = Duration::from_millis(700);
 pub const ARM_SECS: u64 = 7;
 /// Tidak ada audio sama sekali selama ini = stream mikrofon mati diam-diam.
 const MIC_SILENT_LIMIT: Duration = Duration::from_secs(5);
+/// Grace window pasca-sleep atau swap perangkat audio untuk reopen tenang sebelum melapor gagal.
+const REOPEN_GRACE_WINDOW: Duration = Duration::from_secs(5);
+const REOPEN_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReopenDecision {
+    RetryQuietly(Duration),
+    ReportFailure(Duration),
+}
+
+#[derive(Debug, Default)]
+struct ReopenGrace {
+    deadline: Option<Instant>,
+}
+
+impl ReopenGrace {
+    fn start(&mut self, now: Instant) {
+        if self.deadline.is_none() {
+            self.deadline = Some(now + REOPEN_GRACE_WINDOW);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.deadline = None;
+    }
+
+    fn on_open_error(&mut self, now: Instant, err: &str) -> ReopenDecision {
+        if is_mic_permission_error(err) {
+            self.clear();
+            return ReopenDecision::ReportFailure(Duration::from_secs(5));
+        }
+        if let Some(until) = self.deadline {
+            if now < until {
+                let remaining = until.saturating_duration_since(now);
+                return ReopenDecision::RetryQuietly(
+                    REOPEN_RETRY_INTERVAL
+                        .min(remaining)
+                        .max(Duration::from_millis(100)),
+                );
+            }
+        }
+        self.clear();
+        ReopenDecision::ReportFailure(Duration::from_secs(5))
+    }
+
+    fn on_stream_lost(&mut self, now: Instant, received_audio: bool) -> ReopenDecision {
+        if self.deadline.is_some() && !received_audio {
+            // Stream yang baru dibuka ulang tetap bisu tanpa pernah mengirim audio -> gagal.
+            self.clear();
+            return ReopenDecision::ReportFailure(Duration::from_secs(1));
+        }
+        self.start(now);
+        ReopenDecision::RetryQuietly(Duration::ZERO)
+    }
+}
+
+fn is_mic_permission_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("0x80070005")
+        || lower.contains("e_accessdenied")
+        || lower.contains("access is denied")
+        || lower.contains("permission")
+        || lower.contains("izin")
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
 pub struct EarStatus {
     pub ok: bool,
     pub message: String,
@@ -256,21 +320,28 @@ fn set_status_full(
     gpu: bool,
     wake_word: bool,
 ) {
-    let message = message.into();
-    if ok {
-        log::info!("telinga: {message}");
-    } else {
-        log::warn!("telinga: {message}");
-    }
     let status = EarStatus {
         ok,
-        message,
+        message: message.into(),
         mic,
         gpu,
         wake_word,
     };
-    *app.state::<Ear>().status.lock().unwrap() = status.clone();
-    let _ = app.emit(STATUS_EVENT, status);
+    let changed = {
+        let ear = app.state::<Ear>();
+        let mut guard = ear.status.lock().unwrap();
+        let changed = *guard != status;
+        *guard = status.clone();
+        changed
+    };
+    if changed {
+        if ok {
+            log::info!("telinga: {}", status.message);
+        } else {
+            log::warn!("telinga: {}", status.message);
+        }
+        let _ = app.emit(STATUS_EVENT, status);
+    }
 }
 
 /// Tunggu sampai `restart()` dipanggil, sambil tetap mengecek berkala.
@@ -363,12 +434,14 @@ fn run(app: AppHandle) {
 
         // 4. Mikrofon. Kalau mikrofon dicabut atau mikrofon default Windows berganti,
         //    hanya mikrofonnya yang dibuka ulang; model tetap di memori.
+        let mut grace = ReopenGrace::default();
         while ear.generation.load(Ordering::SeqCst) == gen {
             // Saat Jarvis nonaktif atau dibisukan, stream mikrofon ditutup supaya Windows tidak
             // menampilkan "Microphone used by Jarvis" dan CPU 0%.
             let jarvis_on = app.state::<SettingsStore>().get().jarvis_enabled;
             let muted = app.state::<Assistant>().is_muted();
             if !jarvis_on || muted {
+                grace.clear();
                 let msg = if !jarvis_on {
                     "Asisten Jarvis dinonaktifkan"
                 } else {
@@ -391,12 +464,14 @@ fn run(app: AppHandle) {
                 &mut wake,
                 silero.as_ref(),
                 gpu,
+                &mut grace,
             );
         }
     }
 }
 
 /// Buka mikrofon lalu dengarkan sampai pengaturan berubah atau mikrofonnya hilang.
+#[allow(clippy::too_many_arguments)]
 fn listen(
     app: &AppHandle,
     gen: u64,
@@ -405,6 +480,7 @@ fn listen(
     wake: &mut Option<WakeWord>,
     silero: Option<&Silero>,
     gpu: bool,
+    grace: &mut ReopenGrace,
 ) {
     let ear = app.state::<Ear>();
     let stt = cloud::engine(&s.stt);
@@ -413,11 +489,19 @@ fn listen(
     let mic = match capture::open(s.mic_device.as_deref(), tx) {
         Ok(m) => m,
         Err(e) => {
-            set_status(app, false, e, None, gpu);
             ear.disarm();
             assistant::cancel_if_listening(app);
-            // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
-            wait_restart(app, gen, Duration::from_secs(5));
+            match grace.on_open_error(Instant::now(), &e) {
+                ReopenDecision::RetryQuietly(delay) => {
+                    log::debug!("telinga: menunggu mikrofon siap setelah wake/swap ({e})");
+                    wait_restart(app, gen, delay);
+                }
+                ReopenDecision::ReportFailure(delay) => {
+                    set_status(app, false, e, None, gpu);
+                    // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
+                    wait_restart(app, gen, delay);
+                }
+            }
             return;
         }
     };
@@ -465,6 +549,7 @@ fn listen(
     let mut last_partial = Instant::now();
     let mut last_level = Instant::now();
     let mut last_chunk = Instant::now();
+    let mut received_audio = false;
     let mut last_device_check = Instant::now();
     let retry_at = Instant::now() + Duration::from_secs(30);
     // Ringkasan berkala di log: membantu membedakan mikrofon terlalu pelan,
@@ -487,6 +572,7 @@ fn listen(
         // Dibisukan atau Jarvis dimatikan: kembali ke `run`, yang menutup mikrofon.
         if !app.state::<SettingsStore>().get().jarvis_enabled || app.state::<Assistant>().is_muted()
         {
+            grace.clear();
             ear.cancel_dictation();
             assistant::cancel_if_dictating(app);
             assistant::cancel_if_listening(app);
@@ -536,13 +622,28 @@ fn listen(
             showing = false;
             segment_armed = false;
         }
-        // Mikrofon dicabut / headset Bluetooth putus: stream mati tanpa menutup channel.
+        // Mikrofon dicabut / headset Bluetooth putus / wake dari sleep: stream mati atau hening.
         if mic.failed() || last_chunk.elapsed() >= MIC_SILENT_LIMIT {
-            set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+            ear.disarm();
             ear.cancel_dictation();
             assistant::cancel_if_dictating(app);
             assistant::cancel_if_listening(app);
-            std::thread::sleep(Duration::from_secs(1));
+            match grace.on_stream_lost(Instant::now(), received_audio) {
+                ReopenDecision::RetryQuietly(delay) => {
+                    log::info!(
+                        "telinga: stream mikrofon terhenti (failed={}, silent={}ms), mencoba buka ulang dengan tenang",
+                        mic.failed(),
+                        last_chunk.elapsed().as_millis()
+                    );
+                    if !delay.is_zero() {
+                        wait_restart(app, gen, delay);
+                    }
+                }
+                ReopenDecision::ReportFailure(delay) => {
+                    set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+                    wait_restart(app, gen, delay);
+                }
+            }
             return;
         }
         // Deteksi headset baru disambungkan/dicabut atau mikrofon pilihan tersambung kembali
@@ -557,6 +658,7 @@ fn listen(
                 wanted_present = now_present;
                 if mic.id.as_deref() != Some(wanted) && now_present && (reappeared || retry_due) {
                     log::info!("mikrofon pilihan tersambung kembali, membuka ulang");
+                    grace.start(Instant::now());
                     return;
                 }
             } else {
@@ -565,6 +667,7 @@ fn listen(
                 last_preferred = now.clone();
                 if now != mic.id && (changed || retry_due) {
                     log::info!("perangkat mikrofon berubah, membuka ulang");
+                    grace.start(Instant::now());
                     return;
                 }
             }
@@ -578,13 +681,33 @@ fn listen(
         }
         let (chunk_at, raw_chunk) = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(c) => {
+                if !received_audio {
+                    received_audio = true;
+                    grace.clear();
+                }
                 last_chunk = Instant::now();
                 c
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
-                std::thread::sleep(Duration::from_secs(2));
+                ear.disarm();
+                ear.cancel_dictation();
+                assistant::cancel_if_dictating(app);
+                assistant::cancel_if_listening(app);
+                match grace.on_stream_lost(Instant::now(), received_audio) {
+                    ReopenDecision::RetryQuietly(delay) => {
+                        log::info!(
+                            "telinga: saluran mikrofon terputus, mencoba buka ulang dengan tenang"
+                        );
+                        if !delay.is_zero() {
+                            wait_restart(app, gen, delay);
+                        }
+                    }
+                    ReopenDecision::ReportFailure(delay) => {
+                        set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+                        wait_restart(app, gen, delay);
+                    }
+                }
                 return;
             }
         };
@@ -957,5 +1080,66 @@ mod tests {
         assert!(cutoff.is_some());
         ear.disarm();
         assert_eq!(ear.arm_snapshot(), (1, None));
+    }
+
+    #[test]
+    fn reopen_grace_retries_quietly_after_sleep_until_deadline_or_permanent_error() {
+        let t0 = Instant::now();
+        let mut grace = ReopenGrace::default();
+
+        // Startup normal tanpa grace aktif: kegagalan langsung dilaporkan.
+        assert_eq!(
+            grace.on_open_error(t0, "Mikrofon tidak ditemukan."),
+            ReopenDecision::ReportFailure(Duration::from_secs(5))
+        );
+
+        // Setelah wake dari sleep (stream sempat menerima audio lalu kena MIC_SILENT_LIMIT):
+        // masuk grace window dan coba reopen tenang tanpa langsung membanjiri error UI.
+        assert_eq!(
+            grace.on_stream_lost(t0, true),
+            ReopenDecision::RetryQuietly(Duration::ZERO)
+        );
+        // Dalam grace window, device yang belum siap dicoba ulang tenang.
+        assert_eq!(
+            grace.on_open_error(t0 + Duration::from_secs(2), "Mikrofon tidak ditemukan."),
+            ReopenDecision::RetryQuietly(REOPEN_RETRY_INTERVAL)
+        );
+        // Sisa grace < REOPEN_RETRY_INTERVAL: jeda dijepit ke sisa deadline (min 100ms).
+        assert_eq!(
+            grace.on_open_error(
+                t0 + REOPEN_GRACE_WINDOW - Duration::from_millis(250),
+                "Mikrofon tidak ditemukan."
+            ),
+            ReopenDecision::RetryQuietly(Duration::from_millis(250))
+        );
+        // Jika izin OS ditolak, langsung laporkan gagal tanpa menunggu grace habis.
+        assert_eq!(
+            grace.on_open_error(
+                t0 + Duration::from_secs(1),
+                "Mikrofon tidak bisa dibuka: Access is denied (0x80070005)"
+            ),
+            ReopenDecision::ReportFailure(Duration::from_secs(5))
+        );
+
+        // Grace window baru: jika deadline habis dan tetap gagal, baru lapor gagal.
+        assert_eq!(
+            grace.on_stream_lost(t0, true),
+            ReopenDecision::RetryQuietly(Duration::ZERO)
+        );
+        assert_eq!(
+            grace.on_open_error(t0 + REOPEN_GRACE_WINDOW, "Mikrofon tidak ditemukan."),
+            ReopenDecision::ReportFailure(Duration::from_secs(5))
+        );
+
+        // Jika reopen sempat sukses tapi stream baru tidak pernah mengirim 1 chunk pun:
+        // stream lost kedua langsung melapor gagal agar tidak berputar diam-diam.
+        assert_eq!(
+            grace.on_stream_lost(t0, true),
+            ReopenDecision::RetryQuietly(Duration::ZERO)
+        );
+        assert_eq!(
+            grace.on_stream_lost(t0 + Duration::from_secs(5), false),
+            ReopenDecision::ReportFailure(Duration::from_secs(1))
+        );
     }
 }
