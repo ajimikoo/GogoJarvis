@@ -585,7 +585,11 @@ pub enum SplitSecondary {
     Privacy,
 }
 
-pub fn split_secondary(m: &Model, mode: Mode) -> Option<SplitSecondary> {
+pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<SplitSecondary> {
+    // Visible lyrics can keep Mini on screen even when split destinations are suppressed.
+    if window == WindowMode::Fullscreen || window.shows_line(m.effective_visibility()) {
+        return None;
+    }
     let privacy = m.privacy_enabled && m.privacy.any_visible();
     let timer_active = m.timer.is_some() || m.stopwatch.active;
     match mode {
@@ -631,6 +635,7 @@ pub struct UiHints {
     pub timer_focus: bool,
     pub pomodoro_focus: bool,
     pub shelf_drag: bool,
+    pub lyrics_hidden: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -670,6 +675,14 @@ pub fn mode_with_display(
     )
 }
 
+fn has_visible_lyrics(m: &Model, hints: UiHints) -> bool {
+    !hints.lyrics_hidden
+        && m.lyrics.is_some()
+        && m.media
+            .as_ref()
+            .is_some_and(|np| !np.source.to_ascii_lowercase().contains("youtube"))
+}
+
 pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
     if !m.enabled {
         return Mode::None;
@@ -686,23 +699,25 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
         },
         greet,
     );
+    let keep_lyrics = mode.is_media() && has_visible_lyrics(m, hints);
     if hints.shelf_drag && m.shelf_enabled && window != WindowMode::Fullscreen {
         return Mode::Shelf;
     }
     if line && !hints.line_hover {
         if mode == Mode::Alarm {
             Mode::Alarm
-        } else if window == WindowMode::Maximized
-            && matches!(
-                mode,
-                Mode::Notify
-                    | Mode::UpdateCard
-                    | Mode::UpdateLine
-                    | Mode::HudPeek
-                    | Mode::Download
-                    | Mode::Shelf
-                    | Mode::Calendar
-            )
+        } else if keep_lyrics
+            || (window == WindowMode::Maximized
+                && matches!(
+                    mode,
+                    Mode::Notify
+                        | Mode::UpdateCard
+                        | Mode::UpdateLine
+                        | Mode::HudPeek
+                        | Mode::Download
+                        | Mode::Shelf
+                        | Mode::Calendar
+                ))
         {
             mode
         } else if m.alarm_ringing.is_some() {
@@ -738,6 +753,7 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
         }
     } else if window == WindowMode::Fullscreen
         && !line
+        && !keep_lyrics
         && (matches!(
             mode,
             Mode::Idle
@@ -1285,6 +1301,8 @@ mod tests {
 
     #[test]
     fn spring_physics_settles_and_split_hub_shelf_modes_work() {
+        use WindowMode::Normal;
+
         let mut spring = Smooth::new(100.0);
         spring.target = 340.0;
         let mut frames = 0;
@@ -1307,7 +1325,7 @@ mod tests {
         m.media = Some(NowPlaying::default());
         m.privacy.mic_apps = vec!["Discord".into()];
         assert_eq!(
-            split_secondary(&m, Mode::Mini),
+            split_secondary(&m, Mode::Mini, Normal),
             Some(SplitSecondary::Privacy)
         );
         m.timer = Some(crate::overlay::IslandTimer {
@@ -1317,11 +1335,14 @@ mod tests {
             paused_left: None,
             total: std::time::Duration::from_secs(300),
         });
-        assert_eq!(split_secondary(&m, Mode::Mini), Some(SplitSecondary::Timer));
+        assert_eq!(
+            split_secondary(&m, Mode::Mini, Normal),
+            Some(SplitSecondary::Timer)
+        );
 
         m.pomodoro.active = true;
         assert_eq!(
-            split_secondary(&m, Mode::Mini),
+            split_secondary(&m, Mode::Mini, Normal),
             Some(SplitSecondary::Pomodoro)
         );
         m.media = None;
@@ -1331,11 +1352,11 @@ mod tests {
         );
         // Dual-slot ala Apple: Pomodoro utama + Timer/Stopwatch aktif muncul sebagai Split Bubble.
         assert_eq!(
-            split_secondary(&m, Mode::Pomodoro),
+            split_secondary(&m, Mode::Pomodoro, Normal),
             Some(SplitSecondary::Timer)
         );
         assert_eq!(
-            split_secondary(&m, Mode::Stopwatch),
+            split_secondary(&m, Mode::Stopwatch, Normal),
             Some(SplitSecondary::Pomodoro)
         );
         m.pomodoro.active = false;
@@ -1423,5 +1444,91 @@ mod tests {
         assert_eq!(lyric_curve(0.0), 0.0);
         assert_eq!(lyric_curve(1.0), 1.0);
         assert!(lyric_curve(0.5) > 0.5 && lyric_curve(0.5) < 0.8);
+    }
+
+    #[test]
+    fn active_lyrics_stay_visible_over_collapse_on_maximize_and_fullscreen() {
+        let lyrics = Some(crate::lyrics::SyncedLyrics {
+            key: "artist|song|180".into(),
+            lines: std::sync::Arc::new(vec![crate::lyrics::LyricLine {
+                time_ms: 0,
+                text: "Baris lirik pertama".into(),
+            }]),
+        });
+        let mut m = Model {
+            visibility: IslandVisibility::CollapseOnMaximize,
+            media: Some(NowPlaying {
+                source: "Spotify".into(),
+                ..NowPlaying::default()
+            }),
+            lyrics: lyrics.clone(),
+            ..Model::default()
+        };
+        m.pomodoro.active = true;
+        use WindowMode::{Fullscreen, Maximized};
+        for window in [Maximized, Fullscreen] {
+            let mode = mode_with_hints(&m, UiHints::default(), window);
+            assert_eq!(mode, Mode::Mini);
+            assert_eq!(split_secondary(&m, mode, window), None);
+        }
+        // Lirik aktif tetap tampil di Mini/Player meski CollapseOnMaximize atau Fullscreen.
+        assert_eq!(
+            mode_with_hints(
+                &m,
+                UiHints {
+                    media_hover: true,
+                    ..UiHints::default()
+                },
+                Fullscreen
+            ),
+            Mode::Player
+        );
+
+        // Sama halnya pada mode Always di Fullscreen.
+        m.visibility = IslandVisibility::Always;
+        let mode = mode_with_hints(&m, UiHints::default(), Fullscreen);
+        assert_eq!(mode, Mode::Mini);
+        assert_eq!(split_secondary(&m, mode, Fullscreen), None);
+        let mode = mode_with_hints(&m, UiHints::default(), Maximized);
+        assert_eq!(
+            split_secondary(&m, mode, Maximized),
+            Some(SplitSecondary::Pomodoro)
+        );
+
+        // Bila lirik disembunyikan dari player, kembali mengecil jadi garis / tersembunyi.
+        m.visibility = IslandVisibility::CollapseOnMaximize;
+        assert_eq!(
+            mode_with_hints(
+                &m,
+                UiHints {
+                    lyrics_hidden: true,
+                    ..UiHints::default()
+                },
+                Fullscreen
+            ),
+            Mode::CollapsedLine
+        );
+
+        // Sumber YouTube tidak menampilkan lirik di pulau -> tetap ringkas jadi garis.
+        m.media = Some(NowPlaying {
+            source: "YouTube".into(),
+            ..NowPlaying::default()
+        });
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), Fullscreen),
+            Mode::CollapsedLine
+        );
+
+        // HideOnApp tetap menghormati setelan sembunyi saat buka app.
+        m.media = Some(NowPlaying {
+            source: "Spotify".into(),
+            ..NowPlaying::default()
+        });
+        m.lyrics = lyrics;
+        m.visibility = IslandVisibility::HideOnApp;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), Fullscreen),
+            Mode::None
+        );
     }
 }

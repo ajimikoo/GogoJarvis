@@ -1833,6 +1833,7 @@ impl View {
             timer_focus: self.timer_focus,
             pomodoro_focus: self.pomodoro_focus,
             shelf_drag: self.drag_near,
+            lyrics_hidden: !self.lyrics_enabled,
         };
         let mode = mode_with_hints(&model, hints, self.window_mode);
         if mode == Mode::Hub {
@@ -2871,7 +2872,7 @@ impl View {
             _ => false,
         };
         compact_now
-            .then(|| split_secondary(&self.scene.model, self.scene.mode))
+            .then(|| split_secondary(&self.scene.model, self.scene.mode, self.window_mode))
             .flatten()
     }
 
