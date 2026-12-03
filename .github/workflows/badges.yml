@@ -1,0 +1,74 @@
+﻿name: Update Badges
+
+on:
+  release:
+    types: [published, edited, deleted]
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: update-badges
+  cancel-in-progress: true
+
+jobs:
+  downloads:
+    name: Hitung unduhan installer (.exe)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Hitung total unduhan .exe
+        id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          total=$(gh api "repos/${{ github.repository }}/releases" --paginate | node -e '
+            const fs = require("fs");
+            const releases = JSON.parse(fs.readFileSync(0, "utf8"));
+            let sum = 0;
+            for (const r of releases) {
+              for (const a of r.assets || []) {
+                if (typeof a.name === "string" && a.name.endsWith(".exe")) {
+                  sum += a.download_count || 0;
+                }
+              }
+            }
+            process.stdout.write(String(sum));
+          ')
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+          echo "Total unduhan .exe: $total"
+
+      - name: Perbarui branch badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOTAL: ${{ steps.count.outputs.total }}
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          if git fetch --depth=1 origin badges 2>/dev/null; then
+            git checkout -q -B badges FETCH_HEAD
+          else
+            git checkout -q --orphan badges
+          fi
+          node -e '
+            const fs = require("fs");
+            const payload = {
+              schemaVersion: 1,
+              label: "unduhan",
+              message: process.env.TOTAL,
+              color: "2563eb",
+            };
+            fs.writeFileSync("downloads.json", JSON.stringify(payload) + "\n");
+          '
+          if git diff --quiet -- downloads.json && git ls-files --error-unmatch downloads.json >/dev/null 2>&1; then
+            echo "Jumlah unduhan tidak berubah ($TOTAL)."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add downloads.json
+          git commit -m "chore(badges): perbarui total unduhan exe ($TOTAL)"
+          git push origin HEAD:badges
