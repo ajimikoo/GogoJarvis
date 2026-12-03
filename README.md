@@ -5,9 +5,10 @@
 <p>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=2563eb&labelColor=111317&label=rilis"></a>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/ajimikoo/GogoJarvis/badges/downloads.json&style=flat-square&color=2563eb&labelColor=111317&label=unduhan"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/actions/workflows/ci.yml"><img alt="Status build CI" src="https://img.shields.io/github/actions/workflow/status/ajimikoo/GogoJarvis/ci.yml?branch=main&style=flat-square&labelColor=111317&label=build"></a>
   <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/github/license/ajimikoo/GogoJarvis?style=flat-square&color=1d4ed8&labelColor=111317&label=lisensi"></a>
-  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-ede7db?style=flat-square&labelColor=111317&logo=windows&logoColor=ede7db">
-  <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-ede7db?style=flat-square&labelColor=111317&logo=tauri&logoColor=60a5fa">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1e293b?style=flat-square&labelColor=111317&logo=windows&logoColor=60a5fa">
+  <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-1e293b?style=flat-square&labelColor=111317&logo=tauri&logoColor=60a5fa">
 </p>
 
 **Bilang "Hey Jarvis", ucapkan perintah, selesai.**<br>
