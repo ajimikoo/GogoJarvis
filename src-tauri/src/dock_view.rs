@@ -175,9 +175,13 @@ fn enable_live_blur(hwnd: HWND) {
                     cb_data: std::mem::size_of::<AccentPolicy>(),
                 };
                 if set_wca(hwnd.0, &mut data) == 0 {
-                    policy.accent_state = ACCENT_ENABLE_BLURBEHIND;
-                    policy.accent_flags = 0;
-                    policy.gradient_color = 0;
+                    let mut fallback = AccentPolicy {
+                        accent_state: ACCENT_ENABLE_BLURBEHIND,
+                        accent_flags: 0,
+                        gradient_color: 0,
+                        animation_id: 0,
+                    };
+                    data.pv_data = (&mut fallback as *mut AccentPolicy).cast();
                     let _ = set_wca(hwnd.0, &mut data);
                 }
             }
@@ -1820,7 +1824,7 @@ fn run() -> Result<()> {
         let icons_class = w!("GogoJarvisDockIcons");
 
         let back_wc = WNDCLASSW {
-            lpfnWndProc: Some(DefWindowProcW),
+            lpfnWndProc: Some(backdrop_wndproc),
             hInstance: instance.into(),
             lpszClassName: back_class,
             ..Default::default()
@@ -1936,6 +1940,15 @@ fn lparam_dip(lparam: LPARAM, scale: f32) -> (f32, f32) {
     let x = (lparam.0 & 0xFFFF) as i16 as f32 / scale;
     let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 / scale;
     (x, y)
+}
+
+unsafe extern "system" fn backdrop_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
