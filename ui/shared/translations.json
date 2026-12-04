@@ -35,7 +35,8 @@
     "island_later": "Later",
     "ear_disabled": "Jarvis assistant is disabled",
     "ear_muted": "Microphone muted",
-    "ear_disconnected": "Microphone disconnected. Retrying…"
+    "ear_disconnected": "Microphone disconnected. Retrying…",
+    "context_action_blocked": "I can read this context, but actions are disabled for this request."
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -73,6 +74,7 @@
     "island_later": "Nanti",
     "ear_disabled": "Asisten Jarvis dinonaktifkan",
     "ear_muted": "Mikrofon dibisukan",
-    "ear_disconnected": "Mikrofon terputus. Mencoba lagi…"
+    "ear_disconnected": "Mikrofon terputus. Mencoba lagi…",
+    "context_action_blocked": "Saya bisa membaca konteks ini, tetapi aksi dinonaktifkan untuk permintaan ini."
   }
 }

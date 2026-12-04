@@ -23,7 +23,7 @@ pub fn save_settings(
     patch: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Settings, String> {
     let store = app.state::<SettingsStore>();
-    let (old, saved) = store.edit(|old, commit| {
+    let (old, mut saved) = store.edit(|old, commit| {
         let settings = old.with_patch(patch)?;
         let changed = !hotkey::same(&old.hotkey, &settings.hotkey);
         if changed {
@@ -48,6 +48,7 @@ pub fn save_settings(
             assistant::cancel(&app);
         } else {
             crate::setup::first_run(&app);
+            saved = store.get();
         }
         crate::tray::reflect_jarvis(&app);
         crate::dictate::configure(
@@ -106,6 +107,7 @@ pub fn save_settings(
         || saved.acceleration != old.acceleration
         || saved.sensitivity != old.sensitivity
         || saved.prefix != old.prefix
+        || saved.language != old.language
         || saved.wake_v2 != old.wake_v2
     {
         app.state::<Ear>().restart();

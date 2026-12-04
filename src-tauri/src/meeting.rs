@@ -61,8 +61,11 @@ fn restore_recorded(path: &std::path::Path, restore: impl FnOnce(&str) -> bool) 
 #[cfg(windows)]
 mod mic {
     use std::io::Write;
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, TryLockError};
+    use std::time::{Duration, Instant};
 
+    static EXITING: AtomicBool = AtomicBool::new(false);
     static ACTIVE: Mutex<bool> = Mutex::new(false);
 
     fn marker() -> std::path::PathBuf {
@@ -85,9 +88,33 @@ mod mic {
         }
     }
 
+    pub fn shutdown() {
+        EXITING.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let mut active = match ACTIVE.try_lock() {
+                Ok(active) => active,
+                Err(TryLockError::Poisoned(err)) => err.into_inner(),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => {
+                    log::warn!("Smart Call microphone operation is still running; recovery marker retained");
+                    return;
+                }
+            };
+            *active = false;
+            if !restore() {
+                log::warn!("Smart Call could not restore the recorded microphone endpoint on exit");
+            }
+            return;
+        }
+    }
+
     pub fn set_active(value: bool) {
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        *active = value;
+        *active = value && !EXITING.load(Ordering::Acquire);
         if !value && !restore() {
             log::warn!("Smart Call could not restore the recorded microphone endpoint");
         }
@@ -100,7 +127,7 @@ mod mic {
                 .then_some(false)
                 .ok_or_else(|| crate::i18n::text(language, "meeting_restore_failed").into());
         }
-        if !*active {
+        if !*active || EXITING.load(Ordering::Acquire) {
             return Err(crate::i18n::text(language, "meeting_no_session").into());
         }
         if marker().is_file() {
@@ -120,6 +147,11 @@ mod mic {
             })();
             result.is_ok()
         });
+        if EXITING.load(Ordering::Acquire) {
+            return restore()
+                .then_some(false)
+                .ok_or_else(|| crate::i18n::text(language, "meeting_restore_failed").into());
+        }
         result
             .map(|_| true)
             .ok_or_else(|| crate::i18n::text(language, "meeting_mute_failed").into())
@@ -129,6 +161,11 @@ mod mic {
 pub fn recover_mic() {
     #[cfg(windows)]
     mic::recover();
+}
+
+pub fn shutdown() {
+    #[cfg(windows)]
+    mic::shutdown();
 }
 
 #[cfg(windows)]

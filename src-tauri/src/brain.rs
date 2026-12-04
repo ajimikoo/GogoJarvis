@@ -1140,7 +1140,7 @@ pub fn ask_streaming(
     let mut buf = String::new();
     let mut on_text = |piece: &str, has_calls: bool| {
         // Kalau AI memanggil tool, yang diucapkan adalah hasil nyata aksinya.
-        if has_calls {
+        if has_context || has_calls {
             buf.clear();
             return;
         }
@@ -1204,6 +1204,10 @@ pub fn ask_streaming(
         .filter(|(name, _)| allowed_turn_tool(name, has_context))
         .filter_map(|(name, args)| tool_intent(name, args, s))
         .collect();
+    let restricted = reply
+        .calls
+        .iter()
+        .any(|(name, _)| !allowed_turn_tool(name, has_context));
     let had_calls = !intents.is_empty();
     let mut said = Vec::new();
     let mut combined = Outcome::default();
@@ -1211,7 +1215,14 @@ pub fn ask_streaming(
         combined = hands::run_steps(intents, s, alive);
         said.push(std::mem::take(&mut combined.reply));
     }
-    let text_reply = speakable(&reply.text);
+    if restricted {
+        said.push(crate::i18n::text(&s.language, "context_action_blocked").to_string());
+    }
+    let text_reply = if restricted {
+        String::new()
+    } else {
+        speakable(&reply.text)
+    };
     // Kalau ada aksi yang dijalankan, yang diucapkan adalah hasil nyatanya (bukan klaim AI).
     // Konfirmasi aksi berisiko juga harus terdengar apa adanya.
     // AI menjalankan aksi sekaligus bertanya balik ("Spotify sudah dibuka. Mau putar apa?"):
@@ -1250,7 +1261,7 @@ pub fn ask_streaming(
     // Yang terucap lewat streaming hanya berlaku kalau balasan akhirnya memang teks AI itu.
     // Kalau ada tool call, hasil aksinya diucapkan utuh (teks AI sebelum tool call
     // sudah terucap dan tetap ditampilkan di overlay).
-    if !had_calls && !streamed.is_empty() {
+    if !restricted && !had_calls && !streamed.is_empty() {
         combined.streamed = if combined.reply.starts_with(&streamed) {
             streamed
         } else {

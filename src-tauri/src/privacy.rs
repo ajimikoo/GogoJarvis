@@ -243,6 +243,11 @@ mod imp {
             .filter(|key| arm_notify(key, event))
     }
 
+    fn browser_capturing(mic: &[String]) -> bool {
+        mic.iter()
+            .any(|app| matches!(app.as_str(), "Chrome" | "Edge" | "Firefox" | "Brave"))
+    }
+
     fn meeting_candidate(mic: &[String]) -> Option<String> {
         if let Some(app) = mic
             .iter()
@@ -250,10 +255,7 @@ mod imp {
         {
             return Some(app.clone());
         }
-        if !mic
-            .iter()
-            .any(|app| matches!(app.as_str(), "Chrome" | "Edge" | "Firefox" | "Brave"))
-        {
+        if !browser_capturing(mic) {
             return None;
         }
 
@@ -346,6 +348,7 @@ mod imp {
                 crate::meeting::set_active(meeting.active.is_some());
                 let _ = app.emit("meeting://changed", &meeting.active);
             }
+            let browser_active = detect && browser_capturing(&mic);
             let (cam, mic) = if s.island_privacy {
                 (scan_active(CAM_PATH), mic)
             } else {
@@ -357,7 +360,10 @@ mod imp {
             }
 
             let handles = [wake_ev.0, cam_ev.0, mic_ev.0];
-            let fallback = if cam_key.is_some() && mic_key.is_some() {
+            // ConsentStore does not signal when the active browser tab changes title.
+            let fallback = if browser_active {
+                1_000
+            } else if cam_key.is_some() && mic_key.is_some() {
                 INFINITE
             } else {
                 3_000

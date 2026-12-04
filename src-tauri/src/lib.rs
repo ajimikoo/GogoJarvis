@@ -213,7 +213,7 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 notifications::shutdown();
-                meeting::recover_mic();
+                meeting::shutdown();
             }
             _ => {}
         });
