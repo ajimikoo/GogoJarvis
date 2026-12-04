@@ -1018,6 +1018,7 @@ document.querySelectorAll(".nav").forEach((n) =>
 for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "dock_magnification", "dock_show_start", "dock_show_trash", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
+$("dock_configure").addEventListener("click", () => document.querySelector('button[data-tab="dock"]').click());
 $("dock_enabled_panel").addEventListener("click", () => save({ dock_enabled: !settings.dock_enabled }));
 $("dock_glass_overview").addEventListener("click", (e) => {
   const b = e.target.closest("button");

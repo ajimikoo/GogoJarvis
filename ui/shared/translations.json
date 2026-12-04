@@ -83,7 +83,10 @@
     "dock_menu_trash": "Open Recycle Bin",
     "dock_menu_empty": "Empty Recycle Bin…",
     "dock_menu_settings": "GogoDock settings…",
-    "dock_menu_disable": "Turn off GogoDock and restore taskbar"
+    "dock_menu_disable": "Turn off GogoDock and restore taskbar",
+    "dock_overview_heading": "Dock and glass",
+    "dock_overview_hint": "Adjust icon size, hover, the Windows taskbar, and the GogoDock display.",
+    "dock_configure": "Configure"
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -169,6 +172,9 @@
     "dock_menu_trash": "Buka Recycle Bin",
     "dock_menu_empty": "Kosongkan Recycle Bin…",
     "dock_menu_settings": "Pengaturan GogoDock…",
-    "dock_menu_disable": "Matikan GogoDock dan pulihkan taskbar"
+    "dock_menu_disable": "Matikan GogoDock dan pulihkan taskbar",
+    "dock_overview_heading": "Dock dan kaca",
+    "dock_overview_hint": "Atur ukuran ikon, hover, taskbar Windows, dan layar GogoDock.",
+    "dock_configure": "Atur"
   }
 }
