@@ -133,7 +133,7 @@ fn load_dock_icon(key: &str) -> Option<Artwork> {
         } else {
             let p = std::path::Path::new(key);
             if p.is_absolute() && !key.starts_with(r"\\") && (p.is_file() || p.is_dir()) {
-                load_from_shell_item_sized(key, DOCK_SIDE)
+                load_from_shell_item_sized(key, DOCK_SIDE).or_else(|| load_file_icon(key))
             } else {
                 None
             }
@@ -145,6 +145,88 @@ fn load_dock_icon(key: &str) -> Option<Artwork> {
         }
         result
     }
+}
+
+#[cfg(windows)]
+unsafe fn load_file_icon(path: &str) -> Option<Artwork> {
+    use windows::core::HSTRING;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL};
+
+    let mut icon = SHFILEINFOW::default();
+    let ok = SHGetFileInfoW(
+        &HSTRING::from(path),
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        Some(&mut icon),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON,
+    );
+    if ok == 0 || icon.hIcon.is_invalid() {
+        return None;
+    }
+
+    const SIDE: i32 = 48;
+    let result = (|| {
+        let dc = CreateCompatibleDC(None);
+        if dc.is_invalid() {
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: SIDE,
+                biHeight: -SIDE,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let result = (|| {
+            let bitmap =
+                CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let old = SelectObject(dc, bitmap.into());
+            let pixels = (!bits.is_null() && !old.is_invalid())
+                .then(|| {
+                    let buffer = std::slice::from_raw_parts_mut(
+                        bits.cast::<u8>(),
+                        (SIDE * SIDE * 4) as usize,
+                    );
+                    buffer.fill(0);
+                    DrawIconEx(dc, 0, 0, icon.hIcon, SIDE, SIDE, 0, None, DI_NORMAL).ok()?;
+                    Some(buffer.to_vec())
+                })
+                .flatten();
+            if !old.is_invalid() {
+                SelectObject(dc, old);
+            }
+            let _ = DeleteObject(bitmap.into());
+            let mut pixels = pixels?;
+            if pixels.chunks_exact(4).all(|p| p[3] == 0) {
+                for pixel in pixels.chunks_exact_mut(4) {
+                    if pixel[..3] != [0, 0, 0] {
+                        pixel[3] = 255;
+                    }
+                }
+            }
+            premultiply_if_needed(&mut pixels);
+            Some(Artwork {
+                side: SIDE as u32,
+                pixels,
+            })
+        })();
+        let _ = DeleteDC(dc);
+        result
+    })();
+    let _ = DestroyIcon(icon.hIcon);
+    result
 }
 
 #[cfg(windows)]

@@ -33,6 +33,8 @@ pub struct DockPin {
     pub name: String,
     pub target: String,
     pub icon_key: String,
+    #[serde(default)]
+    pub executable: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,10 +370,26 @@ fn running_maps_equal(a: &HashMap<String, RunningApp>, b: &HashMap<String, Runni
     })
 }
 
+fn is_explorer_target(target: &str, label: &str) -> bool {
+    let stem = Path::new(target)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    ["explorer", "file explorer", "penjelajah file"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name) || label.eq_ignore_ascii_case(name))
+}
+
 fn pin_matches_running(pin: &DockPin, app: &RunningApp) -> bool {
     let target_l = pin.target.to_ascii_lowercase();
     let exe_l = app.exe_path.to_ascii_lowercase();
-    if target_l == exe_l || pin.icon_key.eq_ignore_ascii_case(&exe_l) || pin.id == app.key {
+    if target_l == exe_l
+        || pin
+            .executable
+            .as_ref()
+            .is_some_and(|exe| exe.eq_ignore_ascii_case(&exe_l))
+        || pin.id == app.key
+    {
         return true;
     }
     let exe_stem = Path::new(&app.exe_path)
@@ -522,16 +540,24 @@ pub fn activate_snapshot_item(item: DockItem) -> bool {
         DockItemKind::App {
             target, hwnds, id, ..
         } => {
+            let explorer = is_explorer_target(&target, &item.label);
             let mut hwnds: Vec<_> = hwnds
                 .into_iter()
                 .filter(|&hwnd| window_exists(hwnd))
                 .collect();
+            if explorer {
+                let windows = explorer_windows();
+                if !windows.is_empty() {
+                    hwnds = windows;
+                }
+            }
             if hwnds.is_empty() {
                 let pin = DockPin {
                     id,
                     name: item.label.clone(),
                     target: target.clone(),
                     icon_key: item.icon_key,
+                    executable: shortcut_executable(Path::new(&target)),
                 };
                 hwnds = enumerate_running_apps()
                     .into_iter()
@@ -1046,6 +1072,38 @@ fn enumerate_running_apps() -> Vec<RunningApp> {
 }
 
 #[cfg(windows)]
+fn explorer_windows() -> Vec<isize> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, IsWindowVisible,
+    };
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) != 0 {
+            let mut name = [0u16; 48];
+            let len = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+            if matches!(
+                String::from_utf16_lossy(&name[..len]).as_str(),
+                "CabinetWClass" | "ExploreWClass"
+            ) {
+                (*(data as *mut Vec<isize>)).push(hwnd as isize);
+            }
+        }
+        1
+    }
+    let mut windows = Vec::<isize>::new();
+    // SAFETY: EnumWindows uses the vector only during synchronous enumeration.
+    unsafe {
+        EnumWindows(Some(collect), (&mut windows as *mut Vec<isize>) as LPARAM);
+    }
+    windows
+}
+
+#[cfg(not(windows))]
+fn explorer_windows() -> Vec<isize> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 fn window_exists(hwnd: isize) -> bool {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd as _) != 0 }
 }
@@ -1297,7 +1355,8 @@ fn read_taskbar_shortcuts() -> Option<Vec<DockPin>> {
                 Some(DockPin {
                     id: target.to_ascii_lowercase(),
                     name,
-                    icon_key: shortcut_executable(&sc).unwrap_or_else(|| target.clone()),
+                    icon_key: target.clone(),
+                    executable: shortcut_executable(&sc),
                     target,
                 })
             })
@@ -1334,6 +1393,7 @@ fn seed_default_pins() -> Vec<DockPin> {
             name: "File Explorer".into(),
             target: explorer.into(),
             icon_key: explorer.into(),
+            executable: None,
         });
     }
 
@@ -1347,6 +1407,7 @@ fn seed_default_pins() -> Vec<DockPin> {
                 name: "Microsoft Edge".into(),
                 target: edge.into(),
                 icon_key: edge.into(),
+                executable: None,
             });
         }
     }
@@ -1362,6 +1423,7 @@ mod tests {
             name: "T3 Code (Beta)".into(),
             target: "T3 Code (Beta).lnk".into(),
             icon_key: String::new(),
+            executable: None,
         };
         let app = super::RunningApp {
             key: "app".into(),
@@ -1434,6 +1496,7 @@ mod tests {
             name: "Microsoft Edge".into(),
             target: r"C:\Users\u\TaskBar\Microsoft Edge.lnk".into(),
             icon_key: r"C:\Users\u\TaskBar\Microsoft Edge.lnk".into(),
+            executable: None,
         };
         let app = RunningApp {
             key: r"c:\program files (x86)\microsoft\edge\application\msedge.exe".into(),

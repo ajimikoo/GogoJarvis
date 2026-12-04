@@ -211,7 +211,7 @@ fn apply_backdrop_style(hwnd: HWND, glass: DockGlass, opacity: u8, blur: u8) {
             }
         } else {
             let effective = if glass == DockGlass::Liquid {
-                (opacity_f * 0.78 + blur_f * 0.22).clamp(24.0, 95.0)
+                (opacity_f * 0.55 + blur_f * 0.10).clamp(12.0, 64.0)
             } else {
                 opacity_f
             };
@@ -345,7 +345,6 @@ struct Gfx {
     px_h: u32,
     dpi: u32,
     icons: HashMap<String, (Arc<Artwork>, ID2D1Bitmap1)>,
-    missing_icons: HashMap<String, Instant>,
     tooltip_cache: Option<(String, IDWriteTextLayout, f32, f32)>,
 }
 
@@ -410,7 +409,6 @@ impl Gfx {
                 px_h: px_h.max(1),
                 dpi,
                 icons: HashMap::new(),
-                missing_icons: HashMap::new(),
                 tooltip_cache: None,
             })
         }
@@ -440,19 +438,8 @@ impl Gfx {
         Ok(())
     }
 
-    fn get_or_load_bitmap(&mut self, key: &str, now: Instant) -> Option<ID2D1Bitmap1> {
-        if let Some(retry_at) = self.missing_icons.get(key) {
-            if now < *retry_at {
-                return None;
-            }
-        }
-        let artwork = crate::app_icon::icon_for_dock(key);
-        let Some(artwork) = artwork else {
-            self.missing_icons
-                .insert(key.to_string(), now + Duration::from_millis(600));
-            return None;
-        };
-        self.missing_icons.remove(key);
+    fn get_or_load_bitmap(&mut self, key: &str) -> Option<ID2D1Bitmap1> {
+        let artwork = crate::app_icon::icon_for_dock(key)?;
         if let Some((loaded, bmp)) = self.icons.get(key) {
             if Arc::ptr_eq(&artwork, loaded) {
                 return Some(bmp.clone());
@@ -1058,7 +1045,7 @@ impl View {
         );
         let max_mag = max_magnification_scale(
             self.snapshot.config.size,
-            self.snapshot.config.magnification && animate,
+            self.snapshot.config.magnification,
         );
 
         let raw_hover = if self.slide.value > 0.65 {
@@ -1358,7 +1345,7 @@ impl View {
                 if is_special {
                     bitmaps.push(None);
                 } else {
-                    bitmaps.push(gfx.get_or_load_bitmap(key, now));
+                    bitmaps.push(gfx.get_or_load_bitmap(key));
                 }
             }
         }
@@ -1518,7 +1505,7 @@ impl View {
                     [cap.left, cap.top, cap.right, cap.bottom],
                     cap.radius,
                     0xF8FAFC,
-                    op.max(0.84) * alpha,
+                    alpha,
                 )?;
                 stroke_round_rect(
                     dc,
