@@ -375,11 +375,13 @@ $("search_clear").addEventListener("click", () => {
 // ---------- Render pengaturan ----------
 
 function render(s) {
-  for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
+  $("dock_enabled_panel").setAttribute("aria-checked", String(Boolean(s.dock_enabled)));
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["dock_magnification", "dock_auto_hide", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
+  pressed("dock_size", s.dock_size ?? "auto");
   pressed("island_style", s.island_style ?? "notch");
   pressed("island_physics", s.island_physics ?? "spring");
   pressed("island_monitor", s.island_monitor ?? "primary");
@@ -976,9 +978,10 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "dock_magnification", "dock_auto_hide", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
+$("dock_enabled_panel").addEventListener("click", () => save({ dock_enabled: !settings.dock_enabled }));
 $("jarvis_mic_active").addEventListener("click", async () => {
   try {
     micMuted = await invoke("set_mic_muted", { muted: !micMuted });
@@ -1000,7 +1003,7 @@ $("island_content").addEventListener("click", (e) => {
     island_battery: v === "battery" || v === "all",
   });
 });
-for (const id of ["island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
+for (const id of ["dock_size", "island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;

@@ -114,6 +114,7 @@ pub fn init(dir: PathBuf) {
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        crate::dock::restore_taskbar_emergency();
         let thread = std::thread::current();
         let name = thread.name().unwrap_or("tanpa nama");
         let text = format!(
@@ -196,6 +197,7 @@ mod native {
 
     unsafe extern "system" fn on_crash(info: *const EXCEPTION_POINTERS) -> i32 {
         // SAFETY: tanpa alokasi heap, tanpa mutex, tanpa chrono — aman saat heap/stack rusak.
+        crate::dock::restore_taskbar_emergency();
         let (code, addr) = unsafe {
             if info.is_null() || (*info).ExceptionRecord.is_null() {
                 (0u32, 0u64)
