@@ -61,6 +61,10 @@ pub fn save_settings(
     }
 
     crate::overlay::apply_settings(&saved, mic_muted);
+    crate::dock::apply_settings(&saved);
+    if saved.dock_enabled != old.dock_enabled {
+        crate::tray::reflect_dock(&app);
+    }
     crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
     crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);
     if saved.island_enabled != old.island_enabled

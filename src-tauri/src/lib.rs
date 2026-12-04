@@ -17,6 +17,10 @@ mod commands;
 mod context;
 mod crashlog;
 mod dictate;
+mod dock;
+mod dock_anim;
+#[cfg(windows)]
+mod dock_view;
 mod ear;
 mod guesses;
 mod hands;
@@ -68,6 +72,7 @@ pub fn run() {
     crashlog::init(log_dir());
     memory::init(data_dir());
     alarm::init(data_dir());
+    dock::init(data_dir());
     lyrics::init(data_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
@@ -107,6 +112,7 @@ pub fn run() {
                 current.island_style,
             );
             overlay::apply_settings(&current, muted);
+            dock::start(&handle, &current);
             if current.island_enabled {
                 overlay::greet(&mascot::greeting(
                     chrono::Timelike::hour(&chrono::Local::now()),
@@ -208,6 +214,7 @@ pub fn run() {
                 api.prevent_exit();
             }
             tauri::RunEvent::Exit => {
+                dock::shutdown();
                 notifications::shutdown();
             }
             _ => {}

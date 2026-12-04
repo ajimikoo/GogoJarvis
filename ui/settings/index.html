@@ -39,6 +39,12 @@
           </div>
         </div>
         <div class="nav-section sep">
+          <div class="nav-title">Mac Dock</div>
+          <div class="nav-list">
+            <button class="nav" role="tab" aria-selected="false" data-tab="dock">Tampilan &amp; Ukuran</button>
+          </div>
+        </div>
+        <div class="nav-section sep">
           <div class="nav-title">Info &amp; Log</div>
           <div class="nav-list">
             <button class="nav" role="tab" aria-selected="false" data-tab="history">History</button>
@@ -75,6 +81,7 @@
             <div class="row"><div class="lbl"><b>Aktifkan Jarvis</b><span>Menyalakan wake word, pintasan bicara, dikte cepat, dan jawaban AI. Jika dimatikan, mikrofon berhenti total.</span></div><button class="switch" role="switch" id="jarvis_enabled" aria-checked="true" aria-label="Aktifkan Jarvis"></button></div>
             <div class="row child-row" data-parent="jarvis_enabled"><div class="lbl"><b>Mikrofon Jarvis aktif</b><span>Mendengarkan wake word di latar belakang. Tersinkron dengan menu tray dan Hub Dynamic Island.</span></div><button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Mikrofon Jarvis aktif"></button></div>
             <div class="row"><div class="lbl"><b>Aktifkan Dynamic Island</b><span>Menampilkan Dynamic Island native di tepi atas layar (jam, baterai, musik, notifikasi, HUD, dan Drop Shelf).</span></div><button class="switch" role="switch" id="island_enabled" aria-checked="true" aria-label="Aktifkan Dynamic Island"></button></div>
+            <div class="row"><div class="lbl"><b>Aktifkan Mac Dock</b><span>Menampilkan Dock bergaya macOS dengan live blur kaca di tepi bawah layar (aplikasi tersemat, aktif, Downloads, dan Recycle Bin). Taskbar Windows otomatis dinonaktifkan saat aktif dan dipulihkan saat dimatikan.</span></div><button class="switch" role="switch" id="dock_enabled" aria-checked="false" aria-label="Aktifkan Mac Dock"></button></div>
           </div>
         </section>
       </section>
@@ -493,6 +500,27 @@
               <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
             <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
               <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Mac Dock > Tampilan & Ukuran -->
+      <section class="panel" data-panel="dock" data-cat="Mac Dock" data-label="Tampilan &amp; Ukuran" hidden>
+        <div class="p-head">
+          <div><h1>Mac Dock</h1><p class="muted">Dock native bergaya macOS dengan efek blur kaca real-time, daftar aplikasi tersemat, aplikasi aktif, Downloads, serta Recycle Bin. Saat dinyalakan, taskbar Windows otomatis dinonaktifkan dan langsung dipulihkan saat dimatikan atau aplikasi keluar.</p></div>
+        </div>
+
+        <section class="group-sec" data-group-title="Kontrol &amp; Ukuran Dock">
+          <h2 class="group-title">Kontrol &amp; Ukuran Dock</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b>Aktifkan Mac Dock</b><span>Gantikan taskbar Windows sementara dengan Mac Dock live blur. Klik kanan Dock atau ikon tray untuk menonaktifkan cepat kapan saja.</span></div>
+              <button class="switch" role="switch" id="dock_enabled_panel" aria-checked="false" aria-label="Aktifkan Mac Dock"></button></div>
+            <div class="row stack"><div class="lbl"><b>Ukuran Dock</b><span>Auto menyesuaikan tinggi layar dan jumlah ikon; pilih Small, Large, atau Extra untuk ukuran tetap.</span></div>
+              <div class="seg" id="dock_size" role="group" aria-label="Ukuran Dock"><button data-value="auto">Auto</button><button data-value="small">Small</button><button data-value="large">Large</button><button data-value="extra">Extra</button></div></div>
+            <div class="row"><div class="lbl"><b>Efek pembesaran saat disentuh (Magnification)</b><span>Ikon membesar mulus mengikuti pergerakan kursor di atas Dock.</span></div>
+              <button class="switch" role="switch" id="dock_magnification" aria-checked="true" aria-label="Efek pembesaran Dock"></button></div>
+            <div class="row"><div class="lbl"><b>Sembunyi otomatis saat tertutup jendela</b><span>Dock turun ke tepi bawah ketika ada jendela penuh/maximize dan langsung muncul saat kursor menyentuh tepi bawah layar.</span></div>
+              <button class="switch" role="switch" id="dock_auto_hide" aria-checked="true" aria-label="Sembunyi otomatis Dock"></button></div>
           </div>
         </section>
       </section>

@@ -55,6 +55,20 @@ pub enum IslandVisibility {
     HideOnApp,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockSize {
+    /// Menyesuaikan ukuran monitor dan jumlah ikon secara otomatis.
+    #[default]
+    Auto,
+    /// Ikon ringkas (sekitar 38 DIP).
+    Small,
+    /// Ikon besar dan nyaman (sekitar 54 DIP).
+    Large,
+    /// Ikon ekstra besar (sekitar 66 DIP).
+    Extra,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Acceleration {
@@ -173,6 +187,14 @@ pub struct Settings {
     pub jarvis_enabled: bool,
     /// Aktifkan overlay Dynamic Island native di tepi atas layar.
     pub island_enabled: bool,
+    /// Aktifkan Dock bergaya macOS di tepi bawah layar (taskbar Windows dinonaktifkan saat aktif).
+    pub dock_enabled: bool,
+    /// Ukuran ikon Dock: auto, small, large, atau extra.
+    pub dock_size: DockSize,
+    /// Pembesaran ikon Dock saat kursor mendekat.
+    pub dock_magnification: bool,
+    /// Sembunyikan Dock otomatis saat ada jendela penuh/menutupinya.
+    pub dock_auto_hide: bool,
     /// Jalankan Jarvis saat Windows menyala (langsung ke tray).
     pub launch_at_startup: bool,
     /// Pintasan global untuk bicara, format plugin global-shortcut, mis. "Ctrl+Space".
@@ -319,6 +341,10 @@ impl Default for Settings {
         Self {
             jarvis_enabled: true,
             island_enabled: true,
+            dock_enabled: false,
+            dock_size: DockSize::Auto,
+            dock_magnification: true,
+            dock_auto_hide: true,
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
@@ -890,5 +916,41 @@ mod tests {
         }
         .sanitized();
         assert_eq!(webcal.briefing_calendar, "https://example.com/cal.ics");
+    }
+
+    #[test]
+    fn dock_settings_defaults_and_presets_roundtrip() {
+        let def = Settings::default();
+        assert!(!def.dock_enabled);
+        assert_eq!(def.dock_size, DockSize::Auto);
+        assert!(def.dock_magnification);
+        assert!(def.dock_auto_hide);
+
+        for (raw, expected) in [
+            ("auto", DockSize::Auto),
+            ("small", DockSize::Small),
+            ("large", DockSize::Large),
+            ("extra", DockSize::Extra),
+        ] {
+            let patch = serde_json::from_value(serde_json::json!({
+                "dock_enabled": true,
+                "dock_size": raw,
+                "dock_magnification": false,
+                "dock_auto_hide": false,
+            }))
+            .unwrap();
+            let patched = def.with_patch(patch).unwrap();
+            assert!(patched.dock_enabled);
+            assert_eq!(patched.dock_size, expected);
+            assert!(!patched.dock_magnification);
+            assert!(!patched.dock_auto_hide);
+
+            let toml_text = toml::to_string_pretty(&patched).unwrap();
+            let parsed = Settings::from_toml(&toml_text).unwrap();
+            assert_eq!(parsed.dock_enabled, patched.dock_enabled);
+            assert_eq!(parsed.dock_size, expected);
+            assert_eq!(parsed.dock_magnification, patched.dock_magnification);
+            assert_eq!(parsed.dock_auto_hide, patched.dock_auto_hide);
+        }
     }
 }

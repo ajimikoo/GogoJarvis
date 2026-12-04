@@ -20,6 +20,7 @@ pub const MUTE_EVENT: &str = "assistant://mute";
 pub const TRAY_ID: &str = "jarvis";
 
 const MENU_MUTE: &str = "tray_mute";
+const MENU_DOCK: &str = "tray_dock";
 const MENU_UPDATE: &str = "tray_update";
 const MENU_SETTINGS: &str = "tray_settings";
 const MENU_EXIT: &str = "tray_exit";
@@ -113,6 +114,7 @@ fn watch_theme(app: AppHandle) {
 struct TrayMenu {
     menu: Menu<Wry>,
     mute: IconMenuItem<Wry>,
+    dock: MenuItem<Wry>,
     update: MenuItem<Wry>,
     update_visible: Mutex<bool>,
 }
@@ -174,6 +176,14 @@ fn mute_label(muted: bool) -> &'static str {
     }
 }
 
+fn dock_label(enabled: bool) -> &'static str {
+    if enabled {
+        "Matikan Mac Dock"
+    } else {
+        "Aktifkan Mac Dock"
+    }
+}
+
 fn format_update_label(version: &str) -> String {
     let clean = version.trim().trim_start_matches(['v', 'V']);
     if clean.is_empty() {
@@ -187,13 +197,16 @@ fn sync_menu_now(app: &AppHandle) {
     let Some(state) = app.try_state::<TrayMenu>() else {
         return;
     };
-    let jarvis_enabled = app.state::<SettingsStore>().get().jarvis_enabled;
+    let settings = app.state::<SettingsStore>().get();
+    let jarvis_enabled = settings.jarvis_enabled;
+    let dock_enabled = settings.dock_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
     let _ = state.mute.set_enabled(jarvis_enabled);
     let _ = state.mute.set_text(mute_label(muted));
     let _ = state
         .mute
         .set_icon(Some(mic_menu_icon(muted || !jarvis_enabled)));
+    let _ = state.dock.set_text(dock_label(dock_enabled));
 
     let version = crate::updater::available_version();
     let mut visible = state
@@ -203,7 +216,7 @@ fn sync_menu_now(app: &AppHandle) {
     match version {
         Some(v) => {
             let _ = state.update.set_text(format_update_label(&v));
-            if !*visible && state.menu.insert(&state.update, 1).is_ok() {
+            if !*visible && state.menu.insert(&state.update, 2).is_ok() {
                 *visible = true;
             }
         }
@@ -221,7 +234,9 @@ fn sync_menu(app: &AppHandle) {
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let jarvis_enabled = app.state::<SettingsStore>().get().jarvis_enabled;
+    let settings = app.state::<SettingsStore>().get();
+    let jarvis_enabled = settings.jarvis_enabled;
+    let dock_enabled = settings.dock_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
     let update_version = crate::updater::available_version();
 
@@ -233,6 +248,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         Some(mic_menu_icon(muted || !jarvis_enabled)),
         None::<&str>,
     )?;
+    let dock_item = MenuItem::with_id(app, MENU_DOCK, dock_label(dock_enabled), true, None::<&str>)?;
     let update_label = update_version
         .as_deref()
         .map(format_update_label)
@@ -245,15 +261,23 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let menu = if update_version.is_some() {
         Menu::with_items(
             app,
-            &[&mute_item, &update_item, &settings_item, &sep, &exit_item],
+            &[
+                &mute_item,
+                &dock_item,
+                &update_item,
+                &settings_item,
+                &sep,
+                &exit_item,
+            ],
         )?
     } else {
-        Menu::with_items(app, &[&mute_item, &settings_item, &sep, &exit_item])?
+        Menu::with_items(app, &[&mute_item, &dock_item, &settings_item, &sep, &exit_item])?
     };
 
     app.manage(TrayMenu {
         menu: menu.clone(),
         mute: mute_item,
+        dock: dock_item,
         update: update_item,
         update_visible: Mutex::new(update_version.is_some()),
     });
@@ -282,6 +306,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 if let Err(e) = toggle_mute(app) {
                     log::warn!("aksi bisukan tray gagal: {e}");
                 }
+            }
+            MENU_DOCK => {
+                let next = !app.state::<SettingsStore>().get().dock_enabled;
+                crate::dock::set_enabled_from_ui(next);
             }
             MENU_UPDATE => {
                 if crate::updater::available_version().is_some() {
@@ -365,6 +393,11 @@ pub fn reflect_jarvis(app: &AppHandle) {
     );
     set_icon(app, icon, &tip);
     crate::overlay::set_jarvis_status(s.jarvis_enabled, muted);
+    sync_menu(app);
+}
+
+/// Sinkronkan label menu tray setelah status Mac Dock berubah.
+pub fn reflect_dock(app: &AppHandle) {
     sync_menu(app);
 }
 

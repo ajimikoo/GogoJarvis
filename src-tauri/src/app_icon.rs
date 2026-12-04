@@ -9,14 +9,18 @@ use crate::island::Artwork;
 
 #[cfg(windows)]
 const SIDE: i32 = 64;
+#[cfg(windows)]
+const DOCK_SIDE: i32 = 128;
 
 type IconCache = Mutex<HashMap<String, Option<Arc<Artwork>>>>;
 static CACHE: OnceLock<IconCache> = OnceLock::new();
+static DOCK_CACHE: OnceLock<IconCache> = OnceLock::new();
 
 /// Batas tunggu ikon pada cache miss; lewat ini banner tampil dulu dengan huruf awal.
 const WAIT: Duration = Duration::from_millis(350);
 
 static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static DOCK_IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 /// Ikon aplikasi dengan AppUserModelID `app_id` (mis. "5319275A.WhatsAppDesktop_…!App").
 /// Cache hit langsung; cache miss menunggu paling lama `WAIT`. Pengambilan jalan terus di
@@ -65,9 +69,82 @@ pub fn icon_for(app_id: &str) -> Option<Arc<Artwork>> {
     rx.recv_timeout(WAIT).ok().flatten()
 }
 
+/// Ikon resolusi tinggi (128x128) untuk Mac Dock; cache hit langsung dikembalikan, sedangkan
+/// cache miss dimuat di latar belakang lalu memicu `dock::wake()` agar UI langsung segar.
+pub fn icon_for_dock(key: &str) -> Option<Arc<Artwork>> {
+    if key.trim().is_empty() {
+        return None;
+    }
+    let cache = DOCK_CACHE.get_or_init(Default::default);
+    if let Ok(map) = cache.lock() {
+        if let Some(hit) = map.get(key) {
+            return hit.clone();
+        }
+    }
+    let in_flight = DOCK_IN_FLIGHT.get_or_init(Default::default);
+    let started = in_flight
+        .lock()
+        .map(|mut set| set.insert(key.to_string()))
+        .unwrap_or(false);
+    if !started {
+        return None;
+    }
+    let id = key.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("dock-icon".into())
+        .spawn(move || {
+            let icon = load_dock_icon(&id).map(Arc::new);
+            if let Ok(mut map) = DOCK_CACHE.get_or_init(Default::default).lock() {
+                map.insert(id.clone(), icon);
+            }
+            if let Ok(mut set) = DOCK_IN_FLIGHT.get_or_init(Default::default).lock() {
+                set.remove(&id);
+            }
+            crate::dock::wake();
+        });
+    if spawned.is_err() {
+        if let Ok(mut set) = in_flight.lock() {
+            set.remove(key);
+        }
+    }
+    None
+}
+
 #[cfg(not(windows))]
 fn load(_app_id: &str) -> Option<Artwork> {
     None
+}
+
+#[cfg(not(windows))]
+fn load_dock_icon(_key: &str) -> Option<Artwork> {
+    None
+}
+
+#[cfg(windows)]
+fn load_dock_icon(key: &str) -> Option<Artwork> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+    // SAFETY: semua panggilan Win32/COM di bawah dipakai di thread ini saja; handle dan
+    // apartemen COM dilepas sebelum keluar.
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = if key.starts_with("shell:") {
+            load_from_shell_item_sized(key, DOCK_SIDE)
+        } else {
+            let p = std::path::Path::new(key);
+            if p.is_absolute() && !key.starts_with(r"\\") && (p.is_file() || p.is_dir()) {
+                load_from_shell_item_sized(key, DOCK_SIDE)
+            } else {
+                None
+            }
+        }
+        .or_else(|| load_from_shell_item_sized(&format!("shell:AppsFolder\\{key}"), DOCK_SIDE))
+        .or_else(|| load_from_registry(key));
+        if com {
+            CoUninitialize();
+        }
+        result
+    }
 }
 
 #[cfg(windows)]
@@ -95,6 +172,11 @@ fn load(app_id: &str) -> Option<Artwork> {
 
 #[cfg(windows)]
 unsafe fn load_from_shell_item(parsing_name: &str) -> Option<Artwork> {
+    load_from_shell_item_sized(parsing_name, SIDE)
+}
+
+#[cfg(windows)]
+unsafe fn load_from_shell_item_sized(parsing_name: &str, req_side: i32) -> Option<Artwork> {
     use std::ffi::c_void;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::SIZE;
@@ -109,7 +191,13 @@ unsafe fn load_from_shell_item(parsing_name: &str) -> Option<Artwork> {
     let path = HSTRING::from(parsing_name);
     let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&path, None).ok()?;
     let hbmp = factory
-        .GetImage(SIZE { cx: SIDE, cy: SIDE }, SIIGBF_ICONONLY)
+        .GetImage(
+            SIZE {
+                cx: req_side,
+                cy: req_side,
+            },
+            SIIGBF_ICONONLY,
+        )
         .ok()?;
     let mut bm = BITMAP::default();
     let got = GetObjectW(
