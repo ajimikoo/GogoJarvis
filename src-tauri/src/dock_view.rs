@@ -57,6 +57,18 @@ const OVERLAP_POLL_MS: u64 = 220;
 const ZORDER_SYNC_MS: u64 = 1500;
 const MONITOR_POLL_MS: u64 = 250;
 
+static RENDERER_READY: AtomicBool = AtomicBool::new(false);
+
+pub fn renderer_ready() -> bool {
+    RENDERER_READY.load(Ordering::Acquire)
+}
+
+fn set_renderer_ready(ready: bool) {
+    if RENDERER_READY.swap(ready, Ordering::AcqRel) != ready {
+        dock::sync_taskbar();
+    }
+}
+
 static STARTED: AtomicBool = AtomicBool::new(false);
 static ICONS_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 
@@ -70,6 +82,7 @@ pub fn ensure_started() {
             if let Err(e) = run() {
                 log::warn!("dock native berhenti: {e}");
             }
+            set_renderer_ready(false);
             STARTED.store(false, Ordering::SeqCst);
             ICONS_HWND_RAW.store(0, Ordering::SeqCst);
         });
@@ -146,7 +159,7 @@ fn enable_dwm_frame(hwnd: HWND) {
     unsafe {
         let dwm = LoadLibraryW(w!("dwmapi.dll").as_ptr());
         if !dwm.is_null() {
-            if let Some(p) = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr()) {
+            if let Some(p) = GetProcAddress(dwm, c"DwmExtendFrameIntoClientArea".as_ptr().cast()) {
                 type DwmExtendFn = unsafe extern "system" fn(*mut c_void, *const Margins) -> i32;
                 let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmExtendFn>(p);
                 let margins = Margins {
@@ -170,7 +183,8 @@ fn apply_backdrop_style(hwnd: HWND, glass: DockGlass, opacity: u8, blur: u8) {
         if user32.is_null() {
             return;
         }
-        let Some(p) = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr()) else {
+        let Some(p) = GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr().cast())
+        else {
             return;
         };
         type SetWcaFn =
@@ -833,8 +847,6 @@ impl View {
         match &item.kind {
             DockItemKind::Start => "__start__".to_string(),
             DockItemKind::App { id, .. } => id.clone(),
-            DockItemKind::TrayToggle => "__tray_toggle__".to_string(),
-            DockItemKind::Downloads { .. } => "__downloads__".to_string(),
             DockItemKind::Trash { .. } => "__trash__".to_string(),
         }
     }
@@ -893,8 +905,7 @@ impl View {
         let near_bottom_edge = has_pt
             && pt.x >= self.mon.left
             && pt.x <= self.mon.right
-            && pt.y <= anchor_bot
-            && (anchor_bot - pt.y) as f32 <= AUTO_HIDE_TRIGGER_DIP * scale;
+            && (anchor_bot - pt.y).abs() as f32 <= AUTO_HIDE_TRIGGER_DIP * scale;
 
         let cursor_inside_dock = self.cursor_in_canvas.is_some_and(|(cx, cy)| {
             self.slide.value > 0.25 && point_in_dock(&self.last_layout, cx, cy)
@@ -922,7 +933,7 @@ impl View {
     fn foreground_overlaps_dock(&self, scale: f32) -> bool {
         use windows_sys::Win32::Foundation::RECT as SysRect;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetClassNameW, GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible,
+            GetClassNameW, GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
         };
 
         if crate::island::fullscreen_busy() {
@@ -963,11 +974,27 @@ impl View {
                 self.mon.left + (self.last_layout.capsule.left * scale).round() as i32;
             let dock_right_px =
                 self.mon.left + (self.last_layout.capsule.right * scale).round() as i32;
-            r.bottom >= anchor_bot - strip_h_px && r.right > dock_left_px && r.left < dock_right_px
+            let same_monitor = r.right > self.mon.left
+                && r.left < self.mon.right
+                && r.bottom > self.mon.top
+                && r.top < self.mon.bottom;
+            same_monitor
+                && (IsZoomed(fg) != 0
+                    || (r.bottom >= anchor_bot - strip_h_px
+                        && r.top < anchor_bot
+                        && r.right > dock_left_px
+                        && r.left < dock_right_px))
         }
     }
 
     fn step_and_render(&mut self, now: Instant) {
+        let interval = Duration::from_micros(16_667);
+        if let Some(wait) = interval.checked_sub(now.duration_since(self.last_frame)) {
+            if !wait.is_zero() {
+                self.frame_timer.arm(wait);
+                return;
+            }
+        }
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
         self.frame_timer.clear();
@@ -1029,7 +1056,13 @@ impl View {
         } else {
             0.0
         };
-        self.slide.step(target_slide, 18.0, dt);
+        let animate = animations_enabled();
+        if animate {
+            self.slide.step(target_slide, 18.0, dt);
+        } else {
+            self.slide = DockSmooth::new(target_slide);
+            self.bounces.clear();
+        }
 
         self.bounces
             .retain(|b| now.duration_since(b.started).as_secs_f32() < BOUNCE_DURATION_SECS);
@@ -1043,7 +1076,7 @@ impl View {
         );
         let max_mag = max_magnification_scale(
             self.snapshot.config.size,
-            self.snapshot.config.magnification,
+            self.snapshot.config.magnification && animate,
         );
 
         let raw_hover = if self.slide.value > 0.65 {
@@ -1094,7 +1127,11 @@ impl View {
                 }
                 _ => 1.0,
             };
-            smooth.step(target, 20.0, dt);
+            if animate {
+                smooth.step(target, 20.0, dt);
+            } else {
+                *smooth = DockSmooth::new(target);
+            }
         }
 
         let cur_scales: Vec<f32> = self.scales.iter().map(|s| s.value).collect();
@@ -1145,10 +1182,11 @@ impl View {
             self.force_draw = false;
         }
 
+        set_renderer_ready(self.gfx.is_some());
         let next_wait = if !self.snapshot.config.enabled {
             None
         } else if animating {
-            Some(Duration::from_millis(8))
+            Some(Duration::from_micros(16_667))
         } else {
             Some(Duration::from_millis(60))
         };
@@ -1316,10 +1354,7 @@ impl View {
             for (i, key) in item_keys.iter().enumerate() {
                 let is_special = matches!(
                     self.snapshot.items[i].kind,
-                    DockItemKind::Start
-                        | DockItemKind::TrayToggle
-                        | DockItemKind::Downloads { .. }
-                        | DockItemKind::Trash { .. }
+                    DockItemKind::Start | DockItemKind::Trash { .. }
                 );
                 if is_special {
                     bitmaps.push(None);
@@ -1534,12 +1569,6 @@ impl View {
                 DockItemKind::Start => {
                     draw_start_icon(dc, rect, alpha)?;
                 }
-                DockItemKind::TrayToggle => {
-                    draw_tray_toggle_icon(dc, rect, alpha)?;
-                }
-                DockItemKind::Downloads { .. } => {
-                    draw_downloads_icon(dc, rect, alpha)?;
-                }
                 DockItemKind::Trash { non_empty } => {
                     draw_trash_icon(dc, rect, *non_empty, alpha)?;
                 }
@@ -1643,93 +1672,26 @@ impl View {
 
     fn handle_mouse_move(&mut self, x_dip: f32, y_dip: f32) {
         self.cursor_in_canvas = Some((x_dip, y_dip));
-        if let Some((start_idx, start_x, mut dragged)) = self.drag_start {
-            if !dragged && (x_dip - start_x).abs() > 10.0 {
-                dragged = true;
-                self.drag_start = Some((start_idx, start_x, true));
-            }
-            if dragged {
-                if let Some(target_idx) = hit_test_slot(&self.last_layout, x_dip, y_dip) {
-                    let is_start_pin = matches!(
-                        self.snapshot.items.get(start_idx),
-                        Some(DockItem {
-                            kind: DockItemKind::App { pinned: true, .. },
-                            ..
-                        })
-                    );
-                    let is_target_pin = matches!(
-                        self.snapshot.items.get(target_idx),
-                        Some(DockItem {
-                            kind: DockItemKind::App { pinned: true, .. },
-                            ..
-                        })
-                    );
-                    if start_idx != target_idx && is_start_pin && is_target_pin {
-                        dock::reorder_pinned_slot(start_idx, target_idx);
-                        self.drag_start = Some((target_idx, x_dip, true));
-                        self.sync_snapshot();
-                    }
-                }
+        if let Some((idx, start_x, false)) = self.drag_start {
+            if (x_dip - start_x).abs() > 10.0 {
+                self.drag_start = Some((idx, start_x, true));
             }
         }
         let now = Instant::now();
-        if now.duration_since(self.last_frame) >= Duration::from_millis(8) {
+        if now.duration_since(self.last_frame) >= Duration::from_micros(16_667) {
             self.step_and_render(now);
         } else {
-            self.frame_timer.arm_if_sooner(Duration::from_millis(8));
+            self.frame_timer
+                .arm_if_sooner(Duration::from_micros(16_667));
         }
     }
 
-    fn prepare_quick_utilities_menu(
-        &mut self,
-    ) -> Option<windows_sys::Win32::UI::WindowsAndMessaging::HMENU> {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, MF_SEPARATOR, MF_STRING,
-        };
-        const CMD_QUICK_SETTINGS: u32 = 301;
-        const CMD_NOTIF_CENTER: u32 = 302;
-        const CMD_TASKMGR: u32 = 303;
-        const CMD_SETTINGS: u32 = 201;
-        const CMD_DISABLE_DOCK: u32 = 202;
-
-        // SAFETY: membuat HMENU lokal pada thread UI; loop modal dijalankan setelah RefCell dilepas.
-        let hmenu = unsafe {
-            let hmenu = CreatePopupMenu();
-            if hmenu.is_null() {
-                return None;
-            }
-            let append_str = |id: u32, text: &str| {
-                let w: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-                let _ = AppendMenuW(hmenu, MF_STRING, id as usize, w.as_ptr());
-            };
-            append_str(CMD_QUICK_SETTINGS, "Quick Settings Windows (Win+A)");
-            append_str(CMD_NOTIF_CENTER, "Pusat Notifikasi & Kalender (Win+N)");
-            append_str(CMD_TASKMGR, "Task Manager");
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-            append_str(CMD_SETTINGS, "Pengaturan GogoDock…");
-            append_str(CMD_DISABLE_DOCK, "Matikan GogoDock (Pulihkan Taskbar)");
-            hmenu
-        };
-        self.menu_open = true;
-        Some(hmenu)
-    }
-
-    fn handle_left_up(
-        &mut self,
-        x_dip: f32,
-        y_dip: f32,
-    ) -> Option<windows_sys::Win32::UI::WindowsAndMessaging::HMENU> {
+    fn handle_left_up(&mut self, x_dip: f32, y_dip: f32) {
         let drag = self.drag_start.take();
         if let Some((idx, _, was_drag)) = drag {
             if !was_drag {
                 if let Some(hit) = hit_test_slot(&self.last_layout, x_dip, y_dip) {
                     if hit == idx {
-                        if matches!(
-                            self.snapshot.items.get(idx).map(|it| &it.kind),
-                            Some(DockItemKind::TrayToggle)
-                        ) {
-                            return self.prepare_quick_utilities_menu();
-                        }
                         let bounced = dock::activate_item(idx);
                         if bounced {
                             if let Some(item) = self.snapshot.items.get(idx) {
@@ -1739,25 +1701,12 @@ impl View {
                                 });
                             }
                         }
-                        self.frame_timer.arm_if_sooner(Duration::from_millis(8));
+                        self.frame_timer
+                            .arm_if_sooner(Duration::from_micros(16_667));
                     }
                 }
             }
         }
-        None
-    }
-
-    fn apply_quick_utilities_choice(&mut self, chosen: u32) {
-        self.menu_open = false;
-        match chosen {
-            301 => dock::open_quick_settings(),
-            302 => dock::open_notification_center(),
-            303 => dock::open_task_manager(),
-            201 => dock::open_dock_settings(),
-            202 => dock::set_enabled_from_ui(false),
-            _ => {}
-        }
-        self.frame_timer.arm_if_sooner(Duration::from_millis(8));
     }
 
     fn prepare_context_menu(
@@ -1772,12 +1721,10 @@ impl View {
             AppendMenuW, CreatePopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING,
         };
 
+        let label = |key| crate::i18n::text(self.snapshot.config.language, key);
         let slot_idx = hit_test_slot(&self.last_layout, x_dip, y_dip);
         const CMD_OPEN: u32 = 101;
         const CMD_NEW_WINDOW: u32 = 102;
-        const CMD_PIN_TOGGLE: u32 = 103;
-        const CMD_MOVE_LEFT: u32 = 104;
-        const CMD_MOVE_RIGHT: u32 = 105;
         const CMD_CLOSE: u32 = 106;
         const CMD_EMPTY_TRASH: u32 = 107;
         const CMD_MINIMIZE: u32 = 108;
@@ -1807,73 +1754,35 @@ impl View {
                 if let Some(item) = self.snapshot.items.get(idx) {
                     match &item.kind {
                         DockItemKind::Start => {
-                            append_str(CMD_OPEN, "Buka Menu Start", false);
+                            append_str(CMD_OPEN, label("dock_menu_start"), false);
                             append_sep();
                         }
-                        DockItemKind::TrayToggle => {}
-                        DockItemKind::App { pinned, hwnds, .. } => {
+                        DockItemKind::App { hwnds, .. } => {
                             let open_lbl = if hwnds.is_empty() {
-                                "Buka"
+                                label("dock_menu_open")
                             } else {
-                                "Tampilkan"
+                                label("dock_menu_show")
                             };
                             append_str(CMD_OPEN, open_lbl, false);
-                            append_str(CMD_NEW_WINDOW, "Jendela Baru", false);
-                            append_sep();
-                            append_str(
-                                CMD_PIN_TOGGLE,
-                                if *pinned {
-                                    "Lepas dari Dock"
-                                } else {
-                                    "Sematkan di Dock"
-                                },
-                                false,
-                            );
-                            if *pinned {
-                                let prev_is_pin = idx > 0
-                                    && matches!(
-                                        self.snapshot.items.get(idx - 1),
-                                        Some(DockItem {
-                                            kind: DockItemKind::App { pinned: true, .. },
-                                            ..
-                                        })
-                                    );
-                                append_str(CMD_MOVE_LEFT, "Geser ke Kiri", !prev_is_pin);
-                                let next_is_pin = matches!(
-                                    self.snapshot.items.get(idx + 1),
-                                    Some(DockItem {
-                                        kind: DockItemKind::App { pinned: true, .. },
-                                        ..
-                                    })
-                                );
-                                append_str(CMD_MOVE_RIGHT, "Geser ke Kanan", !next_is_pin);
-                            }
+                            append_str(CMD_NEW_WINDOW, label("dock_menu_new"), false);
                             if !hwnds.is_empty() {
                                 append_sep();
-                                append_str(CMD_MINIMIZE, "Perkecil", false);
-                                append_str(CMD_CLOSE, "Tutup Aplikasi", false);
+                                append_str(CMD_MINIMIZE, label("dock_menu_minimize"), false);
+                                append_str(CMD_CLOSE, label("dock_menu_close"), false);
                             }
-                            append_sep();
-                        }
-                        DockItemKind::Downloads { .. } => {
-                            append_str(CMD_OPEN, "Buka Folder Downloads", false);
                             append_sep();
                         }
                         DockItemKind::Trash { non_empty } => {
-                            append_str(CMD_OPEN, "Buka Recycle Bin", false);
-                            append_str(CMD_EMPTY_TRASH, "Kosongkan Recycle Bin…", !*non_empty);
+                            append_str(CMD_OPEN, label("dock_menu_trash"), false);
+                            append_str(CMD_EMPTY_TRASH, label("dock_menu_empty"), !*non_empty);
                             append_sep();
                         }
                     }
                 }
             }
 
-            append_str(CMD_SETTINGS, "Pengaturan GogoDock…", false);
-            append_str(
-                CMD_DISABLE_DOCK,
-                "Matikan GogoDock (Pulihkan Taskbar)",
-                false,
-            );
+            append_str(CMD_SETTINGS, label("dock_menu_settings"), false);
+            append_str(CMD_DISABLE_DOCK, label("dock_menu_disable"), false);
             hmenu
         };
         self.menu_open = true;
@@ -1884,9 +1793,6 @@ impl View {
         self.menu_open = false;
         const CMD_OPEN: u32 = 101;
         const CMD_NEW_WINDOW: u32 = 102;
-        const CMD_PIN_TOGGLE: u32 = 103;
-        const CMD_MOVE_LEFT: u32 = 104;
-        const CMD_MOVE_RIGHT: u32 = 105;
         const CMD_CLOSE: u32 = 106;
         const CMD_EMPTY_TRASH: u32 = 107;
         const CMD_MINIMIZE: u32 = 108;
@@ -1918,21 +1824,6 @@ impl View {
                     }
                 }
             }
-            CMD_PIN_TOGGLE => {
-                if let Some(idx) = slot_idx {
-                    dock::toggle_pin(idx);
-                }
-            }
-            CMD_MOVE_LEFT => {
-                if let Some(idx) = slot_idx {
-                    dock::move_pin(idx, -1);
-                }
-            }
-            CMD_MOVE_RIGHT => {
-                if let Some(idx) = slot_idx {
-                    dock::move_pin(idx, 1);
-                }
-            }
             CMD_CLOSE => {
                 if let Some(idx) = slot_idx {
                     dock::close_app(idx);
@@ -1951,11 +1842,29 @@ impl View {
             CMD_DISABLE_DOCK => dock::set_enabled_from_ui(false),
             _ => {}
         }
-        self.frame_timer.arm_if_sooner(Duration::from_millis(8));
+        self.frame_timer
+            .arm_if_sooner(Duration::from_micros(16_667));
     }
 }
 
 // ------------------------------------------------ Pembantu Gambar Direct2D
+
+fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut enabled = windows::core::BOOL(1);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to this stack buffer.
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&mut enabled as *mut windows::core::BOOL).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    enabled.as_bool()
+}
 
 fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -2084,141 +1993,6 @@ unsafe fn draw_start_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -
     fill_round_rect(dc, [x1, y0, x1 + tile_w, y0 + tile_h], rad, 0x1D88F5, alpha)?;
     fill_round_rect(dc, [x0, y1, x0 + tile_w, y1 + tile_h], rad, 0x1478EA, alpha)?;
     fill_round_rect(dc, [x1, y1, x1 + tile_w, y1 + tile_h], rad, 0x0062CF, alpha)?;
-    Ok(())
-}
-
-unsafe fn draw_tray_toggle_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -> Result<()> {
-    let [l, t, r, b] = rect;
-    let w = r - l;
-    let cx = (l + r) * 0.5;
-    let cy = (t + b) * 0.5;
-    let rad = w * 0.42;
-
-    let bg = dc.CreateSolidColorBrush(&rgba(0x2D323A, 0.94 * alpha), None)?;
-    dc.FillEllipse(
-        &D2D1_ELLIPSE {
-            point: Vector2 { X: cx, Y: cy },
-            radiusX: rad,
-            radiusY: rad,
-        },
-        &bg,
-    );
-    let rim = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.16 * alpha), None)?;
-    dc.DrawEllipse(
-        &D2D1_ELLIPSE {
-            point: Vector2 { X: cx, Y: cy },
-            radiusX: rad,
-            radiusY: rad,
-        },
-        &rim,
-        1.0,
-        None,
-    );
-
-    let chev = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.95 * alpha), None)?;
-    let sw = (w * 0.055).clamp(1.6, 2.8);
-    let dx = w * 0.14;
-    let dy = w * 0.08;
-    dc.DrawLine(
-        Vector2 {
-            X: cx - dx,
-            Y: cy + dy * 0.45,
-        },
-        Vector2 {
-            X: cx,
-            Y: cy - dy * 0.85,
-        },
-        &chev,
-        sw,
-        None,
-    );
-    dc.DrawLine(
-        Vector2 {
-            X: cx + dx,
-            Y: cy + dy * 0.45,
-        },
-        Vector2 {
-            X: cx,
-            Y: cy - dy * 0.85,
-        },
-        &chev,
-        sw,
-        None,
-    );
-    Ok(())
-}
-
-unsafe fn draw_downloads_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -> Result<()> {
-    let [l, t, r, b] = rect;
-    let w = r - l;
-    let h = b - t;
-    // Tab belakang folder teal
-    fill_round_rect(
-        dc,
-        [l + w * 0.08, t + h * 0.15, l + w * 0.46, t + h * 0.40],
-        w * 0.08,
-        0x249BAE,
-        alpha,
-    )?;
-    // Badan utama folder teal cerah seperti referensi
-    fill_round_rect(
-        dc,
-        [l + w * 0.06, t + h * 0.24, r - w * 0.06, b - h * 0.10],
-        w * 0.14,
-        0x48C7D7,
-        alpha,
-    )?;
-    stroke_round_rect(
-        dc,
-        [l + w * 0.06, t + h * 0.24, r - w * 0.06, b - h * 0.10],
-        w * 0.14,
-        0xFFFFFF,
-        0.35 * alpha,
-        1.0,
-    )?;
-    let cx = (l + r) * 0.5;
-    let cy = t + h * 0.57;
-    let arrow = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.96 * alpha), None)?;
-    let sw = (w * 0.070).clamp(1.8, 3.6);
-    dc.DrawLine(
-        Vector2 {
-            X: cx,
-            Y: cy - h * 0.11,
-        },
-        Vector2 {
-            X: cx,
-            Y: cy + h * 0.09,
-        },
-        &arrow,
-        sw,
-        None,
-    );
-    dc.DrawLine(
-        Vector2 {
-            X: cx - w * 0.09,
-            Y: cy + h * 0.01,
-        },
-        Vector2 {
-            X: cx,
-            Y: cy + h * 0.10,
-        },
-        &arrow,
-        sw,
-        None,
-    );
-    dc.DrawLine(
-        Vector2 {
-            X: cx + w * 0.09,
-            Y: cy + h * 0.01,
-        },
-        Vector2 {
-            X: cx,
-            Y: cy + h * 0.10,
-        },
-        &arrow,
-        sw,
-        None,
-    );
     Ok(())
 }
 
@@ -2528,15 +2302,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_LBUTTONUP => {
             if let Some(c) = cell {
-                let maybe_tray_menu = c.try_borrow_mut().ok().and_then(|mut v| {
+                if let Ok(mut v) = c.try_borrow_mut() {
                     let (x, y) = lparam_dip(lparam, v.mon.scale());
-                    v.handle_left_up(x, y)
-                });
-                if let Some(hmenu) = maybe_tray_menu {
-                    let chosen = show_popup_menu(hwnd, hmenu);
-                    if let Ok(mut v) = c.try_borrow_mut() {
-                        v.apply_quick_utilities_choice(chosen);
-                    }
+                    v.handle_left_up(x, y);
                 }
             }
             LRESULT(0)

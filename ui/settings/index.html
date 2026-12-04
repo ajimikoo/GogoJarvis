@@ -521,42 +521,42 @@
 
         <div id="dock_details" class="dock-details" hidden>
           <section class="group-sec" data-group-title="Tampilan &amp; Efek Kaca">
-            <h2 class="group-title">Tampilan &amp; Efek Kaca</h2>
+            <h2 class="group-title" data-dock-text="dock_appearance">Tampilan &amp; Efek Kaca</h2>
             <div class="group">
-              <div class="row"><div class="lbl"><b>Gaya kaca</b><span>Liquid Glass menambahkan kilau tipis tepi kaca atas; Solid menonaktifkan efek blur.</span></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_glass_label">Gaya kaca</b><span data-dock-text="dock_glass_hint">Liquid Glass menambahkan kilau tipis tepi kaca atas; Solid menonaktifkan efek blur.</span></div>
                 <div class="seg" id="dock_glass" role="group" aria-label="Gaya kaca GogoDock"><button data-value="liquid">Liquid Glass</button><button data-value="acrylic">Acrylic</button><button data-value="solid">Solid</button></div></div>
-              <div class="row"><div class="lbl"><b>Opacity</b><span>Atur kepekatan latar belakang dock (25% sampai 95%).</span></div>
+              <div class="row"><div class="lbl"><b>Opacity</b><span data-dock-text="dock_opacity_hint">Atur kepekatan latar belakang dock (25% sampai 95%).</span></div>
                 <div class="range"><input type="range" id="dock_opacity" min="25" max="95" value="68" aria-label="Opacity GogoDock"><output id="dock_opacity_out" for="dock_opacity">68%</output></div></div>
-              <div class="row" id="dock_blur_row"><div class="lbl"><b>Intensitas blur</b><span>Mengatur kekuatan blur DWM di belakang dock mengambang.</span></div>
+              <div class="row" id="dock_blur_row"><div class="lbl"><b data-dock-text="dock_blur_label">Intensitas blur</b><span data-dock-text="dock_blur_hint">Mengatur kekuatan blur DWM di belakang dock mengambang.</span></div>
                 <div class="range"><input type="range" id="dock_blur" min="0" max="100" value="70" aria-label="Intensitas blur GogoDock"><output id="dock_blur_out" for="dock_blur">70%</output></div></div>
-              <div class="row stack"><div class="lbl"><b>Ukuran ikon</b><span>Auto menyesuaikan tinggi layar dan jumlah ikon; pilih Small, Large, atau Extra untuk ukuran tetap.</span></div>
-                <div class="seg" id="dock_size" role="group" aria-label="Ukuran ikon GogoDock"><button data-value="auto">Auto</button><button data-value="small">Small</button><button data-value="large">Large</button><button data-value="extra">Extra</button></div></div>
-              <div class="row"><div class="lbl"><b>Pembesaran saat hover</b><span>Membesarkan ikon halus di dekat kursor seperti macOS Dock.</span></div>
-                <button class="switch" role="switch" id="dock_magnification" aria-checked="true" aria-label="Pembesaran saat hover"></button></div>
+              <div class="row stack"><div class="lbl"><b data-dock-text="dock_size_label">Ukuran ikon</b><span data-dock-text="dock_size_hint">Pilih ukuran ikon. Ikon mengecil bila perlu agar muat di layar.</span></div>
+                <div class="seg" id="dock_size" role="group" aria-label="Ukuran ikon GogoDock"><button data-value="small">Compact</button><button data-value="auto">Medium</button><button data-value="large">Large</button><button data-value="extra">Extra</button></div></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_mag_label">Pembesaran saat hover</b><span data-dock-text="dock_mag_hint">Membesarkan ikon halus di dekat kursor seperti macOS Dock.</span></div>
+                <button class="switch" role="switch" id="dock_magnification" aria-checked="true" aria-label="Pembesaran saat hover" data-dock-aria="dock_mag_label"></button></div>
             </div>
           </section>
 
           <section class="group-sec" data-group-title="Perilaku &amp; Layar">
-            <h2 class="group-title">Perilaku &amp; Layar</h2>
+            <h2 class="group-title" data-dock-text="dock_behavior">Perilaku &amp; Layar</h2>
             <div class="group">
-              <div class="row"><div class="lbl"><b>Taskbar Windows</b><span>Tersembunyi secara bawaan saat dock aktif. Kalau ditampilkan, dock mengambang tepat di atasnya dan tidak menumpuk.</span></div>
-                <div class="seg" id="dock_hide_taskbar" role="group" aria-label="Taskbar Windows"><button data-value="true">Sembunyi</button><button data-value="false">Tampil</button></div></div>
-              <div class="row stack"><div class="lbl"><b>Visibilitas</b><span>Smart auto-hide menjaga dock tetap tampil di desktop dan turun otomatis saat ada jendela menutupi tepi bawah.</span></div>
-                <div class="seg" id="dock_visibility" role="group" aria-label="Visibilitas GogoDock"><button data-value="always">Selalu tampil</button><button data-value="smart">Smart auto-hide</button><button data-value="autohide">Selalu sembunyi</button></div></div>
-              <div class="row"><div class="lbl"><b>Layar GogoDock</b><span>Pilih monitor tempat GogoDock tampil, atau ikuti posisi kursor.</span></div>
-                <div class="seg" id="dock_monitor" role="group" aria-label="Layar GogoDock"><button data-value="primary">Utama</button><button data-value="secondary">Layar 2</button><button data-value="follow_cursor">Ikuti Kursor</button></div></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_taskbar_label">Taskbar Windows</b><span data-dock-text="dock_taskbar_hint">Tersembunyi secara bawaan saat dock aktif. Kalau ditampilkan, dock mengambang tepat di atasnya dan tidak menumpuk.</span></div>
+                <div class="seg" id="dock_hide_taskbar" role="group" aria-label="Taskbar Windows" data-dock-aria="dock_taskbar_label"><button data-value="true" data-dock-text="dock_hidden">Sembunyi</button><button data-value="false" data-dock-text="dock_shown">Tampil</button></div></div>
+              <div class="row stack"><div class="lbl"><b data-dock-text="dock_visibility_label">Visibilitas</b><span data-dock-text="dock_visibility_hint">Dalam mode pintar, dock turun saat jendela dimaksimalkan atau menutupinya. Arahkan kursor ke tepi bawah untuk memunculkannya.</span></div>
+                <div class="seg" id="dock_visibility" role="group" aria-label="Visibilitas GogoDock"><button data-value="always" data-dock-text="dock_always">Selalu tampil</button><button data-value="smart" data-dock-text="dock_smart">Sembunyi saat maximize</button><button data-value="autohide" data-dock-text="dock_autohide">Selalu sembunyi</button></div></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_display">Layar GogoDock</b><span data-dock-text="dock_display_hint">Pilih monitor tempat GogoDock tampil, atau ikuti posisi kursor.</span></div>
+                <div class="seg" id="dock_monitor" role="group" aria-label="Layar GogoDock" data-dock-aria="dock_display"><button data-value="primary" data-dock-text="dock_primary">Utama</button><button data-value="secondary" data-dock-text="dock_secondary">Layar 2</button><button data-value="follow_cursor" data-dock-text="dock_follow">Ikuti Kursor</button></div></div>
             </div>
           </section>
 
           <section class="group-sec" data-group-title="Isi GogoDock">
-            <h2 class="group-title">Isi GogoDock</h2>
+            <h2 class="group-title" data-dock-text="dock_items">Isi GogoDock</h2>
             <div class="group">
-              <div class="row"><div class="lbl"><b>Tampilkan tombol Start</b><span>Menaruh pemicu Start bersih di ujung kiri dock.</span></div>
-                <button class="switch" role="switch" id="dock_show_start" aria-checked="true" aria-label="Tampilkan tombol Start"></button></div>
-              <div class="row"><div class="lbl"><b>Tampilkan Recycle Bin</b><span>Menampilkan Recycle Bin di ujung kanan untuk buka atau kosongkan cepat.</span></div>
-                <button class="switch" role="switch" id="dock_show_trash" aria-checked="true" aria-label="Tampilkan Recycle Bin"></button></div>
-              <div class="row"><div class="lbl"><b>Pin taskbar Windows</b><span>Impor pintasan aplikasi tersemat dari taskbar Windows saat ini.</span></div>
-                <button class="btn" id="dock_import_pins" type="button">Impor pin</button></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_start">Tampilkan tombol Start</b><span data-dock-text="dock_start_hint">Menaruh pemicu Start bersih di ujung kiri dock.</span></div>
+                <button class="switch" role="switch" id="dock_show_start" aria-checked="true" aria-label="Tampilkan tombol Start" data-dock-aria="dock_start"></button></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_recycle">Tampilkan Recycle Bin</b><span data-dock-text="dock_recycle_hint">Menampilkan Recycle Bin di ujung kanan untuk buka atau kosongkan cepat.</span></div>
+                <button class="switch" role="switch" id="dock_show_trash" aria-checked="true" aria-label="Tampilkan Recycle Bin" data-dock-aria="dock_recycle"></button></div>
+              <div class="row"><div class="lbl"><b data-dock-text="dock_pins">Pin taskbar Windows</b><span data-dock-text="dock_pins_hint">Pin dan urutan mengikuti taskbar Windows. Ubah pin lewat taskbar Windows.</span></div>
+                <button class="btn" id="dock_import_pins" type="button" data-dock-text="dock_sync">Sinkronkan sekarang</button></div>
             </div>
           </section>
         </div>
@@ -595,6 +595,7 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status" hidden></div>
+  <script src="../shared/i18n.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

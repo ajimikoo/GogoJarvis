@@ -80,14 +80,14 @@ impl DockMetrics {
 pub fn base_icon_dip(
     size: DockSize,
     screen_w: f32,
-    screen_h: f32,
+    _screen_h: f32,
     item_count: usize,
     divider_count: usize,
 ) -> f32 {
     let preferred = match size {
-        DockSize::Auto => (screen_h * 0.044).clamp(40.0, 56.0),
-        DockSize::Small => 38.0,
-        DockSize::Large => 54.0,
+        DockSize::Auto => 48.0,
+        DockSize::Small => 40.0,
+        DockSize::Large => 56.0,
         DockSize::Extra => 66.0,
     };
     if item_count == 0 || screen_w <= 0.0 {
@@ -150,10 +150,6 @@ pub struct DockCapsuleRect {
 }
 
 impl DockCapsuleRect {
-    pub fn width(self) -> f32 {
-        (self.right - self.left).max(0.0)
-    }
-
     pub fn height(self) -> f32 {
         (self.bottom - self.top).max(0.0)
     }
@@ -216,9 +212,12 @@ pub fn compute_dock_layout(
     }
 
     let total_w = m.pad_x * 2.0 + content_w;
+    // Fit even the enlarged frame within the monitor, including all gaps.
+    let fit = (canvas_w.max(1.0) / total_w).min(1.0);
+    let total_w = total_w * fit;
     let left = (canvas_w - total_w) * 0.5;
     let right = left + total_w;
-    let mut x = left + m.pad_x;
+    let mut x = left + m.pad_x * fit;
 
     let mut slots = Vec::with_capacity(scales.len());
     let mut dividers_x = Vec::with_capacity(div_count);
@@ -227,14 +226,14 @@ pub fn compute_dock_layout(
         let scale = s.clamp(1.0, 2.0);
         if i > 0 {
             if divider_before_indices.contains(&i) {
-                let gap = m.icon_gap + m.divider_gap;
+                let gap = (m.icon_gap + m.divider_gap) * fit;
                 dividers_x.push(x + gap * 0.5);
                 x += gap;
             } else {
-                x += m.icon_gap;
+                x += m.icon_gap * fit;
             }
         }
-        let size = m.base_icon * scale;
+        let size = m.base_icon * scale * fit;
         slots.push(DockSlotLayout {
             cx: x + size * 0.5,
             size,
@@ -337,6 +336,16 @@ pub fn point_in_dock(layout: &DockLayout, x: f32, y: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn crowded_magnified_icons_fit_without_overlapping() {
+        let layout = super::compute_dock_layout(640.0, 200.0, 48.0, &[1.38; 40], &[2, 32], 1.0);
+        assert!(layout.capsule.left >= -0.001);
+        assert!(layout.capsule.right <= 640.001);
+        for pair in layout.slots.windows(2) {
+            assert!(pair[0].cx + pair[0].size / 2.0 <= pair[1].cx - pair[1].size / 2.0);
+        }
+    }
+
     use super::*;
 
     #[test]

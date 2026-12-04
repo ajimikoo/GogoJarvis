@@ -377,7 +377,26 @@ $("search_clear").addEventListener("click", () => {
 
 // ---------- Render pengaturan ----------
 
+let dockCatalog;
+function translateDock(language) {
+  if (!dockCatalog) return;
+  for (const el of document.querySelectorAll("[data-dock-text]")) {
+    el.textContent = translate(dockCatalog, language, el.dataset.dockText);
+  }
+  for (const el of document.querySelectorAll("[data-dock-aria]")) {
+    el.setAttribute("aria-label", translate(dockCatalog, language, el.dataset.dockAria));
+  }
+}
+fetch("../shared/translations.json")
+  .then((response) => response.json())
+  .then((catalog) => {
+    dockCatalog = catalog;
+    if (settings) translateDock(settings.language === "en" ? "en" : "id");
+  })
+  .catch((error) => console.warn("GogoDock translations unavailable", error));
+
 function render(s) {
+  translateDock(s.language === "en" ? "en" : "id");
   for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("dock_enabled_panel").setAttribute("aria-checked", String(Boolean(s.dock_enabled)));
   $("dock_details").hidden = !s.dock_enabled;
@@ -1016,10 +1035,8 @@ $("dock_blur").addEventListener("input", (e) => ($("dock_blur_out").textContent 
 $("dock_blur").addEventListener("change", (e) => save({ dock_blur: Number(e.target.value) }));
 $("dock_import_pins").addEventListener("click", async () => {
   try {
-    const added = await invoke("dock_import_taskbar_pins");
-    toast(added > 0
-      ? `Berhasil mengimpor ${added} pin dari taskbar Windows`
-      : "Semua pin taskbar Windows sudah ada di GogoDock");
+    const count = await invoke("dock_import_taskbar_pins");
+    toast(`${count} pin taskbar tersinkron.`);
   } catch (err) {
     toast(String(err), true);
   }
