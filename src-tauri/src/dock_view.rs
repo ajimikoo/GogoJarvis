@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Error, Interface, Result, PCWSTR};
@@ -142,8 +143,8 @@ fn enable_live_blur(hwnd: HWND) {
         let dwm = LoadLibraryW(w!("dwmapi.dll").as_ptr());
         if !dwm.is_null() {
             if let Some(p) = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr()) {
-                let f: unsafe extern "system" fn(*mut c_void, *const Margins) -> i32 =
-                    std::mem::transmute(p);
+                type DwmExtendFn = unsafe extern "system" fn(*mut c_void, *const Margins) -> i32;
+                let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmExtendFn>(p);
                 let margins = Margins {
                     cx_left_width: -1,
                     cx_right_width: -1,
@@ -157,10 +158,10 @@ fn enable_live_blur(hwnd: HWND) {
         let user32 = LoadLibraryW(w!("user32.dll").as_ptr());
         if !user32.is_null() {
             if let Some(p) = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr()) {
-                let set_wca: unsafe extern "system" fn(
-                    *mut c_void,
-                    *mut WindowCompositionAttribData,
-                ) -> i32 = std::mem::transmute(p);
+                type SetWcaFn =
+                    unsafe extern "system" fn(*mut c_void, *mut WindowCompositionAttribData) -> i32;
+                let set_wca =
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWcaFn>(p);
                 let mut policy = AccentPolicy {
                     accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
                     accent_flags: 2,
@@ -523,6 +524,13 @@ fn primary_monitor(hwnd: HWND) -> MonitorRect {
 struct BounceAnim {
     item_id: String,
     started: Instant,
+}
+
+struct TooltipDraw {
+    idx: usize,
+    layout: IDWriteTextLayout,
+    w: f32,
+    h: f32,
 }
 
 struct View {
@@ -1058,7 +1066,8 @@ impl View {
                 .and_then(|(i, lbl)| {
                     self.gfx
                         .as_mut()
-                        .and_then(|g| g.tooltip_layout(&lbl).ok().map(|t| (i, t)))
+                        .and_then(|g| g.tooltip_layout(&lbl).ok())
+                        .map(|(layout, w, h)| TooltipDraw { idx: i, layout, w, h })
                 })
         } else {
             None
@@ -1078,7 +1087,7 @@ impl View {
                 b: 0.0,
                 a: 0.0,
             }));
-            let res = self.paint_scene(dc, dw, layout, &bitmaps, &tip_data, now);
+            let res = self.paint_scene(dc, dw, layout, &bitmaps, tip_data.as_ref(), now);
             let end_res = dc.EndDraw(None, None);
             res.and(end_res)
         };
@@ -1099,7 +1108,7 @@ impl View {
         dw: &IDWriteFactory,
         layout: &DockLayout,
         bitmaps: &[Option<ID2D1Bitmap1>],
-        tip_data: &Option<(usize, (IDWriteTextLayout, f32, f32))>,
+        tip_data: Option<&TooltipDraw>,
         now: Instant,
     ) -> Result<()> {
         let cap = layout.capsule;
@@ -1237,14 +1246,14 @@ impl View {
         }
 
         // Tooltip pil di atas ikon yang disorot.
-        if let Some((idx, (txt_layout, tw, th))) = tip_data {
-            if let Some(slot) = layout.slots.get(*idx) {
+        if let Some(tip) = tip_data {
+            if let Some(slot) = layout.slots.get(tip.idx) {
                 let ta = (self.tooltip_alpha.value * alpha).clamp(0.0, 1.0);
                 if ta > 0.02 {
-                    let bounce = self.bounce_for(*idx, now);
+                    let bounce = self.bounce_for(tip.idx, now);
                     let icon_top = slot.bottom_y - slot.size - bounce;
-                    let pill_w = tw + 22.0;
-                    let pill_h = th + 10.0;
+                    let pill_w = tip.w + 22.0;
+                    let pill_h = tip.h + 10.0;
                     let pill_cx = slot.cx.clamp(
                         pill_w * 0.5 + 8.0,
                         self.mon.width_dip() - pill_w * 0.5 - 8.0,
@@ -1269,7 +1278,7 @@ impl View {
                             X: pl + 11.0,
                             Y: pill_top + 5.0,
                         },
-                        txt_layout,
+                        &tip.layout,
                         &tbrush,
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
