@@ -244,9 +244,8 @@ fn running_maps_equal(a: &HashMap<String, RunningApp>, b: &HashMap<String, Runni
         return false;
     }
     a.iter().all(|(k, va)| {
-        b.get(k).is_some_and(|vb| {
-            va.active == vb.active && va.hwnds == vb.hwnds && va.name == vb.name
-        })
+        b.get(k)
+            .is_some_and(|vb| va.active == vb.active && va.hwnds == vb.hwnds && va.name == vb.name)
     })
 }
 
@@ -455,10 +454,7 @@ pub fn toggle_pin(index: usize) {
         return;
     };
     let DockItemKind::App {
-        id,
-        target,
-        pinned,
-        ..
+        id, target, pinned, ..
     } = item.kind
     else {
         return;
@@ -495,7 +491,8 @@ pub fn move_pin(index: usize, delta: isize) {
     let Some(pos) = guard.pins.iter().position(|p| p.id == id) else {
         return;
     };
-    let dest = (pos as isize + delta).clamp(0, guard.pins.len().saturating_sub(1) as isize) as usize;
+    let dest =
+        (pos as isize + delta).clamp(0, guard.pins.len().saturating_sub(1) as isize) as usize;
     if pos == dest {
         return;
     }
@@ -604,7 +601,9 @@ fn taskbar_hwnds() -> Vec<windows_sys::Win32::Foundation::HWND> {
 /// Sembunyikan atau pulihkan taskbar Windows (beserta mode auto-hide AppBar agar ruang layar terpakai).
 #[cfg(windows)]
 pub fn set_taskbar_hidden(hide: bool) {
-    use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
+    use windows_sys::Win32::UI::Shell::{
+        SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SW_HIDE,
@@ -841,8 +840,7 @@ fn enumerate_running_apps() -> Vec<RunningApp> {
             }
             let mut buf = [0u16; 520];
             let mut len = buf.len() as u32;
-            let ok =
-                QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
             CloseHandle(h);
             if ok == 0 {
                 continue;
@@ -1060,7 +1058,10 @@ mod tests {
     #[test]
     fn friendly_label_maps_common_exes() {
         assert_eq!(
-            friendly_app_label(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", ""),
+            friendly_app_label(
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                ""
+            ),
             "Microsoft Edge"
         );
         assert_eq!(friendly_app_label(r"C:\Tools\mytool.exe", ""), "Mytool");

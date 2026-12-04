@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use windows::core::{w, Error, Interface, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
-    D2D1_FIGURE_END_CLOSED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -31,8 +31,8 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
-    MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
+    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -80,7 +80,12 @@ pub fn wake() {
     if raw != 0 {
         // SAFETY: ICONS_HWND_RAW selalu diisi HWND aktif milik thread dock dan di-nol-kan sebelum destroy.
         unsafe {
-            let _ = PostMessageW(Some(HWND(raw as *mut c_void)), WM_WAKE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(raw as *mut c_void)),
+                WM_WAKE,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 }
@@ -90,7 +95,12 @@ pub fn stop() {
     if raw != 0 {
         // SAFETY: menutup jendela dock dengan WM_CLOSE agar thread keluar dari message loop dengan bersih.
         unsafe {
-            let _ = PostMessageW(Some(HWND(raw as *mut c_void)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(raw as *mut c_void)),
+                WM_CLOSE,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 }
@@ -132,10 +142,8 @@ fn enable_live_blur(hwnd: HWND) {
         let dwm = LoadLibraryW(w!("dwmapi.dll").as_ptr());
         if !dwm.is_null() {
             if let Some(p) = GetProcAddress(dwm, b"DwmExtendFrameIntoClientArea\0".as_ptr()) {
-                let f: unsafe extern "system" fn(
-                    *mut c_void,
-                    *const Margins,
-                ) -> i32 = std::mem::transmute(p);
+                let f: unsafe extern "system" fn(*mut c_void, *const Margins) -> i32 =
+                    std::mem::transmute(p);
                 let margins = Margins {
                     cx_left_width: -1,
                     cx_right_width: -1,
@@ -345,8 +353,13 @@ impl Gfx {
         // SAFETY: melepaskan target D2D sebelum memanggil ResizeBuffers DXGI.
         unsafe {
             self.dc.SetTarget(None);
-            self.swap
-                .ResizeBuffers(0, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG(0))?;
+            self.swap.ResizeBuffers(
+                0,
+                w,
+                h,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_SWAP_CHAIN_FLAG(0),
+            )?;
             bind_swapchain_target(&self.dc, &self.swap, dpi)?;
         }
         self.px_w = w;
@@ -435,7 +448,11 @@ impl Gfx {
     }
 }
 
-unsafe fn bind_swapchain_target(dc: &ID2D1DeviceContext, swap: &IDXGISwapChain1, dpi: u32) -> Result<()> {
+unsafe fn bind_swapchain_target(
+    dc: &ID2D1DeviceContext,
+    swap: &IDXGISwapChain1,
+    dpi: u32,
+) -> Result<()> {
     let surface: IDXGISurface = swap.GetBuffer(0)?;
     let props = D2D1_BITMAP_PROPERTIES1 {
         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -690,11 +707,14 @@ impl View {
             && pt.x <= self.mon.right
             && (self.mon.bottom - pt.y) as f32 <= AUTO_HIDE_TRIGGER_DIP * scale;
 
-        let cursor_inside_dock = self
-            .cursor_in_canvas
-            .is_some_and(|(cx, cy)| self.slide.value > 0.25 && point_in_dock(&self.last_layout, cx, cy));
+        let cursor_inside_dock = self.cursor_in_canvas.is_some_and(|(cx, cy)| {
+            self.slide.value > 0.25 && point_in_dock(&self.last_layout, cx, cy)
+        });
 
-        if !self.snapshot.config.auto_hide || near_bottom_edge || cursor_inside_dock || self.menu_open
+        if !self.snapshot.config.auto_hide
+            || near_bottom_edge
+            || cursor_inside_dock
+            || self.menu_open
         {
             return true;
         }
@@ -738,10 +758,13 @@ impl View {
             if GetWindowRect(fg, &mut r) == 0 {
                 return false;
             }
-            let strip_h_px = ((self.last_layout.capsule.height() + DOCK_BOTTOM_MARGIN_DIP + 4.0) * scale)
+            let strip_h_px = ((self.last_layout.capsule.height() + DOCK_BOTTOM_MARGIN_DIP + 4.0)
+                * scale)
                 .round() as i32;
-            let dock_left_px = self.mon.left + (self.last_layout.capsule.left * scale).round() as i32;
-            let dock_right_px = self.mon.left + (self.last_layout.capsule.right * scale).round() as i32;
+            let dock_left_px =
+                self.mon.left + (self.last_layout.capsule.left * scale).round() as i32;
+            let dock_right_px =
+                self.mon.left + (self.last_layout.capsule.right * scale).round() as i32;
             r.bottom >= self.mon.bottom - strip_h_px
                 && r.right > dock_left_px
                 && r.left < dock_right_px
@@ -859,7 +882,10 @@ impl View {
         }
 
         let animating = !self.slide.is_settled(target_slide, 0.002)
-            || self.scales.iter().any(|s| !s.is_settled(1.0, 0.002) && active_cursor_x.is_none())
+            || self
+                .scales
+                .iter()
+                .any(|s| !s.is_settled(1.0, 0.002) && active_cursor_x.is_none())
             || active_cursor_x.is_some()
             || !self
                 .tooltip_alpha
@@ -913,7 +939,8 @@ impl View {
         if self.prev_capsule_px != Some(cap_px) {
             // SAFETY: CreateRoundRectRgn diserahkan ke SetWindowRgn bila berhasil; jika gagal dihapus manual.
             unsafe {
-                let rgn = CreateRoundRectRgn(cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4);
+                let rgn =
+                    CreateRoundRectRgn(cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4);
                 if !rgn.is_invalid() {
                     if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
                         self.prev_capsule_px = Some(cap_px);
@@ -1081,7 +1108,12 @@ impl View {
         // Bayangan halus + kaca tepi kapsul yang melingkupi blur akrilik dari jendela latar.
         fill_round_rect(
             dc,
-            [cap.left - 1.5, cap.top + 2.0, cap.right + 1.5, cap.bottom + 5.0],
+            [
+                cap.left - 1.5,
+                cap.top + 2.0,
+                cap.right + 1.5,
+                cap.bottom + 5.0,
+            ],
             cap.radius + 1.5,
             0x000000,
             0.22 * alpha,
@@ -1095,7 +1127,12 @@ impl View {
         )?;
         stroke_round_rect(
             dc,
-            [cap.left + 0.5, cap.top + 0.5, cap.right - 0.5, cap.bottom - 0.5],
+            [
+                cap.left + 0.5,
+                cap.top + 0.5,
+                cap.right - 0.5,
+                cap.bottom - 0.5,
+            ],
             cap.radius,
             0xFFFFFF,
             0.24 * alpha,
@@ -1103,7 +1140,12 @@ impl View {
         )?;
         stroke_round_rect(
             dc,
-            [cap.left + 1.5, cap.top + 1.5, cap.right - 1.5, cap.bottom - 1.5],
+            [
+                cap.left + 1.5,
+                cap.top + 1.5,
+                cap.right - 1.5,
+                cap.bottom - 1.5,
+            ],
             (cap.radius - 1.0).max(4.0),
             0x000000,
             0.18 * alpha,
@@ -1136,12 +1178,7 @@ impl View {
             let bounce = self.bounce_for(i, now);
             let bottom = slot.bottom_y - bounce;
             let half = slot.size * 0.5;
-            let rect = [
-                slot.cx - half,
-                bottom - slot.size,
-                slot.cx + half,
-                bottom,
-            ];
+            let rect = [slot.cx - half, bottom - slot.size, slot.cx + half, bottom];
 
             match &item.kind {
                 DockItemKind::Downloads { .. } => {
@@ -1180,10 +1217,14 @@ impl View {
                                 0.96 * alpha,
                             )?;
                         } else {
-                            let dot_br = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.72 * alpha), None)?;
+                            let dot_br =
+                                dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.72 * alpha), None)?;
                             dc.FillEllipse(
                                 &D2D1_ELLIPSE {
-                                    point: Vector2 { X: slot.cx, Y: dot_y },
+                                    point: Vector2 {
+                                        X: slot.cx,
+                                        Y: dot_y,
+                                    },
                                     radiusX: 2.1,
                                     radiusY: 2.1,
                                 },
@@ -1204,7 +1245,10 @@ impl View {
                     let icon_top = slot.bottom_y - slot.size - bounce;
                     let pill_w = tw + 22.0;
                     let pill_h = th + 10.0;
-                    let pill_cx = slot.cx.clamp(pill_w * 0.5 + 8.0, self.mon.width_dip() - pill_w * 0.5 - 8.0);
+                    let pill_cx = slot.cx.clamp(
+                        pill_w * 0.5 + 8.0,
+                        self.mon.width_dip() - pill_w * 0.5 - 8.0,
+                    );
                     let pill_bot = (icon_top - 10.0).max(pill_h + 6.0);
                     let pill_top = pill_bot - pill_h;
                     let pl = pill_cx - pill_w * 0.5;
@@ -1302,7 +1346,10 @@ impl View {
         &mut self,
         x_dip: f32,
         y_dip: f32,
-    ) -> (Option<usize>, Option<windows_sys::Win32::UI::WindowsAndMessaging::HMENU>) {
+    ) -> (
+        Option<usize>,
+        Option<windows_sys::Win32::UI::WindowsAndMessaging::HMENU>,
+    ) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING,
         };
@@ -1326,7 +1373,11 @@ impl View {
             }
             let append_str = |id: u32, text: &str, disabled: bool| {
                 let w: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-                let flags = if disabled { MF_STRING | MF_GRAYED } else { MF_STRING };
+                let flags = if disabled {
+                    MF_STRING | MF_GRAYED
+                } else {
+                    MF_STRING
+                };
                 let _ = AppendMenuW(hmenu, flags, id as usize, w.as_ptr());
             };
             let append_sep = || {
@@ -1337,13 +1388,21 @@ impl View {
                 if let Some(item) = self.snapshot.items.get(idx) {
                     match &item.kind {
                         DockItemKind::App { pinned, hwnds, .. } => {
-                            let open_lbl = if hwnds.is_empty() { "Buka" } else { "Tampilkan" };
+                            let open_lbl = if hwnds.is_empty() {
+                                "Buka"
+                            } else {
+                                "Tampilkan"
+                            };
                             append_str(CMD_OPEN, open_lbl, false);
                             append_str(CMD_NEW_WINDOW, "Jendela Baru", false);
                             append_sep();
                             append_str(
                                 CMD_PIN_TOGGLE,
-                                if *pinned { "Lepas dari Dock" } else { "Sematkan di Dock" },
+                                if *pinned {
+                                    "Lepas dari Dock"
+                                } else {
+                                    "Sematkan di Dock"
+                                },
                                 false,
                             );
                             if *pinned {
@@ -1377,7 +1436,11 @@ impl View {
             }
 
             append_str(CMD_SETTINGS, "Pengaturan Mac Dock…", false);
-            append_str(CMD_DISABLE_DOCK, "Matikan Mac Dock (Pulihkan Taskbar)", false);
+            append_str(
+                CMD_DISABLE_DOCK,
+                "Matikan Mac Dock (Pulihkan Taskbar)",
+                false,
+            );
             hmenu
         };
         self.menu_open = true;
@@ -1810,7 +1873,8 @@ fn run() -> Result<()> {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            let wait_handle = (GetWindowLongPtrW(icons_hwnd, GWLP_USERDATA) as *const RefCell<View>)
+            let wait_handle = (GetWindowLongPtrW(icons_hwnd, GWLP_USERDATA)
+                as *const RefCell<View>)
                 .as_ref()
                 .and_then(|cell| {
                     cell.try_borrow_mut().ok().and_then(|mut v| {

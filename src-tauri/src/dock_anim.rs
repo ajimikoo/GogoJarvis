@@ -354,7 +354,9 @@ mod tests {
         assert!(layout.dividers_x[0] < layout.slots[3].cx);
         assert!(layout.dividers_x[1] > layout.slots[3].cx);
         assert!(layout.dividers_x[1] < layout.slots[4].cx);
-        assert!(hit_test_slot(&layout, layout.slots[2].cx, layout.slots[2].bottom_y - 10.0) == Some(2));
+        assert!(
+            hit_test_slot(&layout, layout.slots[2].cx, layout.slots[2].bottom_y - 10.0) == Some(2)
+        );
     }
 
     #[test]

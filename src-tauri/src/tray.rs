@@ -299,7 +299,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             ],
         )?
     } else {
-        Menu::with_items(app, &[&mute_item, &dock_item, &settings_item, &sep, &exit_item])?
+        Menu::with_items(
+            app,
+            &[&mute_item, &dock_item, &settings_item, &sep, &exit_item],
+        )?
     };
 
     app.manage(TrayMenu {
