@@ -242,9 +242,8 @@ mod imp {
                 if masks_alt_win {
                     unmask_alt_win();
                 }
-                let ok = app.state::<Ear>().start_dictation();
+                let ok = app.state::<Ear>().start_dictation(app);
                 if ok {
-                    assistant::dictating(app, "Mendikte…");
                     if app.state::<SettingsStore>().get().chime_enabled {
                         voice::chime(app);
                     }

@@ -6,19 +6,69 @@
 /// Batas isi clipboard yang dikirim ke AI.
 const MAX_CLIPBOARD: usize = 4000;
 
+#[cfg(windows)]
+#[path = "clipboard.rs"]
+mod clipboard;
+
 /// Pengguna menyebut clipboard / teks yang disalin.
 pub fn wants_clipboard(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["clipboard", "klipbor", "papan klip"]
+    let words: Vec<&str> = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words
         .iter()
-        .any(|w| t.contains(w))
-        || (t.contains("yang")
-            && ["copy", "kopas", "dicopy", "salin", "kusalin", "copas"]
+        .any(|w| matches!(*w, "jangan" | "without" | "never"))
+    {
+        return false;
+    }
+    if words.windows(2).any(|pair| {
+        matches!(
+            pair,
+            ["cara", "kerja"]
+                | ["cara", "baca"]
+                | ["cara", "membaca"]
+                | ["how", "to"]
+                | ["how", "does"]
+                | ["what", "is"]
+                | ["apa", "itu"]
+        )
+    }) {
+        return false;
+    }
+    let named = words.iter().any(|w| matches!(*w, "clipboard" | "klipbor"))
+        || words.windows(2).any(|pair| pair == ["papan", "klip"]);
+    let copied = t.contains("yang")
+        && ["copy", "kopas", "dicopy", "salin", "kusalin", "copas"]
+            .iter()
+            .any(|w| {
+                t.split(|c: char| !c.is_alphanumeric())
+                    .any(|x| x.ends_with(w))
+            });
+    let operation = words.iter().any(|w| {
+        matches!(
+            *w,
+            "ringkas"
+                | "ringkaskan"
+                | "terjemahkan"
+                | "bacakan"
+                | "baca"
+                | "bacain"
+                | "summarize"
+                | "summarise"
+                | "translate"
+                | "read"
+                | "analisis"
+                | "analyze"
+        )
+    });
+    let content = copied
+        || (named
+            && words
                 .iter()
-                .any(|w| {
-                    t.split(|c: char| !c.is_alphanumeric())
-                        .any(|x| x.ends_with(w))
-                }))
+                .any(|w| matches!(*w, "isi" | "teks" | "text" | "content" | "contents")));
+    (named || copied) && (operation || content)
 }
 
 /// Pengguna menyebut jendela/aplikasi yang sedang dibuka.
@@ -253,32 +303,13 @@ fn send_ctrl_v() -> bool {
 /// Tempelkan `text` ke aplikasi yang sedang fokus lewat clipboard sementara (tidak masuk riwayat
 /// clipboard Windows), kirim `Ctrl+V`, lalu pulihkan isi clipboard sebelumnya bila belum berubah.
 #[cfg(windows)]
-pub fn paste_and_restore(text: &str) -> Result<(), String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let previous = clipboard_text();
-    set_clipboard_internal(trimmed, true)?;
-    std::thread::sleep(std::time::Duration::from_millis(40));
-    if !send_ctrl_v() {
-        return Err("Gagal mengirim pintasan tempel (Ctrl+V).".into());
-    }
-    if let Some(prev) = previous {
-        let pasted = trimmed.to_string();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(700));
-            if clipboard_text().as_deref() == Some(pasted.as_str()) {
-                let _ = set_clipboard_internal(&prev, true);
-            }
-        });
-    }
-    Ok(())
+pub fn paste_and_restore(text: &str, alive: impl Fn() -> bool) -> Result<bool, String> {
+    clipboard::paste(text, alive)
 }
 
 #[cfg(not(windows))]
-pub fn paste_and_restore(_text: &str) -> Result<(), String> {
-    Ok(())
+pub fn paste_and_restore(_text: &str, _alive: impl Fn() -> bool) -> Result<bool, String> {
+    Err("Dikte hanya tersedia di Windows.".into())
 }
 
 #[cfg(test)]
@@ -292,6 +323,14 @@ mod tests {
         assert!(wants_clipboard("jelaskan yang barusan kusalin"));
         assert!(!wants_clipboard("buka chrome"));
         assert!(!wants_clipboard("kopi apa yang enak"));
+        assert!(!wants_clipboard("apa itu clipboard"));
+        assert!(!wants_clipboard("jelaskan cara kerja clipboard Windows"));
+        assert!(!wants_clipboard("how does clipboard history work"));
+        assert!(!wants_clipboard("jangan baca clipboard"));
+        assert!(!wants_clipboard(
+            "how to read clipboard contents in Windows"
+        ));
+        assert!(wants_clipboard("summarize my clipboard"));
         assert!(wants_window("jendela ini aplikasi apa"));
         assert!(wants_window("ringkas halaman ini"));
         assert!(!wants_window("buka aplikasi spotify"));

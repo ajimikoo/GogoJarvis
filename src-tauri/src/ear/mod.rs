@@ -140,6 +140,7 @@ struct ArmState {
 
 #[derive(Default)]
 struct DictateState {
+    session: u64,
     active: bool,
     started_at: Option<Instant>,
     finish: bool,
@@ -202,17 +203,20 @@ impl Ear {
         self.status.lock().unwrap().clone()
     }
 
-    pub fn start_dictation(&self) -> bool {
+    pub fn start_dictation(&self, app: &AppHandle) -> bool {
         let mut st = self.dictate.lock().unwrap();
         if st.active {
             return false;
         }
+        let session = assistant::begin_dictation(app);
+        st.session = session;
         st.active = true;
         st.started_at = Some(Instant::now());
         st.finish = false;
         st.cancel = false;
         drop(st);
         self.disarm();
+        assistant::dictating(app, session);
         true
     }
 
@@ -233,7 +237,7 @@ impl Ear {
         }
     }
 
-    fn take_dictate_action(&self) -> (bool, Option<Instant>, bool, bool) {
+    fn take_dictate_action(&self) -> (bool, Option<Instant>, bool, bool, u64) {
         let mut st = self.dictate.lock().unwrap();
         let cancel = std::mem::take(&mut st.cancel);
         let finish = std::mem::take(&mut st.finish);
@@ -241,7 +245,7 @@ impl Ear {
             st.active = false;
             st.started_at = None;
         }
-        (st.active, st.started_at, finish, cancel)
+        (st.active, st.started_at, finish, cancel, st.session)
     }
 }
 
@@ -254,10 +258,22 @@ fn chunk_level(samples: &[f32]) -> f32 {
     ((db + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
-fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings) {
+fn dictation_current(app: &AppHandle, session: u64) -> bool {
+    let assistant = app.state::<Assistant>();
+    let settings = app.state::<SettingsStore>().get();
+    assistant.is_current(session)
+        && !assistant.is_muted()
+        && settings.jarvis_enabled
+        && settings.dictation_enabled
+}
+
+fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings, session: u64) {
+    if !dictation_current(&app, session) {
+        return;
+    }
     let text = text.trim().to_string();
     if text.is_empty() {
-        assistant::cancel_if_dictating(&app);
+        assistant::cancel_dictation_session(&app, session);
         return;
     }
     let final_text = if s.dictation_cleanup {
@@ -265,12 +281,20 @@ fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings)
     } else {
         text
     };
-    match crate::context::paste_and_restore(&final_text) {
-        Ok(()) => assistant::finish_dictation_done(&app, &final_text),
+    if !dictation_current(&app, session) {
+        return;
+    }
+    let result =
+        crate::context::paste_and_restore(&final_text, || dictation_current(&app, session));
+    if !dictation_current(&app, session) {
+        return;
+    }
+    match result {
+        Ok(true) => assistant::finish_dictation_done(&app, &final_text, session, None),
+        Ok(false) => assistant::cancel_dictation_session(&app, session),
         Err(e) => {
             log::warn!("tempel dikte: {e}");
-            let _ = crate::context::set_clipboard_text(&final_text);
-            assistant::finish_dictation_done(&app, &final_text);
+            assistant::finish_dictation_done(&app, &final_text, session, Some(&e));
         }
     }
 }
@@ -561,6 +585,7 @@ fn listen(
     let mut echo: Option<EchoState> = None;
     let mut dictate_buf: Vec<f32> = Vec::new();
     let mut dictate_cut: Option<Instant> = None;
+    let mut previous_dictation = None;
     const MAX_DICTATE_SAMPLES: usize = 16_000 * 60;
     // Ambang ketat hanya untuk selama Jarvis bicara. `listen` bisa berhenti di tengah
     // bicara (mis. dibisukan), jadi selalu mulai dari ambang normal.
@@ -578,15 +603,24 @@ fn listen(
             assistant::cancel_if_listening(app);
             return;
         }
-        let (dict_active, dict_started, dict_finish, dict_cancel) = ear.take_dictate_action();
+        let (dict_active, dict_started, dict_finish, dict_cancel, session) =
+            ear.take_dictate_action();
+        if previous_dictation != Some(session) {
+            dictate_buf.clear();
+            dictate_cut = None;
+            previous_dictation = Some(session);
+        }
         if dict_cancel {
             dictate_buf.clear();
             dictate_cut = None;
-            assistant::cancel_if_dictating(app);
+            assistant::cancel_dictation_session(app, session);
         } else if dict_finish || (dict_active && dictate_buf.len() >= MAX_DICTATE_SAMPLES) {
             if dict_active {
                 // Hentikan rekaman batas 60 detik dan proses hasilnya tanpa membatalkan UI.
                 let mut st = ear.dictate.lock().unwrap();
+                if st.session != session {
+                    continue;
+                }
                 st.active = false;
                 st.finish = false;
                 st.started_at = None;
@@ -594,23 +628,32 @@ fn listen(
             let seg = std::mem::take(&mut dictate_buf);
             dictate_cut = None;
             if seg.is_empty() || too_faint(&seg) {
-                assistant::cancel_if_dictating(app);
-            } else {
-                assistant::dictating_busy(app);
+                assistant::cancel_dictation_session(app, session);
+            } else if dictation_current(app, session) {
+                assistant::dictating_busy(app, session);
                 let settings = app.state::<SettingsStore>().get();
                 let normalized = resample::normalize_speech(&seg);
                 let app_clone = app.clone();
                 if let Some(w) = whisper.as_deref_mut() {
                     let text = run_whisper(w, &normalized, &settings.language);
-                    std::thread::spawn(move || deliver_dictation(app_clone, text, settings));
+                    std::thread::spawn(move || {
+                        deliver_dictation(app_clone, text, settings, session)
+                    });
                 } else {
                     std::thread::spawn(move || {
                         match cloud::transcribe(stt, &normalized, &settings) {
-                            Ok(text) => deliver_dictation(app_clone, text, settings),
+                            Ok(text) => deliver_dictation(app_clone, text, settings, session),
                             Err(err) => {
+                                if !dictation_current(&app_clone, session) {
+                                    return;
+                                }
                                 log::warn!("dikte cepat cloud: {err}");
-                                assistant::cancel_if_dictating(&app_clone);
-                                assistant::say(&app_clone, &err);
+                                assistant::finish_dictation_done(
+                                    &app_clone,
+                                    "",
+                                    session,
+                                    Some(&err),
+                                );
                             }
                         }
                     });
