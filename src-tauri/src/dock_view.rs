@@ -32,8 +32,8 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
-    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
+    CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
+    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -42,17 +42,17 @@ use windows_numerics::Vector2;
 
 use crate::dock::{self, DockItem, DockItemKind, DockSnapshot};
 use crate::dock_anim::{
-    base_icon_dip, bounce_offset_dip, compute_dock_layout, hit_test_slot, magnification_curve,
-    max_magnification_scale, point_in_dock, DockLayout, DockSmooth, AUTO_HIDE_TRIGGER_DIP,
-    BACKDROP_CANVAS_H_DIP, BOUNCE_DURATION_SECS, DOCK_BOTTOM_MARGIN_DIP, ICONS_CANVAS_H_DIP,
+    base_icon_dip, bounce_offset_dip, compute_dock_layout, compute_rest_centers, hit_test_slot,
+    magnification_curve, max_magnification_scale, point_in_dock, DockLayout, DockSmooth,
+    AUTO_HIDE_TRIGGER_DIP, BACKDROP_CANVAS_H_DIP, BOUNCE_DURATION_SECS, DOCK_BOTTOM_MARGIN_DIP,
+    ICONS_CANVAS_H_DIP,
 };
 use crate::island::Artwork;
 
 const WM_WAKE: u32 = WM_APP + 1;
 const FONT: PCWSTR = w!("Segoe UI");
-const TASKBAR_ASSERT_MS: u64 = 1800;
-const LIVE_POLL_ACTIVE_MS: u64 = 350;
-const LIVE_POLL_IDLE_MS: u64 = 1200;
+const OVERLAP_POLL_MS: u64 = 220;
+const ZORDER_SYNC_MS: u64 = 1500;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 static ICONS_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
@@ -165,8 +165,8 @@ fn enable_live_blur(hwnd: HWND) {
                 let mut policy = AccentPolicy {
                     accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
                     accent_flags: 2,
-                    // AABBGGRR: gelap kaca tembus pandang ~42%
-                    gradient_color: 0x6B201C1A,
+                    // AABBGGRR: kaca cair terang ~80% buram lembut ala macOS terang.
+                    gradient_color: 0xCCF5F3F0,
                     animation_id: 0,
                 };
                 let mut data = WindowCompositionAttribData {
@@ -243,6 +243,14 @@ impl FrameTimer {
             );
         }
         self.due_at = Some(Instant::now() + wait);
+    }
+
+    fn arm_if_sooner(&mut self, wait: Duration) {
+        let next_due = Instant::now() + wait;
+        if self.due_at.is_some_and(|existing| existing <= next_due) {
+            return;
+        }
+        self.arm(wait);
     }
 
     fn wait_handle(&self) -> Option<windows_sys::Win32::Foundation::HANDLE> {
@@ -545,6 +553,8 @@ struct View {
     mon: MonitorRect,
     snapshot: DockSnapshot,
     scales: Vec<DockSmooth>,
+    cursor_x_smooth: DockSmooth,
+    cursor_was_inside: bool,
     slide: DockSmooth,
     tooltip_alpha: DockSmooth,
     hover_idx: Option<usize>,
@@ -557,9 +567,13 @@ struct View {
     prev_capsule_px: Option<(i32, i32, i32, i32, i32)>,
     prev_icons_rgn_px: Option<(i32, i32, i32, i32)>,
     visible_windows: bool,
+    cached_overlap: bool,
+    last_overlap_check: Instant,
+    last_zorder_sync: Instant,
+    last_drawn_revision: u64,
+    last_drawn_hover: Option<usize>,
+    force_draw: bool,
     last_frame: Instant,
-    last_live_poll: Instant,
-    last_taskbar_assert: Instant,
     frame_timer: FrameTimer,
 }
 
@@ -600,6 +614,8 @@ impl View {
             mon,
             snapshot,
             scales,
+            cursor_x_smooth: DockSmooth::new(mon.width_dip() * 0.5),
+            cursor_was_inside: false,
             slide: DockSmooth::new(initial_slide),
             tooltip_alpha: DockSmooth::new(0.0),
             hover_idx: None,
@@ -612,9 +628,13 @@ impl View {
             prev_capsule_px: None,
             prev_icons_rgn_px: None,
             visible_windows: false,
+            cached_overlap: false,
+            last_overlap_check: now - Duration::from_secs(1),
+            last_zorder_sync: now - Duration::from_secs(2),
+            last_drawn_revision: 0,
+            last_drawn_hover: None,
+            force_draw: true,
             last_frame: now,
-            last_live_poll: now,
-            last_taskbar_assert: now,
             frame_timer: FrameTimer::new(),
         }
     }
@@ -658,7 +678,9 @@ impl View {
 
     fn item_id_key(item: &DockItem) -> String {
         match &item.kind {
+            DockItemKind::Start => "__start__".to_string(),
             DockItemKind::App { id, .. } => id.clone(),
+            DockItemKind::TrayToggle => "__tray_toggle__".to_string(),
             DockItemKind::Downloads { .. } => "__downloads__".to_string(),
             DockItemKind::Trash { .. } => "__trash__".to_string(),
         }
@@ -688,7 +710,7 @@ impl View {
         }
     }
 
-    fn poll_cursor_and_visibility(&mut self) -> bool {
+    fn poll_cursor_and_visibility(&mut self, now: Instant) -> bool {
         if !self.snapshot.config.enabled {
             self.cursor_in_canvas = None;
             self.hover_idx = None;
@@ -731,7 +753,11 @@ impl View {
             return true;
         }
 
-        !self.foreground_overlaps_dock(scale)
+        if now.duration_since(self.last_overlap_check) >= Duration::from_millis(OVERLAP_POLL_MS) {
+            self.last_overlap_check = now;
+            self.cached_overlap = self.foreground_overlaps_dock(scale);
+        }
+        !self.cached_overlap
     }
 
     fn foreground_overlaps_dock(&self, scale: f32) -> bool {
@@ -786,25 +812,7 @@ impl View {
     fn step_and_render(&mut self, now: Instant) {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
-
-        let poll_interval = if self.slide.value > 0.1 {
-            Duration::from_millis(LIVE_POLL_ACTIVE_MS)
-        } else {
-            Duration::from_millis(LIVE_POLL_IDLE_MS)
-        };
-        if now.duration_since(self.last_live_poll) >= poll_interval {
-            self.last_live_poll = now;
-            if self.snapshot.config.enabled {
-                dock::refresh_live_state();
-            }
-        }
-        if self.snapshot.config.enabled
-            && now.duration_since(self.last_taskbar_assert)
-                >= Duration::from_millis(TASKBAR_ASSERT_MS)
-        {
-            self.last_taskbar_assert = now;
-            dock::assert_taskbar_hidden_if_needed();
-        }
+        self.frame_timer.clear();
 
         self.sync_snapshot();
 
@@ -821,7 +829,7 @@ impl View {
             }
         }
 
-        let want_visible = self.poll_cursor_and_visibility();
+        let want_visible = self.poll_cursor_and_visibility(now);
         let target_slide = if self.snapshot.config.enabled && want_visible {
             1.0
         } else {
@@ -857,24 +865,42 @@ impl View {
             self.last_tooltip_idx = self.hover_idx;
         }
         self.tooltip_alpha
-            .step(if self.hover_idx.is_some() { 1.0 } else { 0.0 }, 22.0, dt);
+            .step(if self.hover_idx.is_some() { 1.0 } else { 0.0 }, 24.0, dt);
 
-        let active_cursor_x = if self.slide.value > 0.65 {
+        let raw_cursor_x = if self.slide.value > 0.65 {
             self.cursor_in_canvas
                 .filter(|&(cx, cy)| point_in_dock(&self.last_layout, cx, cy))
                 .map(|(cx, _)| cx)
         } else {
             None
         };
+        if let Some(cx) = raw_cursor_x {
+            if !self.cursor_was_inside {
+                self.cursor_x_smooth = DockSmooth::new(cx);
+                self.cursor_was_inside = true;
+            } else {
+                self.cursor_x_smooth.step(cx, 36.0, dt);
+            }
+        } else {
+            self.cursor_was_inside = false;
+        }
+
+        // Gunakan posisi tengah ikon saat diam (`scale = 1.0`) agar gelombang pembesaran tidak berosilasi.
+        let rest_centers = compute_rest_centers(
+            self.mon.width_dip(),
+            base,
+            self.snapshot.items.len(),
+            &self.snapshot.divider_before,
+        );
 
         for (i, smooth) in self.scales.iter_mut().enumerate() {
-            let target = match (active_cursor_x, self.last_layout.slots.get(i)) {
-                (Some(cx), Some(slot)) if max_mag > 1.01 => {
-                    magnification_curve(cx - slot.cx, base, max_mag)
+            let target = match (raw_cursor_x, rest_centers.get(i)) {
+                (Some(_), Some(&rest_cx)) if max_mag > 1.01 => {
+                    magnification_curve(self.cursor_x_smooth.value - rest_cx, base, max_mag)
                 }
                 _ => 1.0,
             };
-            smooth.step(target, 24.0, dt);
+            smooth.step(target, 20.0, dt);
         }
 
         let cur_scales: Vec<f32> = self.scales.iter().map(|s| s.value).collect();
@@ -888,37 +914,64 @@ impl View {
         );
         self.last_layout = layout.clone();
 
-        self.sync_windows_visibility_and_regions(&layout, now);
-        if self.slide.value > 0.015 {
-            self.draw(&layout, now);
-        }
-
         let animating = !self.slide.is_settled(target_slide, 0.002)
-            || self
-                .scales
-                .iter()
-                .any(|s| !s.is_settled(1.0, 0.002) && active_cursor_x.is_none())
-            || active_cursor_x.is_some()
+            || self.scales.iter().enumerate().any(|(i, s)| {
+                let target = match (raw_cursor_x, rest_centers.get(i)) {
+                    (Some(_), Some(&rest_cx)) if max_mag > 1.01 => {
+                        magnification_curve(self.cursor_x_smooth.value - rest_cx, base, max_mag)
+                    }
+                    _ => 1.0,
+                };
+                !s.is_settled(target, 0.002)
+            })
+            || (raw_cursor_x.is_some_and(|cx| !self.cursor_x_smooth.is_settled(cx, 0.25)))
             || !self
                 .tooltip_alpha
                 .is_settled(if self.hover_idx.is_some() { 1.0 } else { 0.0 }, 0.005)
             || !self.bounces.is_empty()
             || self.drag_start.is_some();
 
+        self.sync_windows_visibility_and_regions(
+            &layout,
+            base,
+            max_mag,
+            &rest_centers,
+            now,
+            animating,
+        );
+
+        let state_changed = self.snapshot.revision != self.last_drawn_revision
+            || self.hover_idx != self.last_drawn_hover;
+        if self.slide.value > 0.015
+            && (animating || state_changed || self.force_draw || self.prev_capsule_px.is_none())
+        {
+            self.draw(&layout, now);
+            self.last_drawn_revision = self.snapshot.revision;
+            self.last_drawn_hover = self.hover_idx;
+            self.force_draw = false;
+        }
+
         let next_wait = if !self.snapshot.config.enabled {
-            self.frame_timer.clear();
             None
         } else if animating {
-            Some(Duration::from_millis(16))
+            Some(Duration::from_millis(8))
         } else {
-            Some(Duration::from_millis(120))
+            Some(Duration::from_millis(60))
         };
         if let Some(w) = next_wait {
             self.frame_timer.arm(w);
         }
     }
 
-    fn sync_windows_visibility_and_regions(&mut self, layout: &DockLayout, now: Instant) {
+    fn sync_windows_visibility_and_regions(
+        &mut self,
+        layout: &DockLayout,
+        base: f32,
+        max_mag: f32,
+        rest_centers: &[f32],
+        now: Instant,
+        animating: bool,
+    ) {
         let scale = self.mon.scale();
         let should_show = self.snapshot.config.enabled && self.slide.value > 0.015;
 
@@ -951,8 +1004,14 @@ impl View {
         if self.prev_capsule_px != Some(cap_px) {
             // SAFETY: CreateRoundRectRgn diserahkan ke SetWindowRgn bila berhasil; jika gagal dihapus manual.
             unsafe {
-                let rgn =
-                    CreateRoundRectRgn(cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4);
+                let rgn = CreateRoundRectRgn(
+                    cap_px.0,
+                    cap_px.1,
+                    cap_px.2,
+                    cap_px.3,
+                    cap_px.4,
+                    cap_px.4,
+                );
                 if !rgn.is_invalid() {
                     if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
                         self.prev_capsule_px = Some(cap_px);
@@ -963,31 +1022,25 @@ impl View {
             }
         }
 
-        // Hit-test region pada jendela ikon = kapsul + area atas ikon yang membesar.
-        let mut min_top_dip = cap.top;
-        for (i, slot) in layout.slots.iter().enumerate() {
-            let b = self.bounce_for(i, now);
-            min_top_dip = min_top_dip.min(slot.bottom_y - slot.size - b - 4.0);
-        }
-        let il = ((cap.left - 8.0) * scale).round() as i32;
-        let it = ((min_top_dip - 4.0) * scale).round() as i32;
-        let ir = ((cap.right + 8.0) * scale).round() as i32;
-        let ib = ((cap.bottom + 8.0) * scale).round() as i32;
-        let icon_rgn_px = (il, it, ir, ib);
+        // Hit-test region pada jendela ikon memakai batas terpad agar tidak memicu invalidasi region per-frame.
+        let rest_left = rest_centers
+            .first()
+            .map_or(cap.left, |cx| cx - base * 0.5 - 24.0);
+        let rest_right = rest_centers
+            .last()
+            .map_or(cap.right, |cx| cx + base * 0.5 + 24.0);
+        let max_pop_top =
+            (ICONS_CANVAS_H_DIP - DOCK_BOTTOM_MARGIN_DIP - base * max_mag - 52.0).max(0.0);
+        let il = ((rest_left.min(cap.left) - 48.0) * scale).round() as i32;
+        let it = (max_pop_top * scale).round() as i32;
+        let ir = ((rest_right.max(cap.right) + 48.0) * scale).round() as i32;
+        let ib = (ICONS_CANVAS_H_DIP * scale).round() as i32;
+        let icon_rgn_px = (il.max(0), it, ir, ib);
         if self.prev_icons_rgn_px != Some(icon_rgn_px) {
             // SAFETY: memotong area jendela ikon agar ruang transparan di sekitar Dock tetap tembus klik.
             unsafe {
                 let r1 = CreateRectRgn(icon_rgn_px.0, icon_rgn_px.1, icon_rgn_px.2, icon_rgn_px.3);
                 if !r1.is_invalid() {
-                    if let Some(hover_i) = self.hover_idx.and_then(|i| layout.slots.get(i)) {
-                        let tx1 = ((hover_i.cx - 130.0) * scale).round() as i32;
-                        let tx2 = ((hover_i.cx + 130.0) * scale).round() as i32;
-                        let r2 = CreateRectRgn(tx1, (it - (38.0 * scale) as i32).max(0), tx2, ib);
-                        if !r2.is_invalid() {
-                            let _ = CombineRgn(Some(r1), Some(r1), Some(r2), RGN_OR);
-                            let _ = DeleteObject(r2.into());
-                        }
-                    }
                     if SetWindowRgn(self.icons_hwnd, Some(r1), false) != 0 {
                         self.prev_icons_rgn_px = Some(icon_rgn_px);
                     } else {
@@ -997,31 +1050,38 @@ impl View {
             }
         }
 
-        // SAFETY: menampilkan kedua jendela tanpa mengaktifkan fokus dan menjaga urutan Z (backdrop tepat di belakang icons).
-        unsafe {
-            if !self.visible_windows {
-                let _ = ShowWindow(self.backdrop_hwnd, SW_SHOWNOACTIVATE);
-                let _ = ShowWindow(self.icons_hwnd, SW_SHOWNOACTIVATE);
-                self.visible_windows = true;
+        let need_zorder = !self.visible_windows
+            || (!animating
+                && now.duration_since(self.last_zorder_sync)
+                    >= Duration::from_millis(ZORDER_SYNC_MS));
+        if need_zorder {
+            self.last_zorder_sync = now;
+            // SAFETY: menampilkan kedua jendela tanpa fokus dan menjaga urutan Z (backdrop tepat di belakang icons).
+            unsafe {
+                if !self.visible_windows {
+                    let _ = ShowWindow(self.backdrop_hwnd, SW_SHOWNOACTIVATE);
+                    let _ = ShowWindow(self.icons_hwnd, SW_SHOWNOACTIVATE);
+                    self.visible_windows = true;
+                }
+                let _ = SetWindowPos(
+                    self.icons_hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
+                let _ = SetWindowPos(
+                    self.backdrop_hwnd,
+                    Some(self.icons_hwnd),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
             }
-            let _ = SetWindowPos(
-                self.icons_hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-            );
-            let _ = SetWindowPos(
-                self.backdrop_hwnd,
-                Some(self.icons_hwnd),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-            );
         }
     }
 
@@ -1053,7 +1113,10 @@ impl View {
             for (i, key) in item_keys.iter().enumerate() {
                 let is_special = matches!(
                     self.snapshot.items[i].kind,
-                    DockItemKind::Downloads { .. } | DockItemKind::Trash { .. }
+                    DockItemKind::Start
+                        | DockItemKind::TrayToggle
+                        | DockItemKind::Downloads { .. }
+                        | DockItemKind::Trash { .. }
                 );
                 if is_special {
                     bitmaps.push(None);
@@ -1123,25 +1186,25 @@ impl View {
         let cap = layout.capsule;
         let alpha = self.slide.value.clamp(0.0, 1.0);
 
-        // Bayangan halus + kaca tepi kapsul yang melingkupi blur akrilik dari jendela latar.
+        // Bayangan lembut + kaca cair terang berkilau yang membingkai blur akrilik di belakang kapsul.
         fill_round_rect(
             dc,
             [
                 cap.left - 1.5,
-                cap.top + 2.0,
+                cap.top + 3.0,
                 cap.right + 1.5,
-                cap.bottom + 5.0,
+                cap.bottom + 7.0,
             ],
-            cap.radius + 1.5,
+            cap.radius + 2.0,
             0x000000,
-            0.22 * alpha,
+            0.20 * alpha,
         )?;
         fill_round_rect(
             dc,
             [cap.left, cap.top, cap.right, cap.bottom],
             cap.radius,
             0xFFFFFF,
-            0.05 * alpha,
+            0.22 * alpha,
         )?;
         stroke_round_rect(
             dc,
@@ -1153,25 +1216,20 @@ impl View {
             ],
             cap.radius,
             0xFFFFFF,
-            0.24 * alpha,
-            1.1,
+            0.82 * alpha,
+            1.2,
         )?;
         stroke_round_rect(
             dc,
-            [
-                cap.left + 1.5,
-                cap.top + 1.5,
-                cap.right - 1.5,
-                cap.bottom - 1.5,
-            ],
-            (cap.radius - 1.0).max(4.0),
+            [cap.left, cap.top, cap.right, cap.bottom],
+            cap.radius,
             0x000000,
-            0.18 * alpha,
-            1.0,
+            0.14 * alpha,
+            0.8,
         )?;
 
-        // Garis pemisah vertikal frosted (Pinned | Running | Downloads & Trash).
-        let div_brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.25 * alpha), None)?;
+        // Garis pemisah vertikal frosted antara kelompok aplikasi dan utilitas kanan.
+        let div_brush = dc.CreateSolidColorBrush(&rgba(0x1C202A, 0.20 * alpha), None)?;
         for &dx in &layout.dividers_x {
             dc.DrawLine(
                 Vector2 {
@@ -1199,6 +1257,12 @@ impl View {
             let rect = [slot.cx - half, bottom - slot.size, slot.cx + half, bottom];
 
             match &item.kind {
+                DockItemKind::Start => {
+                    draw_start_icon(dc, rect, alpha)?;
+                }
+                DockItemKind::TrayToggle => {
+                    draw_tray_toggle_icon(dc, rect, alpha)?;
+                }
                 DockItemKind::Downloads { .. } => {
                     draw_downloads_icon(dc, rect, alpha)?;
                 }
@@ -1229,22 +1293,22 @@ impl View {
                         if *active {
                             fill_round_rect(
                                 dc,
-                                [slot.cx - 5.5, dot_y - 1.8, slot.cx + 5.5, dot_y + 1.8],
-                                1.8,
-                                0xFFFFFF,
-                                0.96 * alpha,
+                                [slot.cx - 5.5, dot_y - 1.7, slot.cx + 5.5, dot_y + 1.7],
+                                1.7,
+                                0x262B34,
+                                0.88 * alpha,
                             )?;
                         } else {
                             let dot_br =
-                                dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.72 * alpha), None)?;
+                                dc.CreateSolidColorBrush(&rgba(0x262B34, 0.55 * alpha), None)?;
                             dc.FillEllipse(
                                 &D2D1_ELLIPSE {
                                     point: Vector2 {
                                         X: slot.cx,
                                         Y: dot_y,
                                     },
-                                    radiusX: 2.1,
-                                    radiusY: 2.1,
+                                    radiusX: 2.0,
+                                    radiusY: 2.0,
                                 },
                                 &dot_br,
                             );
@@ -1254,7 +1318,7 @@ impl View {
             }
         }
 
-        // Tooltip pil di atas ikon yang disorot.
+        // Tooltip pil frosted terang di atas ikon yang disorot.
         if let Some(tip) = tip_data {
             if let Some(slot) = layout.slots.get(tip.idx) {
                 let ta = (self.tooltip_alpha.value * alpha).clamp(0.0, 1.0);
@@ -1272,16 +1336,16 @@ impl View {
                     let pl = pill_cx - pill_w * 0.5;
                     let pr = pill_cx + pill_w * 0.5;
 
-                    fill_round_rect(dc, [pl, pill_top, pr, pill_bot], 8.0, 0x1E1E24, 0.90 * ta)?;
+                    fill_round_rect(dc, [pl, pill_top, pr, pill_bot], 8.0, 0xF8FAFC, 0.95 * ta)?;
                     stroke_round_rect(
                         dc,
                         [pl + 0.5, pill_top + 0.5, pr - 0.5, pill_bot - 0.5],
                         8.0,
-                        0xFFFFFF,
-                        0.20 * ta,
+                        0x000000,
+                        0.12 * ta,
                         1.0,
                     )?;
-                    let tbrush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.96 * ta), None)?;
+                    let tbrush = dc.CreateSolidColorBrush(&rgba(0x181C24, 0.96 * ta), None)?;
                     dc.DrawTextLayout(
                         Vector2 {
                             X: pl + 11.0,
@@ -1334,15 +1398,64 @@ impl View {
                 }
             }
         }
-        self.frame_timer.arm(Duration::from_millis(8));
+        let now = Instant::now();
+        if now.duration_since(self.last_frame) >= Duration::from_millis(8) {
+            self.step_and_render(now);
+        } else {
+            self.frame_timer.arm_if_sooner(Duration::from_millis(8));
+        }
     }
 
-    fn handle_left_up(&mut self, x_dip: f32, y_dip: f32) {
+    fn prepare_quick_utilities_menu(
+        &mut self,
+    ) -> Option<windows_sys::Win32::UI::WindowsAndMessaging::HMENU> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AppendMenuW, CreatePopupMenu, MF_SEPARATOR, MF_STRING,
+        };
+        const CMD_QUICK_SETTINGS: u32 = 301;
+        const CMD_NOTIF_CENTER: u32 = 302;
+        const CMD_TASKMGR: u32 = 303;
+        const CMD_SETTINGS: u32 = 201;
+        const CMD_DISABLE_DOCK: u32 = 202;
+
+        // SAFETY: membuat HMENU lokal pada thread UI; loop modal dijalankan setelah RefCell dilepas.
+        let hmenu = unsafe {
+            let hmenu = CreatePopupMenu();
+            if hmenu.is_null() {
+                return None;
+            }
+            let append_str = |id: u32, text: &str| {
+                let w: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+                let _ = AppendMenuW(hmenu, MF_STRING, id as usize, w.as_ptr());
+            };
+            append_str(CMD_QUICK_SETTINGS, "Quick Settings Windows (Win+A)");
+            append_str(CMD_NOTIF_CENTER, "Pusat Notifikasi & Kalender (Win+N)");
+            append_str(CMD_TASKMGR, "Task Manager");
+            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+            append_str(CMD_SETTINGS, "Pengaturan Mac Dock…");
+            append_str(CMD_DISABLE_DOCK, "Matikan Mac Dock (Pulihkan Taskbar)");
+            hmenu
+        };
+        self.menu_open = true;
+        Some(hmenu)
+    }
+
+    fn handle_left_up(
+        &mut self,
+        x_dip: f32,
+        y_dip: f32,
+    ) -> Option<windows_sys::Win32::UI::WindowsAndMessaging::HMENU> {
         let drag = self.drag_start.take();
         if let Some((idx, _, was_drag)) = drag {
             if !was_drag {
                 if let Some(hit) = hit_test_slot(&self.last_layout, x_dip, y_dip) {
                     if hit == idx {
+                        if matches!(
+                            self.snapshot.items.get(idx).map(|it| &it.kind),
+                            Some(DockItemKind::TrayToggle)
+                        ) {
+                            return self.prepare_quick_utilities_menu();
+                        }
                         let bounced = dock::activate_item(idx);
                         if bounced {
                             if let Some(item) = self.snapshot.items.get(idx) {
@@ -1352,12 +1465,25 @@ impl View {
                                 });
                             }
                         }
-                        dock::refresh_live_state();
-                        self.frame_timer.arm(Duration::from_millis(16));
+                        self.frame_timer.arm_if_sooner(Duration::from_millis(8));
                     }
                 }
             }
         }
+        None
+    }
+
+    fn apply_quick_utilities_choice(&mut self, chosen: u32) {
+        self.menu_open = false;
+        match chosen {
+            301 => dock::open_quick_settings(),
+            302 => dock::open_notification_center(),
+            303 => dock::open_task_manager(),
+            201 => dock::open_dock_settings(),
+            202 => dock::set_enabled_from_ui(false),
+            _ => {}
+        }
+        self.frame_timer.arm_if_sooner(Duration::from_millis(8));
     }
 
     fn prepare_context_menu(
@@ -1405,6 +1531,11 @@ impl View {
             if let Some(idx) = slot_idx {
                 if let Some(item) = self.snapshot.items.get(idx) {
                     match &item.kind {
+                        DockItemKind::Start => {
+                            append_str(CMD_OPEN, "Buka Menu Start", false);
+                            append_sep();
+                        }
+                        DockItemKind::TrayToggle => {}
                         DockItemKind::App { pinned, hwnds, .. } => {
                             let open_lbl = if hwnds.is_empty() {
                                 "Buka"
@@ -1424,7 +1555,15 @@ impl View {
                                 false,
                             );
                             if *pinned {
-                                append_str(CMD_MOVE_LEFT, "Geser ke Kiri", idx == 0);
+                                let prev_is_pin = idx > 0
+                                    && matches!(
+                                        self.snapshot.items.get(idx - 1),
+                                        Some(DockItem {
+                                            kind: DockItemKind::App { pinned: true, .. },
+                                            ..
+                                        })
+                                    );
+                                append_str(CMD_MOVE_LEFT, "Geser ke Kiri", !prev_is_pin);
                                 let next_is_pin = matches!(
                                     self.snapshot.items.get(idx + 1),
                                     Some(DockItem {
@@ -1520,6 +1659,7 @@ impl View {
             CMD_CLOSE => {
                 if let Some(idx) = slot_idx {
                     dock::close_app(idx);
+                    dock::request_refresh();
                 }
             }
             CMD_EMPTY_TRASH => {
@@ -1529,7 +1669,7 @@ impl View {
             CMD_DISABLE_DOCK => dock::set_enabled_from_ui(false),
             _ => {}
         }
-        self.frame_timer.arm(Duration::from_millis(16));
+        self.frame_timer.arm_if_sooner(Duration::from_millis(8));
     }
 }
 
@@ -1644,65 +1784,128 @@ unsafe fn draw_fallback_badge(
     Ok(())
 }
 
+unsafe fn draw_start_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -> Result<()> {
+    let [l, t, r, b] = rect;
+    let w = r - l;
+    let h = b - t;
+    let pad = w * 0.14;
+    let gap = (w * 0.055).max(1.5);
+    let tile_w = (w - pad * 2.0 - gap) * 0.5;
+    let tile_h = (h - pad * 2.0 - gap) * 0.5;
+    let x0 = l + pad;
+    let y0 = t + pad;
+    let x1 = x0 + tile_w + gap;
+    let y1 = y0 + tile_h + gap;
+    let rad = (tile_w * 0.14).max(1.5);
+
+    fill_round_rect(dc, [x0, y0, x0 + tile_w, y0 + tile_h], rad, 0x33A1FF, alpha)?;
+    fill_round_rect(dc, [x1, y0, x1 + tile_w, y0 + tile_h], rad, 0x1D88F5, alpha)?;
+    fill_round_rect(dc, [x0, y1, x0 + tile_w, y1 + tile_h], rad, 0x1478EA, alpha)?;
+    fill_round_rect(dc, [x1, y1, x1 + tile_w, y1 + tile_h], rad, 0x0062CF, alpha)?;
+    Ok(())
+}
+
+unsafe fn draw_tray_toggle_icon(
+    dc: &ID2D1DeviceContext,
+    rect: [f32; 4],
+    alpha: f32,
+) -> Result<()> {
+    let [l, t, r, b] = rect;
+    let w = r - l;
+    let cx = (l + r) * 0.5;
+    let cy = (t + b) * 0.5;
+    let rad = w * 0.42;
+
+    let bg = dc.CreateSolidColorBrush(&rgba(0x2D323A, 0.94 * alpha), None)?;
+    dc.FillEllipse(
+        &D2D1_ELLIPSE {
+            point: Vector2 { X: cx, Y: cy },
+            radiusX: rad,
+            radiusY: rad,
+        },
+        &bg,
+    );
+    let rim = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.16 * alpha), None)?;
+    dc.DrawEllipse(
+        &D2D1_ELLIPSE {
+            point: Vector2 { X: cx, Y: cy },
+            radiusX: rad,
+            radiusY: rad,
+        },
+        &rim,
+        1.0,
+        None,
+    );
+
+    let chev = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.95 * alpha), None)?;
+    let sw = (w * 0.055).clamp(1.6, 2.8);
+    let dx = w * 0.14;
+    let dy = w * 0.08;
+    dc.DrawLine(
+        Vector2 {
+            X: cx - dx,
+            Y: cy + dy * 0.45,
+        },
+        Vector2 {
+            X: cx,
+            Y: cy - dy * 0.85,
+        },
+        &chev,
+        sw,
+        None,
+    );
+    dc.DrawLine(
+        Vector2 {
+            X: cx + dx,
+            Y: cy + dy * 0.45,
+        },
+        Vector2 {
+            X: cx,
+            Y: cy - dy * 0.85,
+        },
+        &chev,
+        sw,
+        None,
+    );
+    Ok(())
+}
+
 unsafe fn draw_downloads_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -> Result<()> {
     let [l, t, r, b] = rect;
     let w = r - l;
     let h = b - t;
-    // Tab belakang folder
+    // Tab belakang folder teal
     fill_round_rect(
         dc,
-        [l + w * 0.08, t + h * 0.14, l + w * 0.46, t + h * 0.40],
+        [l + w * 0.08, t + h * 0.15, l + w * 0.46, t + h * 0.40],
         w * 0.08,
-        0x2B7DE9,
+        0x249BAE,
         alpha,
     )?;
-    // Badan utama folder biru macOS
+    // Badan utama folder teal cerah seperti referensi
     fill_round_rect(
         dc,
-        [l + w * 0.06, t + h * 0.24, r - w * 0.06, b - h * 0.08],
+        [l + w * 0.06, t + h * 0.24, r - w * 0.06, b - h * 0.10],
         w * 0.14,
-        0x52A8FF,
+        0x48C7D7,
         alpha,
     )?;
     stroke_round_rect(
         dc,
-        [l + w * 0.06, t + h * 0.24, r - w * 0.06, b - h * 0.08],
+        [l + w * 0.06, t + h * 0.24, r - w * 0.06, b - h * 0.10],
         w * 0.14,
         0xFFFFFF,
-        0.30 * alpha,
+        0.35 * alpha,
         1.0,
     )?;
-    // Lingkaran & panah unduh putih
     let cx = (l + r) * 0.5;
     let cy = t + h * 0.57;
-    let ring = dc.CreateSolidColorBrush(&rgba(0x1E5FB4, 0.45 * alpha), None)?;
-    dc.FillEllipse(
-        &D2D1_ELLIPSE {
-            point: Vector2 { X: cx, Y: cy },
-            radiusX: w * 0.18,
-            radiusY: w * 0.18,
-        },
-        &ring,
-    );
     let arrow = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.96 * alpha), None)?;
-    let sw = (w * 0.065).clamp(1.6, 3.6);
+    let sw = (w * 0.070).clamp(1.8, 3.6);
     dc.DrawLine(
         Vector2 {
             X: cx,
-            Y: cy - h * 0.10,
-        },
-        Vector2 {
-            X: cx,
-            Y: cy + h * 0.08,
-        },
-        &arrow,
-        sw,
-        None,
-    );
-    dc.DrawLine(
-        Vector2 {
-            X: cx - w * 0.08,
-            Y: cy + h * 0.01,
+            Y: cy - h * 0.11,
         },
         Vector2 {
             X: cx,
@@ -1714,12 +1917,25 @@ unsafe fn draw_downloads_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f3
     );
     dc.DrawLine(
         Vector2 {
-            X: cx + w * 0.08,
+            X: cx - w * 0.09,
             Y: cy + h * 0.01,
         },
         Vector2 {
             X: cx,
-            Y: cy + h * 0.09,
+            Y: cy + h * 0.10,
+        },
+        &arrow,
+        sw,
+        None,
+    );
+    dc.DrawLine(
+        Vector2 {
+            X: cx + w * 0.09,
+            Y: cy + h * 0.01,
+        },
+        Vector2 {
+            X: cx,
+            Y: cy + h * 0.10,
         },
         &arrow,
         sw,
@@ -1738,76 +1954,83 @@ unsafe fn draw_trash_icon(
     let w = r - l;
     let h = b - t;
 
-    // Jika penuh, gambar kertas putih lembut di bagian mulut tempat sampah.
     if non_empty {
         fill_round_rect(
             dc,
-            [l + w * 0.25, t + h * 0.12, l + w * 0.58, t + h * 0.36],
-            w * 0.06,
-            0xF2F5FA,
-            0.94 * alpha,
+            [l + w * 0.26, t + h * 0.12, l + w * 0.56, t + h * 0.34],
+            w * 0.05,
+            0xFFFFFF,
+            0.96 * alpha,
         )?;
         fill_round_rect(
             dc,
-            [l + w * 0.44, t + h * 0.16, r - w * 0.22, t + h * 0.36],
-            w * 0.06,
-            0xDCE3EE,
-            0.92 * alpha,
+            [l + w * 0.45, t + h * 0.15, r - w * 0.23, t + h * 0.34],
+            w * 0.05,
+            0xDFE6F0,
+            0.94 * alpha,
         )?;
     }
 
-    // Badan keranjang trapesium bergaya keranjang kawat macOS.
+    // Badan keranjang putih perak terang ala macOS.
     let factory = dc.GetFactory()?;
     let geo = factory.CreatePathGeometry()?;
     let sink = geo.Open()?;
     sink.BeginFigure(
         Vector2 {
-            X: l + w * 0.19,
+            X: l + w * 0.20,
             Y: t + h * 0.27,
         },
         D2D1_FIGURE_BEGIN_FILLED,
     );
     sink.AddLine(Vector2 {
-        X: r - w * 0.19,
+        X: r - w * 0.20,
         Y: t + h * 0.27,
     });
     sink.AddLine(Vector2 {
-        X: r - w * 0.26,
-        Y: b - h * 0.09,
+        X: r - w * 0.27,
+        Y: b - h * 0.10,
     });
     sink.AddLine(Vector2 {
-        X: l + w * 0.26,
-        Y: b - h * 0.09,
+        X: l + w * 0.27,
+        Y: b - h * 0.10,
     });
     sink.EndFigure(D2D1_FIGURE_END_CLOSED);
     sink.Close()?;
 
-    let body_br = dc.CreateSolidColorBrush(&rgba(0xB8C0CC, 0.72 * alpha), None)?;
+    let body_br = dc.CreateSolidColorBrush(&rgba(0xF3F6FA, 0.94 * alpha), None)?;
     dc.FillGeometry(&geo, &body_br, None);
-    let edge_br = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.42 * alpha), None)?;
+    let edge_br = dc.CreateSolidColorBrush(&rgba(0x8F98AA, 0.72 * alpha), None)?;
     dc.DrawGeometry(&geo, &edge_br, 1.2, None);
 
-    // Bibir atas keranjang + garis-garis rusuk vertikal.
+    // Bibir atas keranjang + garis rusuk bersih.
     fill_round_rect(
         dc,
-        [l + w * 0.16, t + h * 0.22, r - w * 0.16, t + h * 0.30],
+        [l + w * 0.17, t + h * 0.22, r - w * 0.17, t + h * 0.29],
         w * 0.04,
-        0xDDE3EC,
-        0.92 * alpha,
+        0xFFFFFF,
+        0.98 * alpha,
     )?;
-    let rib_br = dc.CreateSolidColorBrush(&rgba(0x475161, 0.36 * alpha), None)?;
-    for frac in [0.38_f32, 0.50, 0.62] {
+    stroke_round_rect(
+        dc,
+        [l + w * 0.17, t + h * 0.22, r - w * 0.17, t + h * 0.29],
+        w * 0.04,
+        0x8F98AA,
+        0.55 * alpha,
+        1.0,
+    )?;
+    let rib_br = dc.CreateSolidColorBrush(&rgba(0x8F98AA, 0.55 * alpha), None)?;
+    for frac in [0.39_f32, 0.50, 0.61] {
         dc.DrawLine(
             Vector2 {
                 X: l + w * frac,
                 Y: t + h * 0.34,
             },
             Vector2 {
-                X: l + w * (0.5 + (frac - 0.5) * 0.78),
-                Y: b - h * 0.14,
+                X: l + w * (0.5 + (frac - 0.5) * 0.76),
+                Y: b - h * 0.15,
             },
             &rib_br,
-            1.4,
+            1.3,
             None,
         );
     }
@@ -1951,12 +2174,38 @@ unsafe extern "system" fn backdrop_wndproc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+unsafe fn show_popup_menu(
+    hwnd: HWND,
+    hmenu: windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
+) -> u32 {
+    use windows_sys::Win32::Foundation::POINT as SysPoint;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyMenu, GetCursorPos, TrackPopupMenuEx, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+        TPM_RIGHTBUTTON,
+    };
+    let mut pt = SysPoint { x: 0, y: 0 };
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    // Borrow RefCell telah dilepas sebelum TrackPopupMenuEx memompa pesan bersarang.
+    let chosen = TrackPopupMenuEx(
+        hmenu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+        pt.x,
+        pt.y,
+        hwnd.0,
+        std::ptr::null(),
+    ) as u32;
+    let _ = DestroyMenu(hmenu);
+    chosen
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let cell = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<View>).as_ref();
     match msg {
         WM_WAKE => {
             if let Some(c) = cell {
                 if let Ok(mut v) = c.try_borrow_mut() {
+                    v.force_draw = true;
                     v.step_and_render(Instant::now());
                 }
             }
@@ -1966,6 +2215,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if let Some(c) = cell {
                 if let Ok(mut v) = c.try_borrow_mut() {
                     v.sync_monitor_geometry();
+                    v.force_draw = true;
                     v.step_and_render(Instant::now());
                 }
             }
@@ -1991,9 +2241,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_LBUTTONUP => {
             if let Some(c) = cell {
-                if let Ok(mut v) = c.try_borrow_mut() {
+                let maybe_tray_menu = c.try_borrow_mut().ok().and_then(|mut v| {
                     let (x, y) = lparam_dip(lparam, v.mon.scale());
-                    v.handle_left_up(x, y);
+                    v.handle_left_up(x, y)
+                });
+                if let Some(hmenu) = maybe_tray_menu {
+                    let chosen = show_popup_menu(hwnd, hmenu);
+                    if let Ok(mut v) = c.try_borrow_mut() {
+                        v.apply_quick_utilities_choice(chosen);
+                    }
                 }
             }
             LRESULT(0)
@@ -2005,24 +2261,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     v.prepare_context_menu(x, y)
                 });
                 if let Some((slot_idx, Some(hmenu))) = prepared {
-                    use windows_sys::Win32::Foundation::POINT as SysPoint;
-                    use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        DestroyMenu, GetCursorPos, TrackPopupMenuEx, TPM_BOTTOMALIGN,
-                        TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                    };
-                    let mut pt = SysPoint { x: 0, y: 0 };
-                    let _ = GetCursorPos(&mut pt);
-                    let _ = SetForegroundWindow(hwnd);
-                    // Borrow RefCell telah dilepas sebelum TrackPopupMenuEx memompa pesan bersarang.
-                    let chosen = TrackPopupMenuEx(
-                        hmenu,
-                        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
-                        pt.x,
-                        pt.y,
-                        hwnd.0,
-                        std::ptr::null(),
-                    ) as u32;
-                    let _ = DestroyMenu(hmenu);
+                    let chosen = show_popup_menu(hwnd, hmenu);
                     if let Ok(mut v) = c.try_borrow_mut() {
                         v.apply_context_menu_choice(slot_idx, chosen);
                     }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::SETTINGS_EVENT;
@@ -50,6 +50,7 @@ impl From<&Settings> for DockConfig {
 
 #[derive(Debug, Clone)]
 pub enum DockItemKind {
+    Start,
     App {
         id: String,
         target: String,
@@ -57,6 +58,7 @@ pub enum DockItemKind {
         hwnds: Vec<isize>,
         active: bool,
     },
+    TrayToggle,
     Downloads {
         path: String,
     },
@@ -127,9 +129,28 @@ impl Default for DockState {
 }
 
 static STATE: OnceLock<Mutex<DockState>> = OnceLock::new();
+static POLL_STARTED: AtomicBool = AtomicBool::new(false);
+static POLL_STOP: AtomicBool = AtomicBool::new(false);
+static POLL_SIGNAL: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
 
 fn state() -> &'static Mutex<DockState> {
     STATE.get_or_init(|| Mutex::new(DockState::default()))
+}
+
+fn poll_signal() -> &'static (Mutex<bool>, Condvar) {
+    POLL_SIGNAL.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+fn notify_poller() {
+    let (lock, cv) = poll_signal();
+    if let Ok(mut pending) = lock.lock() {
+        *pending = true;
+        cv.notify_all();
+    }
+}
+
+pub fn request_refresh() {
+    notify_poller();
 }
 
 pub fn wake() {
@@ -148,6 +169,51 @@ pub fn init(data_dir: PathBuf) {
     rebuild_items(&mut guard);
 }
 
+#[cfg(windows)]
+fn start_poller() {
+    use std::time::{Duration, Instant};
+    if POLL_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    POLL_STOP.store(false, Ordering::SeqCst);
+    let spawned = std::thread::Builder::new()
+        .name("jarvis-dock-poll".into())
+        .spawn(|| {
+            let (lock, cv) = poll_signal();
+            let mut last_assert = Instant::now();
+            while !POLL_STOP.load(Ordering::Acquire) {
+                let enabled = state().lock().map(|g| g.config.enabled).unwrap_or(false);
+                if enabled {
+                    if refresh_live_state() {
+                        wake();
+                    }
+                    if last_assert.elapsed() >= Duration::from_millis(1800) {
+                        last_assert = Instant::now();
+                        assert_taskbar_hidden_if_needed();
+                    }
+                }
+                let wait_dur = if enabled {
+                    Duration::from_millis(450)
+                } else {
+                    Duration::from_secs(30)
+                };
+                if let Ok(mut pending) = lock.lock() {
+                    if !*pending && !POLL_STOP.load(Ordering::Acquire) {
+                        let (guard, _) = cv
+                            .wait_timeout(pending, wait_dur)
+                            .unwrap_or_else(|e| e.into_inner());
+                        pending = guard;
+                    }
+                    *pending = false;
+                }
+            }
+            POLL_STARTED.store(false, Ordering::SeqCst);
+        });
+    if spawned.is_err() {
+        POLL_STARTED.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Mulai pengelola Dock dan jalankan jendela native Windows bila tersedia.
 pub fn start(app: &AppHandle, settings: &Settings) {
     {
@@ -160,6 +226,7 @@ pub fn start(app: &AppHandle, settings: &Settings) {
     #[cfg(windows)]
     {
         refresh_live_state();
+        start_poller();
         crate::dock_view::ensure_started();
     }
     wake();
@@ -180,12 +247,15 @@ pub fn apply_settings(settings: &Settings) {
     };
     set_taskbar_hidden(next.enabled);
     if changed {
+        notify_poller();
         wake();
     }
 }
 
 /// Tutup pengelola Dock dan pastikan taskbar Windows selalu pulih saat aplikasi keluar.
 pub fn shutdown() {
+    POLL_STOP.store(true, Ordering::SeqCst);
+    notify_poller();
     #[cfg(windows)]
     crate::dock_view::stop();
     restore_taskbar_emergency();
@@ -290,8 +360,15 @@ fn pin_matches_running(pin: &DockPin, app: &RunningApp) -> bool {
 }
 
 fn rebuild_items(state: &mut DockState) {
-    let mut items = Vec::with_capacity(state.pins.len() + state.running_order.len() + 2);
+    let mut items = Vec::with_capacity(state.pins.len() + state.running_order.len() + 4);
     let mut matched_running: Vec<String> = Vec::new();
+
+    // Tombol Start Windows 11 di paling kiri seperti referensi.
+    items.push(DockItem {
+        kind: DockItemKind::Start,
+        label: "Start".to_string(),
+        icon_key: String::new(),
+    });
 
     for pin in &state.pins {
         let matched = state
@@ -318,8 +395,6 @@ fn rebuild_items(state: &mut DockState) {
         });
     }
 
-    let mut divider_before = Vec::new();
-    let running_start = items.len();
     for key in &state.running_order {
         if matched_running.contains(key) {
             continue;
@@ -338,14 +413,17 @@ fn rebuild_items(state: &mut DockState) {
             });
         }
     }
-    if items.len() > running_start && running_start > 0 {
-        divider_before.push(running_start);
-    }
 
+    let mut divider_before = Vec::new();
     let special_start = items.len();
     if special_start > 0 {
         divider_before.push(special_start);
     }
+    items.push(DockItem {
+        kind: DockItemKind::TrayToggle,
+        label: "Quick Utilities".to_string(),
+        icon_key: String::new(),
+    });
     items.push(DockItem {
         kind: DockItemKind::Downloads {
             path: state.downloads_path.clone(),
@@ -376,17 +454,24 @@ pub fn activate_item(index: usize) -> bool {
         return false;
     };
     match item.kind {
+        DockItemKind::Start => {
+            open_start_menu();
+            false
+        }
         DockItemKind::App { target, hwnds, .. } => {
             if hwnds.is_empty() {
                 if let Err(e) = crate::hands::system::shell_open(&target) {
                     log::warn!("gagal membuka item dock “{}”: {e}", item.label);
                     return false;
                 }
+                request_refresh();
                 return true;
             }
             focus_or_cycle_windows(&hwnds);
+            request_refresh();
             false
         }
+        DockItemKind::TrayToggle => false,
         DockItemKind::Downloads { path } => {
             if let Err(e) = crate::hands::system::shell_open(&path) {
                 log::warn!("gagal membuka folder Downloads: {e}");
@@ -508,18 +593,82 @@ pub fn move_pin(index: usize, delta: isize) {
 
 pub fn reorder_pinned_slot(from_item_idx: usize, to_item_idx: usize) {
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
-    let pin_count = guard.pins.len();
-    if from_item_idx >= pin_count || to_item_idx >= pin_count || from_item_idx == to_item_idx {
+    if from_item_idx == to_item_idx {
         return;
     }
-    let pin = guard.pins.remove(from_item_idx);
-    guard.pins.insert(to_item_idx, pin);
+    let from_id = match guard.items.get(from_item_idx) {
+        Some(DockItem {
+            kind: DockItemKind::App { id, pinned: true, .. },
+            ..
+        }) => id.clone(),
+        _ => return,
+    };
+    let to_id = match guard.items.get(to_item_idx) {
+        Some(DockItem {
+            kind: DockItemKind::App { id, pinned: true, .. },
+            ..
+        }) => id.clone(),
+        _ => return,
+    };
+    let Some(pos_from) = guard.pins.iter().position(|p| p.id == from_id) else {
+        return;
+    };
+    let Some(pos_to) = guard.pins.iter().position(|p| p.id == to_id) else {
+        return;
+    };
+    let pin = guard.pins.remove(pos_from);
+    guard.pins.insert(pos_to, pin);
     if let Some(dir) = guard.data_dir.as_ref() {
         save_pins(dir, &guard.pins);
     }
     rebuild_items(&mut guard);
     drop(guard);
     wake();
+}
+
+pub fn open_start_menu() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            keybd_event, KEYEVENTF_KEYUP, VK_LWIN,
+        };
+        // SAFETY: mensimulasikan ketukan tombol Win kiri untuk membuka Start Menu Windows.
+        unsafe {
+            keybd_event(VK_LWIN as u8, 0, 0, 0);
+            keybd_event(VK_LWIN as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+pub fn open_quick_settings() {
+    #[cfg(windows)]
+    send_win_combo(0x41);
+}
+
+pub fn open_notification_center() {
+    #[cfg(windows)]
+    send_win_combo(0x4E);
+}
+
+pub fn open_task_manager() {
+    #[cfg(windows)]
+    if let Err(e) = crate::hands::system::shell_open("taskmgr.exe") {
+        log::warn!("gagal membuka Task Manager: {e}");
+    }
+}
+
+#[cfg(windows)]
+fn send_win_combo(vk: u8) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        keybd_event, KEYEVENTF_KEYUP, VK_LWIN,
+    };
+    // SAFETY: mengirim pintasan standar Windows (Win + A / Win + N).
+    unsafe {
+        keybd_event(VK_LWIN as u8, 0, 0, 0);
+        keybd_event(vk, 0, 0, 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_LWIN as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
 }
 
 pub fn empty_trash(owner_hwnd: isize) {

@@ -66,11 +66,11 @@ impl DockMetrics {
         let b = base_icon.max(24.0);
         Self {
             base_icon: b,
-            pad_x: (b * 0.24).clamp(9.0, 16.0),
+            pad_x: (b * 0.26).clamp(10.0, 16.0),
             pad_top: (b * 0.14).clamp(6.0, 10.0),
-            pad_bottom: (b * 0.22).clamp(9.0, 14.0),
-            icon_gap: (b * 0.18).clamp(7.0, 13.0),
-            divider_gap: (b * 0.34).clamp(13.0, 22.0),
+            pad_bottom: (b * 0.21).clamp(9.0, 13.0),
+            icon_gap: (b * 0.16).clamp(6.0, 11.0),
+            divider_gap: (b * 0.30).clamp(12.0, 20.0),
         }
     }
 }
@@ -94,10 +94,9 @@ pub fn base_icon_dip(
         return preferred;
     }
     let max_bar_w = (screen_w * 0.88).max(200.0);
-    // Estimasi rasio lebar per ikon + celah: total ~ pad_x*2 + n*(b*1.18) - b*0.18 + div*(b*0.34).
     let n = item_count as f32;
     let d = divider_count as f32;
-    let factor = 0.48 + n * 1.18 - 0.18 + d * 0.34;
+    let factor = 0.52 + n * 1.16 - 0.16 + d * 0.30;
     let max_fit = (max_bar_w / factor.max(1.0)).clamp(24.0, 72.0);
     preferred.min(max_fit)
 }
@@ -108,9 +107,9 @@ pub fn max_magnification_scale(size: DockSize, enabled: bool) -> f32 {
         return 1.0;
     }
     match size {
-        DockSize::Auto | DockSize::Small => 1.48,
-        DockSize::Large => 1.38,
-        DockSize::Extra => 1.28,
+        DockSize::Auto | DockSize::Small => 1.42,
+        DockSize::Large => 1.34,
+        DockSize::Extra => 1.24,
     }
 }
 
@@ -119,7 +118,7 @@ pub fn magnification_curve(dist_x: f32, base_icon: f32, max_scale: f32) -> f32 {
     if max_scale <= 1.01 || base_icon <= 0.0 {
         return 1.0;
     }
-    let radius = base_icon * 2.35;
+    let radius = base_icon * 2.5;
     let d = dist_x.abs();
     if d >= radius {
         return 1.0;
@@ -197,7 +196,7 @@ pub fn compute_dock_layout(
                 top: capsule_top,
                 right: left + w,
                 bottom: capsule_bottom,
-                radius: (capsule_h * 0.28).clamp(14.0, 22.0),
+                radius: (capsule_h * 0.38).clamp(16.0, 26.0),
             },
         };
     }
@@ -253,9 +252,43 @@ pub fn compute_dock_layout(
             top: capsule_top,
             right,
             bottom: capsule_bottom,
-            radius: (capsule_h * 0.28).clamp(14.0, 22.0),
+            radius: (capsule_h * 0.38).clamp(16.0, 26.0),
         },
     }
+}
+
+/// Menghitung posisi pusat horizontal statis (`scale = 1.0`) agar kurva pembesaran tidak
+/// berosilasi mengikuti pergeseran kapsul antar-frame.
+pub fn compute_rest_centers(
+    canvas_w: f32,
+    base_icon: f32,
+    item_count: usize,
+    divider_before_indices: &[usize],
+) -> Vec<f32> {
+    if item_count == 0 {
+        return Vec::new();
+    }
+    let m = DockMetrics::for_base(base_icon);
+    let div_count = (1..item_count)
+        .filter(|i| divider_before_indices.contains(i))
+        .count();
+    let content_w = item_count as f32 * m.base_icon
+        + item_count.saturating_sub(1) as f32 * m.icon_gap
+        + div_count as f32 * m.divider_gap;
+    let total_w = m.pad_x * 2.0 + content_w;
+    let mut x = (canvas_w - total_w) * 0.5 + m.pad_x;
+    let mut centers = Vec::with_capacity(item_count);
+    for i in 0..item_count {
+        if i > 0 {
+            x += m.icon_gap;
+            if divider_before_indices.contains(&i) {
+                x += m.divider_gap;
+            }
+        }
+        centers.push(x + m.base_icon * 0.5);
+        x += m.base_icon;
+    }
+    centers
 }
 
 /// Offset lompatan ke atas (DIP positif) saat aplikasi diluncurkan dari Dock (3 pantulan teredam).
@@ -365,5 +398,18 @@ mod tests {
         assert!(bounce_offset_dip(0.29) > 20.0);
         assert!(bounce_offset_dip(0.81) < bounce_offset_dip(0.29));
         assert_eq!(bounce_offset_dip(BOUNCE_DURATION_SECS + 0.1), 0.0);
+    }
+
+    #[test]
+    fn rest_centers_match_unscaled_layout_and_pill_radius() {
+        let scales = [1.0; 6];
+        let dividers = [4usize];
+        let layout = compute_dock_layout(1920.0, ICONS_CANVAS_H_DIP, 48.0, &scales, &dividers, 1.0);
+        let rest = compute_rest_centers(1920.0, 48.0, 6, &dividers);
+        assert_eq!(rest.len(), layout.slots.len());
+        for (r, slot) in rest.iter().zip(layout.slots.iter()) {
+            assert!((r - slot.cx).abs() < 1e-3);
+        }
+        assert!(layout.capsule.radius >= 18.0);
     }
 }
