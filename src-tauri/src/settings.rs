@@ -69,6 +69,24 @@ pub enum DockSize {
     Extra,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockGlass {
+    #[default]
+    Liquid,
+    Acrylic,
+    Solid,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockVisibility {
+    Always,
+    #[default]
+    Smart,
+    Autohide,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Acceleration {
@@ -195,6 +213,22 @@ pub struct Settings {
     pub dock_magnification: bool,
     /// Sembunyikan Dock otomatis saat ada jendela penuh/menutupinya.
     pub dock_auto_hide: bool,
+    /// Gaya latar belakang kaca Dock: liquid, acrylic, atau solid.
+    pub dock_glass: DockGlass,
+    /// Kepekatan latar belakang Dock (25..=95 persen).
+    pub dock_opacity: u8,
+    /// Kekuatan blur DWM di belakang Dock (0..=100 persen).
+    pub dock_blur: u8,
+    /// Sembunyikan taskbar Windows saat GogoDock aktif.
+    pub dock_hide_taskbar: bool,
+    /// Aturan visibilitas GogoDock: always, smart, atau autohide.
+    pub dock_visibility: DockVisibility,
+    /// Monitor tempat GogoDock ditampilkan ("primary", "secondary", atau "follow_cursor").
+    pub dock_monitor: IslandMonitor,
+    /// Tampilkan tombol Start Windows di sisi kiri GogoDock.
+    pub dock_show_start: bool,
+    /// Tampilkan Recycle Bin di sisi kanan GogoDock.
+    pub dock_show_trash: bool,
     /// Jalankan Jarvis saat Windows menyala (langsung ke tray).
     pub launch_at_startup: bool,
     /// Pintasan global untuk bicara, format plugin global-shortcut, mis. "Ctrl+Space".
@@ -346,6 +380,14 @@ impl Default for Settings {
             dock_size: DockSize::Auto,
             dock_magnification: true,
             dock_auto_hide: true,
+            dock_glass: DockGlass::Liquid,
+            dock_opacity: 68,
+            dock_blur: 70,
+            dock_hide_taskbar: true,
+            dock_visibility: DockVisibility::Smart,
+            dock_monitor: IslandMonitor::Primary,
+            dock_show_start: true,
+            dock_show_trash: true,
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
@@ -423,6 +465,8 @@ impl Settings {
     ) -> Result<Self, String> {
         let has_vis = patch.contains_key("island_visibility");
         let has_line = patch.contains_key("island_fullscreen_line");
+        let has_dock_vis = patch.contains_key("dock_visibility");
+        let has_dock_auto = patch.contains_key("dock_auto_hide");
         let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         value
             .as_object_mut()
@@ -441,14 +485,27 @@ impl Settings {
                 IslandVisibility::Always
             };
         }
+        if has_dock_vis && !has_dock_auto {
+            next.dock_auto_hide = next.dock_visibility != DockVisibility::Always;
+        } else if has_dock_auto && !has_dock_vis {
+            next.dock_visibility = if next.dock_auto_hide {
+                DockVisibility::Smart
+            } else {
+                DockVisibility::Always
+            };
+        }
         Ok(next)
     }
 
-    /// Baca konfigurasi TOML sekaligus migrasi opsi lama `island_fullscreen_line`.
+    /// Baca konfigurasi TOML sekaligus migrasi opsi lama `island_fullscreen_line` dan `dock_auto_hide`.
     pub fn from_toml(raw: &str) -> Option<Self> {
-        let has_vis = toml::from_str::<toml::Table>(raw)
-            .ok()
+        let table = toml::from_str::<toml::Table>(raw).ok();
+        let has_vis = table
+            .as_ref()
             .is_some_and(|t| t.contains_key("island_visibility"));
+        let has_dock_vis = table
+            .as_ref()
+            .is_some_and(|t| t.contains_key("dock_visibility"));
         let mut parsed = toml::from_str::<Self>(raw).ok()?;
         if !has_vis {
             parsed.island_visibility = if parsed.island_fullscreen_line {
@@ -460,10 +517,21 @@ impl Settings {
             parsed.island_fullscreen_line =
                 parsed.island_visibility == IslandVisibility::CollapseOnMaximize;
         }
+        if !has_dock_vis {
+            parsed.dock_visibility = if parsed.dock_auto_hide {
+                DockVisibility::Smart
+            } else {
+                DockVisibility::Always
+            };
+        } else {
+            parsed.dock_auto_hide = parsed.dock_visibility != DockVisibility::Always;
+        }
         Some(parsed.sanitized())
     }
 
     pub fn sanitized(mut self) -> Self {
+        self.dock_opacity = self.dock_opacity.clamp(25, 95);
+        self.dock_blur = self.dock_blur.min(100);
         self.glass_opacity = self.glass_opacity.clamp(20, 90);
         self.hide_after_secs = self.hide_after_secs.clamp(1, 30);
         if !matches!(self.mascot_fps, 15 | 30 | 60) {
@@ -939,6 +1007,14 @@ mod tests {
         assert_eq!(def.dock_size, DockSize::Auto);
         assert!(def.dock_magnification);
         assert!(def.dock_auto_hide);
+        assert_eq!(def.dock_glass, DockGlass::Liquid);
+        assert_eq!(def.dock_opacity, 68);
+        assert_eq!(def.dock_blur, 70);
+        assert!(def.dock_hide_taskbar);
+        assert_eq!(def.dock_visibility, DockVisibility::Smart);
+        assert_eq!(def.dock_monitor, IslandMonitor::Primary);
+        assert!(def.dock_show_start);
+        assert!(def.dock_show_trash);
 
         for (raw, expected) in [
             ("auto", DockSize::Auto),
@@ -951,6 +1027,13 @@ mod tests {
                 "dock_size": raw,
                 "dock_magnification": false,
                 "dock_auto_hide": false,
+                "dock_glass": "acrylic",
+                "dock_opacity": 120,
+                "dock_blur": 200,
+                "dock_hide_taskbar": false,
+                "dock_monitor": "follow_cursor",
+                "dock_show_start": false,
+                "dock_show_trash": false,
             }))
             .unwrap();
             let patched = def.with_patch(patch).unwrap();
@@ -958,6 +1041,14 @@ mod tests {
             assert_eq!(patched.dock_size, expected);
             assert!(!patched.dock_magnification);
             assert!(!patched.dock_auto_hide);
+            assert_eq!(patched.dock_visibility, DockVisibility::Always);
+            assert_eq!(patched.dock_glass, DockGlass::Acrylic);
+            assert_eq!(patched.dock_opacity, 95);
+            assert_eq!(patched.dock_blur, 100);
+            assert!(!patched.dock_hide_taskbar);
+            assert_eq!(patched.dock_monitor, IslandMonitor::FollowCursor);
+            assert!(!patched.dock_show_start);
+            assert!(!patched.dock_show_trash);
 
             let toml_text = toml::to_string_pretty(&patched).unwrap();
             let parsed = Settings::from_toml(&toml_text).unwrap();
@@ -965,6 +1056,26 @@ mod tests {
             assert_eq!(parsed.dock_size, expected);
             assert_eq!(parsed.dock_magnification, patched.dock_magnification);
             assert_eq!(parsed.dock_auto_hide, patched.dock_auto_hide);
+            assert_eq!(parsed.dock_visibility, DockVisibility::Always);
+            assert_eq!(parsed.dock_glass, DockGlass::Acrylic);
+            assert_eq!(parsed.dock_opacity, 95);
+            assert_eq!(parsed.dock_blur, 100);
+            assert_eq!(parsed.dock_hide_taskbar, patched.dock_hide_taskbar);
+            assert_eq!(parsed.dock_monitor, IslandMonitor::FollowCursor);
+            assert_eq!(parsed.dock_show_start, patched.dock_show_start);
+            assert_eq!(parsed.dock_show_trash, patched.dock_show_trash);
         }
+
+        let vis_patch = serde_json::from_value(serde_json::json!({
+            "dock_visibility": "autohide",
+            "dock_opacity": 10,
+            "dock_glass": "solid",
+        }))
+        .unwrap();
+        let vis_res = def.with_patch(vis_patch).unwrap();
+        assert!(vis_res.dock_auto_hide);
+        assert_eq!(vis_res.dock_visibility, DockVisibility::Autohide);
+        assert_eq!(vis_res.dock_opacity, 25);
+        assert_eq!(vis_res.dock_glass, DockGlass::Solid);
     }
 }

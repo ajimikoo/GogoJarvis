@@ -591,3 +591,8 @@ pub fn alarm_add(
 pub fn alarm_cancel(id: u64) -> Result<(), String> {
     crate::alarm::cancel_id(id).map(|_| ())
 }
+
+#[tauri::command]
+pub fn dock_import_taskbar_pins() -> usize {
+    crate::dock::import_taskbar_pins()
+}

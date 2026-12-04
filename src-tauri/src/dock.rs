@@ -10,7 +10,9 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::SETTINGS_EVENT;
-use crate::settings::{DockSize, Settings, SettingsStore};
+use crate::settings::{
+    DockGlass, DockSize, DockVisibility, IslandMonitor, Settings, SettingsStore,
+};
 
 const DOCK_FILE: &str = "dock.json";
 #[cfg(not(windows))]
@@ -35,6 +37,14 @@ pub struct DockConfig {
     pub size: DockSize,
     pub magnification: bool,
     pub auto_hide: bool,
+    pub glass: DockGlass,
+    pub opacity: u8,
+    pub blur: u8,
+    pub hide_taskbar: bool,
+    pub visibility: DockVisibility,
+    pub monitor: IslandMonitor,
+    pub show_start: bool,
+    pub show_trash: bool,
 }
 
 impl From<&Settings> for DockConfig {
@@ -44,6 +54,14 @@ impl From<&Settings> for DockConfig {
             size: s.dock_size,
             magnification: s.dock_magnification,
             auto_hide: s.dock_auto_hide,
+            glass: s.dock_glass,
+            opacity: s.dock_opacity,
+            blur: s.dock_blur,
+            hide_taskbar: s.dock_hide_taskbar,
+            visibility: s.dock_visibility,
+            monitor: s.dock_monitor,
+            show_start: s.dock_show_start,
+            show_trash: s.dock_show_trash,
         }
     }
 }
@@ -115,6 +133,14 @@ impl Default for DockState {
                 size: DockSize::Auto,
                 magnification: true,
                 auto_hide: true,
+                glass: DockGlass::Liquid,
+                opacity: 68,
+                blur: 70,
+                hide_taskbar: true,
+                visibility: DockVisibility::Smart,
+                monitor: IslandMonitor::Primary,
+                show_start: true,
+                show_trash: true,
             },
             pins: Vec::new(),
             running_order: Vec::new(),
@@ -182,12 +208,15 @@ fn start_poller() {
             let (lock, cv) = poll_signal();
             let mut last_assert = Instant::now();
             while !POLL_STOP.load(Ordering::Acquire) {
-                let enabled = state().lock().map(|g| g.config.enabled).unwrap_or(false);
+                let (enabled, hide_taskbar) = state()
+                    .lock()
+                    .map(|g| (g.config.enabled, g.config.hide_taskbar))
+                    .unwrap_or((false, true));
                 if enabled {
                     if refresh_live_state() {
                         wake();
                     }
-                    if last_assert.elapsed() >= Duration::from_millis(1800) {
+                    if hide_taskbar && last_assert.elapsed() >= Duration::from_millis(1800) {
                         last_assert = Instant::now();
                         assert_taskbar_hidden_if_needed();
                     }
@@ -222,7 +251,7 @@ pub fn start(app: &AppHandle, settings: &Settings) {
         guard.config = DockConfig::from(settings);
         rebuild_items(&mut guard);
     }
-    set_taskbar_hidden(settings.dock_enabled);
+    set_taskbar_hidden(settings.dock_enabled && settings.dock_hide_taskbar);
     #[cfg(windows)]
     {
         refresh_live_state();
@@ -240,12 +269,18 @@ pub fn apply_settings(settings: &Settings) {
         if guard.config == next {
             false
         } else {
+            let item_toggles_changed = guard.config.show_start != next.show_start
+                || guard.config.show_trash != next.show_trash;
             guard.config = next;
-            guard.revision = REVISION_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+            if item_toggles_changed {
+                rebuild_items(&mut guard);
+            } else {
+                guard.revision = REVISION_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+            }
             true
         }
     };
-    set_taskbar_hidden(next.enabled);
+    set_taskbar_hidden(next.enabled && next.hide_taskbar);
     if changed {
         notify_poller();
         wake();
@@ -363,12 +398,14 @@ fn rebuild_items(state: &mut DockState) {
     let mut items = Vec::with_capacity(state.pins.len() + state.running_order.len() + 4);
     let mut matched_running: Vec<String> = Vec::new();
 
-    // Tombol Start Windows 11 di paling kiri seperti referensi.
-    items.push(DockItem {
-        kind: DockItemKind::Start,
-        label: "Start".to_string(),
-        icon_key: String::new(),
-    });
+    if state.config.show_start {
+        // Tombol Start Windows 11 di paling kiri seperti referensi.
+        items.push(DockItem {
+            kind: DockItemKind::Start,
+            label: "Start".to_string(),
+            icon_key: String::new(),
+        });
+    }
 
     for pin in &state.pins {
         let matched = state
@@ -431,13 +468,15 @@ fn rebuild_items(state: &mut DockState) {
         label: "Downloads".to_string(),
         icon_key: state.downloads_path.clone(),
     });
-    items.push(DockItem {
-        kind: DockItemKind::Trash {
-            non_empty: state.trash_non_empty,
-        },
-        label: "Recycle Bin".to_string(),
-        icon_key: "shell:RecycleBinFolder".to_string(),
-    });
+    if state.config.show_trash {
+        items.push(DockItem {
+            kind: DockItemKind::Trash {
+                non_empty: state.trash_non_empty,
+            },
+            label: "Recycle Bin".to_string(),
+            icon_key: "shell:RecycleBinFolder".to_string(),
+        });
+    }
 
     state.items = items;
     state.divider_before = divider_before;
@@ -531,6 +570,33 @@ pub fn close_app(index: usize) {
     }
     #[cfg(not(windows))]
     let _ = hwnds;
+}
+
+pub fn minimize_app(index: usize) {
+    let hwnds = {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        match guard.items.get(index) {
+            Some(DockItem {
+                kind: DockItemKind::App { hwnds, .. },
+                ..
+            }) => hwnds.clone(),
+            _ => Vec::new(),
+        }
+    };
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_MINIMIZE};
+        for h in hwnds {
+            // SAFETY: meminimalkan jendela aplikasi yang dipilih di Dock.
+            unsafe {
+                let _ = ShowWindow(h as HWND, SW_MINIMIZE);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = hwnds;
+    request_refresh();
 }
 
 pub fn toggle_pin(index: usize) {
@@ -1140,19 +1206,8 @@ fn save_pins(data_dir: &Path, pins: &[DockPin]) {
     }
 }
 
-fn seed_default_pins() -> Vec<DockPin> {
+fn read_taskbar_shortcuts() -> Vec<DockPin> {
     let mut pins = Vec::new();
-    // Selalu sertakan File Explorer di posisi paling kiri seperti Finder di macOS.
-    let explorer = r"C:\Windows\explorer.exe";
-    if Path::new(explorer).is_file() {
-        pins.push(DockPin {
-            id: explorer.to_ascii_lowercase(),
-            name: "File Explorer".into(),
-            target: explorer.into(),
-            icon_key: explorer.into(),
-        });
-    }
-
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let dir = PathBuf::from(appdata)
             .join("Microsoft")
@@ -1187,6 +1242,52 @@ fn seed_default_pins() -> Vec<DockPin> {
             }
         }
     }
+    pins
+}
+
+/// Impor pintasan tersemat dari taskbar Windows ke GogoDock tanpa menduplikasi entri yang sudah ada.
+pub fn import_taskbar_pins() -> usize {
+    let found = read_taskbar_shortcuts();
+    if found.is_empty() {
+        return 0;
+    }
+    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut added = 0;
+    for pin in found {
+        let dup = guard
+            .pins
+            .iter()
+            .any(|p| p.id == pin.id || p.name.eq_ignore_ascii_case(&pin.name));
+        if !dup {
+            guard.pins.push(pin);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        if let Some(dir) = guard.data_dir.as_ref() {
+            save_pins(dir, &guard.pins);
+        }
+        rebuild_items(&mut guard);
+        drop(guard);
+        wake();
+    }
+    added
+}
+
+fn seed_default_pins() -> Vec<DockPin> {
+    let mut pins = Vec::new();
+    // Selalu sertakan File Explorer di posisi paling kiri seperti Finder di macOS.
+    let explorer = r"C:\Windows\explorer.exe";
+    if Path::new(explorer).is_file() {
+        pins.push(DockPin {
+            id: explorer.to_ascii_lowercase(),
+            name: "File Explorer".into(),
+            target: explorer.into(),
+            icon_key: explorer.into(),
+        });
+    }
+
+    pins.extend(read_taskbar_shortcuts());
 
     if pins.len() <= 1 {
         let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
@@ -1205,6 +1306,42 @@ fn seed_default_pins() -> Vec<DockPin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuild_items_respects_show_start_and_show_trash() {
+        let mut s = DockState::default();
+        s.config.show_start = false;
+        s.config.show_trash = false;
+        rebuild_items(&mut s);
+        assert!(!s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::Start)));
+        assert!(!s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::Trash { .. })));
+        assert!(s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::TrayToggle)));
+        assert!(s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::Downloads { .. })));
+
+        s.config.show_start = true;
+        s.config.show_trash = true;
+        rebuild_items(&mut s);
+        assert!(matches!(
+            s.items.first().map(|it| &it.kind),
+            Some(DockItemKind::Start)
+        ));
+        assert!(matches!(
+            s.items.last().map(|it| &it.kind),
+            Some(DockItemKind::Trash { .. })
+        ));
+    }
 
     #[test]
     fn friendly_label_maps_common_exes() {

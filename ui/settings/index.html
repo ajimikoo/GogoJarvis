@@ -39,9 +39,9 @@
           </div>
         </div>
         <div class="nav-section sep">
-          <div class="nav-title">Mac Dock</div>
+          <div class="nav-title">GogoDock <span class="beta-pill">BETA</span></div>
           <div class="nav-list">
-            <button class="nav" role="tab" aria-selected="false" data-tab="dock">Tampilan &amp; Ukuran</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="dock">Gaya &amp; Perilaku</button>
           </div>
         </div>
         <div class="nav-section sep">
@@ -81,7 +81,9 @@
             <div class="row"><div class="lbl"><b>Aktifkan Jarvis</b><span>Menyalakan wake word, pintasan bicara, dikte cepat, dan jawaban AI. Jika dimatikan, mikrofon berhenti total.</span></div><button class="switch" role="switch" id="jarvis_enabled" aria-checked="true" aria-label="Aktifkan Jarvis"></button></div>
             <div class="row child-row" data-parent="jarvis_enabled"><div class="lbl"><b>Mikrofon Jarvis aktif</b><span>Mendengarkan wake word di latar belakang. Tersinkron dengan menu tray dan Hub Dynamic Island.</span></div><button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Mikrofon Jarvis aktif"></button></div>
             <div class="row"><div class="lbl"><b>Aktifkan Dynamic Island</b><span>Menampilkan Dynamic Island native di tepi atas layar (jam, baterai, musik, notifikasi, HUD, dan Drop Shelf).</span></div><button class="switch" role="switch" id="island_enabled" aria-checked="true" aria-label="Aktifkan Dynamic Island"></button></div>
-            <div class="row"><div class="lbl"><b>Aktifkan Mac Dock</b><span>Menampilkan Dock bergaya macOS dengan live blur kaca di tepi bawah layar (aplikasi tersemat, aktif, Downloads, dan Recycle Bin). Taskbar Windows otomatis dinonaktifkan saat aktif dan dipulihkan saat dimatikan.</span></div><button class="switch" role="switch" id="dock_enabled" aria-checked="false" aria-label="Aktifkan Mac Dock"></button></div>
+            <div class="row"><div class="lbl"><b>GogoDock <span class="beta-pill">BETA</span></b><span>Menggantikan taskbar Windows dengan dock kaca mengambang (otomatis pulih saat mati).</span></div><button class="switch" role="switch" id="dock_enabled" aria-checked="false" aria-label="Aktifkan GogoDock"></button></div>
+            <div class="row child-row" data-parent="dock_enabled"><div class="lbl"><b>Gaya kaca</b><span>Liquid Glass ala Apple, Acrylic bersih, atau Solid tanpa blur.</span></div>
+              <div class="seg" id="dock_glass_overview" role="group" aria-label="Gaya kaca GogoDock"><button data-value="liquid">Liquid Glass</button><button data-value="acrylic">Acrylic</button><button data-value="solid">Solid</button></div></div>
           </div>
         </section>
       </section>
@@ -504,25 +506,60 @@
         </section>
       </section>
 
-      <!-- Mac Dock > Tampilan & Ukuran -->
-      <section class="panel" data-panel="dock" data-cat="Mac Dock" data-label="Tampilan &amp; Ukuran" hidden>
+      <!-- GogoDock > Gaya & Perilaku -->
+      <section class="panel" data-panel="dock" data-cat="GogoDock" data-label="Gaya &amp; Perilaku" hidden>
         <div class="p-head">
-          <div><h1>Mac Dock</h1><p class="muted">Dock native bergaya macOS dengan efek blur kaca real-time, daftar aplikasi tersemat, aplikasi aktif, Downloads, serta Recycle Bin. Saat dinyalakan, taskbar Windows otomatis dinonaktifkan dan langsung dipulihkan saat dimatikan atau aplikasi keluar.</p></div>
+          <div><h1>GogoDock <span class="beta-pill">BETA</span></h1><p class="muted">Dock mengambang ala Apple yang menggantikan taskbar Windows secara aman dengan efek blur kaca asli dan Smart Auto-Hide.</p></div>
         </div>
 
-        <section class="group-sec" data-group-title="Kontrol &amp; Ukuran Dock">
-          <h2 class="group-title">Kontrol &amp; Ukuran Dock</h2>
+        <section class="group-sec" data-group-title="Kontrol Utama">
           <div class="group">
-            <div class="row"><div class="lbl"><b>Aktifkan Mac Dock</b><span>Gantikan taskbar Windows sementara dengan Mac Dock live blur. Klik kanan Dock atau ikon tray untuk menonaktifkan cepat kapan saja.</span></div>
-              <button class="switch" role="switch" id="dock_enabled_panel" aria-checked="false" aria-label="Aktifkan Mac Dock"></button></div>
-            <div class="row stack"><div class="lbl"><b>Ukuran Dock</b><span>Auto menyesuaikan tinggi layar dan jumlah ikon; pilih Small, Large, atau Extra untuk ukuran tetap.</span></div>
-              <div class="seg" id="dock_size" role="group" aria-label="Ukuran Dock"><button data-value="auto">Auto</button><button data-value="small">Small</button><button data-value="large">Large</button><button data-value="extra">Extra</button></div></div>
-            <div class="row"><div class="lbl"><b>Efek pembesaran saat disentuh (Magnification)</b><span>Ikon membesar mulus mengikuti pergerakan kursor di atas Dock.</span></div>
-              <button class="switch" role="switch" id="dock_magnification" aria-checked="true" aria-label="Efek pembesaran Dock"></button></div>
-            <div class="row"><div class="lbl"><b>Sembunyi otomatis saat tertutup jendela</b><span>Dock turun ke tepi bawah ketika ada jendela penuh/maximize dan langsung muncul saat kursor menyentuh tepi bawah layar.</span></div>
-              <button class="switch" role="switch" id="dock_auto_hide" aria-checked="true" aria-label="Sembunyi otomatis Dock"></button></div>
+            <div class="row"><div class="lbl"><b>GogoDock</b><span>Dock kaca mengambang. Mematikannya langsung mengembalikan taskbar Windows.</span></div>
+              <button class="switch" role="switch" id="dock_enabled_panel" aria-checked="false" aria-label="Aktifkan GogoDock"></button></div>
           </div>
         </section>
+
+        <div id="dock_details" class="dock-details" hidden>
+          <section class="group-sec" data-group-title="Tampilan &amp; Efek Kaca">
+            <h2 class="group-title">Tampilan &amp; Efek Kaca</h2>
+            <div class="group">
+              <div class="row"><div class="lbl"><b>Gaya kaca</b><span>Liquid Glass menambahkan kilau tipis tepi kaca atas; Solid menonaktifkan efek blur.</span></div>
+                <div class="seg" id="dock_glass" role="group" aria-label="Gaya kaca GogoDock"><button data-value="liquid">Liquid Glass</button><button data-value="acrylic">Acrylic</button><button data-value="solid">Solid</button></div></div>
+              <div class="row"><div class="lbl"><b>Opacity</b><span>Atur kepekatan latar belakang dock (25% sampai 95%).</span></div>
+                <div class="range"><input type="range" id="dock_opacity" min="25" max="95" value="68" aria-label="Opacity GogoDock"><output id="dock_opacity_out" for="dock_opacity">68%</output></div></div>
+              <div class="row" id="dock_blur_row"><div class="lbl"><b>Intensitas blur</b><span>Mengatur kekuatan blur DWM di belakang dock mengambang.</span></div>
+                <div class="range"><input type="range" id="dock_blur" min="0" max="100" value="70" aria-label="Intensitas blur GogoDock"><output id="dock_blur_out" for="dock_blur">70%</output></div></div>
+              <div class="row stack"><div class="lbl"><b>Ukuran ikon</b><span>Auto menyesuaikan tinggi layar dan jumlah ikon; pilih Small, Large, atau Extra untuk ukuran tetap.</span></div>
+                <div class="seg" id="dock_size" role="group" aria-label="Ukuran ikon GogoDock"><button data-value="auto">Auto</button><button data-value="small">Small</button><button data-value="large">Large</button><button data-value="extra">Extra</button></div></div>
+              <div class="row"><div class="lbl"><b>Pembesaran saat hover</b><span>Membesarkan ikon halus di dekat kursor seperti macOS Dock.</span></div>
+                <button class="switch" role="switch" id="dock_magnification" aria-checked="true" aria-label="Pembesaran saat hover"></button></div>
+            </div>
+          </section>
+
+          <section class="group-sec" data-group-title="Perilaku &amp; Layar">
+            <h2 class="group-title">Perilaku &amp; Layar</h2>
+            <div class="group">
+              <div class="row"><div class="lbl"><b>Taskbar Windows</b><span>Tersembunyi secara bawaan saat dock aktif. Kalau ditampilkan, dock mengambang tepat di atasnya dan tidak menumpuk.</span></div>
+                <div class="seg" id="dock_hide_taskbar" role="group" aria-label="Taskbar Windows"><button data-value="true">Sembunyi</button><button data-value="false">Tampil</button></div></div>
+              <div class="row stack"><div class="lbl"><b>Visibilitas</b><span>Smart auto-hide menjaga dock tetap tampil di desktop dan turun otomatis saat ada jendela menutupi tepi bawah.</span></div>
+                <div class="seg" id="dock_visibility" role="group" aria-label="Visibilitas GogoDock"><button data-value="always">Selalu tampil</button><button data-value="smart">Smart auto-hide</button><button data-value="autohide">Selalu sembunyi</button></div></div>
+              <div class="row"><div class="lbl"><b>Layar GogoDock</b><span>Pilih monitor tempat GogoDock tampil, atau ikuti posisi kursor.</span></div>
+                <div class="seg" id="dock_monitor" role="group" aria-label="Layar GogoDock"><button data-value="primary">Utama</button><button data-value="secondary">Layar 2</button><button data-value="follow_cursor">Ikuti Kursor</button></div></div>
+            </div>
+          </section>
+
+          <section class="group-sec" data-group-title="Isi GogoDock">
+            <h2 class="group-title">Isi GogoDock</h2>
+            <div class="group">
+              <div class="row"><div class="lbl"><b>Tampilkan tombol Start</b><span>Menaruh pemicu Start bersih di ujung kiri dock.</span></div>
+                <button class="switch" role="switch" id="dock_show_start" aria-checked="true" aria-label="Tampilkan tombol Start"></button></div>
+              <div class="row"><div class="lbl"><b>Tampilkan Recycle Bin</b><span>Menampilkan Recycle Bin di ujung kanan untuk buka atau kosongkan cepat.</span></div>
+                <button class="switch" role="switch" id="dock_show_trash" aria-checked="true" aria-label="Tampilkan Recycle Bin"></button></div>
+              <div class="row"><div class="lbl"><b>Pin taskbar Windows</b><span>Impor pintasan aplikasi tersemat dari taskbar Windows saat ini.</span></div>
+                <button class="btn" id="dock_import_pins" type="button">Impor pin</button></div>
+            </div>
+          </section>
+        </div>
       </section>
 
       <!-- Info & Log > History -->
