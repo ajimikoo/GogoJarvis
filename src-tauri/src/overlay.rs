@@ -425,6 +425,7 @@ pub struct Model {
     pub enabled: bool,
     /// Status asisten Jarvis dan mikrofonnya (untuk kontrol di Idle Hub).
     pub jarvis_enabled: bool,
+    pub language: &'static str,
     pub jarvis_mic_muted: bool,
     /// Jarvis sedang mendengar, berpikir, atau bicara (overlay tembus klik).
     pub active: bool,
@@ -482,6 +483,7 @@ impl Default for Model {
         Self {
             enabled: true,
             jarvis_enabled: true,
+            language: "id",
             jarvis_mic_muted: true,
             active: false,
             assistant: StatePayload::default(),
@@ -637,6 +639,7 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
     update(|m| {
         m.enabled = s.island_enabled;
         m.jarvis_enabled = s.jarvis_enabled;
+        m.language = if s.language == "en" { "en" } else { "id" };
         m.jarvis_mic_muted = mic_muted;
         m.visibility = s.island_visibility;
         m.fullscreen_line = s.island_visibility == IslandVisibility::CollapseOnMaximize;

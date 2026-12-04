@@ -23,7 +23,7 @@ pub fn save_settings(
     patch: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Settings, String> {
     let store = app.state::<SettingsStore>();
-    let (old, saved) = store.edit(|old, commit| {
+    let (old, mut saved) = store.edit(|old, commit| {
         let settings = old.with_patch(patch)?;
         let changed = !hotkey::same(&old.hotkey, &settings.hotkey);
         if changed {
@@ -46,6 +46,9 @@ pub fn save_settings(
     if saved.jarvis_enabled != old.jarvis_enabled {
         if !saved.jarvis_enabled {
             assistant::cancel(&app);
+        } else {
+            crate::setup::first_run(&app);
+            saved = store.get();
         }
         crate::tray::reflect_jarvis(&app);
         crate::dictate::configure(
@@ -64,6 +67,9 @@ pub fn save_settings(
         );
     }
 
+    if saved.language != old.language && saved.jarvis_enabled == old.jarvis_enabled {
+        crate::tray::reflect_jarvis(&app);
+    }
     crate::overlay::apply_settings(&saved, mic_muted);
     crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
     crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);
@@ -79,7 +85,10 @@ pub fn save_settings(
     {
         crate::overlay::set_update(None);
     }
-    if saved.island_enabled != old.island_enabled || saved.island_privacy != old.island_privacy {
+    if saved.island_enabled != old.island_enabled
+        || saved.island_privacy != old.island_privacy
+        || saved.meeting_mode_enabled != old.meeting_mode_enabled
+    {
         crate::privacy::wake_settings();
     }
     if saved.island_calendar != old.island_calendar
@@ -98,6 +107,7 @@ pub fn save_settings(
         || saved.acceleration != old.acceleration
         || saved.sensitivity != old.sensitivity
         || saved.prefix != old.prefix
+        || saved.language != old.language
         || saved.wake_v2 != old.wake_v2
     {
         app.state::<Ear>().restart();
