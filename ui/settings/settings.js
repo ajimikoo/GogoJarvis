@@ -377,7 +377,26 @@ $("search_clear").addEventListener("click", () => {
 
 // ---------- Render pengaturan ----------
 
+let dockCatalog;
+function translateDock(language) {
+  if (!dockCatalog) return;
+  for (const el of document.querySelectorAll("[data-dock-text]")) {
+    el.textContent = translate(dockCatalog, language, el.dataset.dockText);
+  }
+  for (const el of document.querySelectorAll("[data-dock-aria]")) {
+    el.setAttribute("aria-label", translate(dockCatalog, language, el.dataset.dockAria));
+  }
+}
+fetch("../shared/translations.json")
+  .then((response) => response.json())
+  .then((catalog) => {
+    dockCatalog = catalog;
+    if (settings) translateDock(settings.language === "en" ? "en" : "id");
+  })
+  .catch((error) => console.warn("GogoDock translations unavailable", error));
+
 function render(s) {
+  translateDock(s.language === "en" ? "en" : "id");
   for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("dock_enabled_panel").setAttribute("aria-checked", String(Boolean(s.dock_enabled)));
   $("dock_details").hidden = !s.dock_enabled;
@@ -999,6 +1018,7 @@ document.querySelectorAll(".nav").forEach((n) =>
 for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "dock_magnification", "dock_show_start", "dock_show_trash", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
+$("dock_configure").addEventListener("click", () => document.querySelector('button[data-tab="dock"]').click());
 $("dock_enabled_panel").addEventListener("click", () => save({ dock_enabled: !settings.dock_enabled }));
 $("dock_glass_overview").addEventListener("click", (e) => {
   const b = e.target.closest("button");
@@ -1016,10 +1036,8 @@ $("dock_blur").addEventListener("input", (e) => ($("dock_blur_out").textContent 
 $("dock_blur").addEventListener("change", (e) => save({ dock_blur: Number(e.target.value) }));
 $("dock_import_pins").addEventListener("click", async () => {
   try {
-    const added = await invoke("dock_import_taskbar_pins");
-    toast(added > 0
-      ? `Berhasil mengimpor ${added} pin dari taskbar Windows`
-      : "Semua pin taskbar Windows sudah ada di GogoDock");
+    const count = await invoke("dock_import_taskbar_pins");
+    toast(`${count} pin taskbar tersinkron.`);
   } catch (err) {
     toast(String(err), true);
   }

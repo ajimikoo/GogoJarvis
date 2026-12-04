@@ -379,12 +379,12 @@ impl Default for Settings {
             dock_enabled: false,
             dock_size: DockSize::Auto,
             dock_magnification: true,
-            dock_auto_hide: true,
+            dock_auto_hide: false,
             dock_glass: DockGlass::Liquid,
             dock_opacity: 68,
             dock_blur: 70,
             dock_hide_taskbar: true,
-            dock_visibility: DockVisibility::Smart,
+            dock_visibility: DockVisibility::Always,
             dock_monitor: IslandMonitor::Primary,
             dock_show_start: true,
             dock_show_trash: true,
@@ -1006,12 +1006,12 @@ mod tests {
         assert!(!def.dock_enabled);
         assert_eq!(def.dock_size, DockSize::Auto);
         assert!(def.dock_magnification);
-        assert!(def.dock_auto_hide);
+        assert!(!def.dock_auto_hide);
         assert_eq!(def.dock_glass, DockGlass::Liquid);
         assert_eq!(def.dock_opacity, 68);
         assert_eq!(def.dock_blur, 70);
         assert!(def.dock_hide_taskbar);
-        assert_eq!(def.dock_visibility, DockVisibility::Smart);
+        assert_eq!(def.dock_visibility, DockVisibility::Always);
         assert_eq!(def.dock_monitor, IslandMonitor::Primary);
         assert!(def.dock_show_start);
         assert!(def.dock_show_trash);

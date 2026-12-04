@@ -20,7 +20,11 @@ static TASKBAR_HIDDEN_FALLBACK: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static TASKBAR_HIDDEN: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
-static ORIG_TASKBAR_AUTOHIDE: AtomicBool = AtomicBool::new(false);
+static ORIG_TASKBAR_FLAGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(windows)]
+static TASKBAR_MARKER: OnceLock<PathBuf> = OnceLock::new();
+#[cfg(windows)]
+static TASKBAR_GATE: Mutex<()> = Mutex::new(());
 static REVISION_GEN: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -29,10 +33,13 @@ pub struct DockPin {
     pub name: String,
     pub target: String,
     pub icon_key: String,
+    #[serde(default)]
+    pub executable: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DockConfig {
+    pub language: &'static str,
     pub enabled: bool,
     pub size: DockSize,
     pub magnification: bool,
@@ -50,6 +57,7 @@ pub struct DockConfig {
 impl From<&Settings> for DockConfig {
     fn from(s: &Settings) -> Self {
         Self {
+            language: if s.language == "en" { "en" } else { "id" },
             enabled: s.dock_enabled,
             size: s.dock_size,
             magnification: s.dock_magnification,
@@ -72,13 +80,9 @@ pub enum DockItemKind {
     App {
         id: String,
         target: String,
-        pinned: bool,
+
         hwnds: Vec<isize>,
         active: bool,
-    },
-    TrayToggle,
-    Downloads {
-        path: String,
     },
     Trash {
         non_empty: bool,
@@ -117,7 +121,6 @@ struct DockState {
     running_order: Vec<String>,
     running_map: HashMap<String, RunningApp>,
     trash_non_empty: bool,
-    downloads_path: String,
     items: Vec<DockItem>,
     divider_before: Vec<usize>,
     revision: u64,
@@ -129,6 +132,7 @@ impl Default for DockState {
             data_dir: None,
             app_handle: None,
             config: DockConfig {
+                language: "id",
                 enabled: false,
                 size: DockSize::Auto,
                 magnification: true,
@@ -146,7 +150,6 @@ impl Default for DockState {
             running_order: Vec::new(),
             running_map: HashMap::new(),
             trash_non_empty: false,
-            downloads_path: "shell:Downloads".to_string(),
             items: Vec::new(),
             divider_before: Vec::new(),
             revision: 1,
@@ -186,11 +189,14 @@ pub fn wake() {
 
 /// Daftarkan folder data (`%LOCALAPPDATA%\id.gogojarvis.app`) dan muat daftar aplikasi tersemat.
 pub fn init(data_dir: PathBuf) {
-    let downloads = resolve_downloads_path();
+    #[cfg(windows)]
+    {
+        let _ = TASKBAR_MARKER.set(data_dir.join("dock-taskbar-hidden"));
+        set_taskbar_hidden(false);
+    }
     let pins = load_or_seed_pins(&data_dir);
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
     guard.data_dir = Some(data_dir);
-    guard.downloads_path = downloads;
     guard.pins = pins;
     rebuild_items(&mut guard);
 }
@@ -207,12 +213,19 @@ fn start_poller() {
         .spawn(|| {
             let (lock, cv) = poll_signal();
             let mut last_assert = Instant::now();
+            let mut last_pin_sync = None;
             while !POLL_STOP.load(Ordering::Acquire) {
                 let (enabled, hide_taskbar) = state()
                     .lock()
                     .map(|g| (g.config.enabled, g.config.hide_taskbar))
                     .unwrap_or((false, true));
                 if enabled {
+                    if last_pin_sync.map_or(true, |last: Instant| {
+                        last.elapsed() >= Duration::from_secs(2)
+                    }) {
+                        import_taskbar_pins();
+                        last_pin_sync = Some(Instant::now());
+                    }
                     if refresh_live_state() {
                         wake();
                     }
@@ -220,6 +233,9 @@ fn start_poller() {
                         last_assert = Instant::now();
                         assert_taskbar_hidden_if_needed();
                     }
+                }
+                if !enabled {
+                    last_pin_sync = None;
                 }
                 let wait_dur = if enabled {
                     Duration::from_millis(450)
@@ -251,7 +267,7 @@ pub fn start(app: &AppHandle, settings: &Settings) {
         guard.config = DockConfig::from(settings);
         rebuild_items(&mut guard);
     }
-    set_taskbar_hidden(settings.dock_enabled && settings.dock_hide_taskbar);
+    sync_taskbar();
     #[cfg(windows)]
     {
         refresh_live_state();
@@ -280,7 +296,7 @@ pub fn apply_settings(settings: &Settings) {
             true
         }
     };
-    set_taskbar_hidden(next.enabled && next.hide_taskbar);
+    sync_taskbar();
     if changed {
         notify_poller();
         wake();
@@ -293,7 +309,7 @@ pub fn shutdown() {
     notify_poller();
     #[cfg(windows)]
     crate::dock_view::stop();
-    restore_taskbar_emergency();
+    set_taskbar_hidden(false);
 }
 
 pub fn snapshot() -> DockSnapshot {
@@ -354,10 +370,26 @@ fn running_maps_equal(a: &HashMap<String, RunningApp>, b: &HashMap<String, Runni
     })
 }
 
+fn is_explorer_target(target: &str, label: &str) -> bool {
+    let stem = Path::new(target)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    ["explorer", "file explorer", "penjelajah file"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name) || label.eq_ignore_ascii_case(name))
+}
+
 fn pin_matches_running(pin: &DockPin, app: &RunningApp) -> bool {
     let target_l = pin.target.to_ascii_lowercase();
     let exe_l = app.exe_path.to_ascii_lowercase();
-    if target_l == exe_l || pin.id == app.key {
+    if target_l == exe_l
+        || pin
+            .executable
+            .as_ref()
+            .is_some_and(|exe| exe.eq_ignore_ascii_case(&exe_l))
+        || pin.id == app.key
+    {
         return true;
     }
     let exe_stem = Path::new(&app.exe_path)
@@ -388,6 +420,17 @@ fn pin_matches_running(pin: &DockPin, app: &RunningApp) -> bool {
         _ => false,
     };
     if alias_match {
+        return true;
+    }
+    let compact = |value: &str| {
+        value
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let exe_compact = compact(&exe_stem);
+    let stable_name = pin_name.strip_suffix(" (beta)").unwrap_or(&pin_name);
+    if !exe_compact.is_empty() && compact(stable_name) == exe_compact {
         return true;
     }
     (exe_stem.len() >= 4 && pin_name.contains(&exe_stem))
@@ -423,7 +466,7 @@ fn rebuild_items(state: &mut DockState) {
             kind: DockItemKind::App {
                 id: pin.id.clone(),
                 target: pin.target.clone(),
-                pinned: true,
+
                 hwnds,
                 active,
             },
@@ -432,6 +475,7 @@ fn rebuild_items(state: &mut DockState) {
         });
     }
 
+    let running_start = items.len();
     for key in &state.running_order {
         if matched_running.contains(key) {
             continue;
@@ -441,7 +485,7 @@ fn rebuild_items(state: &mut DockState) {
                 kind: DockItemKind::App {
                     id: app.key.clone(),
                     target: app.exe_path.clone(),
-                    pinned: false,
+
                     hwnds: app.hwnds.clone(),
                     active: app.active,
                 },
@@ -452,22 +496,14 @@ fn rebuild_items(state: &mut DockState) {
     }
 
     let mut divider_before = Vec::new();
+    let pin_start = usize::from(state.config.show_start);
+    if running_start > pin_start && running_start < items.len() {
+        divider_before.push(running_start);
+    }
     let special_start = items.len();
-    if special_start > 0 {
+    if special_start > 0 && state.config.show_trash {
         divider_before.push(special_start);
     }
-    items.push(DockItem {
-        kind: DockItemKind::TrayToggle,
-        label: "Quick Utilities".to_string(),
-        icon_key: String::new(),
-    });
-    items.push(DockItem {
-        kind: DockItemKind::Downloads {
-            path: state.downloads_path.clone(),
-        },
-        label: "Downloads".to_string(),
-        icon_key: state.downloads_path.clone(),
-    });
     if state.config.show_trash {
         items.push(DockItem {
             kind: DockItemKind::Trash {
@@ -492,12 +528,43 @@ pub fn activate_item(index: usize) -> bool {
     let Some(item) = item else {
         return false;
     };
+    activate_snapshot_item(item)
+}
+
+pub fn activate_snapshot_item(item: DockItem) -> bool {
     match item.kind {
         DockItemKind::Start => {
             open_start_menu();
             false
         }
-        DockItemKind::App { target, hwnds, .. } => {
+        DockItemKind::App {
+            target, hwnds, id, ..
+        } => {
+            let explorer = is_explorer_target(&target, &item.label);
+            let mut hwnds: Vec<_> = hwnds
+                .into_iter()
+                .filter(|&hwnd| window_exists(hwnd))
+                .collect();
+            if explorer {
+                let windows = explorer_windows();
+                if !windows.is_empty() {
+                    hwnds = windows;
+                }
+            }
+            if hwnds.is_empty() {
+                let pin = DockPin {
+                    id,
+                    name: item.label.clone(),
+                    target: target.clone(),
+                    icon_key: item.icon_key,
+                    executable: shortcut_executable(Path::new(&target)),
+                };
+                hwnds = enumerate_running_apps()
+                    .into_iter()
+                    .filter(|app| pin_matches_running(&pin, app))
+                    .flat_map(|app| app.hwnds)
+                    .collect();
+            }
             if hwnds.is_empty() {
                 if let Err(e) = crate::hands::system::shell_open(&target) {
                     log::warn!("gagal membuka item dock “{}”: {e}", item.label);
@@ -508,13 +575,6 @@ pub fn activate_item(index: usize) -> bool {
             }
             focus_or_cycle_windows(&hwnds);
             request_refresh();
-            false
-        }
-        DockItemKind::TrayToggle => false,
-        DockItemKind::Downloads { path } => {
-            if let Err(e) = crate::hands::system::shell_open(&path) {
-                log::warn!("gagal membuka folder Downloads: {e}");
-            }
             false
         }
         DockItemKind::Trash { .. } => {
@@ -599,103 +659,6 @@ pub fn minimize_app(index: usize) {
     request_refresh();
 }
 
-pub fn toggle_pin(index: usize) {
-    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(item) = guard.items.get(index).cloned() else {
-        return;
-    };
-    let DockItemKind::App {
-        id, target, pinned, ..
-    } = item.kind
-    else {
-        return;
-    };
-    if pinned {
-        guard.pins.retain(|p| p.id != id);
-    } else {
-        guard.pins.push(DockPin {
-            id,
-            name: item.label,
-            target: target.clone(),
-            icon_key: target,
-        });
-    }
-    if let Some(dir) = guard.data_dir.as_ref() {
-        save_pins(dir, &guard.pins);
-    }
-    rebuild_items(&mut guard);
-    drop(guard);
-    wake();
-}
-
-pub fn move_pin(index: usize, delta: isize) {
-    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(item) = guard.items.get(index).cloned() else {
-        return;
-    };
-    let DockItemKind::App {
-        id, pinned: true, ..
-    } = item.kind
-    else {
-        return;
-    };
-    let Some(pos) = guard.pins.iter().position(|p| p.id == id) else {
-        return;
-    };
-    let dest =
-        (pos as isize + delta).clamp(0, guard.pins.len().saturating_sub(1) as isize) as usize;
-    if pos == dest {
-        return;
-    }
-    let pin = guard.pins.remove(pos);
-    guard.pins.insert(dest, pin);
-    if let Some(dir) = guard.data_dir.as_ref() {
-        save_pins(dir, &guard.pins);
-    }
-    rebuild_items(&mut guard);
-    drop(guard);
-    wake();
-}
-
-pub fn reorder_pinned_slot(from_item_idx: usize, to_item_idx: usize) {
-    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
-    if from_item_idx == to_item_idx {
-        return;
-    }
-    let from_id = match guard.items.get(from_item_idx) {
-        Some(DockItem {
-            kind: DockItemKind::App {
-                id, pinned: true, ..
-            },
-            ..
-        }) => id.clone(),
-        _ => return,
-    };
-    let to_id = match guard.items.get(to_item_idx) {
-        Some(DockItem {
-            kind: DockItemKind::App {
-                id, pinned: true, ..
-            },
-            ..
-        }) => id.clone(),
-        _ => return,
-    };
-    let Some(pos_from) = guard.pins.iter().position(|p| p.id == from_id) else {
-        return;
-    };
-    let Some(pos_to) = guard.pins.iter().position(|p| p.id == to_id) else {
-        return;
-    };
-    let pin = guard.pins.remove(pos_from);
-    guard.pins.insert(pos_to, pin);
-    if let Some(dir) = guard.data_dir.as_ref() {
-        save_pins(dir, &guard.pins);
-    }
-    rebuild_items(&mut guard);
-    drop(guard);
-    wake();
-}
-
 pub fn open_start_menu() {
     #[cfg(windows)]
     {
@@ -707,35 +670,6 @@ pub fn open_start_menu() {
             keybd_event(VK_LWIN as u8, 0, 0, 0);
             keybd_event(VK_LWIN as u8, 0, KEYEVENTF_KEYUP, 0);
         }
-    }
-}
-
-pub fn open_quick_settings() {
-    #[cfg(windows)]
-    send_win_combo(0x41);
-}
-
-pub fn open_notification_center() {
-    #[cfg(windows)]
-    send_win_combo(0x4E);
-}
-
-pub fn open_task_manager() {
-    #[cfg(windows)]
-    if let Err(e) = crate::hands::system::shell_open("taskmgr.exe") {
-        log::warn!("gagal membuka Task Manager: {e}");
-    }
-}
-
-#[cfg(windows)]
-fn send_win_combo(vk: u8) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_LWIN};
-    // SAFETY: mengirim pintasan standar Windows (Win + A / Win + N).
-    unsafe {
-        keybd_event(VK_LWIN as u8, 0, 0, 0);
-        keybd_event(vk, 0, 0, 0);
-        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
-        keybd_event(VK_LWIN as u8, 0, KEYEVENTF_KEYUP, 0);
     }
 }
 
@@ -815,6 +749,20 @@ fn taskbar_hwnds() -> Vec<windows_sys::Win32::Foundation::HWND> {
     out
 }
 
+pub fn sync_taskbar() {
+    let state = state().lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(windows)]
+    let native_ready = crate::dock_view::renderer_ready();
+    #[cfg(not(windows))]
+    let native_ready = false;
+    set_taskbar_hidden(
+        native_ready
+            && !POLL_STOP.load(Ordering::Acquire)
+            && state.config.enabled
+            && state.config.hide_taskbar,
+    );
+}
+
 /// Sembunyikan atau pulihkan taskbar Windows (beserta mode auto-hide AppBar agar ruang layar terpakai).
 #[cfg(windows)]
 pub fn set_taskbar_hidden(hide: bool) {
@@ -826,8 +774,30 @@ pub fn set_taskbar_hidden(hide: bool) {
         SWP_NOZORDER, SW_HIDE,
     };
 
+    let _gate = TASKBAR_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(marker) = TASKBAR_MARKER.get() else {
+        return;
+    };
     if !hide {
+        if taskbar_hwnds().is_empty() {
+            return;
+        }
+        if let Ok(saved) = std::fs::read_to_string(marker) {
+            if let Ok(flags) = saved.trim().parse::<usize>() {
+                ORIG_TASKBAR_FLAGS.store(flags, Ordering::SeqCst);
+                TASKBAR_HIDDEN.store(true, Ordering::SeqCst);
+            }
+        }
         restore_taskbar_emergency();
+        if let Err(e) = std::fs::remove_file(marker) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Dock recovery marker: {e}");
+            }
+        }
+        return;
+    }
+    let windows = taskbar_hwnds();
+    if windows.is_empty() {
         return;
     }
 
@@ -835,14 +805,32 @@ pub fn set_taskbar_hidden(hide: bool) {
     unsafe {
         let mut abd: APPBARDATA = std::mem::zeroed();
         abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-        if !TASKBAR_HIDDEN.swap(true, Ordering::SeqCst) {
+        if !TASKBAR_HIDDEN.load(Ordering::SeqCst) {
             let cur = SHAppBarMessage(ABM_GETSTATE, &mut abd);
-            ORIG_TASKBAR_AUTOHIDE.store((cur & ABS_AUTOHIDE as usize) != 0, Ordering::SeqCst);
+            let recovery = (|| -> std::io::Result<()> {
+                use std::io::Write;
+                if let Some(parent) = marker.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let temp = marker.with_extension("tmp");
+                let mut file = std::fs::File::create(&temp)?;
+                write!(file, "{cur}")?;
+                file.sync_all()?;
+                std::fs::rename(temp, marker)
+            })();
+            if let Err(e) = recovery {
+                log::warn!(
+                    "Dock left taskbar visible because recovery state could not be saved: {e}"
+                );
+                return;
+            }
+            ORIG_TASKBAR_FLAGS.store(cur, Ordering::SeqCst);
+            TASKBAR_HIDDEN.store(true, Ordering::SeqCst);
         }
         abd.lParam = ABS_AUTOHIDE as isize;
         let _ = SHAppBarMessage(ABM_SETSTATE, &mut abd);
 
-        for hwnd in taskbar_hwnds() {
+        for hwnd in windows {
             let _ = ShowWindow(hwnd, SW_HIDE);
             let _ = SetWindowPos(
                 hwnd,
@@ -865,17 +853,16 @@ pub fn set_taskbar_hidden(hide: bool) {
 /// Pastikan taskbar Windows tetap tersembunyi bila explorer.exe baru dimulai ulang saat Dock aktif.
 #[cfg(windows)]
 pub fn assert_taskbar_hidden_if_needed() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE};
-
-    if !TASKBAR_HIDDEN.load(Ordering::Relaxed) {
-        return;
-    }
-    // SAFETY: hanya menyembunyikan jendela taskbar standar yang sedang terlihat.
-    unsafe {
-        for hwnd in taskbar_hwnds() {
-            if IsWindowVisible(hwnd) != 0 {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    if TASKBAR_HIDDEN.load(Ordering::Relaxed)
+        && !POLL_STOP.load(Ordering::Acquire)
+        && taskbar_hwnds()
+            .iter()
+            .any(|&hwnd| unsafe { IsWindowVisible(hwnd) != 0 })
+    {
+        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.config.enabled && guard.config.hide_taskbar {
+            set_taskbar_hidden(true);
         }
     }
 }
@@ -885,7 +872,7 @@ pub fn assert_taskbar_hidden_if_needed() {
 #[cfg(windows)]
 pub fn restore_taskbar_emergency() {
     use windows::core::w;
-    use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
+    use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, APPBARDATA};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, FindWindowW, SetWindowPos, ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW,
@@ -898,11 +885,7 @@ pub fn restore_taskbar_emergency() {
     unsafe {
         let mut abd: APPBARDATA = std::mem::zeroed();
         abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-        abd.lParam = if ORIG_TASKBAR_AUTOHIDE.load(Ordering::SeqCst) {
-            ABS_AUTOHIDE as isize
-        } else {
-            0
-        };
+        abd.lParam = ORIG_TASKBAR_FLAGS.load(Ordering::SeqCst) as isize;
         let _ = SHAppBarMessage(ABM_SETSTATE, &mut abd);
 
         let primary = FindWindowW(w!("Shell_TrayWnd").as_ptr(), std::ptr::null());
@@ -1089,6 +1072,48 @@ fn enumerate_running_apps() -> Vec<RunningApp> {
 }
 
 #[cfg(windows)]
+fn explorer_windows() -> Vec<isize> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, IsWindowVisible,
+    };
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) != 0 {
+            let mut name = [0u16; 48];
+            let len = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+            if matches!(
+                String::from_utf16_lossy(&name[..len]).as_str(),
+                "CabinetWClass" | "ExploreWClass"
+            ) {
+                (*(data as *mut Vec<isize>)).push(hwnd as isize);
+            }
+        }
+        1
+    }
+    let mut windows = Vec::<isize>::new();
+    // SAFETY: EnumWindows uses the vector only during synchronous enumeration.
+    unsafe {
+        EnumWindows(Some(collect), (&mut windows as *mut Vec<isize>) as LPARAM);
+    }
+    windows
+}
+
+#[cfg(not(windows))]
+fn explorer_windows() -> Vec<isize> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn window_exists(hwnd: isize) -> bool {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd as _) != 0 }
+}
+
+#[cfg(not(windows))]
+fn window_exists(_: isize) -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn focus_or_cycle_windows(hwnds: &[isize]) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
@@ -1140,16 +1165,6 @@ fn is_trash_non_empty() -> bool {
 #[cfg(not(windows))]
 fn is_trash_non_empty() -> bool {
     false
-}
-
-fn resolve_downloads_path() -> String {
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let p = PathBuf::from(home).join("Downloads");
-        if p.is_dir() {
-            return p.to_string_lossy().into_owned();
-        }
-    }
-    "shell:Downloads".to_string()
 }
 
 fn friendly_app_label(exe_path: &str, window_title: &str) -> String {
@@ -1206,64 +1221,158 @@ fn save_pins(data_dir: &Path, pins: &[DockPin]) {
     }
 }
 
-fn read_taskbar_shortcuts() -> Vec<DockPin> {
-    let mut pins = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let dir = PathBuf::from(appdata)
-            .join("Microsoft")
-            .join("Internet Explorer")
-            .join("Quick Launch")
-            .join("User Pinned")
-            .join("TaskBar");
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            let mut shortcuts: Vec<PathBuf> = entries
-                .filter_map(|e| e.ok().map(|x| x.path()))
-                .filter(|p| {
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-                })
-                .collect();
-            shortcuts.sort();
-            for sc in shortcuts {
-                let Some(stem) = sc.file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                if stem.eq_ignore_ascii_case("File Explorer") {
-                    continue;
-                }
-                let target = sc.to_string_lossy().into_owned();
-                pins.push(DockPin {
-                    id: target.to_ascii_lowercase(),
-                    name: stem.to_string(),
-                    target: target.clone(),
-                    icon_key: target,
-                });
-            }
-        }
+fn taskbar_pin_rank(favorites: &[u8], filename: &str) -> Option<usize> {
+    let needle: Vec<u8> = filename.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    if needle.is_empty() {
+        return None;
     }
-    pins
+    favorites
+        .windows(needle.len())
+        .position(|bytes| bytes == needle)
 }
 
-/// Impor pintasan tersemat dari taskbar Windows ke GogoDock tanpa menduplikasi entri yang sudah ada.
-pub fn import_taskbar_pins() -> usize {
-    let found = read_taskbar_shortcuts();
-    if found.is_empty() {
-        return 0;
+#[cfg(windows)]
+fn taskbar_favorites() -> Option<Vec<u8>> {
+    use windows::core::w;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY,
+    };
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband");
+    let name = w!("Favorites");
+    let mut size = 0;
+    let mut get = |data| unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_BINARY,
+            std::ptr::null_mut(),
+            data,
+            &mut size,
+        )
+    };
+    if get(std::ptr::null_mut()) != ERROR_SUCCESS {
+        return None;
     }
-    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
-    let mut added = 0;
-    for pin in found {
-        let dup = guard
-            .pins
-            .iter()
-            .any(|p| p.id == pin.id || p.name.eq_ignore_ascii_case(&pin.name));
-        if !dup {
-            guard.pins.push(pin);
-            added += 1;
+    // Bound shell data before allocating. Retry the next scan if it changes mid-read.
+    if size == 0 || size > 1024 * 1024 {
+        return None;
+    }
+    let mut bytes = vec![0u8; size as usize];
+    if unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_BINARY,
+            std::ptr::null_mut(),
+            bytes.as_mut_ptr().cast(),
+            &mut size,
+        )
+    } != ERROR_SUCCESS
+    {
+        return None;
+    }
+    bytes.truncate(size as usize);
+    Some(bytes)
+}
+
+#[cfg(not(windows))]
+fn taskbar_favorites() -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(windows)]
+fn shortcut_executable(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    // SAFETY: COM objects and UTF-16 buffers stay on this thread; no shortcut is executed.
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = (|| {
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            link.cast::<IPersistFile>()
+                .ok()?
+                .Load(PCWSTR(wide.as_ptr()), STGM_READ)
+                .ok()?;
+            let mut target = [0u16; 1024];
+            link.GetPath(&mut target, std::ptr::null_mut(), 0).ok()?;
+            let end = target.iter().position(|&c| c == 0)?;
+            let exe = String::from_utf16(&target[..end]).ok()?;
+            Path::new(&exe)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                .then_some(exe)
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+#[cfg(not(windows))]
+fn shortcut_executable(_: &Path) -> Option<String> {
+    None
+}
+
+fn read_taskbar_shortcuts() -> Option<Vec<DockPin>> {
+    let dir = PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("Microsoft")
+        .join("Internet Explorer")
+        .join("Quick Launch")
+        .join("User Pinned")
+        .join("TaskBar");
+    let favorites = taskbar_favorites();
+    let mut shortcuts = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        {
+            let rank = favorites
+                .as_ref()
+                .and_then(|bytes| taskbar_pin_rank(bytes, path.file_name()?.to_str()?));
+            shortcuts.push((rank.unwrap_or(usize::MAX), path));
         }
     }
-    if added > 0 {
+    shortcuts.sort();
+    Some(
+        shortcuts
+            .into_iter()
+            .filter_map(|(_, sc)| {
+                let name = sc.file_stem()?.to_str()?.to_string();
+                let target = sc.to_string_lossy().into_owned();
+                Some(DockPin {
+                    id: target.to_ascii_lowercase(),
+                    name,
+                    icon_key: target.clone(),
+                    executable: shortcut_executable(&sc),
+                    target,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Update the Explorer-owned pin list. An unavailable folder does not clear the last snapshot.
+pub fn import_taskbar_pins() -> usize {
+    let Some(found) = read_taskbar_shortcuts() else {
+        return 0;
+    };
+    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    let count = found.len();
+    if guard.pins != found {
+        guard.pins = found;
         if let Some(dir) = guard.data_dir.as_ref() {
             save_pins(dir, &guard.pins);
         }
@@ -1271,7 +1380,7 @@ pub fn import_taskbar_pins() -> usize {
         drop(guard);
         wake();
     }
-    added
+    count
 }
 
 fn seed_default_pins() -> Vec<DockPin> {
@@ -1284,10 +1393,11 @@ fn seed_default_pins() -> Vec<DockPin> {
             name: "File Explorer".into(),
             target: explorer.into(),
             icon_key: explorer.into(),
+            executable: None,
         });
     }
 
-    pins.extend(read_taskbar_shortcuts());
+    pins.extend(read_taskbar_shortcuts().unwrap_or_default());
 
     if pins.len() <= 1 {
         let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
@@ -1297,6 +1407,7 @@ fn seed_default_pins() -> Vec<DockPin> {
                 name: "Microsoft Edge".into(),
                 target: edge.into(),
                 icon_key: edge.into(),
+                executable: None,
             });
         }
     }
@@ -1305,6 +1416,37 @@ fn seed_default_pins() -> Vec<DockPin> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn beta_shortcut_matches_existing_hyphenated_executable() {
+        let pin = super::DockPin {
+            id: "pin".into(),
+            name: "T3 Code (Beta)".into(),
+            target: "T3 Code (Beta).lnk".into(),
+            icon_key: String::new(),
+            executable: None,
+        };
+        let app = super::RunningApp {
+            key: "app".into(),
+            name: "T3 Code".into(),
+            exe_path: "t3-code.exe".into(),
+            hwnds: vec![1],
+            active: false,
+        };
+        assert!(super::pin_matches_running(&pin, &app));
+    }
+
+    #[test]
+    fn explorer_pin_order_uses_filename_positions() {
+        let names: Vec<u8> = "Zulu.lnk\0Alpha.lnk"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(
+            super::taskbar_pin_rank(&names, "Zulu.lnk")
+                < super::taskbar_pin_rank(&names, "Alpha.lnk")
+        );
+        assert_eq!(super::taskbar_pin_rank(&names, "Missing.lnk"), None);
+    }
     use super::*;
 
     #[test]
@@ -1321,14 +1463,6 @@ mod tests {
             .items
             .iter()
             .any(|it| matches!(it.kind, DockItemKind::Trash { .. })));
-        assert!(s
-            .items
-            .iter()
-            .any(|it| matches!(it.kind, DockItemKind::TrayToggle)));
-        assert!(s
-            .items
-            .iter()
-            .any(|it| matches!(it.kind, DockItemKind::Downloads { .. })));
 
         s.config.show_start = true;
         s.config.show_trash = true;
@@ -1362,6 +1496,7 @@ mod tests {
             name: "Microsoft Edge".into(),
             target: r"C:\Users\u\TaskBar\Microsoft Edge.lnk".into(),
             icon_key: r"C:\Users\u\TaskBar\Microsoft Edge.lnk".into(),
+            executable: None,
         };
         let app = RunningApp {
             key: r"c:\program files (x86)\microsoft\edge\application\msedge.exe".into(),
