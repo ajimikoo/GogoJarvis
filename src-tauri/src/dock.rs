@@ -404,6 +404,17 @@ fn pin_matches_running(pin: &DockPin, app: &RunningApp) -> bool {
     if alias_match {
         return true;
     }
+    let compact = |value: &str| {
+        value
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let exe_compact = compact(&exe_stem);
+    let stable_name = pin_name.strip_suffix(" (beta)").unwrap_or(&pin_name);
+    if !exe_compact.is_empty() && compact(stable_name) == exe_compact {
+        return true;
+    }
     (exe_stem.len() >= 4 && pin_name.contains(&exe_stem))
         || (pin_name.len() >= 4 && exe_stem.contains(&pin_name))
 }
@@ -499,12 +510,35 @@ pub fn activate_item(index: usize) -> bool {
     let Some(item) = item else {
         return false;
     };
+    activate_snapshot_item(item)
+}
+
+pub fn activate_snapshot_item(item: DockItem) -> bool {
     match item.kind {
         DockItemKind::Start => {
             open_start_menu();
             false
         }
-        DockItemKind::App { target, hwnds, .. } => {
+        DockItemKind::App {
+            target, hwnds, id, ..
+        } => {
+            let mut hwnds: Vec<_> = hwnds
+                .into_iter()
+                .filter(|&hwnd| window_exists(hwnd))
+                .collect();
+            if hwnds.is_empty() {
+                let pin = DockPin {
+                    id,
+                    name: item.label.clone(),
+                    target: target.clone(),
+                    icon_key: item.icon_key,
+                };
+                hwnds = enumerate_running_apps()
+                    .into_iter()
+                    .filter(|app| pin_matches_running(&pin, app))
+                    .flat_map(|app| app.hwnds)
+                    .collect();
+            }
             if hwnds.is_empty() {
                 if let Err(e) = crate::hands::system::shell_open(&target) {
                     log::warn!("gagal membuka item dock “{}”: {e}", item.label);
@@ -1012,6 +1046,16 @@ fn enumerate_running_apps() -> Vec<RunningApp> {
 }
 
 #[cfg(windows)]
+fn window_exists(hwnd: isize) -> bool {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd as _) != 0 }
+}
+
+#[cfg(not(windows))]
+fn window_exists(_: isize) -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn focus_or_cycle_windows(hwnds: &[isize]) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
@@ -1311,6 +1355,24 @@ fn seed_default_pins() -> Vec<DockPin> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn beta_shortcut_matches_existing_hyphenated_executable() {
+        let pin = super::DockPin {
+            id: "pin".into(),
+            name: "T3 Code (Beta)".into(),
+            target: "T3 Code (Beta).lnk".into(),
+            icon_key: String::new(),
+        };
+        let app = super::RunningApp {
+            key: "app".into(),
+            name: "T3 Code".into(),
+            exe_path: "t3-code.exe".into(),
+            hwnds: vec![1],
+            active: false,
+        };
+        assert!(super::pin_matches_running(&pin, &app));
+    }
+
     #[test]
     fn explorer_pin_order_uses_filename_positions() {
         let names: Vec<u8> = "Zulu.lnk\0Alpha.lnk"

@@ -481,12 +481,12 @@ impl CursorWatch {
                         center_y_px,
                         radius_px,
                     } => {
-                        let moved = (pt.x - last_pt.x).abs() >= 2 || (pt.y - last_pt.y).abs() >= 2;
+                        let moved = pt.x.abs_diff(last_pt.x) >= 2 || pt.y.abs_diff(last_pt.y) >= 2;
                         if moved {
                             last_pt = pt;
-                            let dx = i64::from(pt.x - center_x_px);
-                            let dy = i64::from(pt.y - center_y_px);
-                            let r = i64::from(radius_px.max(1));
+                            let dx = f64::from(pt.x) - f64::from(center_x_px);
+                            let dy = f64::from(pt.y) - f64::from(center_y_px);
+                            let r = f64::from(radius_px.max(1));
                             let inside = dx * dx + dy * dy <= r * r;
                             if inside || in_near {
                                 in_near = inside;

@@ -8,8 +8,6 @@ use crate::settings::DockSize;
 
 /// Tinggi area kanvas jendela ikon dalam DIP (cukup untuk ukuran Extra + pantulan + tooltip).
 pub const ICONS_CANVAS_H_DIP: f32 = 220.0;
-/// Tinggi area kanvas jendela blur latar dalam DIP (tetap, dipotong per-frame lewat HRGN).
-pub const BACKDROP_CANVAS_H_DIP: f32 = 128.0;
 /// Jarak kapsul Dock dari tepi bawah layar saat tampil penuh.
 pub const DOCK_BOTTOM_MARGIN_DIP: f32 = 10.0;
 /// Tinggi zona deteksi kursor di tepi bawah layar untuk memunculkan Dock auto-hide.
@@ -85,9 +83,9 @@ pub fn base_icon_dip(
     divider_count: usize,
 ) -> f32 {
     let preferred = match size {
-        DockSize::Auto => 48.0,
-        DockSize::Small => 40.0,
-        DockSize::Large => 56.0,
+        DockSize::Auto => 44.0,
+        DockSize::Small => 36.0,
+        DockSize::Large => 52.0,
         DockSize::Extra => 66.0,
     };
     if item_count == 0 || screen_w <= 0.0 {

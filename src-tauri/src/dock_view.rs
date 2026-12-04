@@ -37,7 +37,9 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
 
@@ -45,8 +47,7 @@ use crate::dock::{self, DockItem, DockItemKind, DockSnapshot};
 use crate::dock_anim::{
     base_icon_dip, bounce_offset_dip, compute_dock_layout, compute_rest_centers, hit_test_slot,
     magnification_curve, max_magnification_scale, point_in_dock, DockLayout, DockSmooth,
-    AUTO_HIDE_TRIGGER_DIP, BACKDROP_CANVAS_H_DIP, BOUNCE_DURATION_SECS, DOCK_BOTTOM_MARGIN_DIP,
-    ICONS_CANVAS_H_DIP,
+    AUTO_HIDE_TRIGGER_DIP, BOUNCE_DURATION_SECS, DOCK_BOTTOM_MARGIN_DIP, ICONS_CANVAS_H_DIP,
 };
 use crate::island::Artwork;
 use crate::settings::{DockGlass, DockVisibility, IslandMonitor};
@@ -683,7 +684,7 @@ struct View {
     hover_idx: Option<usize>,
     last_tooltip_idx: Option<usize>,
     cursor_in_canvas: Option<(f32, f32)>,
-    drag_start: Option<(usize, f32, bool)>,
+    drag_start: Option<(String, f32, bool)>,
     menu_open: bool,
     bounces: Vec<BounceAnim>,
     last_layout: DockLayout,
@@ -778,21 +779,11 @@ impl View {
         let mut next = resolve_monitor_rect(choice, self.icons_hwnd);
         let scale = next.scale();
         let icons_h_px = (ICONS_CANVAS_H_DIP * scale).round() as i32;
-        let back_h_px = (BACKDROP_CANVAS_H_DIP * scale).round() as i32;
         let w_px = next.width_px();
         let anchor_bot = next.anchor_bottom(hide_tb);
 
         // SAFETY: memposisikan kedua jendela sejajar di sisi bawah monitor target tanpa mengambil fokus.
         unsafe {
-            let _ = SetWindowPos(
-                self.backdrop_hwnd,
-                Some(self.icons_hwnd),
-                next.left,
-                anchor_bot - back_h_px,
-                w_px,
-                back_h_px,
-                SWP_NOACTIVATE,
-            );
             let _ = SetWindowPos(
                 self.icons_hwnd,
                 Some(HWND_TOPMOST),
@@ -807,20 +798,10 @@ impl View {
 
         let new_scale = next.scale();
         let new_icons_h_px = (ICONS_CANVAS_H_DIP * new_scale).round() as i32;
-        let new_back_h_px = (BACKDROP_CANVAS_H_DIP * new_scale).round() as i32;
-        if new_icons_h_px != icons_h_px || new_back_h_px != back_h_px {
+        if new_icons_h_px != icons_h_px {
             let new_anchor_bot = next.anchor_bottom(hide_tb);
             // SAFETY: menyelaraskan ulang tinggi kanvas setelah berpindah monitor dengan DPI berbeda.
             unsafe {
-                let _ = SetWindowPos(
-                    self.backdrop_hwnd,
-                    Some(self.icons_hwnd),
-                    next.left,
-                    new_anchor_bot - new_back_h_px,
-                    w_px,
-                    new_back_h_px,
-                    SWP_NOACTIVATE,
-                );
                 let _ = SetWindowPos(
                     self.icons_hwnd,
                     Some(HWND_TOPMOST),
@@ -841,6 +822,7 @@ impl View {
         self.applied_hide_taskbar = hide_tb;
         self.prev_capsule_px = None;
         self.prev_icons_rgn_px = None;
+        self.force_draw = true;
     }
 
     fn item_id_key(item: &DockItem) -> String {
@@ -1173,9 +1155,7 @@ impl View {
 
         let state_changed = self.snapshot.revision != self.last_drawn_revision
             || self.hover_idx != self.last_drawn_hover;
-        if self.slide.value > 0.015
-            && (animating || state_changed || self.force_draw || self.prev_capsule_px.is_none())
-        {
+        if self.slide.value > 0.015 && (animating || state_changed || self.force_draw) {
             self.draw(&layout, now);
             self.last_drawn_revision = self.snapshot.revision;
             self.last_drawn_hover = self.hover_idx;
@@ -1226,33 +1206,52 @@ impl View {
         let cr = (cap.right * scale).round() as i32;
         let radius_px = (cap.radius * scale * 2.0).round() as i32;
 
-        // Konversi Y dari kanvas icons_hwnd ke kanvas backdrop_hwnd (sejajar pada sisi bawah monitor).
-        let dist_top_dip = ICONS_CANVAS_H_DIP - cap.top;
-        let dist_bot_dip = ICONS_CANVAS_H_DIP - cap.bottom;
-        let back_top_px = ((BACKDROP_CANVAS_H_DIP - dist_top_dip) * scale).round() as i32;
-        let back_bot_px = ((BACKDROP_CANVAS_H_DIP - dist_bot_dip) * scale).round() as i32;
-
-        let use_backdrop =
+        let bottom = self.mon.anchor_bottom(self.snapshot.config.hide_taskbar);
+        let origin_y = bottom - (ICONS_CANVAS_H_DIP * scale).round() as i32;
+        let y = origin_y + (cap.top * scale).round() as i32;
+        let h = ((cap.bottom - cap.top) * scale).round().max(1.0) as i32;
+        let w = (cr - cl).max(1);
+        let geometry = (self.mon.left + cl, y, w, h, radius_px);
+        let wants_blur =
             self.snapshot.config.glass != DockGlass::Solid && self.snapshot.config.blur > 0;
-        if use_backdrop {
-            let cap_px = (cl, back_top_px, cr + 1, back_bot_px + 1, radius_px);
-            if self.prev_capsule_px != Some(cap_px) {
-                // SAFETY: CreateRoundRectRgn diserahkan ke SetWindowRgn bila berhasil; jika gagal dihapus manual.
-                unsafe {
-                    let rgn = CreateRoundRectRgn(
-                        cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4,
-                    );
-                    if !rgn.is_invalid() {
-                        if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
-                            self.prev_capsule_px = Some(cap_px);
-                        } else {
-                            let _ = DeleteObject(rgn.into());
+        if wants_blur && self.prev_capsule_px != Some(geometry) {
+            // The native backdrop never spans the monitor. Clip it locally before showing it.
+            unsafe {
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius_px, radius_px);
+                if !rgn.is_invalid() {
+                    if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
+                        if SetWindowPos(
+                            self.backdrop_hwnd,
+                            Some(self.icons_hwnd),
+                            geometry.0,
+                            y,
+                            w,
+                            h,
+                            SWP_NOACTIVATE,
+                        )
+                        .is_ok()
+                        {
+                            self.prev_capsule_px = Some(geometry);
                         }
+                    } else {
+                        let _ = DeleteObject(rgn.into());
                     }
                 }
             }
-        } else {
-            self.prev_capsule_px = Some((cl, back_top_px, cr + 1, back_bot_px + 1, radius_px));
+        }
+        let use_backdrop = wants_blur && self.prev_capsule_px == Some(geometry);
+        unsafe {
+            let _ = ShowWindow(
+                self.backdrop_hwnd,
+                if use_backdrop {
+                    SW_SHOWNOACTIVATE
+                } else {
+                    SW_HIDE
+                },
+            );
+        }
+        if !wants_blur {
+            self.prev_capsule_px = None;
         }
 
         // Hit-test region pada jendela ikon memakai batas terpad agar tidak memicu invalidasi region per-frame.
@@ -1562,8 +1561,10 @@ impl View {
             };
             let bounce = self.bounce_for(i, now);
             let bottom = slot.bottom_y - bounce;
-            let half = slot.size * 0.5;
-            let rect = [slot.cx - half, bottom - slot.size, slot.cx + half, bottom];
+            let size = slot.size * 0.84;
+            let half = size * 0.5;
+            let bottom = bottom - (slot.size - size) * 0.5;
+            let rect = [slot.cx - half, bottom - size, slot.cx + half, bottom];
 
             match &item.kind {
                 DockItemKind::Start => {
@@ -1665,17 +1666,17 @@ impl View {
     }
 
     fn handle_left_down(&mut self, x_dip: f32, y_dip: f32) {
-        if let Some(idx) = hit_test_slot(&self.last_layout, x_dip, y_dip) {
-            self.drag_start = Some((idx, x_dip, false));
+        if let Some(item) = hit_test_slot(&self.last_layout, x_dip, y_dip)
+            .and_then(|idx| self.snapshot.items.get(idx))
+        {
+            self.drag_start = Some((Self::item_id_key(item), x_dip, false));
         }
     }
 
     fn handle_mouse_move(&mut self, x_dip: f32, y_dip: f32) {
         self.cursor_in_canvas = Some((x_dip, y_dip));
-        if let Some((idx, start_x, false)) = self.drag_start {
-            if (x_dip - start_x).abs() > 10.0 {
-                self.drag_start = Some((idx, start_x, true));
-            }
+        if let Some((_, start_x, dragged)) = self.drag_start.as_mut() {
+            *dragged |= (x_dip - *start_x).abs() > 10.0;
         }
         let now = Instant::now();
         if now.duration_since(self.last_frame) >= Duration::from_micros(16_667) {
@@ -1687,26 +1688,25 @@ impl View {
     }
 
     fn handle_left_up(&mut self, x_dip: f32, y_dip: f32) {
-        let drag = self.drag_start.take();
-        if let Some((idx, _, was_drag)) = drag {
-            if !was_drag {
-                if let Some(hit) = hit_test_slot(&self.last_layout, x_dip, y_dip) {
-                    if hit == idx {
-                        let bounced = dock::activate_item(idx);
-                        if bounced {
-                            if let Some(item) = self.snapshot.items.get(idx) {
-                                self.bounces.push(BounceAnim {
-                                    item_id: Self::item_id_key(item),
-                                    started: Instant::now(),
-                                });
-                            }
-                        }
-                        self.frame_timer
-                            .arm_if_sooner(Duration::from_micros(16_667));
-                    }
-                }
-            }
+        let Some((id, _, false)) = self.drag_start.take() else {
+            return;
+        };
+        let Some(item) = hit_test_slot(&self.last_layout, x_dip, y_dip)
+            .and_then(|idx| self.snapshot.items.get(idx))
+        else {
+            return;
+        };
+        if Self::item_id_key(item) != id {
+            return;
         }
+        if dock::activate_snapshot_item(item.clone()) {
+            self.bounces.push(BounceAnim {
+                item_id: id,
+                started: Instant::now(),
+            });
+        }
+        self.frame_timer
+            .arm_if_sooner(Duration::from_micros(16_667));
     }
 
     fn prepare_context_menu(
@@ -2094,6 +2094,8 @@ unsafe fn draw_trash_icon(
 fn run() -> Result<()> {
     // SAFETY: membuat dua jendela native pada satu thread UI dedicated lalu menjalankan loop pesan.
     unsafe {
+        // Both windows and cursor coordinates must use the same physical monitor DPI.
+        let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
         let back_class = w!("GogoJarvisDockBackdrop");
         let icons_class = w!("GogoJarvisDockIcons");
