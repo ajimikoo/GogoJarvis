@@ -1063,11 +1063,19 @@ function renderUpdate(u) {
 }
 $("update_btn").addEventListener("click", async () => {
   $("update_btn").disabled = true;
-  if (update?.available) {
-    invoke("install_update").catch((e) => toast(String(e), true));
-  } else {
-    $("update_note").textContent = "Mengecek…";
-    renderUpdate(await invoke("check_update"));
+  try {
+    if (update?.available) {
+      await invoke("install_update");
+    } else {
+      $("update_note").textContent = "Mengecek…";
+      renderUpdate(await invoke("check_update"));
+    }
+  } catch (e) {
+    $("update_title").textContent = "Gagal memperbarui";
+    $("update_note").textContent = String(e);
+    toast(String(e), true);
+  } finally {
+    $("update_btn").disabled = Boolean(update?.installing);
   }
 });
 listen("update://status", (e) => renderUpdate(e.payload));
@@ -1253,7 +1261,11 @@ listen("settings://changed", (e) => {
   render(settings);
   renderStatus(await invoke("ear_status"));
   await loadSetup();
-  renderUpdate(await invoke("check_update"));
+  try {
+    renderUpdate(await invoke("check_update"));
+  } catch (e) {
+    renderUpdate({ enabled: true, error: String(e) });
+  }
 })();
 
 /** Sama dengan `models::wake_key` di Rust: "Hey Jarvis" → "wake-hey-jarvis". */
@@ -1716,9 +1728,10 @@ $("contact_add").addEventListener("click", () => {
 // Timer & alarm (disimpan modul alarm, sama dengan perintah suara)
 let timerTick;
 function timerLeft(t) {
-  const secs = Math.max(0, Math.ceil((t.fire_ms - Date.now()) / 1000));
+  const secs = t.paused_left ?? Math.max(0, Math.ceil((t.fire_ms - Date.now()) / 1000));
   const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
-  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+  const left = h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+  return t.paused_left == null ? left : `${left} (dijeda)`;
 }
 function renderTimers(list) {
   clearInterval(timerTick);
@@ -1757,8 +1770,8 @@ $("timer_add").addEventListener("click", async () => {
   }
 });
 $("alarm_add").addEventListener("click", async () => {
-  const [hour, minute] = ($("alarm_time").value || "").split(":").map(Number);
-  if (Number.isNaN(hour) || Number.isNaN(minute)) return toast("Pilih jam alarm", true);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test($("alarm_time").value || "")) return toast("Pilih jam alarm", true);
+  const [hour, minute] = $("alarm_time").value.split(":").map(Number);
   try {
     await invoke("alarm_add", { hour, minute });
     toast("Alarm dipasang");

@@ -175,7 +175,11 @@ fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
         }
         for msg in batch {
             let s = app.state::<SettingsStore>().get();
-            if !s.read_incoming_messages || !s.voice_enabled || s.voice_volume == 0 {
+            if !s.jarvis_enabled
+                || !s.read_incoming_messages
+                || !s.voice_enabled
+                || s.voice_volume == 0
+            {
                 continue;
             }
             // Tunggu sebentar jika Jarvis sedang bicara/mendengar, jangan memotong perintah pengguna.
@@ -193,7 +197,8 @@ fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
             }
             let alive = || {
                 let s = app.state::<SettingsStore>().get();
-                s.read_incoming_messages
+                s.jarvis_enabled
+                    && s.read_incoming_messages
                     && !app.state::<crate::assistant::Assistant>().is_busy()
                     && !app.state::<crate::ear::Ear>().is_armed()
             };
@@ -319,9 +324,16 @@ fn advance_queue(
 }
 
 /// Urai XML payload toast Windows menjadi judul, isi, dan status audio senyap.
+#[cfg(test)]
 pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
+    parse_toast_xml_for_app(xml, "", app_name)
+}
+
+/// Urai XML payload toast dengan menyertakan `primary_id` untuk deteksi app (mis. Discord).
+pub fn parse_toast_xml_for_app(xml: &str, primary_id: &str, app_name: &str) -> Option<ParsedToast> {
     let stripped = strip_xml_comments(xml);
     let lower = stripped.to_ascii_lowercase();
+    let is_discord = is_discord_notification(primary_id, app_name);
     let mut texts: Vec<String> = Vec::new();
     let mut cursor = 0;
 
@@ -351,7 +363,15 @@ pub fn parse_toast_xml(xml: &str, app_name: &str) -> Option<ParsedToast> {
             break;
         };
         let content_end = content_start + rel_close;
-        let cleaned = clean_text(&extract_xml_text(&stripped[content_start..content_end]));
+        let extracted = extract_xml_text(&stripped[content_start..content_end]);
+        // Bidi control harus dibuang sebelum deteksi prefix baris Discord karena
+        // Discord sering membungkus awal baris dengan U+2068..U+2069.
+        let no_bidi = strip_bidi_controls(&extracted);
+        let cleaned = if is_discord {
+            collapse_whitespace(&clean_discord_markdown(&no_bidi))
+        } else {
+            collapse_whitespace(&no_bidi)
+        };
         if !cleaned.is_empty() {
             texts.push(cleaned);
         }
@@ -576,8 +596,8 @@ fn decode_xml_entities(input: &str) -> String {
     out
 }
 
-fn clean_text(input: &str) -> String {
-    let filtered: String = input
+fn strip_bidi_controls(input: &str) -> String {
+    input
         .chars()
         .filter(|&c| {
             !matches!(
@@ -585,8 +605,515 @@ fn clean_text(input: &str) -> String {
                 '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
             )
         })
+        .collect()
+}
+
+fn collapse_whitespace(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn clean_text(input: &str) -> String {
+    collapse_whitespace(&strip_bidi_controls(input))
+}
+
+fn is_discord_notification(primary_id: &str, app_name: &str) -> bool {
+    let has_discord_token = |s: &str| {
+        s.to_ascii_lowercase()
+            .split(['.', '_', '!', '\\', '/', '-', ' '])
+            .any(|tok| matches!(tok, "discord" | "discordptb" | "discordcanary"))
+    };
+    has_discord_token(app_name) || has_discord_token(primary_id)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DelimKind {
+    Star,
+    Underline,
+    Strike,
+    Spoiler,
+}
+
+enum InlineToken {
+    Text(String),
+    Delim {
+        kind: DelimKind,
+        len: usize,
+        can_open: bool,
+        can_close: bool,
+        raw: String,
+    },
+}
+
+/// Bersihkan format Markdown Discord per baris sebelum newline digabung menjadi spasi.
+fn clean_discord_markdown(input: &str) -> String {
+    let lines: Vec<&str> = input
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect();
-    filtered.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(input.len());
+    let mut in_code_block = false;
+    let mut quoted_code_block = false;
+
+    for (idx, raw_line) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if in_code_block {
+            let trimmed = if quoted_code_block {
+                strip_quote_prefix(raw_line.trim_start_matches([' ', '\t'])).1
+            } else {
+                raw_line.trim_start_matches([' ', '\t'])
+            };
+            if let Some(after) = trimmed.strip_prefix("```") {
+                in_code_block = false;
+                quoted_code_block = false;
+                let rest = after.trim_start_matches([' ', '\t']);
+                if !rest.is_empty() {
+                    out.push_str(&clean_discord_inline(rest));
+                }
+            } else {
+                out.push_str(raw_line);
+            }
+            continue;
+        }
+
+        let (had_quote, after_quote) = strip_quote_prefix(raw_line.trim_start_matches([' ', '\t']));
+        if let Some(after_fence) = after_quote.strip_prefix("```") {
+            // Jika penutup ``` ada di baris yang sama (mis. ```kode```), serahkan ke inline.
+            if after_fence.contains("```") {
+                out.push_str(&clean_discord_inline(after_quote));
+            } else {
+                in_code_block = true;
+                quoted_code_block = had_quote;
+                let trimmed_after = after_fence.trim();
+                let has_more_lines = idx + 1 < lines.len();
+                let is_lang_tag = has_more_lines
+                    && !trimmed_after.is_empty()
+                    && trimmed_after.len() <= 20
+                    && trimmed_after.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'_' | b'#')
+                    });
+                if !trimmed_after.is_empty() && !is_lang_tag {
+                    out.push_str(after_fence.trim_start_matches([' ', '\t']));
+                }
+            }
+            continue;
+        }
+
+        let stripped = strip_discord_block_prefix(after_quote);
+        out.push_str(&clean_discord_inline(stripped));
+    }
+    out
+}
+
+fn strip_quote_prefix(s: &str) -> (bool, &str) {
+    if let Some(rest) = s.strip_prefix(">>>") {
+        if rest.is_empty() || rest.as_bytes()[0].is_ascii_whitespace() {
+            return (true, rest.trim_start_matches([' ', '\t']));
+        }
+    } else if let Some(rest) = s.strip_prefix('>') {
+        if rest.is_empty() || rest.as_bytes()[0].is_ascii_whitespace() {
+            return (true, rest.trim_start_matches([' ', '\t']));
+        }
+    }
+    (false, s)
+}
+
+fn strip_discord_block_prefix(s: &str) -> &str {
+    if let Some(rest) = s.strip_prefix("-#") {
+        if rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace) {
+            return rest.trim_start_matches([' ', '\t']);
+        }
+    }
+    let hashes = s.bytes().take(4).take_while(|&b| b == b'#').count();
+    if (1..=3).contains(&hashes)
+        && s.as_bytes()
+            .get(hashes)
+            .is_some_and(|b| matches!(b, b' ' | b'\t'))
+    {
+        return s[hashes..].trim_start_matches([' ', '\t']);
+    }
+    s
+}
+
+fn push_inline_text(tokens: &mut Vec<InlineToken>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(InlineToken::Text(last)) = tokens.last_mut() {
+        last.push_str(text);
+    } else {
+        tokens.push(InlineToken::Text(text.to_string()));
+    }
+}
+
+fn push_inline_char(tokens: &mut Vec<InlineToken>, ch: char) {
+    if let Some(InlineToken::Text(last)) = tokens.last_mut() {
+        last.push(ch);
+    } else {
+        let mut s = String::new();
+        s.push(ch);
+        tokens.push(InlineToken::Text(s));
+    }
+}
+
+fn parse_discord_custom_emoji(s: &str) -> Option<(usize, &str)> {
+    let prefix_len = if s.starts_with("<a:") {
+        3
+    } else if s.starts_with("<:") {
+        2
+    } else {
+        return None;
+    };
+    let rest = &s[prefix_len..];
+    let colon = rest.find(':')?;
+    let name = &rest[..colon];
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | '\\'))
+    {
+        return None;
+    }
+    let after_colon = &rest[colon + 1..];
+    let gt = after_colon.find('>')?;
+    let id = &after_colon[..gt];
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((prefix_len + colon + 1 + gt + 1, name))
+}
+
+fn parse_discord_autolink(s: &str) -> Option<(usize, &str)> {
+    if !(s.starts_with("<http://") || s.starts_with("<https://")) {
+        return None;
+    }
+    let gt = s[1..].find('>')?;
+    let url = &s[1..1 + gt];
+    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c == '<') {
+        return None;
+    }
+    Some((1 + gt + 1, url))
+}
+
+fn parse_markdown_link(s: &str) -> Option<(usize, &str)> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return None;
+    }
+    let mut i = 1;
+    let mut bracket_depth = 1usize;
+    let mut label_end = None;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'[' {
+            bracket_depth += 1;
+        } else if bytes[i] == b']' {
+            bracket_depth -= 1;
+            if bracket_depth == 0 {
+                label_end = Some(i);
+                break;
+            }
+        }
+        i += 1;
+    }
+    let label_end = label_end?;
+    if bytes.get(label_end + 1) != Some(&b'(') {
+        return None;
+    }
+    let url_start = label_end + 2;
+    let after_paren = &s[url_start..];
+    if !(after_paren.starts_with("http://") || after_paren.starts_with("https://")) {
+        return None;
+    }
+    let mut j = url_start;
+    let mut paren_depth = 1usize;
+    while j < bytes.len() {
+        if bytes[j].is_ascii_whitespace() {
+            return None;
+        }
+        if bytes[j] == b'(' {
+            paren_depth += 1;
+        } else if bytes[j] == b')' {
+            paren_depth -= 1;
+            if paren_depth == 0 {
+                let label = &s[1..label_end];
+                if label.trim().is_empty() {
+                    return None;
+                }
+                return Some((j + 1, label));
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_closing_backticks(s: &str, start: usize, tick_len: usize) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - run_start == tick_len {
+                return Some((run_start, i));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn find_matching_opener(
+    tokens: &[InlineToken],
+    open_stack: &[usize],
+    kind: DelimKind,
+    close_len: usize,
+    close_open: bool,
+    close_close: bool,
+) -> Option<usize> {
+    let star_allowed = |open_len: usize, open_open: bool, open_close: bool| -> bool {
+        let either_both = (open_open && open_close) || (close_open && close_close);
+        !(either_both
+            && (open_len + close_len) % 3 == 0
+            && (open_len % 3 != 0 || close_len % 3 != 0))
+    };
+
+    if kind == DelimKind::Star && close_len == 2 {
+        if let Some(pos) = open_stack.iter().rposition(|&idx| {
+            matches!(
+                tokens[idx],
+                InlineToken::Delim {
+                    kind: DelimKind::Star,
+                    len,
+                    can_open,
+                    can_close,
+                    ..
+                } if len >= 2 && star_allowed(len, can_open, can_close)
+            )
+        }) {
+            return Some(pos);
+        }
+    }
+
+    open_stack.iter().rposition(|&idx| match tokens[idx] {
+        InlineToken::Delim {
+            kind: k,
+            len,
+            can_open,
+            can_close,
+            ..
+        } if k == kind && len > 0 => {
+            kind != DelimKind::Star || star_allowed(len, can_open, can_close)
+        }
+        _ => false,
+    })
+}
+
+fn match_inline_delims(tokens: &mut [InlineToken]) {
+    let mut open_stack: Vec<usize> = Vec::new();
+
+    for i in 0..tokens.len() {
+        while let InlineToken::Delim {
+            kind,
+            len: close_len,
+            can_open: close_open,
+            can_close: close_close,
+            ..
+        } = tokens[i]
+        {
+            if !close_close || close_len == 0 {
+                break;
+            }
+            let Some(stack_pos) = find_matching_opener(
+                tokens,
+                &open_stack,
+                kind,
+                close_len,
+                close_open,
+                close_close,
+            ) else {
+                break;
+            };
+            let open_idx = open_stack[stack_pos];
+            // Abaikan opener di dalam rentang agar pasangan yang tidak tuntas tidak menyilang.
+            open_stack.truncate(stack_pos + 1);
+
+            let used = match tokens[open_idx] {
+                InlineToken::Delim { len: open_len, .. } => open_len.min(close_len),
+                InlineToken::Text(_) => unreachable!(),
+            };
+            if let InlineToken::Delim { len, raw, .. } = &mut tokens[open_idx] {
+                *len -= used;
+                raw.truncate(*len);
+                if *len == 0 {
+                    open_stack.pop();
+                }
+            }
+            if let InlineToken::Delim { len, raw, .. } = &mut tokens[i] {
+                *len -= used;
+                raw.truncate(*len);
+            }
+        }
+
+        if let InlineToken::Delim {
+            len,
+            can_open: true,
+            ..
+        } = tokens[i]
+        {
+            if len > 0 {
+                open_stack.push(i);
+            }
+        }
+    }
+}
+
+fn clean_discord_inline(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let has_http_link = line.contains("](http://") || line.contains("](https://");
+    let mut failed_tick_mask = 0u64;
+    let mut tokens: Vec<InlineToken> = Vec::new();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+
+        if b == b'\\' {
+            if bytes
+                .get(i + 1)
+                .is_some_and(|next| b"#*_~|`>[]".contains(next))
+            {
+                push_inline_char(&mut tokens, bytes[i + 1] as char);
+                i += 2;
+            } else {
+                push_inline_char(&mut tokens, '\\');
+                i += 1;
+            }
+            continue;
+        }
+
+        if b == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let tick_len = i - start;
+            let mask_bit = if tick_len <= 64 {
+                1u64 << (tick_len - 1)
+            } else {
+                0
+            };
+            if (failed_tick_mask & mask_bit) == 0 {
+                if let Some((close_start, close_end)) = find_closing_backticks(line, i, tick_len) {
+                    let inner = &line[i..close_start];
+                    let trimmed = if inner.len() >= 2
+                        && inner.starts_with(' ')
+                        && inner.ends_with(' ')
+                        && inner.bytes().any(|c| c != b' ')
+                    {
+                        &inner[1..inner.len() - 1]
+                    } else {
+                        inner
+                    };
+                    push_inline_text(&mut tokens, trimmed);
+                    i = close_end;
+                    continue;
+                }
+                failed_tick_mask |= mask_bit;
+            }
+            push_inline_text(&mut tokens, &line[start..i]);
+            continue;
+        }
+
+        if b == b'<' {
+            if let Some((consumed, name)) = parse_discord_custom_emoji(&line[i..]) {
+                push_inline_char(&mut tokens, ':');
+                push_inline_text(&mut tokens, name);
+                push_inline_char(&mut tokens, ':');
+                i += consumed;
+                continue;
+            }
+            if let Some((consumed, url)) = parse_discord_autolink(&line[i..]) {
+                push_inline_text(&mut tokens, url);
+                i += consumed;
+                continue;
+            }
+            push_inline_char(&mut tokens, '<');
+            i += 1;
+            continue;
+        }
+
+        if b == b'[' && has_http_link {
+            if let Some((consumed, label)) = parse_markdown_link(&line[i..]) {
+                push_inline_text(&mut tokens, &clean_discord_inline(label));
+                i += consumed;
+                continue;
+            }
+            push_inline_char(&mut tokens, '[');
+            i += 1;
+            continue;
+        }
+
+        if matches!(b, b'*' | b'_' | b'~' | b'|') {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b {
+                i += 1;
+            }
+            let len = i - start;
+            let delim = match (b, len) {
+                (b'*', 1..=3) => Some(DelimKind::Star),
+                (b'_', 2) => Some(DelimKind::Underline),
+                (b'~', 2) => Some(DelimKind::Strike),
+                (b'|', 2) => Some(DelimKind::Spoiler),
+                _ => None,
+            };
+            if let Some(kind) = delim {
+                let prev_char = line[..start].chars().next_back();
+                let next_char = line[i..].chars().next();
+                let intraword_single_star = kind == DelimKind::Star
+                    && len == 1
+                    && prev_char.is_some_and(char::is_alphanumeric)
+                    && next_char.is_some_and(char::is_alphanumeric);
+                let can_open =
+                    !intraword_single_star && next_char.is_some_and(|c| !c.is_whitespace());
+                let can_close =
+                    !intraword_single_star && prev_char.is_some_and(|c| !c.is_whitespace());
+                tokens.push(InlineToken::Delim {
+                    kind,
+                    len,
+                    can_open,
+                    can_close,
+                    raw: line[start..i].to_string(),
+                });
+            } else {
+                push_inline_text(&mut tokens, &line[start..i]);
+            }
+            continue;
+        }
+
+        let ch = line[i..].chars().next().expect("valid utf-8 boundary");
+        push_inline_char(&mut tokens, ch);
+        i += ch.len_utf8();
+    }
+
+    match_inline_delims(&mut tokens);
+
+    let mut out = String::with_capacity(line.len());
+    for token in tokens {
+        match token {
+            InlineToken::Text(s) => out.push_str(&s),
+            InlineToken::Delim { raw, .. } => out.push_str(&raw),
+        }
+    }
+    out
 }
 
 /// Nama aplikasi yang rapi dari `PrimaryId` dan `DisplayName` (bila tersedia).
@@ -815,7 +1342,8 @@ pub fn should_play_jarvis_sound(
 mod imp {
     use super::{
         accent_for_app, enqueue_chat_speech, format_chat_announcement, friendly_app_name,
-        is_chat_notification, parse_toast_xml, should_play_jarvis_sound, QueueEvent, QueuedBanner,
+        is_chat_notification, parse_toast_xml_for_app, should_play_jarvis_sound, QueueEvent,
+        QueuedBanner,
     };
     use crate::overlay::NotificationBanner;
     use crate::settings::SettingsStore;
@@ -990,7 +1518,9 @@ mod imp {
                 let en = s.language == "en";
                 for raw in toasts {
                     let app_name = friendly_app_name(&raw.primary_id, &raw.display_name);
-                    let Some(parsed) = parse_toast_xml(&raw.payload, &app_name) else {
+                    let Some(parsed) =
+                        parse_toast_xml_for_app(&raw.payload, &raw.primary_id, &app_name)
+                    else {
                         continue;
                     };
                     if let Some(speech) = (chat_read
@@ -1981,5 +2511,72 @@ mod tests {
             format_chat_announcement("WhatsApp", "Mama", "", false),
             Some("Pesan baru dari Mama di WhatsApp.".into())
         );
+    }
+
+    #[test]
+    fn cleans_discord_block_and_inline_markdown_while_preserving_literals() {
+        let xml = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>\u{2068}Alex (#announcements, Guild)\u{2069}</text>\
+            <text id=\"2\">\u{2068}# Release Update\u{2069}\r\n\
+            ## Details\r\n\
+            ### Highlights\r\n\
+            \u{2068}-# minor patch\u{2069}\r\n\
+            &gt; single quote\r\n\
+            &gt;&gt;&gt; multi quote\r\n\
+            ***bold italic*** **bold *inner*** *4 * 5* __under__ ~~strike~~ ||~~combo~~|| `foo_bar` ```inline```\r\n\
+            ```rust\r\n\
+            let x = 2 * 3;\r\n\
+            // # kept inside code\r\n\
+            ```\r\n\
+            Check <:pepega:123456789012345678> <a:party:987654321> [docs](https://example.com/a_(b)) &lt;https://discord.com&gt;\r\n\
+            Keep #general (#announcements) #1 C# foo_bar 2*3 + 4*5 2 * 3 **2*3** a || b &lt;tonight&gt;\r\n\
+            Escaped \\#tag \\*star\\* \\_u\\_ \\~t\\~ \\|p\\| \\`c\\` \\&gt;q \\[b\\]</text>\
+            </binding></visual><audio silent=\"true\"/></toast>";
+        let parsed = parse_toast_xml(xml, "Discord").unwrap();
+        assert_eq!(parsed.title, "Alex (#announcements, Guild)");
+        assert_eq!(
+            parsed.body,
+            concat!(
+                "Release Update Details Highlights minor patch single quote multi quote ",
+                "bold italic bold inner 4 * 5 under strike combo foo_bar inline ",
+                "let x = 2 * 3; // # kept inside code ",
+                "Check :pepega: :party: docs https://discord.com ",
+                "Keep #general (#announcements) #1 C# foo_bar 2*3 + 4*5 2 * 3 2*3 a || b <tonight> ",
+                "Escaped #tag *star* _u_ ~t~ |p| `c` >q [b]"
+            )
+        );
+        let short_xml = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>\u{2068}Alex (#raid)\u{2069}</text>\
+            <text>\u{2068}# Raid\r\n&gt; **Ready** &lt;:hype:123&gt; [guide](https://example.com)</text>\
+            </binding></visual></toast>";
+        let short_parsed = parse_toast_xml(short_xml, "Discord").unwrap();
+        assert_eq!(
+            format_chat_announcement("Discord", &short_parsed.title, &short_parsed.body, true),
+            Some("Message from Alex (#raid) on Discord: Raid Ready :hype: guide".into())
+        );
+    }
+
+    #[test]
+    fn discord_markdown_cleaner_handles_primary_id_and_skips_non_discord_apps() {
+        let md_xml = "<toast><visual><binding template=\"ToastGeneric\">\
+            <text>**Build** failed</text>\
+            <text># Summary\r\n&gt; Fix `foo_bar` in [PR #12](https://github.com/org/repo/pull/12) &lt;:ok:123&gt;</text>\
+            </binding></visual></toast>";
+
+        // Non-Discord apps (GitHub, VS Code, Terminal) tidak boleh diubah formatnya.
+        for app in ["GitHub", "VS Code", "Windows Terminal"] {
+            let parsed = parse_toast_xml(md_xml, app).unwrap();
+            assert_eq!(parsed.title, "**Build** failed");
+            assert_eq!(
+                parsed.body,
+                "# Summary > Fix `foo_bar` in [PR #12](https://github.com/org/repo/pull/12) <:ok:123>"
+            );
+        }
+
+        // Discord tetap terdeteksi lewat primary_id meskipun display_name berbeda.
+        let discord_by_id =
+            parse_toast_xml_for_app(md_xml, "com.squirrel.Discord.Discord", "Guild Chat").unwrap();
+        assert_eq!(discord_by_id.title, "Build failed");
+        assert_eq!(discord_by_id.body, "Summary Fix foo_bar in PR #12 :ok:");
     }
 }

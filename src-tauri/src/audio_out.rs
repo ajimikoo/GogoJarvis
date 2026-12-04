@@ -11,12 +11,12 @@ pub struct AudioDevice {
 #[cfg(windows)]
 mod imp {
     use super::AudioDevice;
-    use windows::core::{interface, GUID, HRESULT, PCWSTR};
+    use windows::core::{interface, Interface, GUID, HRESULT, PCWSTR};
     use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eCommunications, eConsole, eMultimedia, eRender, ERole, IMMDeviceEnumerator,
-        MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eCapture, eCommunications, eConsole, eMultimedia, eRender, ERole, IMMDeviceEnumerator,
+        IMMEndpoint, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
     use windows::Win32::System::Com::{
@@ -107,6 +107,47 @@ mod imp {
             let trimmed = s.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         }
+    }
+
+    pub fn mute_capture(record: impl FnOnce(&str) -> bool) -> Option<bool> {
+        with_com(|| unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eCapture, eCommunications)
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole))
+                .ok()?;
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            if volume.GetMute().ok()?.as_bool() {
+                return Some(false);
+            }
+            let raw = device.GetId().ok()?;
+            let id = raw.to_string().ok();
+            CoTaskMemFree(Some(raw.0.cast()));
+            if !record(&id?) {
+                return None;
+            }
+            volume.SetMute(true, std::ptr::null()).ok()?;
+            Some(true)
+        })
+    }
+
+    pub fn restore_capture(id: &str) -> Option<()> {
+        with_com(|| unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let wide: Vec<_> = id.encode_utf16().chain(Some(0)).collect();
+            let device = match enumerator.GetDevice(PCWSTR(wide.as_ptr())) {
+                Ok(device) => device,
+                Err(err) if err.code() == HRESULT(0x80070490_u32 as i32) => return Some(()),
+                Err(_) => return None,
+            };
+            if device.cast::<IMMEndpoint>().ok()?.GetDataFlow().ok()? != eCapture {
+                return None;
+            }
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            volume.SetMute(false, std::ptr::null()).ok()
+        })
     }
 
     pub fn list_render_devices() -> Vec<AudioDevice> {
@@ -206,6 +247,9 @@ mod imp {
         false
     }
 }
+
+#[cfg(windows)]
+pub use imp::{mute_capture, restore_capture};
 
 pub fn list_render_devices() -> Vec<AudioDevice> {
     imp::list_render_devices()

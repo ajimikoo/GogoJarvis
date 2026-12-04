@@ -27,12 +27,14 @@ mod hands;
 mod history;
 mod hotkey;
 mod hud;
+mod i18n;
 mod island;
 mod island_anim;
 #[cfg(windows)]
 mod island_view;
 mod lyrics;
 mod mascot;
+mod meeting;
 mod memory;
 mod mic_mute;
 mod misses;
@@ -97,6 +99,7 @@ pub fn run() {
             let store = settings::SettingsStore::load(&handle);
             let current = store.get();
             app.manage(store);
+            meeting::recover_mic();
 
             let muted = mic_mute::load(&data_dir().join(mic_mute::FILE_NAME)).unwrap_or_else(|e| {
                 log::warn!("Status bisu mikrofon tidak bisa dibaca: {e}");
@@ -167,6 +170,7 @@ pub fn run() {
             commands::talk_now,
             commands::get_mic_muted,
             commands::set_mic_muted,
+            meeting::set_system_mic_muted,
             commands::changelog,
             commands::list_microphones,
             commands::model_status,
@@ -216,6 +220,7 @@ pub fn run() {
             tauri::RunEvent::Exit => {
                 dock::shutdown();
                 notifications::shutdown();
+                meeting::shutdown();
             }
             _ => {}
         });

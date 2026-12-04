@@ -1,0 +1,75 @@
+name: Update Badges
+
+on:
+  release:
+    types: [published, edited, deleted]
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: update-badges
+  cancel-in-progress: true
+
+jobs:
+  downloads:
+    name: Hitung unduhan installer (.exe)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Hitung total unduhan .exe
+        id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          total=$(gh api "repos/${{ github.repository }}/releases" --paginate | node -e '
+            const fs = require("fs");
+            const releases = JSON.parse(fs.readFileSync(0, "utf8"));
+            let sum = 0;
+            for (const r of releases) {
+              for (const a of r.assets || []) {
+                if (typeof a.name === "string" && a.name.endsWith(".exe")) {
+                  sum += a.download_count || 0;
+                }
+              }
+            }
+            process.stdout.write(String(sum));
+          ')
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+          echo "Total unduhan .exe: $total"
+
+      - name: Perbarui Gist unduhan
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          GIST_ID: 37edce0e3f04df2294130ff28432df2f
+          TOTAL: ${{ steps.count.outputs.total }}
+        run: |
+          if [ -z "$GIST_TOKEN" ]; then
+            echo "::notice::Secret GIST_TOKEN belum diatur; lewati pembaruan Gist."
+            exit 0
+          fi
+          export GH_TOKEN="$GIST_TOKEN"
+          current=$(gh api "gists/$GIST_ID" --jq '.files["downloads.json"].content // ""' | node -e '
+            const fs = require("fs");
+            try {
+              const j = JSON.parse(fs.readFileSync(0, "utf8"));
+              process.stdout.write(String(j.message ?? ""));
+            } catch {}
+          ')
+          if [ "$current" = "$TOTAL" ]; then
+            echo "Jumlah unduhan tidak berubah ($TOTAL)."
+            exit 0
+          fi
+          tmp=$(mktemp -d)
+          node -e '
+            const fs = require("fs");
+            const payload = {
+              schemaVersion: 1,
+              label: "unduhan",
+              message: process.env.TOTAL,
+              color: "2563eb",
+            };
+            fs.writeFileSync(process.argv[1], JSON.stringify(payload) + "\n");
+          ' "$tmp/downloads.json"
+          gh gist edit "$GIST_ID" "$tmp/downloads.json"

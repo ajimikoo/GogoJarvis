@@ -123,6 +123,7 @@ pub fn init(dir: PathBuf) {
         );
         log::error!("{text}");
         append_crash(&text);
+        crate::meeting::recover_mic();
         default_hook(info);
     }));
 

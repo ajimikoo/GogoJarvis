@@ -3,3 +3,9 @@ src-tauri/target
 src-tauri/gen
 node_modules
 .DS_Store
+
+# Local Graphify knowledge graph & Antigravity workspace hooks/rules
+graphify-out/
+.agents/
+docs/superpowers/
+

@@ -46,8 +46,8 @@ jobs:
         run: |
           for f in ui/*/*.js scripts/*.js; do node --check "$f"; done
           node -e 'for (const f of ["package.json", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json"]) JSON.parse(require("fs").readFileSync(f, "utf8"));'
-      - name: Uji penomoran installer
-        run: node --test scripts/build-version.test.js
+      - name: Uji versi, terjemahan, dan warna
+        run: node --test scripts/*.test.js
 
   # Setelah merge ke main ada dua job Windows yang jalan paralel: "cek" (format, clippy, tes)
   # dan "installer" (build installer). Rilis baru terbit kalau keduanya hijau.

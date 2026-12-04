@@ -211,6 +211,12 @@ fn non_empty(path: &std::path::Path) -> bool {
 /// Cek apakah model terpasang dan tidak kosong. Untuk suara Piper, file `.onnx.json`
 /// di sebelahnya juga harus ada.
 pub fn is_installed(app: &AppHandle, key: &str) -> bool {
+    if key.starts_with("wake-")
+        && key != HEY_JARVIS_V2
+        && (!non_empty(&path(app, OWW_MEL.key)) || !non_empty(&path(app, OWW_EMBED.key)))
+    {
+        return false;
+    }
     let p = path(app, key);
     if !non_empty(&p) {
         return false;
@@ -310,6 +316,8 @@ struct Progress {
     total: Option<u64>,
     done: bool,
     error: Option<String>,
+    error_kind: Option<DownloadErrorKind>,
+    can_resume: bool,
 }
 
 /// Unduh model. Model wake word ikut mengunduh dua model dasar openWakeWord;
@@ -325,13 +333,15 @@ pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
     // Model v2 berdiri sendiri; hanya model openWakeWord yang butuh mel + embedding.
     if key.starts_with("wake-") && key != HEY_JARVIS_V2 {
         for base in [OWW_MEL, OWW_EMBED] {
-            if !path(&app, base.key).exists() {
+            let base_lock = key_lock(base.key);
+            let _base_guard = base_lock.lock().await;
+            if !is_installed(&app, base.key) {
                 download_one(app.clone(), base.key.to_string()).await?;
             }
         }
     }
     if key.starts_with("voice-") {
-        if !path(&app, PIPER.key).exists() {
+        if !is_installed(&app, PIPER.key) {
             download_piper(app.clone()).await?;
         }
         let spec = spec(&key);
@@ -418,9 +428,11 @@ async fn fetch(
 ) -> Result<(), String> {
     const ATTEMPTS: u32 = 3;
     let spec = spec(key);
+    let language = app.state::<crate::settings::SettingsStore>().get().language;
     let target = target.to_path_buf();
     let part = target.with_extension("part");
-    let emit = |downloaded: u64, total: Option<u64>, done: bool, error: Option<String>| {
+    let emit = |downloaded: u64, total: Option<u64>, done: bool, error: Option<Fetch>| {
+        let failed = error.is_some();
         let _ = app.emit(
             PROGRESS_EVENT,
             Progress {
@@ -428,13 +440,15 @@ async fn fetch(
                 downloaded,
                 total,
                 done,
-                error: error.clone(),
+                error: error.as_ref().map(|e| e.message.clone()),
+                error_kind: error.as_ref().map(|e| e.kind),
+                can_resume: error.as_ref().is_some_and(Fetch::can_resume),
             },
         );
         let island_on = app
             .try_state::<crate::settings::SettingsStore>()
             .is_some_and(|st| st.get().island_enabled);
-        if done || error.is_some() || !island_on {
+        if done || failed || !island_on {
             crate::overlay::set_download(None);
         } else {
             let percent = total
@@ -458,13 +472,10 @@ async fn fetch(
             Ok(downloaded) => {
                 if let Some((expected_size, expected_sha)) = expected {
                     if downloaded != expected_size {
-                        break Err((
-                            format!(
+                        break Err(Fetch::new(DownloadErrorKind::Checksum, format!(
                                 "Ukuran berkas {} tidak sesuai ({downloaded} != {expected_size} byte), kemungkinan unduhan korup.",
                                 spec.file
-                            ),
-                            false,
-                        ));
+                            )));
                     }
                     let verify_path = part.clone();
                     let verify_res = tokio::task::spawn_blocking(move || sha256_file(&verify_path))
@@ -474,52 +485,114 @@ async fn fetch(
                     match verify_res {
                         Ok(actual_sha) if actual_sha == expected_sha => {}
                         Ok(_) => {
-                            break Err((
-                                format!(
+                            break Err(Fetch::new(DownloadErrorKind::Checksum, format!(
                                     "Checksum SHA-256 {} tidak cocok, unduhan korup atau dimodifikasi.",
                                     spec.file
-                                ),
-                                false,
-                            ));
+                                )));
                         }
                         Err(e) => {
-                            break Err((
-                                format!("Gagal memverifikasi SHA-256 {}: {e}", spec.file),
-                                false,
-                            ));
+                            break Err(Fetch::fatal(format!(
+                                "Gagal memverifikasi SHA-256 {}: {e}",
+                                spec.file
+                            )));
                         }
                     }
                 }
                 if let Err(e) = tokio::fs::rename(&part, &target).await {
-                    break Err((format!("File model tidak bisa disimpan: {e}"), false));
+                    break Err(Fetch::io(e));
                 }
                 emit(downloaded, Some(downloaded), true, None);
                 break Ok(());
             }
-            Err(Fetch::Retry(e)) if attempt < ATTEMPTS => {
-                log::warn!("unduh {key}: {e}; mencoba lagi ({attempt}/{ATTEMPTS})");
+            Err(e) if e.retry_automatically() && attempt < ATTEMPTS => {
+                log::warn!(
+                    "unduh {key}: {}; mencoba lagi ({attempt}/{ATTEMPTS})",
+                    e.message
+                );
                 tokio::time::sleep(std::time::Duration::from_secs(2 * attempt as u64)).await;
             }
             // Sisa unduhan disimpan supaya "Coba lagi" bisa melanjutkan.
-            Err(Fetch::Retry(e)) => break Err((e, true)),
-            Err(Fetch::Fatal(e)) => break Err((e, false)),
+            Err(e) => break Err(e),
         }
     };
 
-    result.map_err(|(e, resumable)| {
-        log::warn!("unduh {key}: {e}");
-        if !resumable {
+    result.map_err(|mut e| {
+        log::warn!("unduh {key}: {}", e.message);
+        if !e.can_resume() {
             let _ = std::fs::remove_file(&part);
         }
-        emit(0, None, true, Some(e.clone()));
-        e
+        let retained = std::fs::metadata(&part).map_or(0, |m| m.len());
+        e.message = match e.kind {
+            DownloadErrorKind::Offline => {
+                crate::i18n::fill(&language, "download_offline", "{detail}", &e.message)
+            }
+            DownloadErrorKind::DiskFull => {
+                crate::i18n::fill(&language, "download_io", "{detail}", &e.message)
+            }
+            DownloadErrorKind::Interrupted => {
+                crate::i18n::fill(&language, "download_interrupted", "{detail}", &e.message)
+            }
+            _ => e.message,
+        };
+        let message = e.message.clone();
+        emit(retained, expected.map(|(size, _)| size), true, Some(e));
+        message
     })
 }
 
-enum Fetch {
-    /// Koneksi putus atau server sibuk: boleh dicoba lagi (dilanjutkan).
-    Retry(String),
-    Fatal(String),
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DownloadErrorKind {
+    Offline,
+    DiskFull,
+    Checksum,
+    Interrupted,
+    Other,
+}
+
+struct Fetch {
+    kind: DownloadErrorKind,
+    message: String,
+}
+
+fn is_disk_full(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(39 | 112))
+    }
+    #[cfg(not(windows))]
+    {
+        error.raw_os_error() == Some(28)
+    }
+}
+
+impl Fetch {
+    fn new(kind: DownloadErrorKind, message: String) -> Self {
+        Self { kind, message }
+    }
+    fn fatal(message: String) -> Self {
+        Self::new(DownloadErrorKind::Other, message)
+    }
+    fn retry(message: String) -> Self {
+        Self::new(DownloadErrorKind::Interrupted, message)
+    }
+    fn io(error: std::io::Error) -> Self {
+        let kind = if is_disk_full(&error) {
+            DownloadErrorKind::DiskFull
+        } else {
+            DownloadErrorKind::Other
+        };
+        Self::new(kind, error.to_string())
+    }
+    fn retry_automatically(&self) -> bool {
+        matches!(
+            self.kind,
+            DownloadErrorKind::Offline | DownloadErrorKind::Interrupted
+        )
+    }
+    fn can_resume(&self) -> bool {
+        self.retry_automatically() || self.kind == DownloadErrorKind::DiskFull
+    }
 }
 
 async fn fetch_once(
@@ -527,13 +600,11 @@ async fn fetch_once(
     spec: &ModelSpec,
     part: &std::path::Path,
     expected_len: Option<u64>,
-    emit: &impl Fn(u64, Option<u64>, bool, Option<String>),
+    emit: &impl Fn(u64, Option<u64>, bool, Option<Fetch>),
 ) -> Result<u64, Fetch> {
     use std::time::{Duration, Instant};
     if let Some(dir) = part.parent() {
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| Fetch::Fatal(format!("Folder model tidak bisa dibuat: {e}")))?;
+        tokio::fs::create_dir_all(dir).await.map_err(Fetch::io)?;
     }
     let raw_have = tokio::fs::metadata(part)
         .await
@@ -548,32 +619,35 @@ async fn fetch_once(
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
         .build()
-        .map_err(|e| Fetch::Fatal(e.to_string()))?;
+        .map_err(|e| Fetch::fatal(e.to_string()))?;
     let mut req = client.get(from);
     if have > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| Fetch::Retry(format!("Unduhan gagal, periksa koneksi internet: {e}")))?;
+    let resp = req.send().await.map_err(|e| {
+        if e.is_connect() {
+            Fetch::new(DownloadErrorKind::Offline, e.to_string())
+        } else {
+            Fetch::retry(format!("Unduhan gagal: {e}"))
+        }
+    })?;
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("wake-") {
-        return Err(Fetch::Fatal(format!(
+        return Err(Fetch::fatal(format!(
             "Model wake word tidak ditemukan di server ({}). Coba pilih prefix lain.",
             spec.file
         )));
     }
     if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("voice-") {
-        return Err(Fetch::Fatal(
+        return Err(Fetch::fatal(
             "Suara ini tidak ditemukan di server Piper. Coba pilih suara lain.".into(),
         ));
     }
     if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err(Fetch::Retry(format!("Server sibuk ({status})")));
+        return Err(Fetch::retry(format!("Server sibuk ({status})")));
     }
     if !status.is_success() {
-        return Err(Fetch::Fatal(format!("Unduhan gagal ({status})")));
+        return Err(Fetch::fatal(format!("Unduhan gagal ({status})")));
     }
     // 206 = server melanjutkan dari byte `have`; 200 = mulai dari awal.
     let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -586,28 +660,24 @@ async fn fetch_once(
         .truncate(!resumed)
         .open(part)
         .await
-        .map_err(|e| Fetch::Fatal(format!("File model tidak bisa ditulis: {e}")))?;
+        .map_err(Fetch::io)?;
     let mut stream = resp.bytes_stream();
     let mut downloaded = start;
     let mut last_emit = Instant::now();
     emit(downloaded, total, false, None);
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| Fetch::Retry(format!("Unduhan terputus: {e}")))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| Fetch::Fatal(format!("File model tidak bisa ditulis: {e}")))?;
+        let chunk = chunk.map_err(|e| Fetch::retry(e.to_string()))?;
+        file.write_all(&chunk).await.map_err(Fetch::io)?;
         downloaded += chunk.len() as u64;
         if last_emit.elapsed() >= Duration::from_millis(200) {
             last_emit = Instant::now();
             emit(downloaded, total, false, None);
         }
     }
-    file.flush()
-        .await
-        .map_err(|e| Fetch::Fatal(e.to_string()))?;
+    file.flush().await.map_err(Fetch::io)?;
     if let Some(t) = total {
         if downloaded < t {
-            return Err(Fetch::Retry("Unduhan terputus sebelum selesai".into()));
+            return Err(Fetch::retry("Unduhan terputus sebelum selesai".into()));
         }
     }
     Ok(downloaded)
@@ -756,6 +826,19 @@ fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_recovery_preserves_only_resumable_parts() {
+        let no_space = std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 });
+        let disk = Fetch::io(no_space);
+        assert_eq!(disk.kind, DownloadErrorKind::DiskFull);
+        assert!(disk.can_resume());
+        assert!(!disk.retry_automatically());
+        let offline = Fetch::new(DownloadErrorKind::Offline, String::new());
+        assert!(offline.can_resume() && offline.retry_automatically());
+        let corrupt = Fetch::new(DownloadErrorKind::Checksum, String::new());
+        assert!(!corrupt.can_resume() && !corrupt.retry_automatically());
+    }
 
     #[test]
     fn prebuilt_wake_words() {

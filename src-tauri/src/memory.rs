@@ -29,6 +29,8 @@ pub struct Fact {
 struct Store {
     path: Option<PathBuf>,
     facts: Vec<Fact>,
+    generation: u64,
+    enabled: bool,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -37,6 +39,8 @@ fn store() -> &'static Mutex<Store> {
         Mutex::new(Store {
             path: None,
             facts: Vec::new(),
+            generation: 0,
+            enabled: true,
         })
     })
 }
@@ -137,12 +141,14 @@ pub fn list() -> Vec<Fact> {
 
 pub fn clear() {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    s.generation = s.generation.wrapping_add(1);
     s.facts.clear();
     save(&s);
 }
 
 pub fn delete(index: usize) {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    s.generation = s.generation.wrapping_add(1);
     if index < s.facts.len() {
         s.facts.remove(index);
         save(&s);
@@ -215,15 +221,34 @@ pub fn worth_extracting(text: &str) -> bool {
     CUES.iter().any(|c| t.contains(c))
 }
 
+/// Invalidasi pekerjaan ekstraksi lama ketika fitur memori diubah.
+pub fn configure(enabled: bool) {
+    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    if s.enabled != enabled {
+        s.enabled = enabled;
+        s.generation = s.generation.wrapping_add(1);
+    }
+}
+
+pub fn extraction_generation() -> u64 {
+    store().lock().unwrap_or_else(|e| e.into_inner()).generation
+}
+
 /// Ambil fakta dari ucapan pengguna lewat AI, di latar belakang (tidak menahan jawaban).
-pub fn extract_in_background(text: &str, settings: &Settings) {
+pub fn extract_in_background(text: &str, settings: &Settings, generation: u64) {
     if !settings.memory_enabled || !worth_extracting(text) {
         return;
     }
     let text = text.to_string();
     let settings = settings.clone();
     std::thread::spawn(move || {
-        let known: Vec<String> = list().into_iter().map(|f| f.text).collect();
+        let known: Vec<String> = {
+            let s = store().lock().unwrap_or_else(|e| e.into_inner());
+            if !s.enabled || s.generation != generation {
+                return;
+            }
+            s.facts.iter().map(|f| f.text.clone()).collect()
+        };
         let messages = vec![
             json!({"role": "system", "content":
                 "Tugasmu mengambil fakta pribadi yang layak diingat jangka panjang dari ucapan \
@@ -238,10 +263,16 @@ pub fn extract_in_background(text: &str, settings: &Settings) {
         ];
         match tauri::async_runtime::block_on(crate::brain::chat(&settings, messages, false)) {
             Ok(reply) => {
+                let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+                if !s.enabled || s.generation != generation {
+                    return;
+                }
+                let mut changed = false;
                 for fact in parse_facts(&reply.text) {
-                    if remember(&fact).is_some() {
-                        log::info!("memori: fakta disimpan");
-                    }
+                    changed |= add_to(&mut s.facts, &fact);
+                }
+                if changed {
+                    save(&s);
                 }
             }
             Err(e) => log::warn!("memori: ekstraksi gagal: {e}"),

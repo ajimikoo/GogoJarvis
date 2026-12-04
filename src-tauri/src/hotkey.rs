@@ -26,10 +26,12 @@ pub fn register(app: &AppHandle, text: &str) -> Result<(), String> {
         .map_err(|e| format!("Pintasan \"{text}\" sudah dipakai aplikasi lain: {e}"))
 }
 
-pub fn replace(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
-    register(app, new)?;
-    if let Ok(old) = parse(old) {
-        let _ = app.global_shortcut().unregister(old);
-    }
-    Ok(())
+pub fn same(a: &str, b: &str) -> bool {
+    a == b || matches!((parse(a), parse(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+pub fn unregister(app: &AppHandle, text: &str) -> Result<(), String> {
+    app.global_shortcut()
+        .unregister(parse(text)?)
+        .map_err(|e| e.to_string())
 }

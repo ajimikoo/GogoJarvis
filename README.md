@@ -4,10 +4,11 @@
 
 <p>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=2563eb&labelColor=111317&label=rilis"></a>
-  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&color=2563eb&labelColor=111317&label=unduhan"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/ajimikoo/37edce0e3f04df2294130ff28432df2f/raw/downloads.json&style=flat-square&color=2563eb&labelColor=111317&label=unduhan"></a>
+  <a href="https://github.com/ajimikoo/GogoJarvis/actions/workflows/ci.yml"><img alt="Status build CI" src="https://img.shields.io/github/actions/workflow/status/ajimikoo/GogoJarvis/ci.yml?branch=main&style=flat-square&labelColor=111317&label=build"></a>
   <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/github/license/ajimikoo/GogoJarvis?style=flat-square&color=1d4ed8&labelColor=111317&label=lisensi"></a>
-  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-ede7db?style=flat-square&labelColor=111317&logo=windows&logoColor=ede7db">
-  <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-ede7db?style=flat-square&labelColor=111317&logo=tauri&logoColor=60a5fa">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1e293b?style=flat-square&labelColor=111317&logo=windows&logoColor=60a5fa">
+  <img alt="Rust + Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-1e293b?style=flat-square&labelColor=111317&logo=tauri&logoColor=60a5fa">
 </p>
 
 **Bilang "Hey Jarvis", ucapkan perintah, selesai.**<br>
@@ -17,16 +18,6 @@ lalu membalas dengan suara lewat pulau kecil di tepi atas layar.
 <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Unduh untuk Windows" src="https://img.shields.io/badge/Unduh_untuk_Windows-0078d4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoMTEuNHYxMS40SDB6TTEyLjYgMEgyNHYxMS40SDEyLjZ6TTAgMTIuNmgxMS40VjI0SDB6TTEyLjYgMTIuNkgyNFYyNEgxMi42eiIvPjwvc3ZnPg%3D%3D"></a>
 
 <sub>Gratis · Open source · Tanpa akun · Tanpa admin</sub>
-
-<img src="docs/assets/preview-1-jawab.png" alt="Dynamic Island GogoJarvis: kartu jawaban muncul di tepi atas layar" width="100%">
-
-<img src="docs/assets/preview-2-dengar.png" alt="Pulau saat siap, mendengarkan, dan menunggu jawaban" width="100%">
-
-<img src="docs/assets/preview-3-musik.png" alt="Musik ringkas dan pemutar di pulau" width="100%">
-
-<img src="docs/assets/preview-4-info.png" alt="Notifikasi, volume, dan timer di pulau" width="100%">
-
-<img src="docs/assets/preview-5-gaya.png" alt="Gaya Notch dan Capsule, serta garis tipis saat layar penuh" width="100%">
 
 </div>
 

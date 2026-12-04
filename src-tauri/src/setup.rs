@@ -40,14 +40,32 @@ pub struct Progress {
 
 /// Model yang belum ada di PC ini, sesuai pengaturan sekarang.
 pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
+    plan_models(
+        s,
+        |key| models::is_installed(app, key),
+        || {
+            let locale = crate::voice::locale(&s.voice);
+            crate::voice::prefers_windows(&s.tts, locale)
+                && crate::winvoice::voice_name(locale).is_some()
+        },
+    )
+}
+
+fn plan_models(
+    s: &Settings,
+    have: impl Fn(&str) -> bool,
+    windows_voice: impl FnOnce() -> bool,
+) -> Vec<Item> {
+    if !s.jarvis_enabled {
+        return Vec::new();
+    }
     let mut items = Vec::new();
-    let have = |key: &str| models::path(app, key).exists();
     let whisper = models::spec(&s.whisper_model);
     // Mode cloud tidak butuh model Whisper sama sekali.
     if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
         items.push(Item {
             key: whisper.key.into(),
-            label: format!("Pengenalan suara ({})", whisper.key),
+            label: crate::i18n::fill(&s.language, "setup_voice_model", "{model}", whisper.key),
             approx_mb: whisper.approx_mb,
             optional: false,
         });
@@ -56,7 +74,7 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
     if !have(&wake) {
         items.push(Item {
             key: wake,
-            label: format!("Wake word “{}”", s.prefix),
+            label: crate::i18n::fill(&s.language, "setup_wake", "{prefix}", &s.prefix),
             approx_mb: 3,
             optional: true,
         });
@@ -64,16 +82,12 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
     if !have(models::SILERO.key) {
         items.push(Item {
             key: models::SILERO.key.into(),
-            label: "Deteksi suara (Silero VAD)".into(),
+            label: crate::i18n::text(&s.language, "setup_vad").into(),
             approx_mb: models::SILERO.approx_mb,
             optional: true,
         });
     }
-    // Suara Windows (Andika) dipakai untuk Bahasa Indonesia: Piper tidak perlu diunduh.
-    let loc = crate::voice::locale(&s.voice);
-    let windows_voice =
-        crate::voice::prefers_windows(&s.tts, loc) && crate::winvoice::voice_name(loc).is_some();
-    if !windows_voice && (!have(models::PIPER.key) || !have(&s.voice)) {
+    if s.voice_enabled && !windows_voice() && (!have(models::PIPER.key) || !have(&s.voice)) {
         let voice = models::spec(&s.voice);
         let engine = if have(models::PIPER.key) {
             0
@@ -82,7 +96,7 @@ pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
         };
         items.push(Item {
             key: voice.key.into(),
-            label: "Suara GogoJarvis (Piper)".into(),
+            label: crate::i18n::text(&s.language, "setup_piper").into(),
             approx_mb: voice.approx_mb + engine,
             optional: false,
         });
@@ -111,6 +125,9 @@ pub fn start(app: &AppHandle) {
             ..Default::default()
         };
         for (i, item) in items.iter().enumerate() {
+            if !app.state::<SettingsStore>().get().jarvis_enabled {
+                break;
+            }
             p.step = i + 1;
             p.label = item.label.clone();
             p.key = item.key.clone();
@@ -134,6 +151,9 @@ pub fn start(app: &AppHandle) {
 /// Saat Jarvis mulai, unduh model yang belum ada (pertama kali jalan, atau setelah pembaruan).
 pub fn first_run(app: &AppHandle) {
     let mut s = app.state::<SettingsStore>().get();
+    if !s.jarvis_enabled {
+        return;
+    }
     // Prefix lama yang bukan dari daftar model siap pakai (mis. "Friday") tidak punya model
     // wake word, jadi pindah ke "Hey Jarvis".
     let wake = models::wake_key(&s.prefix);
@@ -154,5 +174,24 @@ pub fn first_run(app: &AppHandle) {
         .any(|i| !i.optional || models::is_prebuilt_wake(&i.key) || i.key == models::SILERO.key)
     {
         start(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_jarvis_does_not_inspect_or_schedule_models() {
+        let settings = Settings {
+            jarvis_enabled: false,
+            ..Settings::default()
+        };
+        assert!(plan_models(
+            &settings,
+            |_| panic!("disabled setup inspected a model"),
+            || panic!("disabled setup queried Windows speech")
+        )
+        .is_empty());
     }
 }
