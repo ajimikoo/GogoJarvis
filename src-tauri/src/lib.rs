@@ -206,6 +206,7 @@ pub fn run() {
             commands::alarms_list,
             commands::alarm_add,
             commands::alarm_cancel,
+            commands::dock_import_taskbar_pins,
             island::media_control,
         ])
         .build(tauri::generate_context!())

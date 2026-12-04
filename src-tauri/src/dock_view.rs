@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Error, Interface, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
     D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
@@ -32,8 +32,9 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
-    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    CreateRectRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+    MonitorFromPoint, SetWindowRgn, HDC, HMONITOR, MONITORINFO, MONITORINFOF_PRIMARY,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -48,11 +49,13 @@ use crate::dock_anim::{
     ICONS_CANVAS_H_DIP,
 };
 use crate::island::Artwork;
+use crate::settings::{DockGlass, DockVisibility, IslandMonitor};
 
 const WM_WAKE: u32 = WM_APP + 1;
 const FONT: PCWSTR = w!("Segoe UI");
 const OVERLAP_POLL_MS: u64 = 220;
 const ZORDER_SYNC_MS: u64 = 1500;
+const MONITOR_POLL_MS: u64 = 250;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 static ICONS_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
@@ -132,13 +135,14 @@ struct Margins {
 }
 
 const WCA_ACCENT_POLICY: u32 = 19;
+const ACCENT_DISABLED: u32 = 0;
 const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
 const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
-fn enable_live_blur(hwnd: HWND) {
+fn enable_dwm_frame(hwnd: HWND) {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
-    // SAFETY: memuat prosedur standar DWM/User32 bila tersedia pada versi Windows ini.
+    // SAFETY: memperluas frame kaca DWM ke seluruh area klien jendela backdrop sekali saat dibuat.
     unsafe {
         let dwm = LoadLibraryW(w!("dwmapi.dll").as_ptr());
         if !dwm.is_null() {
@@ -154,37 +158,77 @@ fn enable_live_blur(hwnd: HWND) {
                 let _ = f(hwnd.0, &margins);
             }
         }
+    }
+}
 
+fn apply_backdrop_style(hwnd: HWND, glass: DockGlass, opacity: u8, blur: u8) {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    // SAFETY: memperbarui komposisi blur Windows (`SetWindowCompositionAttribute`) sesuai pengaturan GogoDock.
+    unsafe {
         let user32 = LoadLibraryW(w!("user32.dll").as_ptr());
-        if !user32.is_null() {
-            if let Some(p) = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr()) {
-                type SetWcaFn =
-                    unsafe extern "system" fn(*mut c_void, *mut WindowCompositionAttribData) -> i32;
-                let set_wca =
-                    std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWcaFn>(p);
-                let mut policy = AccentPolicy {
-                    accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
-                    accent_flags: 2,
-                    // AABBGGRR: kaca cair terang ~80% buram lembut ala macOS terang.
-                    gradient_color: 0xCCF5F3F0,
-                    animation_id: 0,
-                };
-                let mut data = WindowCompositionAttribData {
-                    attrib: WCA_ACCENT_POLICY,
-                    pv_data: (&mut policy as *mut AccentPolicy).cast(),
-                    cb_data: std::mem::size_of::<AccentPolicy>(),
-                };
-                if set_wca(hwnd.0, &mut data) == 0 {
-                    let mut fallback = AccentPolicy {
-                        accent_state: ACCENT_ENABLE_BLURBEHIND,
-                        accent_flags: 0,
-                        gradient_color: 0,
-                        animation_id: 0,
-                    };
-                    data.pv_data = (&mut fallback as *mut AccentPolicy).cast();
-                    let _ = set_wca(hwnd.0, &mut data);
-                }
+        if user32.is_null() {
+            return;
+        }
+        let Some(p) = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr()) else {
+            return;
+        };
+        type SetWcaFn =
+            unsafe extern "system" fn(*mut c_void, *mut WindowCompositionAttribData) -> i32;
+        let set_wca = std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWcaFn>(p);
+
+        let opacity_f = (opacity as f32).clamp(25.0, 95.0);
+        let blur_f = (blur as f32).clamp(0.0, 100.0);
+
+        let mut policy = if glass == DockGlass::Solid || blur == 0 {
+            AccentPolicy {
+                accent_state: ACCENT_DISABLED,
+                accent_flags: 0,
+                gradient_color: 0,
+                animation_id: 0,
             }
+        } else if glass == DockGlass::Acrylic && blur < 30 {
+            AccentPolicy {
+                accent_state: ACCENT_ENABLE_BLURBEHIND,
+                accent_flags: 0,
+                gradient_color: 0,
+                animation_id: 0,
+            }
+        } else {
+            let effective = if glass == DockGlass::Liquid {
+                (opacity_f * 0.78 + blur_f * 0.22).clamp(24.0, 95.0)
+            } else {
+                opacity_f
+            };
+            let alpha_byte = ((effective / 100.0) * 255.0).round() as u32;
+            let tint = match glass {
+                DockGlass::Liquid => 0x00F0_F3F5,
+                DockGlass::Acrylic => 0x00F7_F2EE,
+                DockGlass::Solid => 0,
+            };
+            AccentPolicy {
+                accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                accent_flags: 2,
+                gradient_color: (alpha_byte << 24) | tint,
+                animation_id: 0,
+            }
+        };
+
+        let mut data = WindowCompositionAttribData {
+            attrib: WCA_ACCENT_POLICY,
+            pv_data: (&mut policy as *mut AccentPolicy).cast(),
+            cb_data: std::mem::size_of::<AccentPolicy>(),
+        };
+        if set_wca(hwnd.0, &mut data) == 0 && policy.accent_state == ACCENT_ENABLE_ACRYLICBLURBEHIND
+        {
+            let mut fallback = AccentPolicy {
+                accent_state: ACCENT_ENABLE_BLURBEHIND,
+                accent_flags: 0,
+                gradient_color: 0,
+                animation_id: 0,
+            };
+            data.pv_data = (&mut fallback as *mut AccentPolicy).cast();
+            let _ = set_wca(hwnd.0, &mut data);
         }
     }
 }
@@ -486,12 +530,13 @@ unsafe fn bind_swapchain_target(
 
 // ------------------------------------------------ State Tampilan Dock
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct MonitorRect {
     left: i32,
     top: i32,
     right: i32,
     bottom: i32,
+    work_bottom: i32,
     dpi: u32,
 }
 
@@ -511,12 +556,75 @@ impl MonitorRect {
     fn height_dip(self) -> f32 {
         ((self.bottom - self.top).max(240)) as f32 / self.scale()
     }
+
+    fn anchor_bottom(self, hide_taskbar: bool) -> i32 {
+        if hide_taskbar {
+            self.bottom
+        } else {
+            self.work_bottom
+        }
+    }
 }
 
-fn primary_monitor(hwnd: HWND) -> MonitorRect {
-    // SAFETY: membaca info monitor utama dan DPI jendela.
+fn resolve_monitor_handle(choice: IslandMonitor) -> HMONITOR {
+    // SAFETY: hanya membaca handle monitor Windows via MonitorFromPoint / EnumDisplayMonitors.
     unsafe {
-        let hmon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        match choice {
+            IslandMonitor::Primary => primary,
+            IslandMonitor::FollowCursor => {
+                let mut pt = POINT::default();
+                if GetCursorPos(&mut pt).is_ok() {
+                    MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+                } else {
+                    primary
+                }
+            }
+            IslandMonitor::Secondary => {
+                struct Pick {
+                    primary: HMONITOR,
+                    found: Option<HMONITOR>,
+                }
+                unsafe extern "system" fn cb(
+                    hmon: HMONITOR,
+                    _hdc: HDC,
+                    _rc: *mut RECT,
+                    data: LPARAM,
+                ) -> windows::core::BOOL {
+                    let pick = unsafe { &mut *(data.0 as *mut Pick) };
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if unsafe { GetMonitorInfoW(hmon, &mut info).as_bool() }
+                        && (info.dwFlags & MONITORINFOF_PRIMARY) == 0
+                        && hmon != pick.primary
+                    {
+                        pick.found = Some(hmon);
+                        return windows::core::BOOL(0);
+                    }
+                    windows::core::BOOL(1)
+                }
+                let mut pick = Pick {
+                    primary,
+                    found: None,
+                };
+                let _ = EnumDisplayMonitors(
+                    None,
+                    None,
+                    Some(cb),
+                    LPARAM(&mut pick as *mut Pick as isize),
+                );
+                pick.found.unwrap_or(primary)
+            }
+        }
+    }
+}
+
+fn resolve_monitor_rect(choice: IslandMonitor, hwnd: HWND) -> MonitorRect {
+    // SAFETY: membaca ukuran layar & work area monitor target serta DPI jendela.
+    unsafe {
+        let hmon = resolve_monitor_handle(choice);
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -528,6 +636,7 @@ fn primary_monitor(hwnd: HWND) -> MonitorRect {
             top: mi.rcMonitor.top,
             right: mi.rcMonitor.right,
             bottom: mi.rcMonitor.bottom,
+            work_bottom: mi.rcWork.bottom,
             dpi,
         }
     }
@@ -575,13 +684,17 @@ struct View {
     force_draw: bool,
     last_frame: Instant,
     frame_timer: FrameTimer,
+    applied_backdrop: Option<(DockGlass, u8, u8)>,
+    applied_monitor_choice: IslandMonitor,
+    applied_hide_taskbar: bool,
+    last_monitor_check: Instant,
 }
 
 impl View {
     fn new(icons_hwnd: HWND, backdrop_hwnd: HWND) -> Self {
         let now = Instant::now();
-        let mon = primary_monitor(icons_hwnd);
         let snapshot = dock::snapshot();
+        let mon = resolve_monitor_rect(snapshot.config.monitor, icons_hwnd);
         let scales = vec![DockSmooth::new(1.0); snapshot.items.len()];
         let initial_slide = if snapshot.config.enabled { 1.0 } else { 0.0 };
         let empty_scales = vec![1.0; snapshot.items.len()];
@@ -600,6 +713,8 @@ impl View {
             &snapshot.divider_before,
             initial_slide,
         );
+        let applied_monitor_choice = snapshot.config.monitor;
+        let applied_hide_taskbar = snapshot.config.hide_taskbar;
         Self {
             icons_hwnd,
             backdrop_hwnd,
@@ -636,23 +751,30 @@ impl View {
             force_draw: true,
             last_frame: now,
             frame_timer: FrameTimer::new(),
+            applied_backdrop: None,
+            applied_monitor_choice,
+            applied_hide_taskbar,
+            last_monitor_check: now,
         }
     }
 
     fn sync_monitor_geometry(&mut self) {
-        let next = primary_monitor(self.icons_hwnd);
+        let choice = self.snapshot.config.monitor;
+        let hide_tb = self.snapshot.config.hide_taskbar;
+        let mut next = resolve_monitor_rect(choice, self.icons_hwnd);
         let scale = next.scale();
         let icons_h_px = (ICONS_CANVAS_H_DIP * scale).round() as i32;
         let back_h_px = (BACKDROP_CANVAS_H_DIP * scale).round() as i32;
         let w_px = next.width_px();
+        let anchor_bot = next.anchor_bottom(hide_tb);
 
-        // SAFETY: memposisikan kedua jendela sejajar di tepi bawah monitor utama tanpa mengambil fokus.
+        // SAFETY: memposisikan kedua jendela sejajar di sisi bawah monitor target tanpa mengambil fokus.
         unsafe {
             let _ = SetWindowPos(
                 self.backdrop_hwnd,
                 Some(self.icons_hwnd),
                 next.left,
-                next.bottom - back_h_px,
+                anchor_bot - back_h_px,
                 w_px,
                 back_h_px,
                 SWP_NOACTIVATE,
@@ -661,17 +783,48 @@ impl View {
                 self.icons_hwnd,
                 Some(HWND_TOPMOST),
                 next.left,
-                next.bottom - icons_h_px,
+                anchor_bot - icons_h_px,
                 w_px,
                 icons_h_px,
                 SWP_NOACTIVATE,
             );
+            next.dpi = GetDpiForWindow(self.icons_hwnd).max(96);
+        }
+
+        let new_scale = next.scale();
+        let new_icons_h_px = (ICONS_CANVAS_H_DIP * new_scale).round() as i32;
+        let new_back_h_px = (BACKDROP_CANVAS_H_DIP * new_scale).round() as i32;
+        if new_icons_h_px != icons_h_px || new_back_h_px != back_h_px {
+            let new_anchor_bot = next.anchor_bottom(hide_tb);
+            // SAFETY: menyelaraskan ulang tinggi kanvas setelah berpindah monitor dengan DPI berbeda.
+            unsafe {
+                let _ = SetWindowPos(
+                    self.backdrop_hwnd,
+                    Some(self.icons_hwnd),
+                    next.left,
+                    new_anchor_bot - new_back_h_px,
+                    w_px,
+                    new_back_h_px,
+                    SWP_NOACTIVATE,
+                );
+                let _ = SetWindowPos(
+                    self.icons_hwnd,
+                    Some(HWND_TOPMOST),
+                    next.left,
+                    new_anchor_bot - new_icons_h_px,
+                    w_px,
+                    new_icons_h_px,
+                    SWP_NOACTIVATE,
+                );
+            }
         }
 
         if let Some(gfx) = self.gfx.as_mut() {
-            let _ = gfx.resize_if_needed(w_px as u32, icons_h_px as u32, next.dpi);
+            let _ = gfx.resize_if_needed(w_px as u32, new_icons_h_px as u32, next.dpi);
         }
         self.mon = next;
+        self.applied_monitor_choice = choice;
+        self.applied_hide_taskbar = hide_tb;
         self.prev_capsule_px = None;
         self.prev_icons_rgn_px = None;
     }
@@ -721,12 +874,13 @@ impl View {
         // SAFETY: membaca posisi kursor layar saat ini.
         let has_pt = unsafe { GetCursorPos(&mut pt) }.is_ok();
         let scale = self.mon.scale();
+        let anchor_bot = self.mon.anchor_bottom(self.snapshot.config.hide_taskbar);
         if has_pt {
-            let icons_top_px = self.mon.bottom - (ICONS_CANVAS_H_DIP * scale).round() as i32;
+            let icons_top_px = anchor_bot - (ICONS_CANVAS_H_DIP * scale).round() as i32;
             if pt.x >= self.mon.left
                 && pt.x <= self.mon.right
                 && pt.y >= icons_top_px
-                && pt.y <= self.mon.bottom
+                && pt.y <= anchor_bot
             {
                 let cx = (pt.x - self.mon.left) as f32 / scale;
                 let cy = (pt.y - icons_top_px) as f32 / scale;
@@ -739,18 +893,23 @@ impl View {
         let near_bottom_edge = has_pt
             && pt.x >= self.mon.left
             && pt.x <= self.mon.right
-            && (self.mon.bottom - pt.y) as f32 <= AUTO_HIDE_TRIGGER_DIP * scale;
+            && pt.y <= anchor_bot
+            && (anchor_bot - pt.y) as f32 <= AUTO_HIDE_TRIGGER_DIP * scale;
 
         let cursor_inside_dock = self.cursor_in_canvas.is_some_and(|(cx, cy)| {
             self.slide.value > 0.25 && point_in_dock(&self.last_layout, cx, cy)
         });
 
-        if !self.snapshot.config.auto_hide
-            || near_bottom_edge
-            || cursor_inside_dock
-            || self.menu_open
-        {
-            return true;
+        match self.snapshot.config.visibility {
+            DockVisibility::Always => return true,
+            DockVisibility::Autohide => {
+                return near_bottom_edge || cursor_inside_dock || self.menu_open;
+            }
+            DockVisibility::Smart => {
+                if near_bottom_edge || cursor_inside_dock || self.menu_open {
+                    return true;
+                }
+            }
         }
 
         if now.duration_since(self.last_overlap_check) >= Duration::from_millis(OVERLAP_POLL_MS) {
@@ -796,6 +955,7 @@ impl View {
             if GetWindowRect(fg, &mut r) == 0 {
                 return false;
             }
+            let anchor_bot = self.mon.anchor_bottom(self.snapshot.config.hide_taskbar);
             let strip_h_px = ((self.last_layout.capsule.height() + DOCK_BOTTOM_MARGIN_DIP + 4.0)
                 * scale)
                 .round() as i32;
@@ -803,7 +963,7 @@ impl View {
                 self.mon.left + (self.last_layout.capsule.left * scale).round() as i32;
             let dock_right_px =
                 self.mon.left + (self.last_layout.capsule.right * scale).round() as i32;
-            r.bottom >= self.mon.bottom - strip_h_px
+            r.bottom >= anchor_bot - strip_h_px
                 && r.right > dock_left_px
                 && r.left < dock_right_px
         }
@@ -815,6 +975,41 @@ impl View {
         self.frame_timer.clear();
 
         self.sync_snapshot();
+
+        let want_backdrop = (
+            self.snapshot.config.glass,
+            self.snapshot.config.opacity,
+            self.snapshot.config.blur,
+        );
+        if self.applied_backdrop != Some(want_backdrop) {
+            apply_backdrop_style(
+                self.backdrop_hwnd,
+                want_backdrop.0,
+                want_backdrop.1,
+                want_backdrop.2,
+            );
+            self.applied_backdrop = Some(want_backdrop);
+            self.force_draw = true;
+        }
+
+        let monitor_or_tb_changed = self.snapshot.config.monitor != self.applied_monitor_choice
+            || self.snapshot.config.hide_taskbar != self.applied_hide_taskbar;
+        let follow_check = self.snapshot.config.monitor == IslandMonitor::FollowCursor
+            && !self.menu_open
+            && self.drag_start.is_none()
+            && now.duration_since(self.last_monitor_check) >= Duration::from_millis(MONITOR_POLL_MS);
+        if monitor_or_tb_changed {
+            self.sync_monitor_geometry();
+            self.last_monitor_check = now;
+            self.force_draw = true;
+        } else if follow_check {
+            self.last_monitor_check = now;
+            let candidate = resolve_monitor_rect(self.snapshot.config.monitor, self.icons_hwnd);
+            if candidate != self.mon {
+                self.sync_monitor_geometry();
+                self.force_draw = true;
+            }
+        }
 
         if self.gfx.is_none() && now >= self.gfx_retry_at {
             self.gfx = Gfx::new(
@@ -1000,20 +1195,27 @@ impl View {
         let back_top_px = ((BACKDROP_CANVAS_H_DIP - dist_top_dip) * scale).round() as i32;
         let back_bot_px = ((BACKDROP_CANVAS_H_DIP - dist_bot_dip) * scale).round() as i32;
 
-        let cap_px = (cl, back_top_px, cr + 1, back_bot_px + 1, radius_px);
-        if self.prev_capsule_px != Some(cap_px) {
-            // SAFETY: CreateRoundRectRgn diserahkan ke SetWindowRgn bila berhasil; jika gagal dihapus manual.
-            unsafe {
-                let rgn =
-                    CreateRoundRectRgn(cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4);
-                if !rgn.is_invalid() {
-                    if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
-                        self.prev_capsule_px = Some(cap_px);
-                    } else {
-                        let _ = DeleteObject(rgn.into());
+        let use_backdrop =
+            self.snapshot.config.glass != DockGlass::Solid && self.snapshot.config.blur > 0;
+        if use_backdrop {
+            let cap_px = (cl, back_top_px, cr + 1, back_bot_px + 1, radius_px);
+            if self.prev_capsule_px != Some(cap_px) {
+                // SAFETY: CreateRoundRectRgn diserahkan ke SetWindowRgn bila berhasil; jika gagal dihapus manual.
+                unsafe {
+                    let rgn = CreateRoundRectRgn(
+                        cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4,
+                    );
+                    if !rgn.is_invalid() {
+                        if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
+                            self.prev_capsule_px = Some(cap_px);
+                        } else {
+                            let _ = DeleteObject(rgn.into());
+                        }
                     }
                 }
             }
+        } else {
+            self.prev_capsule_px = Some((cl, back_top_px, cr + 1, back_bot_px + 1, radius_px));
         }
 
         // Hit-test region pada jendela ikon memakai batas terpad agar tidak memicu invalidasi region per-frame.
@@ -1053,9 +1255,15 @@ impl View {
             // SAFETY: menampilkan kedua jendela tanpa fokus dan menjaga urutan Z (backdrop tepat di belakang icons).
             unsafe {
                 if !self.visible_windows {
-                    let _ = ShowWindow(self.backdrop_hwnd, SW_SHOWNOACTIVATE);
+                    if use_backdrop {
+                        let _ = ShowWindow(self.backdrop_hwnd, SW_SHOWNOACTIVATE);
+                    }
                     let _ = ShowWindow(self.icons_hwnd, SW_SHOWNOACTIVATE);
                     self.visible_windows = true;
+                } else if use_backdrop {
+                    let _ = ShowWindow(self.backdrop_hwnd, SW_SHOWNOACTIVATE);
+                } else {
+                    let _ = ShowWindow(self.backdrop_hwnd, SW_HIDE);
                 }
                 let _ = SetWindowPos(
                     self.icons_hwnd,
@@ -1066,15 +1274,17 @@ impl View {
                     0,
                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
                 );
-                let _ = SetWindowPos(
-                    self.backdrop_hwnd,
-                    Some(self.icons_hwnd),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                );
+                if use_backdrop {
+                    let _ = SetWindowPos(
+                        self.backdrop_hwnd,
+                        Some(self.icons_hwnd),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                    );
+                }
             }
         }
     }
@@ -1179,8 +1389,9 @@ impl View {
     ) -> Result<()> {
         let cap = layout.capsule;
         let alpha = self.slide.value.clamp(0.0, 1.0);
+        let op = (self.snapshot.config.opacity as f32 / 100.0).clamp(0.25, 0.95);
 
-        // Bayangan lembut + kaca cair terang berkilau yang membingkai blur akrilik di belakang kapsul.
+        // Bayangan lembut + gaya kapsul sesuai konfigurasi kaca (Liquid Glass, Acrylic, atau Solid).
         fill_round_rect(
             dc,
             [
@@ -1193,34 +1404,104 @@ impl View {
             0x000000,
             0.20 * alpha,
         )?;
-        fill_round_rect(
-            dc,
-            [cap.left, cap.top, cap.right, cap.bottom],
-            cap.radius,
-            0xFFFFFF,
-            0.22 * alpha,
-        )?;
-        stroke_round_rect(
-            dc,
-            [
-                cap.left + 0.5,
-                cap.top + 0.5,
-                cap.right - 0.5,
-                cap.bottom - 0.5,
-            ],
-            cap.radius,
-            0xFFFFFF,
-            0.82 * alpha,
-            1.2,
-        )?;
-        stroke_round_rect(
-            dc,
-            [cap.left, cap.top, cap.right, cap.bottom],
-            cap.radius,
-            0x000000,
-            0.14 * alpha,
-            0.8,
-        )?;
+        match self.snapshot.config.glass {
+            DockGlass::Liquid => {
+                fill_round_rect(
+                    dc,
+                    [cap.left, cap.top, cap.right, cap.bottom],
+                    cap.radius,
+                    0xFFFFFF,
+                    0.22 * op * alpha,
+                )?;
+                stroke_round_rect(
+                    dc,
+                    [
+                        cap.left + 0.5,
+                        cap.top + 0.5,
+                        cap.right - 0.5,
+                        cap.bottom - 0.5,
+                    ],
+                    cap.radius,
+                    0xFFFFFF,
+                    0.85 * alpha,
+                    1.25,
+                )?;
+                let spec_br = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.92 * alpha), None)?;
+                dc.DrawLine(
+                    Vector2 {
+                        X: cap.left + cap.radius,
+                        Y: cap.top + 1.0,
+                    },
+                    Vector2 {
+                        X: (cap.right - cap.radius).max(cap.left + cap.radius),
+                        Y: cap.top + 1.0,
+                    },
+                    &spec_br,
+                    1.0,
+                    None,
+                );
+                stroke_round_rect(
+                    dc,
+                    [cap.left, cap.top, cap.right, cap.bottom],
+                    cap.radius,
+                    0x000000,
+                    0.14 * alpha,
+                    0.8,
+                )?;
+            }
+            DockGlass::Acrylic => {
+                fill_round_rect(
+                    dc,
+                    [cap.left, cap.top, cap.right, cap.bottom],
+                    cap.radius,
+                    0xF5F7FC,
+                    0.18 * op * alpha,
+                )?;
+                stroke_round_rect(
+                    dc,
+                    [
+                        cap.left + 0.5,
+                        cap.top + 0.5,
+                        cap.right - 0.5,
+                        cap.bottom - 0.5,
+                    ],
+                    cap.radius,
+                    0xFFFFFF,
+                    0.48 * alpha,
+                    1.0,
+                )?;
+                stroke_round_rect(
+                    dc,
+                    [cap.left, cap.top, cap.right, cap.bottom],
+                    cap.radius,
+                    0x000000,
+                    0.14 * alpha,
+                    0.8,
+                )?;
+            }
+            DockGlass::Solid => {
+                fill_round_rect(
+                    dc,
+                    [cap.left, cap.top, cap.right, cap.bottom],
+                    cap.radius,
+                    0xF8FAFC,
+                    op.max(0.84) * alpha,
+                )?;
+                stroke_round_rect(
+                    dc,
+                    [
+                        cap.left + 0.5,
+                        cap.top + 0.5,
+                        cap.right - 0.5,
+                        cap.bottom - 0.5,
+                    ],
+                    cap.radius,
+                    0xCBD5E1,
+                    0.85 * alpha,
+                    1.0,
+                )?;
+            }
+        }
 
         // Garis pemisah vertikal frosted antara kelompok aplikasi dan utilitas kanan.
         let div_brush = dc.CreateSolidColorBrush(&rgba(0x1C202A, 0.20 * alpha), None)?;
@@ -1426,8 +1707,8 @@ impl View {
             append_str(CMD_NOTIF_CENTER, "Pusat Notifikasi & Kalender (Win+N)");
             append_str(CMD_TASKMGR, "Task Manager");
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-            append_str(CMD_SETTINGS, "Pengaturan Mac Dock…");
-            append_str(CMD_DISABLE_DOCK, "Matikan Mac Dock (Pulihkan Taskbar)");
+            append_str(CMD_SETTINGS, "Pengaturan GogoDock…");
+            append_str(CMD_DISABLE_DOCK, "Matikan GogoDock (Pulihkan Taskbar)");
             hmenu
         };
         self.menu_open = true;
@@ -1500,6 +1781,7 @@ impl View {
         const CMD_MOVE_RIGHT: u32 = 105;
         const CMD_CLOSE: u32 = 106;
         const CMD_EMPTY_TRASH: u32 = 107;
+        const CMD_MINIMIZE: u32 = 108;
         const CMD_SETTINGS: u32 = 201;
         const CMD_DISABLE_DOCK: u32 = 202;
 
@@ -1569,6 +1851,7 @@ impl View {
                             }
                             if !hwnds.is_empty() {
                                 append_sep();
+                                append_str(CMD_MINIMIZE, "Perkecil", false);
                                 append_str(CMD_CLOSE, "Tutup Aplikasi", false);
                             }
                             append_sep();
@@ -1586,10 +1869,10 @@ impl View {
                 }
             }
 
-            append_str(CMD_SETTINGS, "Pengaturan Mac Dock…", false);
+            append_str(CMD_SETTINGS, "Pengaturan GogoDock…", false);
             append_str(
                 CMD_DISABLE_DOCK,
-                "Matikan Mac Dock (Pulihkan Taskbar)",
+                "Matikan GogoDock (Pulihkan Taskbar)",
                 false,
             );
             hmenu
@@ -1607,6 +1890,7 @@ impl View {
         const CMD_MOVE_RIGHT: u32 = 105;
         const CMD_CLOSE: u32 = 106;
         const CMD_EMPTY_TRASH: u32 = 107;
+        const CMD_MINIMIZE: u32 = 108;
         const CMD_SETTINGS: u32 = 201;
         const CMD_DISABLE_DOCK: u32 = 202;
 
@@ -1654,6 +1938,11 @@ impl View {
                 if let Some(idx) = slot_idx {
                     dock::close_app(idx);
                     dock::request_refresh();
+                }
+            }
+            CMD_MINIMIZE => {
+                if let Some(idx) = slot_idx {
+                    dock::minimize_app(idx);
                 }
             }
             CMD_EMPTY_TRASH => {
@@ -2066,7 +2355,14 @@ fn run() -> Result<()> {
             Some(instance.into()),
             None,
         )?;
-        enable_live_blur(backdrop_hwnd);
+        enable_dwm_frame(backdrop_hwnd);
+        let initial_cfg = dock::snapshot().config;
+        apply_backdrop_style(
+            backdrop_hwnd,
+            initial_cfg.glass,
+            initial_cfg.opacity,
+            initial_cfg.blur,
+        );
 
         let icons_hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW
@@ -2089,6 +2385,8 @@ fn run() -> Result<()> {
         SetLayeredWindowAttributes(icons_hwnd, Default::default(), 255, LWA_ALPHA)?;
 
         let mut view = Box::new(RefCell::new(View::new(icons_hwnd, backdrop_hwnd)));
+        view.get_mut().applied_backdrop =
+            Some((initial_cfg.glass, initial_cfg.opacity, initial_cfg.blur));
         view.get_mut().sync_monitor_geometry();
         view.get_mut().step_and_render(Instant::now());
 
