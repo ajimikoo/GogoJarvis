@@ -598,14 +598,18 @@ pub fn reorder_pinned_slot(from_item_idx: usize, to_item_idx: usize) {
     }
     let from_id = match guard.items.get(from_item_idx) {
         Some(DockItem {
-            kind: DockItemKind::App { id, pinned: true, .. },
+            kind: DockItemKind::App {
+                id, pinned: true, ..
+            },
             ..
         }) => id.clone(),
         _ => return,
     };
     let to_id = match guard.items.get(to_item_idx) {
         Some(DockItem {
-            kind: DockItemKind::App { id, pinned: true, .. },
+            kind: DockItemKind::App {
+                id, pinned: true, ..
+            },
             ..
         }) => id.clone(),
         _ => return,
@@ -659,9 +663,7 @@ pub fn open_task_manager() {
 
 #[cfg(windows)]
 fn send_win_combo(vk: u8) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYEVENTF_KEYUP, VK_LWIN,
-    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_LWIN};
     // SAFETY: mengirim pintasan standar Windows (Win + A / Win + N).
     unsafe {
         keybd_event(VK_LWIN as u8, 0, 0, 0);

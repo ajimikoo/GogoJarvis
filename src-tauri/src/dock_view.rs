@@ -1004,14 +1004,8 @@ impl View {
         if self.prev_capsule_px != Some(cap_px) {
             // SAFETY: CreateRoundRectRgn diserahkan ke SetWindowRgn bila berhasil; jika gagal dihapus manual.
             unsafe {
-                let rgn = CreateRoundRectRgn(
-                    cap_px.0,
-                    cap_px.1,
-                    cap_px.2,
-                    cap_px.3,
-                    cap_px.4,
-                    cap_px.4,
-                );
+                let rgn =
+                    CreateRoundRectRgn(cap_px.0, cap_px.1, cap_px.2, cap_px.3, cap_px.4, cap_px.4);
                 if !rgn.is_invalid() {
                     if SetWindowRgn(self.backdrop_hwnd, Some(rgn), false) != 0 {
                         self.prev_capsule_px = Some(cap_px);
@@ -1805,11 +1799,7 @@ unsafe fn draw_start_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -
     Ok(())
 }
 
-unsafe fn draw_tray_toggle_icon(
-    dc: &ID2D1DeviceContext,
-    rect: [f32; 4],
-    alpha: f32,
-) -> Result<()> {
+unsafe fn draw_tray_toggle_icon(dc: &ID2D1DeviceContext, rect: [f32; 4], alpha: f32) -> Result<()> {
     let [l, t, r, b] = rect;
     let w = r - l;
     let cx = (l + r) * 0.5;
