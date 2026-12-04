@@ -5556,7 +5556,7 @@ impl Painter<'_> {
                 .status
                 .get(
                     self.dw,
-                    "Mendengarkan…",
+                    crate::i18n::text(scene.model.language, "island_listening"),
                     13.0,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     200.0,
@@ -6771,10 +6771,10 @@ impl Painter<'_> {
         let sub_str = if let Some(q) = pomo_quote {
             q
         } else if preview {
-            "Siap Fokus · Scroll ±1m"
+            crate::i18n::text(model.language, "island_focus_ready")
         } else {
             match pomo.phase {
-                PomodoroPhase::Focus => "Fokus",
+                PomodoroPhase::Focus => crate::i18n::text(model.language, "island_focus"),
                 PomodoroPhase::Break => "Istirahat",
                 PomodoroPhase::LongBreak => "Istirahat Panjang",
             }
@@ -7139,7 +7139,7 @@ impl Painter<'_> {
             let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.05, 1.0);
             self.ring_progress(x0 + 40.0, cy, 6.2, 1.9, frac, accent, 1.0, 0.20)?;
             let phase_lbl = match pomo.phase {
-                PomodoroPhase::Focus => "Fokus",
+                PomodoroPhase::Focus => crate::i18n::text(model.language, "island_focus"),
                 PomodoroPhase::Break => "Istirahat",
                 PomodoroPhase::LongBreak => "Rehat",
             };
@@ -8476,7 +8476,7 @@ impl Painter<'_> {
         self.draw_text(&app, tx, top, WHITE, 0.6)?;
         let mut y = top + app.h + 1.0;
         let title = self.text(
-            &format!("Update v{version} tersedia"),
+            &crate::i18n::fill(model.language, "island_update", "{version}", version),
             13.5,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             tw,
@@ -8485,7 +8485,7 @@ impl Painter<'_> {
         self.draw_text(&title, tx, y, WHITE, 1.0)?;
         y += title.h + 1.0;
         let body = self.text(
-            &format!("Kamu pakai v{current}. GogoJarvis tutup sebentar lalu terbuka lagi."),
+            &crate::i18n::fill(model.language, "island_update_body", "{version}", current),
             12.5,
             DWRITE_FONT_WEIGHT_NORMAL,
             tw,
@@ -8496,8 +8496,16 @@ impl Painter<'_> {
 
         let mut bx = tx;
         for (label, action, primary) in [
-            ("Pasang", HitAction::UpdateInstall, true),
-            ("Nanti", HitAction::UpdateLater, false),
+            (
+                crate::i18n::text(model.language, "island_install"),
+                HitAction::UpdateInstall,
+                true,
+            ),
+            (
+                crate::i18n::text(model.language, "island_later"),
+                HitAction::UpdateLater,
+                false,
+            ),
         ] {
             let t = self.text(label, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 120.0, false)?;
             let (bw, bh) = (t.w + 28.0, 26.0);

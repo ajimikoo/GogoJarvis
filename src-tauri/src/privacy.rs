@@ -85,7 +85,9 @@ mod imp {
     use super::*;
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, WAIT_TIMEOUT};
+    use std::time::Instant;
+    use tauri::Emitter;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW, HKEY,
         HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET,
@@ -223,20 +225,78 @@ mod imp {
         set.into_iter().collect()
     }
 
-    fn arm_notify(key: &Option<RegKey>, event: HANDLE) {
-        let Some(k) = key.as_ref() else {
-            return;
-        };
+    fn arm_notify(key: &RegKey, event: HANDLE) -> bool {
         // SAFETY: `bWatchSubtree = 1` memantau subtree ConsentStore secara asinkron.
         unsafe {
-            let _ = RegNotifyChangeKeyValue(
-                k.0,
+            RegNotifyChangeKeyValue(
+                key.0,
                 1,
                 REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
                 event,
                 1,
+            ) == ERROR_SUCCESS
+        }
+    }
+
+    fn subscribe(path: &str, event: HANDLE) -> Option<RegKey> {
+        open_key(HKEY_CURRENT_USER, path, KEY_READ | KEY_NOTIFY)
+            .filter(|key| arm_notify(key, event))
+    }
+
+    fn meeting_candidate(mic: &[String]) -> Option<String> {
+        if let Some(app) = mic
+            .iter()
+            .find(|app| matches!(app.as_str(), "Zoom" | "Teams" | "Discord"))
+        {
+            return Some(app.clone());
+        }
+        if !mic
+            .iter()
+            .any(|app| matches!(app.as_str(), "Chrome" | "Edge" | "Firefox" | "Brave"))
+        {
+            return None;
+        }
+
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowTextW, IsWindowVisible,
+        };
+
+        unsafe extern "system" fn find_meeting(hwnd: HWND, state: LPARAM) -> BOOL {
+            // SAFETY: EnumWindows calls synchronously with a pointer to the caller's result.
+            unsafe {
+                if IsWindowVisible(hwnd) == 0 {
+                    return 1;
+                }
+                let mut buffer = [0u16; 512];
+                let len = GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+                if len <= 0 {
+                    return 1;
+                }
+                let title = String::from_utf16_lossy(&buffer[..len as usize]).to_lowercase();
+                let app = if title.contains("google meet") || title.starts_with("meet -") {
+                    "Google Meet"
+                } else if title.contains("microsoft teams") {
+                    "Teams"
+                } else if title.contains("zoom meeting") {
+                    "Zoom"
+                } else {
+                    return 1;
+                };
+                *(state as *mut Option<String>) = Some(app.into());
+                0
+            }
+        }
+
+        let mut found: Option<String> = None;
+        // SAFETY: the callback uses the result only during the synchronous enumeration.
+        unsafe {
+            EnumWindows(
+                Some(find_meeting),
+                (&mut found as *mut Option<String>) as LPARAM,
             );
         }
+        found
     }
 
     pub fn watch(app: AppHandle, _rx: mpsc::Receiver<()>) {
@@ -247,9 +307,20 @@ mod imp {
         WAKE_EVENT.store(wake_ev.0 as isize, Ordering::Relaxed);
 
         let mut last = (Vec::<String>::new(), Vec::<String>::new());
+        let mut meeting = crate::meeting::Session::default();
+        let mut cam_key = None;
+        let mut mic_key = None;
         loop {
             let s = app.state::<SettingsStore>().get();
-            let active = s.island_enabled && s.island_privacy;
+            let detect = s.island_enabled && s.meeting_mode_enabled;
+            if !detect {
+                if meeting.active.is_some() {
+                    crate::meeting::set_active(false);
+                    let _ = app.emit("meeting://changed", Option::<String>::None);
+                }
+                meeting = crate::meeting::Session::default();
+            }
+            let active = s.island_enabled && (s.island_privacy || detect);
             if !active {
                 if !last.0.is_empty() || !last.1.is_empty() {
                     last = (Vec::new(), Vec::new());
@@ -263,22 +334,45 @@ mod imp {
                 continue;
             }
 
-            let cam_key = open_key(HKEY_CURRENT_USER, CAM_PATH, KEY_READ | KEY_NOTIFY);
-            let mic_key = open_key(HKEY_CURRENT_USER, MIC_PATH, KEY_READ | KEY_NOTIFY);
-            arm_notify(&cam_key, cam_ev.0);
-            arm_notify(&mic_key, mic_ev.0);
+            if cam_key.is_none() {
+                cam_key = subscribe(CAM_PATH, cam_ev.0);
+            }
+            if mic_key.is_none() {
+                mic_key = subscribe(MIC_PATH, mic_ev.0);
+            }
 
-            let cam = scan_active(CAM_PATH);
             let mic = scan_active(MIC_PATH);
+            if detect && meeting.observe(meeting_candidate(&mic), Instant::now()) {
+                crate::meeting::set_active(meeting.active.is_some());
+                let _ = app.emit("meeting://changed", &meeting.active);
+            }
+            let (cam, mic) = if s.island_privacy {
+                (scan_active(CAM_PATH), mic)
+            } else {
+                (Vec::new(), Vec::new())
+            };
             if cam != last.0 || mic != last.1 {
                 last = (cam.clone(), mic.clone());
                 overlay::set_privacy_apps(cam, mic);
             }
 
             let handles = [wake_ev.0, cam_ev.0, mic_ev.0];
-            // SAFETY: menunggu event Registry atau bangun pengaturan; batas 3 detik sebagai jaring pengaman.
-            let _rc = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, 3_000) };
-            let _ = _rc == WAIT_TIMEOUT;
+            let fallback = if cam_key.is_some() && mic_key.is_some() {
+                INFINITE
+            } else {
+                3_000
+            };
+            let timeout = meeting
+                .timeout_ms(Instant::now())
+                .unwrap_or(INFINITE)
+                .min(fallback);
+            // SAFETY: the three events remain open for the lifetime of the watcher.
+            let signaled = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, timeout) };
+            match signaled {
+                1 => cam_key = cam_key.take().filter(|key| arm_notify(key, cam_ev.0)),
+                2 => mic_key = mic_key.take().filter(|key| arm_notify(key, mic_ev.0)),
+                _ => {}
+            }
         }
     }
 }

@@ -112,6 +112,8 @@ fn watch_theme(app: AppHandle) {
 
 struct TrayMenu {
     menu: Menu<Wry>,
+    settings: MenuItem<tauri::Wry>,
+    exit: MenuItem<tauri::Wry>,
     mute: IconMenuItem<Wry>,
     update: MenuItem<Wry>,
     update_visible: Mutex<bool>,
@@ -166,20 +168,20 @@ fn mic_menu_icon(muted: bool) -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
-fn mute_label(muted: bool) -> &'static str {
+fn mute_label(language: &str, muted: bool) -> &'static str {
     if muted {
-        "Aktifkan mikrofon"
+        crate::i18n::text(language, "tray_unmute")
     } else {
-        "Bisukan mikrofon"
+        crate::i18n::text(language, "tray_mute")
     }
 }
 
-fn format_update_label(version: &str) -> String {
+fn format_update_label(language: &str, version: &str) -> String {
     let clean = version.trim().trim_start_matches(['v', 'V']);
     if clean.is_empty() {
-        "Perbarui".to_string()
+        crate::i18n::text(language, "tray_update").to_string()
     } else {
-        format!("Perbarui ke v{clean}")
+        crate::i18n::fill(language, "tray_update_version", "{version}", clean)
     }
 }
 
@@ -187,10 +189,18 @@ fn sync_menu_now(app: &AppHandle) {
     let Some(state) = app.try_state::<TrayMenu>() else {
         return;
     };
-    let jarvis_enabled = app.state::<SettingsStore>().get().jarvis_enabled;
+    let settings = app.state::<SettingsStore>().get();
+    let language = &settings.language;
+    let jarvis_enabled = settings.jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
+    let _ = state
+        .settings
+        .set_text(crate::i18n::text(language, "tray_settings"));
+    let _ = state
+        .exit
+        .set_text(crate::i18n::text(language, "tray_quit"));
     let _ = state.mute.set_enabled(jarvis_enabled);
-    let _ = state.mute.set_text(mute_label(muted));
+    let _ = state.mute.set_text(mute_label(language, muted));
     let _ = state
         .mute
         .set_icon(Some(mic_menu_icon(muted || !jarvis_enabled)));
@@ -202,7 +212,7 @@ fn sync_menu_now(app: &AppHandle) {
         .unwrap_or_else(|e| e.into_inner());
     match version {
         Some(v) => {
-            let _ = state.update.set_text(format_update_label(&v));
+            let _ = state.update.set_text(format_update_label(language, &v));
             if !*visible && state.menu.insert(&state.update, 1).is_ok() {
                 *visible = true;
             }
@@ -221,26 +231,40 @@ fn sync_menu(app: &AppHandle) {
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let jarvis_enabled = app.state::<SettingsStore>().get().jarvis_enabled;
+    let settings = app.state::<SettingsStore>().get();
+    let language = &settings.language;
+    let jarvis_enabled = settings.jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
     let update_version = crate::updater::available_version();
 
     let mute_item = IconMenuItem::with_id(
         app,
         MENU_MUTE,
-        mute_label(muted),
+        mute_label(language, muted),
         jarvis_enabled,
         Some(mic_menu_icon(muted || !jarvis_enabled)),
         None::<&str>,
     )?;
     let update_label = update_version
         .as_deref()
-        .map(format_update_label)
+        .map(|version| format_update_label(language, version))
         .unwrap_or_else(|| "Perbarui".to_string());
     let update_item = MenuItem::with_id(app, MENU_UPDATE, update_label, true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, MENU_SETTINGS, "Pengaturan", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(
+        app,
+        MENU_SETTINGS,
+        crate::i18n::text(language, "tray_settings"),
+        true,
+        None::<&str>,
+    )?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let exit_item = MenuItem::with_id(app, MENU_EXIT, "Keluar", true, None::<&str>)?;
+    let exit_item = MenuItem::with_id(
+        app,
+        MENU_EXIT,
+        crate::i18n::text(language, "tray_quit"),
+        true,
+        None::<&str>,
+    )?;
 
     let menu = if update_version.is_some() {
         Menu::with_items(
@@ -254,6 +278,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     app.manage(TrayMenu {
         menu: menu.clone(),
         mute: mute_item,
+        settings: settings_item,
+        exit: exit_item,
         update: update_item,
         update_visible: Mutex::new(update_version.is_some()),
     });
@@ -270,6 +296,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(icon.bytes(light))?)
         .tooltip(format_tooltip_with_jarvis(
+            language,
             jarvis_enabled,
             muted,
             false,
@@ -326,6 +353,7 @@ pub fn set_muted(app: &AppHandle, muted: bool) -> Result<(), String> {
     }
     let tooltip = match saved {
         Ok(()) => format_tooltip_with_jarvis(
+            &s.language,
             s.jarvis_enabled,
             muted,
             false,
@@ -358,6 +386,7 @@ pub fn reflect_jarvis(app: &AppHandle) {
         Icon::Idle
     };
     let tip = format_tooltip_with_jarvis(
+        &s.language,
         s.jarvis_enabled,
         muted,
         false,
@@ -370,34 +399,41 @@ pub fn reflect_jarvis(app: &AppHandle) {
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn format_tooltip(muted: bool, active: bool, update_version: Option<&str>) -> String {
-    format_tooltip_with_jarvis(true, muted, active, update_version)
+    format_tooltip_with_jarvis("id", true, muted, active, update_version)
 }
 
 fn format_tooltip_with_jarvis(
+    language: &str,
     jarvis_enabled: bool,
     muted: bool,
     active: bool,
     update_version: Option<&str>,
 ) -> String {
     if !jarvis_enabled {
-        return "GogoJarvis · asisten nonaktif".to_string();
+        return crate::i18n::text(language, "tray_disabled").to_string();
     }
     if muted {
-        "GogoJarvis · mikrofon dibisukan".to_string()
+        crate::i18n::text(language, "tray_muted").to_string()
     } else if active {
-        "GogoJarvis · aktif".to_string()
+        crate::i18n::text(language, "tray_active").to_string()
     } else if let Some(v) = update_version {
-        format!("GogoJarvis · update v{v} tersedia")
+        crate::i18n::fill(language, "tray_update_available", "{version}", v)
     } else {
-        "GogoJarvis · siaga".to_string()
+        crate::i18n::text(language, "tray_idle").to_string()
     }
 }
 
 /// Perbarui tooltip dan menu tray saat ketersediaan update berubah.
 pub fn reflect_update(app: &AppHandle, version: Option<&str>) {
-    let enabled = app.state::<SettingsStore>().get().jarvis_enabled;
+    let settings = app.state::<SettingsStore>().get();
     let muted = app.state::<assistant::Assistant>().is_muted();
-    let tip = format_tooltip_with_jarvis(enabled, muted, false, version);
+    let tip = format_tooltip_with_jarvis(
+        &settings.language,
+        settings.jarvis_enabled,
+        muted,
+        false,
+        version,
+    );
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(tip));
     }
@@ -427,6 +463,7 @@ pub fn reflect_state(app: &AppHandle, state: AssistantState) {
     let active = !matches!(state, AssistantState::Idle);
     let icon = if active { Icon::Listening } else { Icon::Idle };
     let tip = format_tooltip_with_jarvis(
+        &app.state::<SettingsStore>().get().language,
         true,
         false,
         active,
@@ -441,11 +478,11 @@ mod tests {
 
     #[test]
     fn mute_and_update_menu_labels_match_state() {
-        assert_eq!(mute_label(false), "Bisukan mikrofon");
-        assert_eq!(mute_label(true), "Aktifkan mikrofon");
-        assert_eq!(format_update_label("v0.7.0"), "Perbarui ke v0.7.0");
-        assert_eq!(format_update_label(" 0.7.0 "), "Perbarui ke v0.7.0");
-        assert_eq!(format_update_label("  "), "Perbarui");
+        assert_eq!(mute_label("id", false), "Bisukan mikrofon");
+        assert_eq!(mute_label("id", true), "Aktifkan mikrofon");
+        assert_eq!(format_update_label("id", "v0.7.0"), "Perbarui ke v0.7.0");
+        assert_eq!(format_update_label("id", " 0.7.0 "), "Perbarui ke v0.7.0");
+        assert_eq!(format_update_label("id", "  "), "Perbarui");
     }
 
     #[test]

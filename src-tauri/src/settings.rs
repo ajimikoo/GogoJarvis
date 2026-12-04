@@ -200,6 +200,7 @@ pub struct Settings {
     pub island_battery: bool,
     /// Pulau: tampilkan indikator kamera/mikrofon langsung ketika aplikasi memakainya.
     pub island_privacy: bool,
+    pub meeting_mode_enabled: bool,
     /// Pulau: aktifkan Drop Shelf seret-lepas file bergaya AirDrop.
     pub island_shelf: bool,
     /// Pulau: tampilkan pengingat jadwal rapat iCal yang akan datang di pulau.
@@ -332,6 +333,7 @@ impl Default for Settings {
             island_clock: true,
             island_battery: false,
             island_privacy: true,
+            meeting_mode_enabled: true,
             island_shelf: true,
             island_calendar: true,
             pomodoro_preset: "25/5".into(),

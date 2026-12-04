@@ -467,9 +467,9 @@ fn run(app: AppHandle) {
             if !jarvis_on || muted {
                 grace.clear();
                 let msg = if !jarvis_on {
-                    "Asisten Jarvis dinonaktifkan"
+                    crate::i18n::text(&s.language, "ear_disabled")
                 } else {
-                    "Mikrofon dibisukan"
+                    crate::i18n::text(&s.language, "ear_muted")
                 };
                 set_status_full(&app, true, msg, None, gpu, wake.is_some());
                 while (!app.state::<SettingsStore>().get().jarvis_enabled
@@ -683,7 +683,13 @@ fn listen(
                     }
                 }
                 ReopenDecision::ReportFailure(delay) => {
-                    set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+                    set_status(
+                        app,
+                        false,
+                        crate::i18n::text(&s.language, "ear_disconnected"),
+                        None,
+                        gpu,
+                    );
                     wait_restart(app, gen, delay);
                 }
             }
@@ -747,7 +753,13 @@ fn listen(
                         }
                     }
                     ReopenDecision::ReportFailure(delay) => {
-                        set_status(app, false, "Mikrofon terputus. Mencoba lagi…", None, gpu);
+                        set_status(
+                            app,
+                            false,
+                            crate::i18n::text(&s.language, "ear_disconnected"),
+                            None,
+                            gpu,
+                        );
                         wait_restart(app, gen, delay);
                     }
                 }

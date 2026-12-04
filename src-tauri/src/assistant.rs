@@ -217,7 +217,11 @@ pub fn dictating(app: &AppHandle, session: u64) {
         app,
         &StatePayload {
             state: AssistantState::Listening,
-            partial: "Mendikte…".into(),
+            partial: crate::i18n::text(
+                &app.state::<SettingsStore>().get().language,
+                "dictate_recording",
+            )
+            .into(),
             ..Default::default()
         },
     );
@@ -234,7 +238,11 @@ pub fn dictating_busy(app: &AppHandle, session: u64) {
         app,
         &StatePayload {
             state: AssistantState::Thinking,
-            partial: "Memproses dikte…".into(),
+            partial: crate::i18n::text(
+                &app.state::<SettingsStore>().get().language,
+                "dictate_processing",
+            )
+            .into(),
             ..Default::default()
         },
     );
@@ -292,7 +300,12 @@ pub fn finish_dictation_done(
         return;
     }
     let preview: String = pasted_text.chars().take(72).collect();
-    let reply = error.unwrap_or("Dikte ditempel.");
+    let reply = error.unwrap_or_else(|| {
+        crate::i18n::text(
+            &app.state::<SettingsStore>().get().language,
+            "dictate_pasted",
+        )
+    });
     emit(
         app,
         &StatePayload {

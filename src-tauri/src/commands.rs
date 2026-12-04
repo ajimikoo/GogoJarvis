@@ -46,6 +46,8 @@ pub fn save_settings(
     if saved.jarvis_enabled != old.jarvis_enabled {
         if !saved.jarvis_enabled {
             assistant::cancel(&app);
+        } else {
+            crate::setup::first_run(&app);
         }
         crate::tray::reflect_jarvis(&app);
         crate::dictate::configure(
@@ -64,6 +66,9 @@ pub fn save_settings(
         );
     }
 
+    if saved.language != old.language && saved.jarvis_enabled == old.jarvis_enabled {
+        crate::tray::reflect_jarvis(&app);
+    }
     crate::overlay::apply_settings(&saved, mic_muted);
     crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
     crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);
@@ -79,7 +84,10 @@ pub fn save_settings(
     {
         crate::overlay::set_update(None);
     }
-    if saved.island_enabled != old.island_enabled || saved.island_privacy != old.island_privacy {
+    if saved.island_enabled != old.island_enabled
+        || saved.island_privacy != old.island_privacy
+        || saved.meeting_mode_enabled != old.meeting_mode_enabled
+    {
         crate::privacy::wake_settings();
     }
     if saved.island_calendar != old.island_calendar
