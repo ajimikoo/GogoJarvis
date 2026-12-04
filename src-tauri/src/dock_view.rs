@@ -1067,7 +1067,12 @@ impl View {
                     self.gfx
                         .as_mut()
                         .and_then(|g| g.tooltip_layout(&lbl).ok())
-                        .map(|(layout, w, h)| TooltipDraw { idx: i, layout, w, h })
+                        .map(|(layout, w, h)| TooltipDraw {
+                            idx: i,
+                            layout,
+                            w,
+                            h,
+                        })
                 })
         } else {
             None
