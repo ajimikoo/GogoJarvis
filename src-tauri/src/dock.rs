@@ -10,7 +10,9 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::SETTINGS_EVENT;
-use crate::settings::{DockGlass, DockSize, DockVisibility, IslandMonitor, Settings, SettingsStore};
+use crate::settings::{
+    DockGlass, DockSize, DockVisibility, IslandMonitor, Settings, SettingsStore,
+};
 
 const DOCK_FILE: &str = "dock.json";
 #[cfg(not(windows))]
@@ -1311,16 +1313,34 @@ mod tests {
         s.config.show_start = false;
         s.config.show_trash = false;
         rebuild_items(&mut s);
-        assert!(!s.items.iter().any(|it| matches!(it.kind, DockItemKind::Start)));
-        assert!(!s.items.iter().any(|it| matches!(it.kind, DockItemKind::Trash { .. })));
-        assert!(s.items.iter().any(|it| matches!(it.kind, DockItemKind::TrayToggle)));
-        assert!(s.items.iter().any(|it| matches!(it.kind, DockItemKind::Downloads { .. })));
+        assert!(!s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::Start)));
+        assert!(!s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::Trash { .. })));
+        assert!(s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::TrayToggle)));
+        assert!(s
+            .items
+            .iter()
+            .any(|it| matches!(it.kind, DockItemKind::Downloads { .. })));
 
         s.config.show_start = true;
         s.config.show_trash = true;
         rebuild_items(&mut s);
-        assert!(matches!(s.items.first().map(|it| &it.kind), Some(DockItemKind::Start)));
-        assert!(matches!(s.items.last().map(|it| &it.kind), Some(DockItemKind::Trash { .. })));
+        assert!(matches!(
+            s.items.first().map(|it| &it.kind),
+            Some(DockItemKind::Start)
+        ));
+        assert!(matches!(
+            s.items.last().map(|it| &it.kind),
+            Some(DockItemKind::Trash { .. })
+        ));
     }
 
     #[test]

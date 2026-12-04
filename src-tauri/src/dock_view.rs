@@ -963,9 +963,7 @@ impl View {
                 self.mon.left + (self.last_layout.capsule.left * scale).round() as i32;
             let dock_right_px =
                 self.mon.left + (self.last_layout.capsule.right * scale).round() as i32;
-            r.bottom >= anchor_bot - strip_h_px
-                && r.right > dock_left_px
-                && r.left < dock_right_px
+            r.bottom >= anchor_bot - strip_h_px && r.right > dock_left_px && r.left < dock_right_px
         }
     }
 
@@ -997,7 +995,8 @@ impl View {
         let follow_check = self.snapshot.config.monitor == IslandMonitor::FollowCursor
             && !self.menu_open
             && self.drag_start.is_none()
-            && now.duration_since(self.last_monitor_check) >= Duration::from_millis(MONITOR_POLL_MS);
+            && now.duration_since(self.last_monitor_check)
+                >= Duration::from_millis(MONITOR_POLL_MS);
         if monitor_or_tb_changed {
             self.sync_monitor_geometry();
             self.last_monitor_check = now;
