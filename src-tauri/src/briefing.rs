@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{Local, NaiveDate, TimeZone, Timelike};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
@@ -142,122 +142,179 @@ fn unfold(ics: &str) -> Vec<String> {
     out
 }
 
-/// Waktu mulai lokal dari properti DTSTART. `(tanggal, jam?)`.
-fn parse_start(params: &str, value: &str) -> Option<(NaiveDate, Option<(u32, u32)>)> {
-    let v = value.trim();
-    if params.contains("VALUE=DATE") && !params.contains("DATE-TIME") || v.len() == 8 {
-        return v
-            .get(..8)
-            .and_then(|s| NaiveDate::parse_from_str(s, "%Y%m%d").ok())
-            .map(|d| (d, None));
-    }
-    let naive = NaiveDateTime::parse_from_str(v.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?;
-    let local = if v.ends_with('Z') {
-        Utc.from_utc_datetime(&naive)
-            .with_timezone(&Local)
-            .naive_local()
-    } else {
-        // TZID=…: anggap zona waktu kalender sama dengan zona PC (cukup untuk briefing).
-        naive
-    };
-    Some((local.date(), Some((local.hour(), local.minute()))))
-}
-
-/// Acara berulang sederhana (DAILY/WEEKLY, INTERVAL, UNTIL, BYDAY) yang jatuh hari ini.
-fn recurs_on(rule: &str, start: NaiveDate, day: NaiveDate) -> bool {
-    if day < start {
-        return false;
-    }
-    let get = |k: &str| {
-        rule.split(';')
-            .find_map(|p| p.strip_prefix(&format!("{k}=")))
-            .map(str::to_string)
-    };
-    if let Some(until) = get("UNTIL") {
-        if let Ok(u) = NaiveDate::parse_from_str(until.get(..8).unwrap_or(&until), "%Y%m%d") {
-            if day > u {
-                return false;
-            }
-        }
-    }
-    let interval: i64 = get("INTERVAL")
-        .and_then(|i| i.parse().ok())
-        .unwrap_or(1)
-        .max(1);
-    let days = (day - start).num_days();
-    match get("FREQ").as_deref() {
-        Some("DAILY") => days % interval == 0,
-        Some("WEEKLY") => {
-            // Minggu dihitung dari Senin minggu acara pertama.
-            let start_monday =
-                start - chrono::Duration::days(start.weekday().num_days_from_monday() as i64);
-            let week_index = (day - start_monday).num_days().div_euclid(7);
-            if week_index % interval != 0 {
-                return false;
-            }
-            const CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-            let today = CODES[day.weekday().num_days_from_monday() as usize];
-            match get("BYDAY") {
-                Some(list) => list.split(',').any(|d| d.trim().ends_with(today)),
-                None => day.weekday() == start.weekday(),
-            }
-        }
-        Some("MONTHLY") => day.day() == start.day() && get("BYDAY").is_none(),
-        Some("YEARLY") => day.day() == start.day() && day.month() == start.month(),
-        _ => false,
-    }
-}
-
 /// Acara pada `day` dari isi file .ics, urut menurut jam.
 pub fn events_on(ics: &str, day: NaiveDate) -> Vec<Event> {
+    events_on_in(ics, day, &Local)
+}
+
+fn events_on_in(ics: &str, day: NaiveDate, zone: &impl TimeZone) -> Vec<Event> {
     let mut out = Vec::new();
+    let mut lines = Vec::new();
     let mut in_event = false;
-    let (mut start, mut title, mut rule) = (None, String::new(), String::new());
+    let mut nested = 0;
     for line in unfold(ics) {
         match line.as_str() {
             "BEGIN:VEVENT" => {
+                lines.clear();
+                nested = 0;
                 in_event = true;
-                start = None;
-                title.clear();
-                rule.clear();
             }
-            "END:VEVENT" => {
+            "END:VEVENT" if in_event => {
                 in_event = false;
-                if let Some((date, time)) = start {
-                    let hit = date == day || (!rule.is_empty() && recurs_on(&rule, date, day));
-                    if hit && !title.is_empty() {
-                        out.push(Event {
-                            time,
-                            title: title.clone(),
-                        });
-                    }
-                }
+                append_occurrences(&lines, day, zone, &mut out);
             }
             _ if in_event => {
-                let Some((name, value)) = line.split_once(':') else {
-                    continue;
-                };
-                let (prop, params) = name.split_once(';').unwrap_or((name, ""));
-                match prop {
-                    "DTSTART" => start = parse_start(params, value),
-                    "SUMMARY" => {
-                        title = value
-                            .replace("\\,", ",")
-                            .replace("\\;", ";")
-                            .replace("\\n", " ")
-                            .trim()
-                            .to_string()
-                    }
-                    "RRULE" => rule = value.to_string(),
-                    _ => {}
+                if line.starts_with("BEGIN:") {
+                    nested += 1;
+                } else if line.starts_with("END:") {
+                    nested = (nested - 1).max(0);
+                } else if nested == 0 {
+                    lines.push(line);
                 }
             }
             _ => {}
         }
     }
-    out.sort_by_key(|e| e.time.unwrap_or((0, 0)));
+    out.sort_by(|a, b| a.time.cmp(&b.time).then_with(|| a.title.cmp(&b.title)));
     out.dedup();
     out
+}
+
+fn append_occurrences(
+    lines: &[String],
+    day: NaiveDate,
+    zone: &impl TimeZone,
+    out: &mut Vec<Event>,
+) {
+    use rrule::{RRuleSet, Tz};
+    let mut title = None;
+    let mut start = None;
+    let mut recurrence = Vec::new();
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let prop = name.split(';').next().unwrap_or(name);
+        match prop {
+            "STATUS" if value.eq_ignore_ascii_case("CANCELLED") => return,
+            "SUMMARY" => {
+                title = Some(
+                    value
+                        .replace("\\,", ",")
+                        .replace("\\;", ";")
+                        .replace("\\n", " "),
+                )
+            }
+            "DTSTART" => start = Some((name, value)),
+            "RRULE" | "EXDATE" | "RDATE" => recurrence.push(line.as_str()),
+            _ => {}
+        }
+    }
+    let (Some(title), Some((name, value))) = (title, start) else {
+        return;
+    };
+    let title = title.trim();
+    if title.is_empty() {
+        return;
+    }
+    let all_day = value.len() == 8;
+    let floating = all_day || (!value.ends_with('Z') && !name.contains("TZID="));
+    // Use UTC as a neutral clock for floating and all-day occurrences.
+    let start_line = if all_day {
+        format!("DTSTART:{value}T000000Z")
+    } else if floating {
+        format!("DTSTART:{value}Z")
+    } else {
+        format!("{name}:{value}")
+    };
+    // DTSTART is an occurrence even without RRULE (and may be excluded).
+    let mut spec = format!(
+        "{start_line}\n{}",
+        start_line.replacen("DTSTART", "RDATE", 1)
+    );
+    for line in recurrence {
+        spec.push('\n');
+        if let Some((key, values)) = line.split_once(':') {
+            let property = key.split(';').next().unwrap_or(key);
+            if matches!(property, "EXDATE" | "RDATE") && (floating || !key.contains("TZID=")) {
+                if floating {
+                    spec.push_str(property);
+                } else if let Some((_, tz)) = name.split_once(";TZID=") {
+                    let tz = tz.split(';').next().unwrap_or(tz);
+                    spec.push_str(&format!("{property};TZID={tz}"));
+                } else {
+                    spec.push_str(property);
+                }
+                spec.push(':');
+                for (i, value) in values.split(',').enumerate() {
+                    if i > 0 {
+                        spec.push(',');
+                    }
+                    spec.push_str(value);
+                    if floating && value.len() == 8 {
+                        spec.push_str("T000000");
+                    }
+                    if floating && !value.ends_with('Z') {
+                        spec.push('Z');
+                    }
+                }
+                continue;
+            }
+        }
+        if let Some(rule) = line.strip_prefix("RRULE:").filter(|_| floating) {
+            spec.push_str("RRULE:");
+            for (i, part) in rule.split(';').enumerate() {
+                if i > 0 {
+                    spec.push(';');
+                }
+                spec.push_str(part);
+                if let Some(until) = part.strip_prefix("UNTIL=") {
+                    if until.len() == 8 {
+                        spec.push_str("T000000");
+                    }
+                    if !until.ends_with('Z') {
+                        spec.push('Z');
+                    }
+                }
+            }
+        } else {
+            spec.push_str(line);
+        }
+    }
+    let Ok(set) = spec.parse::<RRuleSet>() else {
+        return;
+    };
+    let Some(midnight) = day.and_hms_opt(0, 0, 0) else {
+        return;
+    };
+    let Some(next_day) = day.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)) else {
+        return;
+    };
+    let bounds = |date| {
+        if floating {
+            Some(Tz::UTC.from_utc_datetime(&date))
+        } else {
+            zone.from_local_datetime(&date)
+                .earliest()
+                .map(|d| d.with_timezone(&Tz::UTC))
+        }
+    };
+    let (Some(after), Some(before)) = (bounds(midnight), bounds(next_day)) else {
+        return;
+    };
+    for occurrence in set.after(after).before(before).all(512).dates {
+        let local = if floating {
+            occurrence.naive_utc()
+        } else {
+            occurrence.with_timezone(zone).naive_local()
+        };
+        if local.date() == day {
+            out.push(Event {
+                time: (!all_day).then(|| (local.hour(), local.minute())),
+                title: title.to_string(),
+            });
+        }
+    }
 }
 
 async fn schedule(url: &str, en: bool) -> Option<String> {
@@ -508,6 +565,7 @@ pub fn start_calendar_watch(app: &AppHandle) {
         .spawn(move || {
             let mut cached_url = String::new();
             let mut cached_events: Vec<Event> = Vec::new();
+            let mut cached_day = None;
             let mut last_fetch: Option<std::time::Instant> = None;
 
             loop {
@@ -524,17 +582,28 @@ pub fn start_calendar_watch(app: &AppHandle) {
                     while rx.try_recv().is_ok() {}
                     continue;
                 }
-                let stale = url != cached_url
-                    || last_fetch.map_or(true, |t| t.elapsed() >= Duration::from_secs(900));
-                if stale {
-                    if let Some(ics) = tauri::async_runtime::block_on(get(&url)) {
-                        if ics.contains("BEGIN:VCALENDAR") {
-                            cached_events = events_on(&ics, Local::now().date_naive());
-                            cached_url = url;
-                            last_fetch = Some(std::time::Instant::now());
-                        }
-                    } else {
-                        last_fetch = Some(std::time::Instant::now());
+                let today = Local::now().date_naive();
+                if url != cached_url || cached_day != Some(today) {
+                    cached_events.clear();
+                    cached_url.clone_from(&url);
+                    cached_day = Some(today);
+                    last_fetch = None;
+                    crate::overlay::set_calendar(None);
+                }
+                if last_fetch.map_or(true, |t| t.elapsed() >= Duration::from_secs(900)) {
+                    let fetched = tauri::async_runtime::block_on(get(&url));
+                    let current = app.state::<SettingsStore>().get();
+                    if current.briefing_calendar.trim() != url
+                        || !current.island_enabled
+                        || !current.island_calendar
+                        || Local::now().date_naive() != today
+                    {
+                        crate::overlay::set_calendar(None);
+                        continue;
+                    }
+                    last_fetch = Some(std::time::Instant::now());
+                    if let Some(ics) = fetched.filter(|ics| ics.contains("BEGIN:VCALENDAR")) {
+                        cached_events = events_on(&ics, today);
                     }
                 }
                 crate::overlay::set_calendar(upcoming_calendar_event(&cached_events, Local::now()));
@@ -566,11 +635,16 @@ pub fn start(app: &AppHandle) {
                 && !a.is_muted()
                 && !a.is_busy()
             {
-                mark_today();
-                log::info!("briefing pagi otomatis");
+                let generation = a.generation();
                 let text = build(&s);
-                if !a.is_busy() {
-                    crate::assistant::say(&app, &text);
+                let current = app.state::<SettingsStore>().get();
+                if current.jarvis_enabled
+                    && current.briefing_auto
+                    && (5..11).contains(&Local::now().hour())
+                    && crate::assistant::say_if_idle(&app, &text, generation)
+                {
+                    mark_today();
+                    log::info!("briefing pagi otomatis");
                 }
             }
             std::thread::sleep(Duration::from_secs(300));
@@ -587,30 +661,30 @@ mod tests {
     #[test]
     fn parses_ics_today() {
         let day = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(); // Senin
-        let ev = events_on(ICS, day);
+        let ev = events_on_in(ICS, day, &rrule::Tz::Asia__Jakarta);
         let titles: Vec<&str> = ev.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, vec!["Ulang tahun Ibu", "Rapat tim", "Futsal"]);
         assert_eq!(ev[1].time, Some((9, 0)));
         // Selasa: futsal tidak ada (hanya Senin dan Rabu).
         let tue = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        let t: Vec<String> = events_on(ICS, tue).into_iter().map(|e| e.title).collect();
+        let t: Vec<String> = events_on_in(ICS, tue, &rrule::Tz::Asia__Jakarta)
+            .into_iter()
+            .map(|e| e.title)
+            .collect();
         assert_eq!(t, vec!["Besok"]);
     }
 
     #[test]
-    fn biweekly_interval() {
-        let start = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
-        let rule = "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO";
-        assert!(recurs_on(
-            rule,
-            start,
-            NaiveDate::from_ymd_opt(2026, 11, 16).unwrap()
-        ));
-        assert!(!recurs_on(
-            rule,
-            start,
-            NaiveDate::from_ymd_opt(2026, 11, 9).unwrap()
-        ));
+    fn respects_count_exdate_and_time_zone() {
+        let ics = "BEGIN:VEVENT\nDTSTART;TZID=Asia/Jakarta:20261102T050000\nRRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=3\nEXDATE;TZID=Asia/Jakarta:20261116T050000\nSUMMARY:Rapat\nEND:VEVENT";
+        let day = |m, d| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+        assert_eq!(
+            events_on_in(ics, day(11, 1), &chrono::Utc)[0].time,
+            Some((22, 0))
+        );
+        assert!(events_on_in(ics, day(11, 15), &chrono::Utc).is_empty());
+        assert_eq!(events_on_in(ics, day(11, 29), &chrono::Utc).len(), 1);
+        assert!(events_on_in(ics, day(12, 13), &chrono::Utc).is_empty());
     }
 
     #[test]
@@ -630,9 +704,12 @@ mod tests {
 
     #[test]
     fn handles_short_and_non_ascii_ics_dates_safely() {
-        assert_eq!(parse_start("", "2026"), None);
-        assert_eq!(parse_start("", "é"), None);
-        let d = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
-        assert!(recurs_on("FREQ=DAILY;UNTIL=é", d, d));
+        let day = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
+        for start in ["2026", "?"] {
+            let ics = format!("BEGIN:VEVENT\nDTSTART:{start}\nSUMMARY:Bad\nEND:VEVENT");
+            assert!(events_on(&ics, day).is_empty());
+        }
+        let ics = "BEGIN:VEVENT\nDTSTART:20261102T090000\nRRULE:FREQ=DAILY;UNTIL=?\nSUMMARY:Bad\nEND:VEVENT";
+        assert!(events_on(ics, day).is_empty());
     }
 }

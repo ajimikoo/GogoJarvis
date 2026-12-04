@@ -162,35 +162,174 @@ fn pptx_text(bytes: &[u8]) -> Option<String> {
     Some(out.join("\n\n"))
 }
 
+#[derive(serde::Deserialize, Default)]
+struct SpreadsheetString {
+    #[serde(default)]
+    t: String,
+    #[serde(rename = "r", default)]
+    runs: Vec<SpreadsheetRun>,
+}
+
+#[derive(serde::Deserialize)]
+struct SpreadsheetRun {
+    #[serde(default)]
+    t: String,
+}
+
+impl SpreadsheetString {
+    fn into_text(self) -> String {
+        let mut text = self.t;
+        for run in self.runs {
+            text.push_str(&run.t);
+        }
+        text
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SharedStrings {
+    #[serde(rename = "si", default)]
+    entries: Vec<SpreadsheetString>,
+}
+
+#[derive(serde::Deserialize)]
+struct Worksheet {
+    #[serde(rename = "sheetData")]
+    data: SheetData,
+}
+
+#[derive(serde::Deserialize)]
+struct SheetData {
+    #[serde(rename = "row", default)]
+    rows: Vec<SheetRow>,
+}
+
+#[derive(serde::Deserialize)]
+struct SheetRow {
+    #[serde(rename = "c", default)]
+    cells: Vec<SheetCell>,
+}
+
+#[derive(serde::Deserialize)]
+struct SheetCell {
+    #[serde(rename = "@r", default)]
+    reference: String,
+    #[serde(rename = "@t", default)]
+    kind: String,
+    #[serde(default)]
+    v: String,
+    #[serde(rename = "is", default)]
+    inline: SpreadsheetString,
+}
+
 fn xlsx_text(bytes: &[u8]) -> Option<String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     if zip.len() > 1024 {
         return None;
     }
-    let mut parts = Vec::new();
-    if let Some(shared) = read_zip_entry(&mut zip, "xl/sharedStrings.xml") {
-        let s = xml_text(&shared, &["t"], &["/si"]);
-        if !s.trim().is_empty() {
-            parts.push(s);
-        }
-    }
-    let mut sheets: Vec<String> = zip
+    let shared = match read_zip_entry(&mut zip, "xl/sharedStrings.xml") {
+        Some(xml) => quick_xml::de::from_str::<SharedStrings>(&xml)
+            .ok()?
+            .entries
+            .into_iter()
+            .map(SpreadsheetString::into_text)
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    let mut sheets: Vec<_> = zip
         .file_names()
-        .filter_map(|res| {
-            let n = res.ok()?;
-            (n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml")).then(|| n.to_string())
+        .filter_map(|name| {
+            let name = name.ok()?;
+            let index = name
+                .strip_prefix("xl/worksheets/sheet")?
+                .strip_suffix(".xml")?;
+            Some((index.parse::<u32>().ok()?, name.to_string()))
         })
         .collect();
     sheets.sort();
-    for s in sheets.iter().take(12) {
-        if let Some(xml) = read_zip_entry(&mut zip, s) {
-            let t = xml_text(&xml, &["v", "t"], &["/row"]);
-            if !t.trim().is_empty() {
-                parts.push(t);
-            }
+    let mut out = String::new();
+    for (index, name) in sheets.into_iter().take(12) {
+        let xml = read_zip_entry(&mut zip, &name)?;
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("Sheet {index}\n"));
+        append_sheet(&mut out, &xml, &shared)?;
+        if out.len() >= MAX_TEXT_CHARS * 4 {
+            break;
         }
     }
-    Some(parts.join("\n"))
+    Some(out)
+}
+
+fn append_sheet(out: &mut String, xml: &str, shared: &[String]) -> Option<()> {
+    let sheet = quick_xml::de::from_str::<Worksheet>(xml).ok()?;
+    for row in sheet.data.rows {
+        let mut next_column = 0;
+        for cell in row.cells {
+            let column = cell
+                .reference
+                .bytes()
+                .take_while(u8::is_ascii_uppercase)
+                .fold(0usize, |n, ch| {
+                    n.saturating_mul(26)
+                        .saturating_add(usize::from(ch - b'A' + 1))
+                });
+            let column = column
+                .checked_sub(1)
+                .filter(|col| *col < 16_384)
+                .unwrap_or(next_column);
+            for _ in next_column..column {
+                out.push('\t');
+            }
+            let value = match cell.kind.as_str() {
+                "s" => cell
+                    .v
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| shared.get(i))
+                    .cloned()
+                    .unwrap_or_default(),
+                "inlineStr" => cell.inline.into_text(),
+                "b" if cell.v == "1" => "TRUE".to_string(),
+                "b" if cell.v == "0" => "FALSE".to_string(),
+                _ => cell.v,
+            };
+            out.push_str(&value.replace(['\n', '\r', '\t'], " "));
+            out.push('\t');
+            next_column = column + 1;
+            if out.len() >= MAX_TEXT_CHARS * 4 {
+                return Some(());
+            }
+        }
+        if next_column > 0 {
+            out.pop();
+            out.push('\n');
+        }
+    }
+    Some(())
+}
+
+#[cfg(test)]
+#[test]
+fn xlsx_preserves_cell_positions_and_decodes_strings() {
+    let shared = quick_xml::de::from_str::<SharedStrings>(
+        r#"<sst><si><t>unused</t></si><si><r><t>Tea &amp; </t></r><r><t>coffee</t></r></si></sst>"#,
+    )
+    .unwrap()
+    .entries
+    .into_iter()
+    .map(SpreadsheetString::into_text)
+    .collect::<Vec<_>>();
+    let mut text = String::new();
+    append_sheet(
+        &mut text,
+        r#"<worksheet><sheetData><row><c r="A1" t="s"><v>1</v></c><c r="C1"><v>42</v></c></row><row><c r="A2" t="inlineStr"><is><t>Price</t></is></c><c r="B2" t="b"><v>1</v></c></row></sheetData></worksheet>"#,
+        &shared,
+    )
+    .unwrap();
+    assert_eq!(text, "Tea & coffee\t\t42\nPrice\tTRUE\n");
 }
 
 fn xml_text(xml: &str, text_tags: &[&str], break_tags: &[&str]) -> String {

@@ -211,6 +211,12 @@ fn non_empty(path: &std::path::Path) -> bool {
 /// Cek apakah model terpasang dan tidak kosong. Untuk suara Piper, file `.onnx.json`
 /// di sebelahnya juga harus ada.
 pub fn is_installed(app: &AppHandle, key: &str) -> bool {
+    if key.starts_with("wake-")
+        && key != HEY_JARVIS_V2
+        && (!non_empty(&path(app, OWW_MEL.key)) || !non_empty(&path(app, OWW_EMBED.key)))
+    {
+        return false;
+    }
     let p = path(app, key);
     if !non_empty(&p) {
         return false;
@@ -325,13 +331,15 @@ pub async fn download(app: AppHandle, key: String) -> Result<(), String> {
     // Model v2 berdiri sendiri; hanya model openWakeWord yang butuh mel + embedding.
     if key.starts_with("wake-") && key != HEY_JARVIS_V2 {
         for base in [OWW_MEL, OWW_EMBED] {
-            if !path(&app, base.key).exists() {
+            let base_lock = key_lock(base.key);
+            let _base_guard = base_lock.lock().await;
+            if !is_installed(&app, base.key) {
                 download_one(app.clone(), base.key.to_string()).await?;
             }
         }
     }
     if key.starts_with("voice-") {
-        if !path(&app, PIPER.key).exists() {
+        if !is_installed(&app, PIPER.key) {
             download_piper(app.clone()).await?;
         }
         let spec = spec(&key);

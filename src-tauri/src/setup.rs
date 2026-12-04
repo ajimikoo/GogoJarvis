@@ -41,7 +41,7 @@ pub struct Progress {
 /// Model yang belum ada di PC ini, sesuai pengaturan sekarang.
 pub fn missing(app: &AppHandle, s: &Settings) -> Vec<Item> {
     let mut items = Vec::new();
-    let have = |key: &str| models::path(app, key).exists();
+    let have = |key: &str| models::is_installed(app, key);
     let whisper = models::spec(&s.whisper_model);
     // Mode cloud tidak butuh model Whisper sama sekali.
     if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
