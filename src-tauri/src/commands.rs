@@ -23,21 +23,25 @@ pub fn save_settings(
     patch: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Settings, String> {
     let store = app.state::<SettingsStore>();
-    let old = store.get();
-    let settings = old.with_patch(patch)?;
-
-    if settings.hotkey != old.hotkey {
-        hotkey::replace(&app, &old.hotkey, &settings.hotkey)?;
-    }
-    if settings.dictation_enabled
-        && crate::dictate::parse_trigger(&settings.dictation_hotkey).is_none()
-    {
-        return Err(format!(
-            "Pintasan dikte \"{}\" tidak valid.",
-            settings.dictation_hotkey
-        ));
-    }
-    let saved = store.set(settings)?;
+    let (old, saved) = store.edit(|old, commit| {
+        let settings = old.with_patch(patch)?;
+        let changed = !hotkey::same(&old.hotkey, &settings.hotkey);
+        if changed {
+            hotkey::register(&app, &settings.hotkey)?;
+        }
+        let result = commit(settings.clone());
+        if changed {
+            let remove = if result.is_ok() {
+                &old.hotkey
+            } else {
+                &settings.hotkey
+            };
+            if let Err(e) = hotkey::unregister(&app, remove) {
+                log::warn!("gagal melepas pintasan {remove}: {e}");
+            }
+        }
+        Ok((old.clone(), result?))
+    })?;
     let mic_muted = app.state::<assistant::Assistant>().is_muted();
     if saved.jarvis_enabled != old.jarvis_enabled {
         if !saved.jarvis_enabled {
@@ -443,15 +447,15 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                 .map_err(|e| format!("Gagal menyalin file audio alarm: {e}"))?;
 
             let store = app.state::<SettingsStore>();
-            let mut next = store.get();
-            next.alarm_custom_tones
-                .push(crate::settings::CustomRingtone {
-                    id: id.clone(),
-                    name: stem,
-                    path: dest.to_string_lossy().into_owned(),
-                });
-            next.alarm_ringtone = format!("custom:{id}");
-            let saved = store.set(next)?;
+            let saved = store.update(|next| {
+                next.alarm_custom_tones
+                    .push(crate::settings::CustomRingtone {
+                        id: id.clone(),
+                        name: stem,
+                        path: dest.to_string_lossy().into_owned(),
+                    });
+                next.alarm_ringtone = format!("custom:{id}");
+            })?;
             let _ = app.emit(SETTINGS_EVENT, &saved);
             Ok(Some(saved))
         }
@@ -464,21 +468,25 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 #[tauri::command]
 pub fn remove_alarm_audio(app: AppHandle, id: String) -> Result<Settings, String> {
     let store = app.state::<SettingsStore>();
-    let mut next = store.get();
+    let mut removed_path = None;
+    let saved = store.update(|next| {
+        if let Some(pos) = next.alarm_custom_tones.iter().position(|t| t.id == id) {
+            removed_path = Some(std::path::PathBuf::from(
+                next.alarm_custom_tones.remove(pos).path,
+            ));
+        }
+        if next.alarm_ringtone == format!("custom:{id}") {
+            next.alarm_ringtone = "classic".into();
+        }
+    })?;
     let dir = ringtones_dir();
-    if let Some(pos) = next.alarm_custom_tones.iter().position(|t| t.id == id) {
-        let removed = next.alarm_custom_tones.remove(pos);
-        let p = std::path::PathBuf::from(&removed.path);
+    if let Some(p) = removed_path {
         if let (Ok(file), Ok(root)) = (std::fs::canonicalize(&p), std::fs::canonicalize(&dir)) {
             if file.starts_with(&root) {
                 let _ = std::fs::remove_file(file);
             }
         }
     }
-    if next.alarm_ringtone == format!("custom:{id}") {
-        next.alarm_ringtone = "classic".into();
-    }
-    let saved = store.set(next)?;
     let _ = app.emit(SETTINGS_EVENT, &saved);
     Ok(saved)
 }
@@ -511,17 +519,19 @@ pub struct AlarmItem {
     clock: String,
     /// Waktu bunyi (milidetik Unix) untuk hitung mundur di UI.
     fire_ms: i64,
+    paused_left: Option<u64>,
 }
 
 #[tauri::command]
 pub fn alarms_list() -> Vec<AlarmItem> {
-    crate::alarm::list()
+    crate::alarm::list_with_paused()
         .into_iter()
-        .map(|a| AlarmItem {
+        .map(|(a, paused_left)| AlarmItem {
             id: a.id,
             clock: crate::alarm::format_clock(a.fire_at, false),
             label: a.label,
             fire_ms: a.fire_at * 1000,
+            paused_left,
         })
         .collect()
 }

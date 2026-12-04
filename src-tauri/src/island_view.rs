@@ -113,6 +113,7 @@ const MOUSE_LEAVE: u32 = 0x02A3;
 const WHEEL_DELTA_F: f32 = 120.0;
 
 static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+static WINDOW_MOVESIZE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 /// Model berubah: minta thread penggambar menghitung ulang.
@@ -167,6 +168,119 @@ struct CursorWatch {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+const DROP_DRAG_THRESHOLD_PX: i32 = 6;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DropDragSample {
+    pt: (i32, i32),
+    lbutton_down: bool,
+    window_moving_or_sizing: bool,
+    hit_own_window: bool,
+    start_hwnd: isize,
+    start_rect: Option<[i32; 4]>,
+    cur_start_rect: Option<[i32; 4]>,
+    fg_hwnd: isize,
+    fg_rect: Option<[i32; 4]>,
+    cur_fg_rect: Option<[i32; 4]>,
+}
+
+/// Menjaga agar seretan jendela aplikasi (pindah/resize) tidak membuka Drop Shelf.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DropDragTracker {
+    was_down: bool,
+    started_outside: bool,
+    suppressed: bool,
+    start_x: i32,
+    start_y: i32,
+    start_hwnd: isize,
+    start_rect: Option<[i32; 4]>,
+    fg_hwnd: isize,
+    fg_rect: Option<[i32; 4]>,
+}
+
+impl DropDragTracker {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn step(&mut self, zone: Option<PxRect>, sample: DropDragSample) -> bool {
+        if !sample.lbutton_down {
+            self.reset();
+            return false;
+        }
+        if !self.was_down {
+            self.was_down = true;
+            self.started_outside = zone.is_some_and(|z| !z.contains(sample.pt.0, sample.pt.1));
+            self.start_x = sample.pt.0;
+            self.start_y = sample.pt.1;
+            self.start_hwnd = sample.start_hwnd;
+            self.start_rect = sample.start_rect;
+            self.fg_hwnd = sample.fg_hwnd;
+            self.fg_rect = sample.fg_rect;
+            self.suppressed = sample.window_moving_or_sizing || sample.hit_own_window;
+            return false;
+        }
+
+        let start_moved = self.start_hwnd != 0
+            && self.start_rect.is_some()
+            && sample.cur_start_rect.is_some()
+            && sample.cur_start_rect != self.start_rect;
+        let fg_moved = self.fg_hwnd != 0
+            && self.fg_rect.is_some()
+            && sample.cur_fg_rect.is_some()
+            && sample.cur_fg_rect != self.fg_rect;
+        if sample.window_moving_or_sizing || start_moved || fg_moved {
+            self.suppressed = true;
+        }
+
+        let moved_enough = (sample.pt.0 - self.start_x).abs() >= DROP_DRAG_THRESHOLD_PX
+            || (sample.pt.1 - self.start_y).abs() >= DROP_DRAG_THRESHOLD_PX;
+        self.started_outside
+            && !self.suppressed
+            && moved_enough
+            && zone.is_some_and(|z| z.contains(sample.pt.0, sample.pt.1))
+    }
+}
+
+fn window_rect_raw(hwnd_raw: isize) -> Option<[i32; 4]> {
+    if hwnd_raw == 0 {
+        return None;
+    }
+    let mut r = RECT::default();
+    // SAFETY: hanya membaca batas persegi jendela Win32 milik handle non-nol.
+    unsafe { GetWindowRect(HWND(hwnd_raw as _), &mut r) }
+        .ok()
+        .map(|()| [r.left, r.top, r.right, r.bottom])
+}
+
+fn root_window_at_point(pt: POINT) -> isize {
+    // SAFETY: `WindowFromPoint` dan `GetAncestor` hanya membaca hierarki HWND OS tanpa blocking IPC.
+    unsafe {
+        let hit = WindowFromPoint(pt);
+        if hit.is_invalid() {
+            return 0;
+        }
+        let root = GetAncestor(hit, GA_ROOT);
+        let hwnd = if root.is_invalid() { hit } else { root };
+        hwnd.0 as isize
+    }
+}
+
+fn is_window_movesize_active() -> bool {
+    if WINDOW_MOVESIZE_ACTIVE.load(Ordering::Acquire) {
+        return true;
+    }
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `cbSize` terisi penuh; thread 0 menanyakan state foreground thread secara lokal.
+    if unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok() {
+        return (info.flags.0 & GUI_INMOVESIZE.0) != 0 || !info.hwndMoveSize.is_invalid();
+    }
+    false
+}
+
 impl CursorWatch {
     fn start(hwnd: HWND) -> Self {
         let hwnd_raw = hwnd.0 as isize;
@@ -212,8 +326,7 @@ impl CursorWatch {
         let mut sent_line_leave = false;
         let mut in_near = false;
         let mut was_drag_near = false;
-        let mut was_lbutton_down = false;
-        let mut drag_started_outside = false;
+        let mut drag_tracker = DropDragTracker::default();
         let mut last_monitor: isize = 0;
         let mut prev_mode = WatchMode::Parked;
 
@@ -230,6 +343,7 @@ impl CursorWatch {
                     in_strip = false;
                     sent_line_leave = false;
                     in_near = false;
+                    drag_tracker.reset();
                     if was_drag_near {
                         was_drag_near = false;
                         // SAFETY: post asinkron ke jendela overlay milik thread UI.
@@ -269,36 +383,36 @@ impl CursorWatch {
             // SAFETY: struct `POINT` valid di stack; hanya membaca koordinat kursor & status mouse global.
             if unsafe { GetCursorPos(&mut pt) }.is_ok() {
                 let lbutton_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
-                if lbutton_down && !was_lbutton_down {
-                    drag_started_outside = drag_zone.map_or(true, |z| !z.contains(pt.x, pt.y));
-                } else if !lbutton_down {
-                    drag_started_outside = false;
+                let window_moving = lbutton_down && is_window_movesize_active();
+                let mut sample = DropDragSample {
+                    pt: (pt.x, pt.y),
+                    lbutton_down,
+                    window_moving_or_sizing: window_moving,
+                    ..Default::default()
+                };
+                if lbutton_down && !drag_tracker.was_down {
+                    let hit = root_window_at_point(pt);
+                    sample.hit_own_window = hit != 0 && hit == hwnd_raw;
+                    sample.start_hwnd = if sample.hit_own_window { 0 } else { hit };
+                    sample.start_rect = window_rect_raw(sample.start_hwnd);
+                    // SAFETY: hanya membaca HWND foreground saat awal tekan kiri.
+                    let fg = unsafe { GetForegroundWindow() }.0 as isize;
+                    sample.fg_hwnd = if fg == hwnd_raw { 0 } else { fg };
+                    sample.fg_rect = window_rect_raw(sample.fg_hwnd);
+                } else if lbutton_down {
+                    sample.cur_start_rect = window_rect_raw(drag_tracker.start_hwnd);
+                    sample.cur_fg_rect = window_rect_raw(drag_tracker.fg_hwnd);
                 }
-                was_lbutton_down = lbutton_down;
 
-                if let Some(zone) = drag_zone {
-                    let drag_inside =
-                        lbutton_down && drag_started_outside && zone.contains(pt.x, pt.y);
-                    if drag_inside != was_drag_near {
-                        was_drag_near = drag_inside;
-                        // SAFETY: post asinkron status drag ke thread overlay.
-                        unsafe {
-                            let _ = PostMessageW(
-                                Some(HWND(hwnd_raw as _)),
-                                WM_DRAG_NEAR,
-                                WPARAM(usize::from(drag_inside)),
-                                LPARAM(0),
-                            );
-                        }
-                    }
-                } else if was_drag_near {
-                    was_drag_near = false;
-                    // SAFETY: post pembatalan status drag ke thread overlay.
+                let drag_inside = drag_tracker.step(drag_zone, sample);
+                if drag_inside != was_drag_near {
+                    was_drag_near = drag_inside;
+                    // SAFETY: post asinkron status drag ke thread overlay.
                     unsafe {
                         let _ = PostMessageW(
                             Some(HWND(hwnd_raw as _)),
                             WM_DRAG_NEAR,
-                            WPARAM(0),
+                            WPARAM(usize::from(drag_inside)),
                             LPARAM(0),
                         );
                     }
@@ -1112,6 +1226,7 @@ fn run() -> Result<()> {
 
         let hooks = [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_LOCATIONCHANGE),
         ]
         .map(|(first, last)| {
@@ -1196,7 +1311,20 @@ unsafe extern "system" fn on_window_event(
     _thread: u32,
     _time: u32,
 ) {
-    if event != EVENT_SYSTEM_FOREGROUND
+    if event == EVENT_SYSTEM_MOVESIZESTART {
+        WINDOW_MOVESIZE_ACTIVE.store(true, Ordering::Release);
+        let raw = HWND_RAW.load(Ordering::SeqCst);
+        if raw != 0 {
+            // SAFETY: callback di thread pesan pulau; batalkan status drag_near saat jendela mulai digeser.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(raw as _)), WM_DRAG_NEAR, WPARAM(0), LPARAM(0));
+            }
+        }
+        return;
+    }
+    if event == EVENT_SYSTEM_MOVESIZEEND {
+        WINDOW_MOVESIZE_ACTIVE.store(false, Ordering::Release);
+    } else if event != EVENT_SYSTEM_FOREGROUND
         && (object != OBJID_WINDOW.0 || child != 0 || hwnd != unsafe { GetForegroundWindow() })
     {
         return;
@@ -1480,7 +1608,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_DRAG_NEAR => {
-            let near = wp.0 != 0;
+            let near = wp.0 != 0 && !is_window_movesize_active();
             if view.drag_near != near {
                 view.drag_near = near;
                 if !near {
@@ -9733,5 +9861,131 @@ mod interaction_tests {
         assert_eq!(target_window_rect(-2560, 0, 0, 144), (-1820, 0, 1080, 450));
         // DPI di bawah 96 dijepit ke minimum 96 (scale >= 1.0)
         assert_eq!(target_window_rect(0, 0, 1920, 0), (600, 0, 720, 300));
+    }
+
+    #[test]
+    fn drop_drag_tracker_blocks_window_moves_and_allows_file_drags() {
+        let zone = Some(PxRect {
+            left: 700,
+            top: 0,
+            right: 1200,
+            bottom: 88,
+        });
+        let win_rect = Some([100, 20, 900, 600]);
+        let mut tracker = DropDragTracker::default();
+
+        // 1. Menyeret file dari Explorer di luar zona ke dalam zona -> membuka Shelf.
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (300, 300),
+                lbutton_down: true,
+                start_hwnd: 10,
+                start_rect: win_rect,
+                fg_hwnd: 10,
+                fg_rect: win_rect,
+                ..Default::default()
+            }
+        ));
+        assert!(tracker.step(
+            zone,
+            DropDragSample {
+                pt: (850, 40),
+                lbutton_down: true,
+                start_hwnd: 10,
+                start_rect: win_rect,
+                cur_start_rect: win_rect,
+                fg_hwnd: 10,
+                fg_rect: win_rect,
+                cur_fg_rect: win_rect,
+                ..Default::default()
+            }
+        ));
+
+        // Lepas tombol mereset pelacak.
+        assert!(!tracker.step(zone, DropDragSample::default()));
+
+        // 2. Menggeser jendela app native (GUI_INMOVESIZE / EVENT_SYSTEM_MOVESIZESTART) -> tidak membuka Shelf.
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (400, 20),
+                lbutton_down: true,
+                start_hwnd: 20,
+                start_rect: win_rect,
+                fg_hwnd: 20,
+                fg_rect: win_rect,
+                ..Default::default()
+            }
+        ));
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (850, 20),
+                lbutton_down: true,
+                window_moving_or_sizing: true,
+                start_hwnd: 20,
+                cur_start_rect: Some([550, 20, 1350, 600]),
+                cur_fg_rect: Some([550, 20, 1350, 600]),
+                ..Default::default()
+            }
+        ));
+        // Tetap ditahan sampai mouse dilepas meski flag movesize turun lebih dulu.
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (860, 24),
+                lbutton_down: true,
+                window_moving_or_sizing: false,
+                cur_start_rect: Some([550, 20, 1350, 600]),
+                cur_fg_rect: Some([550, 20, 1350, 600]),
+                ..Default::default()
+            }
+        ));
+        assert!(!tracker.step(zone, DropDragSample::default()));
+
+        // 3. Jendela custom tanpa GUI_INMOVESIZE tetapi posisi RECT bergeser -> tetap diblokir.
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (300, 18),
+                lbutton_down: true,
+                start_hwnd: 30,
+                start_rect: Some([200, 0, 1000, 700]),
+                fg_hwnd: 30,
+                fg_rect: Some([200, 0, 1000, 700]),
+                ..Default::default()
+            }
+        ));
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (800, 18),
+                lbutton_down: true,
+                window_moving_or_sizing: false,
+                cur_start_rect: Some([700, 0, 1500, 700]),
+                cur_fg_rect: Some([700, 0, 1500, 700]),
+                ..Default::default()
+            }
+        ));
+        assert!(!tracker.step(zone, DropDragSample::default()));
+
+        // 4. Tekan dari jendela milik pulau sendiri atau pergerakan < 6px -> tidak membuka Shelf.
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (698, 20),
+                lbutton_down: true,
+                ..Default::default()
+            }
+        ));
+        assert!(!tracker.step(
+            zone,
+            DropDragSample {
+                pt: (702, 20),
+                lbutton_down: true,
+                ..Default::default()
+            }
+        ));
     }
 }

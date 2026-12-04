@@ -369,6 +369,14 @@ struct Store {
     paused: std::collections::HashMap<u64, u64>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct SavedAlarm {
+    #[serde(flatten)]
+    alarm: Alarm,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_left: Option<u64>,
+}
+
 fn store() -> &'static Mutex<Store> {
     static S: OnceLock<Mutex<Store>> = OnceLock::new();
     S.get_or_init(|| {
@@ -385,21 +393,33 @@ fn store() -> &'static Mutex<Store> {
 pub fn init(dir: PathBuf) {
     let path = dir.join("alarms.json");
     let now = Local::now().timestamp();
+    *store().lock().unwrap_or_else(|e| e.into_inner()) = load(path, now);
+}
+
+fn load(path: PathBuf, now: i64) -> Store {
     // Abaikan alarm lama yang sudah terlewat lebih dari 1 menit saat PC mati.
-    let mut alarms: Vec<Alarm> = fs::read_to_string(&path)
+    let saved: Vec<SavedAlarm> = fs::read_to_string(&path)
         .ok()
-        .and_then(|t| serde_json::from_str::<Vec<Alarm>>(&t).ok())
-        .unwrap_or_default()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut saved: Vec<SavedAlarm> = saved
         .into_iter()
-        .filter(|a| a.fire_at >= now - 60)
+        .filter(|a| a.paused_left.is_some() || a.alarm.fire_at >= now - 60)
         .collect();
-    alarms.sort_by_key(|a| a.fire_at);
-    alarms.truncate(MAX);
+    saved.sort_by_key(|a| a.alarm.fire_at);
+    saved.truncate(MAX);
+    let paused = saved
+        .iter()
+        .filter_map(|a| a.paused_left.map(|left| (a.alarm.id, left)))
+        .collect();
+    let alarms: Vec<Alarm> = saved.into_iter().map(|a| a.alarm).collect();
     let next_id = alarms.iter().map(|a| a.id).max().unwrap_or(0) + 1;
-    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
-    s.path = Some(path);
-    s.next_id = next_id;
-    s.alarms = alarms;
+    Store {
+        path: Some(path),
+        next_id,
+        alarms,
+        paused,
+    }
 }
 
 fn save(s: &Store) -> Result<(), String> {
@@ -413,7 +433,16 @@ fn save(s: &Store) -> Result<(), String> {
         let tmp = path.with_extension("json.tmp");
         fs::write(
             &tmp,
-            serde_json::to_string_pretty(&s.alarms).unwrap_or_default(),
+            serde_json::to_string_pretty(
+                &s.alarms
+                    .iter()
+                    .map(|a| SavedAlarm {
+                        alarm: a.clone(),
+                        paused_left: s.paused.get(&a.id).copied(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(std::io::Error::other)?,
         )?;
         fs::rename(&tmp, path)
     })();
@@ -488,6 +517,7 @@ pub fn add(fire_at: i64, label: String) -> Result<Alarm, String> {
 pub fn cancel_id(id: u64) -> Result<bool, String> {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     let prev_alarms = s.alarms.clone();
+    let prev_paused = s.paused.clone();
     s.alarms.retain(|a| a.id != id);
     s.paused.remove(&id);
     if s.alarms.len() == prev_alarms.len() {
@@ -495,6 +525,7 @@ pub fn cancel_id(id: u64) -> Result<bool, String> {
     }
     if let Err(e) = save(&s) {
         s.alarms = prev_alarms;
+        s.paused = prev_paused;
         return Err(e);
     }
     notify(&s.alarms, &s.paused);
@@ -505,16 +536,19 @@ pub fn cancel_id(id: u64) -> Result<bool, String> {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn toggle_pause_id(id: u64) {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let previous = (s.alarms.clone(), s.paused.clone());
     let now = Local::now().timestamp();
     if let Some(rem) = s.paused.remove(&id) {
         if let Some(a) = s.alarms.iter_mut().find(|a| a.id == id) {
             a.fire_at = now.saturating_add(rem as i64);
         }
         s.alarms.sort_by_key(|a| a.fire_at);
-        let _ = save(&s);
     } else if let Some(a) = s.alarms.iter().find(|a| a.id == id) {
         let rem = (a.fire_at - now).max(1) as u64;
         s.paused.insert(id, rem);
+    }
+    if save(&s).is_err() {
+        (s.alarms, s.paused) = previous;
     }
     notify(&s.alarms, &s.paused);
 }
@@ -523,12 +557,15 @@ pub fn toggle_pause_id(id: u64) {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn add_seconds_id(id: u64, extra_secs: u64) {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+    let previous = (s.alarms.clone(), s.paused.clone());
     if let Some(rem) = s.paused.get_mut(&id) {
         *rem = rem.saturating_add(extra_secs);
     } else if let Some(a) = s.alarms.iter_mut().find(|a| a.id == id) {
         a.fire_at = a.fire_at.saturating_add(extra_secs as i64);
         s.alarms.sort_by_key(|a| a.fire_at);
-        let _ = save(&s);
+    }
+    if save(&s).is_err() {
+        (s.alarms, s.paused) = previous;
     }
     notify(&s.alarms, &s.paused);
 }
@@ -553,10 +590,19 @@ pub fn list() -> Vec<Alarm> {
     s.alarms.clone()
 }
 
+pub fn list_with_paused() -> Vec<(Alarm, Option<u64>)> {
+    let s = store().lock().unwrap_or_else(|e| e.into_inner());
+    s.alarms
+        .iter()
+        .map(|a| (a.clone(), s.paused.get(&a.id).copied()))
+        .collect()
+}
+
 /// Batalkan alarm yang cocok dengan `filter` (atau semua alarm bila `filter` kosong).
 pub fn cancel(filter: Option<&str>) -> Result<usize, String> {
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     let prev_alarms = s.alarms.clone();
+    let prev_paused = s.paused.clone();
     let before = s.alarms.len();
     match filter.map(str::trim).filter(|q| !q.is_empty()) {
         None => {
@@ -587,6 +633,7 @@ pub fn cancel(filter: Option<&str>) -> Result<usize, String> {
     }
     if let Err(e) = save(&s) {
         s.alarms = prev_alarms;
+        s.paused = prev_paused;
         return Err(e);
     }
     notify(&s.alarms, &s.paused);
@@ -742,6 +789,36 @@ pub fn start(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_timer_survives_reload_and_legacy_alarm_still_loads() {
+        let path = std::env::temp_dir().join(format!(
+            "gogojarvis-alarm-reload-{}.json",
+            std::process::id()
+        ));
+        fs::write(
+            &path,
+            r#"[{"id":1,"fire_at":200},{"id":2,"fire_at":200},{"id":3,"fire_at":600}]"#,
+        )
+        .unwrap();
+        let mut running = load(path.clone(), 100);
+        assert_eq!(running.alarms.len(), 3);
+        running.paused.insert(1, 85);
+        save(&running).unwrap();
+
+        let reloaded = load(path.clone(), 500);
+        fs::remove_file(path).unwrap();
+        assert_eq!(
+            reloaded
+                .alarms
+                .iter()
+                .map(|alarm| alarm.id)
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert_eq!(reloaded.paused.get(&1), Some(&85));
+        assert_eq!(reloaded.next_id, 4);
+    }
 
     #[test]
     fn island_shows_nearest_alarm_within_an_hour() {

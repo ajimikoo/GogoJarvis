@@ -594,6 +594,7 @@ impl SettingsStore {
             .and_then(|s| Settings::from_toml(&s))
             .unwrap_or_default()
             .sanitized();
+        crate::memory::configure(current.memory_enabled);
         Self {
             path,
             current: Mutex::new(current),
@@ -617,6 +618,15 @@ impl SettingsStore {
         self.write_sanitized(next)
     }
 
+    /// Hold the write lock across reading, validation, persistence, and dependent side effects.
+    pub fn edit<T>(
+        &self,
+        edit: impl FnOnce(&Settings, &dyn Fn(Settings) -> Result<Settings, String>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _guard = self.write_lock.lock().unwrap();
+        edit(&self.get(), &|next| self.write_sanitized(next))
+    }
+
     fn write_sanitized(&self, settings: Settings) -> Result<Settings, String> {
         let settings = settings.sanitized();
         if let Some(dir) = self.path.parent() {
@@ -626,7 +636,9 @@ impl SettingsStore {
         let tmp = self.path.with_extension("toml.tmp");
         fs::write(&tmp, text).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
         fs::rename(&tmp, &self.path).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
-        *self.current.lock().unwrap() = settings.clone();
+        let mut current = self.current.lock().unwrap();
+        crate::memory::configure(settings.memory_enabled);
+        *current = settings.clone();
         Ok(settings)
     }
 }

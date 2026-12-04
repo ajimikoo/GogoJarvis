@@ -1096,6 +1096,7 @@ pub fn ask_streaming(
         return Outcome::default();
     }
     let brain = app.state::<Brain>();
+    let memory_generation = crate::memory::extraction_generation();
     let mut messages = vec![json!({"role": "system", "content": system_prompt(s)})];
     messages.extend(brain.recent());
     // Clipboard / jendela aktif hanya disertakan kalau pengguna menyebutnya.
@@ -1224,7 +1225,7 @@ pub fn ask_streaming(
         return Outcome::default();
     }
     brain.remember(text, &combined.reply);
-    crate::memory::extract_in_background(text, s);
+    crate::memory::extract_in_background(text, s, memory_generation);
     combined
 }
 

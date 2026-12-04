@@ -175,7 +175,11 @@ fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
         }
         for msg in batch {
             let s = app.state::<SettingsStore>().get();
-            if !s.read_incoming_messages || !s.voice_enabled || s.voice_volume == 0 {
+            if !s.jarvis_enabled
+                || !s.read_incoming_messages
+                || !s.voice_enabled
+                || s.voice_volume == 0
+            {
                 continue;
             }
             // Tunggu sebentar jika Jarvis sedang bicara/mendengar, jangan memotong perintah pengguna.
@@ -193,7 +197,8 @@ fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
             }
             let alive = || {
                 let s = app.state::<SettingsStore>().get();
-                s.read_incoming_messages
+                s.jarvis_enabled
+                    && s.read_incoming_messages
                     && !app.state::<crate::assistant::Assistant>().is_busy()
                     && !app.state::<crate::ear::Ear>().is_armed()
             };

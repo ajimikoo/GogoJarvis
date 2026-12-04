@@ -63,7 +63,7 @@ pub struct Assistant {
     /// Naik setiap ada sesi baru, sehingga tugas berjangka sesi lama berhenti sendiri.
     generation: AtomicU64,
     muted: AtomicBool,
-    dictating: AtomicBool,
+    dictating: AtomicU64,
     current: Mutex<AssistantState>,
     /// Aksi berisiko yang menunggu jawaban "ya" (berlaku 15 detik).
     pending: Mutex<Option<(Intent, Instant)>>,
@@ -76,7 +76,7 @@ impl Default for Assistant {
         Self {
             generation: AtomicU64::new(0),
             muted: AtomicBool::new(true),
-            dictating: AtomicBool::new(false),
+            dictating: AtomicU64::new(0),
             current: Mutex::new(AssistantState::Idle),
             pending: Mutex::new(None),
             followup: Mutex::new(None),
@@ -188,7 +188,7 @@ pub fn listening(app: &AppHandle, heard: &str) {
         crate::alarm::stop_ringing();
     }
     let assistant = app.state::<Assistant>();
-    assistant.dictating.store(false, Ordering::SeqCst);
+    assistant.dictating.store(0, Ordering::SeqCst);
     assistant.next_generation();
     emit(
         app,
@@ -201,16 +201,23 @@ pub fn listening(app: &AppHandle, heard: &str) {
     overlay::show(app);
 }
 
-/// Overlay saat pengguna menahan tombol dikte cepat.
-pub fn dictating(app: &AppHandle, label: &str) {
+pub fn begin_dictation(app: &AppHandle) -> u64 {
     let assistant = app.state::<Assistant>();
-    assistant.dictating.store(true, Ordering::SeqCst);
-    assistant.next_generation();
+    let session = assistant.next_generation();
+    assistant.dictating.store(session, Ordering::SeqCst);
+    session
+}
+
+/// Overlay saat pengguna menahan tombol dikte cepat.
+pub fn dictating(app: &AppHandle, session: u64) {
+    if !app.state::<Assistant>().is_current(session) {
+        return;
+    }
     emit(
         app,
         &StatePayload {
             state: AssistantState::Listening,
-            partial: label.to_string(),
+            partial: "Mendikte…".into(),
             ..Default::default()
         },
     );
@@ -218,9 +225,9 @@ pub fn dictating(app: &AppHandle, label: &str) {
 }
 
 /// Overlay saat audio dikte cepat sedang dikirim ke STT / dirapikan.
-pub fn dictating_busy(app: &AppHandle) {
+pub fn dictating_busy(app: &AppHandle, session: u64) {
     let assistant = app.state::<Assistant>();
-    if !assistant.dictating.load(Ordering::SeqCst) {
+    if !assistant.is_current(session) || assistant.dictating.load(Ordering::SeqCst) != session {
         return;
     }
     emit(
@@ -233,40 +240,75 @@ pub fn dictating_busy(app: &AppHandle) {
     );
 }
 
-pub fn cancel_if_dictating(app: &AppHandle) {
-    if app
-        .state::<Assistant>()
-        .dictating
-        .swap(false, Ordering::SeqCst)
+pub fn cancel_dictation_session(app: &AppHandle, session: u64) {
+    let assistant = app.state::<Assistant>();
+    if assistant
+        .generation
+        .compare_exchange(
+            session,
+            session.wrapping_add(1),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_ok()
+        && assistant
+            .dictating
+            .compare_exchange(session, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     {
-        app.state::<Assistant>().next_generation();
         finish(app);
     }
 }
 
-/// Konfirmasi visual singkat bahwa hasil dikte telah ditempel ke kursor aktif (tanpa suara TTS).
-pub fn finish_dictation_done(app: &AppHandle, pasted_text: &str) {
+pub fn cancel_if_dictating(app: &AppHandle) {
     let assistant = app.state::<Assistant>();
-    if !assistant.dictating.swap(false, Ordering::SeqCst) {
+    let session = assistant.dictating.load(Ordering::SeqCst);
+    if session != 0 {
+        cancel_dictation_session(app, session);
+    }
+}
+
+/// Konfirmasi visual singkat bahwa hasil dikte telah ditempel ke kursor aktif (tanpa suara TTS).
+pub fn finish_dictation_done(
+    app: &AppHandle,
+    pasted_text: &str,
+    session: u64,
+    error: Option<&str>,
+) {
+    let assistant = app.state::<Assistant>();
+    let gen = session.wrapping_add(1);
+    if assistant
+        .generation
+        .compare_exchange(session, gen, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return;
     }
-    let gen = assistant.next_generation();
+    if assistant
+        .dictating
+        .compare_exchange(session, 0, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
     let preview: String = pasted_text.chars().take(72).collect();
+    let reply = error.unwrap_or("Dikte ditempel.");
     emit(
         app,
         &StatePayload {
             state: AssistantState::Speaking,
             partial: preview,
-            reply: "Dikte ditempel.".into(),
-            reply_shown: "Dikte ditempel.".chars().count(),
+            reply: reply.into(),
+            reply_shown: reply.chars().count(),
             action: Some("Dikte".into()),
             ..Default::default()
         },
     );
     overlay::show(app);
+    let display_for = if error.is_some() { 8000 } else { 900 };
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(900));
+        std::thread::sleep(Duration::from_millis(display_for));
         if app.state::<Assistant>().is_current(gen) {
             finish(&app);
         }
@@ -276,7 +318,7 @@ pub fn finish_dictation_done(app: &AppHandle, pasted_text: &str) {
 /// Perintah lengkap sudah terdengar: jalankan, tampilkan balasan, lalu ucapkan dengan Piper.
 pub fn command(app: &AppHandle, heard: &str, command: &str, session: u64) {
     let assistant = app.state::<Assistant>();
-    assistant.dictating.store(false, Ordering::SeqCst);
+    assistant.dictating.store(0, Ordering::SeqCst);
     let gen = session.wrapping_add(1);
     if assistant.is_muted()
         || assistant
@@ -306,7 +348,7 @@ pub fn ask_about_shelf_file(app: &AppHandle, path: std::path::PathBuf, name: Str
     match extracted {
         Ok(Some(preview)) if settings.jarvis_enabled && brain::configured(&settings) => {
             let assistant = app.state::<Assistant>();
-            assistant.dictating.store(false, Ordering::SeqCst);
+            assistant.dictating.store(0, Ordering::SeqCst);
             let gen = assistant.next_generation();
             let prompt = if settings.language == "en" {
                 format!(
@@ -637,6 +679,28 @@ pub fn say(app: &AppHandle, message: &str) {
 
 fn begin_say(app: &AppHandle, message: &str) -> (u64, String) {
     let gen = app.state::<Assistant>().next_generation();
+    (gen, show_speech(app, message))
+}
+
+pub fn say_if_idle(app: &AppHandle, message: &str, generation: u64) -> bool {
+    let assistant = app.state::<Assistant>();
+    let next = generation.wrapping_add(1);
+    if assistant.is_busy()
+        || assistant.is_muted()
+        || assistant
+            .generation
+            .compare_exchange(generation, next, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+    {
+        return false;
+    }
+    let reply = show_speech(app, message);
+    let app = app.clone();
+    std::thread::spawn(move || finish_say(&app, next, &reply));
+    true
+}
+
+fn show_speech(app: &AppHandle, message: &str) -> String {
     let p = StatePayload {
         state: AssistantState::Speaking,
         reply: message.to_string(),
@@ -645,7 +709,7 @@ fn begin_say(app: &AppHandle, message: &str) -> (u64, String) {
     };
     emit(app, &p);
     overlay::show(app);
-    (gen, p.reply)
+    p.reply
 }
 
 fn finish_say(app: &AppHandle, gen: u64, reply: &str) {
@@ -673,7 +737,7 @@ fn finish_say(app: &AppHandle, gen: u64, reply: &str) {
 /// Batalkan sesi berjalan dan kembali siaga.
 pub fn cancel(app: &AppHandle) {
     let assistant = app.state::<Assistant>();
-    assistant.dictating.store(false, Ordering::SeqCst);
+    assistant.dictating.store(0, Ordering::SeqCst);
     assistant.next_generation();
     assistant.take_pending();
     assistant.take_followup();
