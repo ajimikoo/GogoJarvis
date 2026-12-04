@@ -243,10 +243,8 @@ mod imp {
                     unmask_alt_win();
                 }
                 let ok = app.state::<Ear>().start_dictation(app);
-                if ok {
-                    if app.state::<SettingsStore>().get().chime_enabled {
-                        voice::chime(app);
-                    }
+                if ok && app.state::<SettingsStore>().get().chime_enabled {
+                    voice::chime(app);
                 }
             }
             DictateDecision::Finish => {
