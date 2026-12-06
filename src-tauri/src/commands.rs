@@ -110,7 +110,6 @@ pub fn save_settings(
         || saved.sensitivity != old.sensitivity
         || saved.prefix != old.prefix
         || saved.language != old.language
-        || saved.ui_language != old.ui_language
         || saved.wake_v2 != old.wake_v2
     {
         app.state::<Ear>().restart();

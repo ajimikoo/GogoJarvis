@@ -7,8 +7,9 @@
   }
   function apply(theme) {
     const value = normalize(theme);
-    if (value === "system") delete root.documentElement.dataset.theme;
-    else root.documentElement.dataset.theme = value;
+    const dataset = root.document.documentElement.dataset;
+    if (value === "system") delete dataset.theme;
+    else dataset.theme = value;
     try { root.localStorage.setItem(KEY, value); } catch (_) { /* penyimpanan bisa dimatikan */ }
     return value;
   }

@@ -445,9 +445,10 @@ impl Settings {
         // Pengguna lama tetap melihat bahasa yang selama ini mereka pakai.
         if !has("language") {
             parsed.language = "id".into();
-            if !has("voice") {
-                parsed.voice = "voice-id".into();
-            }
+        }
+        // Config lama tanpa `voice` memakai suara Indonesia; default baru (en-us) hanya untuk instalasi baru.
+        if !has("voice") && parsed.language == "id" {
+            parsed.voice = "voice-id".into();
         }
         if !has("ui_language") {
             parsed.ui_language = (if parsed.language == "id" { "id" } else { "en" }).into();
@@ -588,8 +589,10 @@ impl Settings {
     }
 
     /// Ganti bahasa utama: tampilan, bahasa suara/AI, dan suara balasan sekaligus.
-    /// STT "auto" tidak ditimpa (pilihan lanjutan di Mic & Dictation); suara Inggris
-    /// yang dipilih sendiri (mis. `voice-en-gb`) dipertahankan.
+    /// STT "auto" tidak ditimpa (pilihan lanjutan di Mic & Dictation). Ke Indonesia, suara
+    /// selalu `voice-id` (balasan Indonesia tidak cocok dengan suara Inggris). Ke Inggris,
+    /// suara Inggris yang sudah dipilih (mis. `voice-en-gb`) dipertahankan; hanya `voice-id`
+    /// yang diganti ke `voice-en-us`.
     pub fn set_primary_language(&mut self, lang: &str) {
         let lang = if lang == "id" { "id" } else { "en" };
         self.ui_language = lang.into();
@@ -992,6 +995,9 @@ mod tests {
             (english.ui_language.as_str(), english.voice.as_str()),
             ("en", "voice-en-gb")
         );
+        // `language = "id"` tanpa `voice` (config lama) tetap memakai suara Indonesia.
+        let no_voice = Settings::from_toml("language = \"id\"").unwrap();
+        assert_eq!(no_voice.voice, "voice-id");
         let auto = Settings::from_toml("language = \"auto\"").unwrap();
         assert_eq!(
             (auto.ui_language.as_str(), auto.language.as_str()),

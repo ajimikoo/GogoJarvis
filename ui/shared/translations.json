@@ -571,7 +571,8 @@
     "js_alarm_time_needed": "Pick an alarm time",
     "js_alarm_set": "Alarm set",
     "alarm_spec_needed": "Enter a timer length or an alarm time",
-    "alarm_time_invalid": "That time is not valid"
+    "alarm_time_invalid": "That time is not valid",
+    "ui_primary_display": "Primary"
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1145,6 +1146,7 @@
     "js_alarm_time_needed": "Pilih jam alarm",
     "js_alarm_set": "Alarm dipasang",
     "alarm_spec_needed": "Isi lama timer atau jam alarm",
-    "alarm_time_invalid": "Waktu tidak valid"
+    "alarm_time_invalid": "Waktu tidak valid",
+    "ui_primary_display": "Utama"
   }
 }

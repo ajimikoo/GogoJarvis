@@ -42,8 +42,8 @@ function createI18n(catalog, language = "en") {
         for (const el of root.querySelectorAll(`[${attr}]`)) set(el, t(el.getAttribute(attr)));
       }
     },
-    /** Teks `el` (dan isinya) dalam bahasa lain, supaya pencarian setelan tetap cocok lintas bahasa. */
-    alternateText(el) {
+    /** Teks `el` (dan isinya, kecuali `deep` false) dalam bahasa lain, supaya pencarian setelan tetap cocok lintas bahasa. */
+    alternateText(el, deep = true) {
       const parts = [];
       const add = (node) => {
         for (const attr of ["data-i18n", ...I18N_ATTRIBUTES.map(([name]) => name)]) {
@@ -52,7 +52,7 @@ function createI18n(catalog, language = "en") {
         }
       };
       add(el);
-      for (const node of el.querySelectorAll("*")) add(node);
+      if (deep) for (const node of el.querySelectorAll("*")) add(node);
       return parts.join(" ");
     },
   };

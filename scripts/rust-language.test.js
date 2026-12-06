@@ -2,7 +2,7 @@
 // Teks yang tampil ke pengguna harus lewat ui/shared/translations.json
 // (i18n::tr / i18n::trf / i18n::text). Ini ratchet per file: angka di BASELINE
 // hanya boleh turun. Saat kamu memindahkan teks ke kamus, turunkan angkanya.
-// File i18n.rs, komentar, dan blok #[cfg(test)] tidak dihitung.
+// File i18n.rs, komentar, dan item #[cfg(test)] tidak dihitung.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -65,10 +65,43 @@ function stripComments(src) {
   return out;
 }
 
+// Hapus item yang diberi #[cfg(test)] (modul atau fungsi pembantu) dan lanjutkan memindai
+// kode produksi sesudahnya. Tanda kurung kurawal dihitung di luar string literal.
+function withoutTestItems(code) {
+  const marker = /#\[cfg\(test\)\]/g;
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = marker.exec(code))) {
+    if (m.index < last) continue;
+    out += code.slice(last, m.index);
+    let i = m.index + m[0].length;
+    let depth = 0;
+    let opened = false;
+    for (; i < code.length; i++) {
+      const c = code[i];
+      if (c === '"') {
+        i++;
+        while (i < code.length && code[i] !== '"') i += code[i] === "\\" ? 2 : 1;
+      } else if (c === "{") {
+        depth++;
+        opened = true;
+      } else if (c === "}") {
+        depth--;
+        if (opened && depth === 0) { i++; break; }
+      } else if (c === ";" && !opened) {
+        i++; // item tanpa badan, mis. `use`
+        break;
+      }
+    }
+    last = i;
+    marker.lastIndex = i;
+  }
+  return out + code.slice(last);
+}
+
 function literals(src) {
-  const body = stripComments(src);
-  const cut = body.search(/#\[cfg\(test\)\]/);
-  const code = cut < 0 ? body : body.slice(0, cut);
+  const code = withoutTestItems(stripComments(src));
   const found = [];
   const re = /"((?:[^"\\]|\\.)*)"/gs;
   let m;
@@ -86,6 +119,18 @@ function scan() {
   }
   return counts;
 }
+
+test("pemindai hanya melewati item #[cfg(test)], bukan kode produksi sesudahnya", () => {
+  const src = `
+    fn a() { let _ = "Gagal membuka"; }
+    #[cfg(test)]
+    fn helper() { let _ = "Gagal di tes {"; }
+    fn b() { let _ = "Tidak ada"; }
+    #[cfg(test)]
+    mod tests { fn t() { let _ = "Belum siap"; } }
+  `;
+  assert.deepStrictEqual(literals(src), ["Gagal membuka", "Tidak ada"]);
+});
 
 test("teks Indonesia di Rust tidak bertambah (ratchet per file)", () => {
   const counts = scan();

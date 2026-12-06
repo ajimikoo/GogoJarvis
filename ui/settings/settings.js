@@ -72,6 +72,12 @@ function syncSelect(sel) {
   const selected = opts.find((o) => o.value === sel.value) ?? opts[0];
   ui.label.textContent = selected ? selected.textContent : "";
   ui.btn.disabled = sel.disabled;
+  // Nama aksesibel mengikuti <select> asli, yang diterjemahkan setelah pembungkus dibuat.
+  const name = sel.getAttribute("aria-label");
+  for (const el of [ui.btn, ui.menu]) {
+    if (name) el.setAttribute("aria-label", name);
+    else el.removeAttribute("aria-label");
+  }
 
   ui.menu.replaceChildren(
     ...opts.map((opt) => {
@@ -302,6 +308,7 @@ function applyLayout() {
 
     const catName = panel.dataset.cat || "";
     const tabLabel = panel.dataset.label || "";
+    const panelAlt = i18n.alternateText(panel, false);
     let panelHasMatch = false;
 
     for (const sec of panel.querySelectorAll(".group-sec")) {
@@ -310,6 +317,8 @@ function applyLayout() {
         continue;
       }
       const grpTitle = sec.dataset.groupTitle || "";
+      // Judul kategori, tab, dan grup dalam bahasa lain ikut dicari.
+      const contextAlt = `${panelAlt} ${i18n.alternateText(sec, false)}`;
       const titleEl = sec.querySelector(":scope > .group-title");
       const rows = [...sec.querySelectorAll(".row")];
       let secMatches = 0;
@@ -320,7 +329,7 @@ function applyLayout() {
             row.classList.add("search-hidden");
             continue;
           }
-          const matched = rowMatchesQuery(row, q, `${catName} ${tabLabel} ${grpTitle}`);
+          const matched = rowMatchesQuery(row, q, `${catName} ${tabLabel} ${grpTitle} ${contextAlt}`);
           row.classList.toggle("search-hidden", !matched);
           if (matched) {
             secMatches++;
@@ -338,7 +347,7 @@ function applyLayout() {
         }
       } else {
         // Kartu tanpa .row statis (seperti daftar Custom Commands atau Conversation Log)
-        const secText = `${catName} ${tabLabel} ${grpTitle} ${sec.textContent}`.toLowerCase();
+        const secText = `${catName} ${tabLabel} ${grpTitle} ${contextAlt} ${sec.textContent} ${i18n.alternateText(sec)}`.toLowerCase();
         const matched = secText.includes(q);
         if (matched) {
           secMatches = 1;
@@ -1400,6 +1409,7 @@ async function loadChangelog() {
   if (changelogLoadedFor === i18n.language) return;
   const language = i18n.language;
   const text = await invoke("changelog", { lang: language });
+  if (language !== i18n.language) return; // bahasa diganti lagi selama menunggu
   const box = $("changelog");
   box.textContent = "";
   const versions = parseChangelogSections(text);
