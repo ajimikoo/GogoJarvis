@@ -587,7 +587,7 @@ mod imp {
             .map_err(|e| e.to_string())?;
         let s = manager
             .GetCurrentSession()
-            .map_err(|_| "Tidak ada media yang diputar.".to_string())?;
+            .map_err(|_| crate::i18n::tr("media_none"))?;
         let op = match action {
             "prev" => s.TrySkipPreviousAsync(),
             "next" => s.TrySkipNextAsync(),

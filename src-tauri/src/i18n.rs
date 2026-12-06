@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 type Catalog = HashMap<String, HashMap<String, String>>;
@@ -23,6 +24,36 @@ pub fn text<'a>(language: &str, key: &'a str) -> &'a str {
 
 pub fn fill(language: &str, key: &str, slot: &str, value: &str) -> String {
     text(language, key).replace(slot, value)
+}
+
+/// Bahasa tampilan yang sedang aktif (`Settings::ui_language`), supaya pesan dari kode tanpa
+/// akses ke `AppHandle` (unduhan, mikrofon, clipboard) tidak perlu membawa bahasa ke mana-mana.
+static UI_IS_ID: AtomicBool = AtomicBool::new(false);
+
+pub fn set_ui_language(language: &str) {
+    UI_IS_ID.store(language == "id", Ordering::Relaxed);
+}
+
+pub fn ui_language() -> &'static str {
+    if UI_IS_ID.load(Ordering::Relaxed) {
+        "id"
+    } else {
+        "en"
+    }
+}
+
+/// Teks `key` dalam bahasa tampilan aktif.
+pub fn tr(key: &str) -> String {
+    text(ui_language(), key).to_string()
+}
+
+/// Seperti `tr`, lalu mengisi tiap `{slot}` dengan nilainya.
+pub fn trf(key: &str, values: &[(&str, &str)]) -> String {
+    let mut out = tr(key);
+    for (slot, value) in values {
+        out = out.replace(&format!("{{{slot}}}"), value);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -52,5 +83,19 @@ mod tests {
             assert_eq!(slots(value), slots(&id[key]), "{key}");
         }
         assert_eq!(text("en", "missing"), "missing");
+    }
+
+    #[test]
+    fn active_language_fills_slots() {
+        set_ui_language("id");
+        assert_eq!(
+            trf("settings_save_failed", &[("detail", "disk penuh")]),
+            "Gagal menyimpan pengaturan: disk penuh"
+        );
+        set_ui_language("en");
+        assert_eq!(
+            trf("settings_save_failed", &[("detail", "disk full")]),
+            "Could not save settings: disk full"
+        );
     }
 }

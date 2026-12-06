@@ -818,7 +818,7 @@ pub fn speak_stream(
         // Kosongkan antrean supaya pengirim tidak menunggu siapa-siapa.
         let any = rx.iter().any(|t| !t.trim().is_empty());
         return if any {
-            Err("Suara belum siap: unduh suara Piper atau pasang suara Windows".into())
+            Err(crate::i18n::tr("voice_not_ready"))
         } else {
             Ok(false)
         };

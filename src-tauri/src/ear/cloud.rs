@@ -138,7 +138,7 @@ async fn send_gemini(
                 .await
                 .map_err(|e| {
                     log::warn!("gemini stt: {e}");
-                    "Tidak bisa menghubungi Gemini. Periksa koneksi internet.".to_string()
+                    crate::i18n::trf("stt_unreachable", &[("provider", "Gemini")])
                 })
         }
     };
@@ -155,18 +155,18 @@ async fn send_gemini(
         log::warn!("gemini stt {status} ({model})");
         return Err(match status.as_u16() {
             400 if text.to_lowercase().contains("api key") => {
-                "API key Gemini ditolak. Periksa kuncinya di Pengaturan > Model AI.".into()
+                crate::i18n::trf("stt_key_rejected", &[("provider", "Gemini")])
             }
-            401 | 403 => {
-                "API key Gemini ditolak. Periksa kuncinya di Pengaturan > Model AI.".into()
-            }
-            404 => format!(
-                "Model {model} tidak ada di Gemini. Pilih model lain di Pengaturan > Model AI."
+            401 | 403 => crate::i18n::trf("stt_key_rejected", &[("provider", "Gemini")]),
+            404 => crate::i18n::trf(
+                "stt_model_missing",
+                &[("model", &model), ("provider", "Gemini")],
             ),
-            429 => {
-                "Kuota Gemini habis atau terlalu banyak permintaan. Coba lagi sebentar lagi.".into()
-            }
-            _ => format!("Pengenalan suara Gemini gagal ({status})."),
+            429 => crate::i18n::trf("ai_quota", &[("provider", "Gemini")]),
+            _ => crate::i18n::trf(
+                "stt_failed",
+                &[("provider", "Gemini"), ("status", &status.to_string())],
+            ),
         });
     }
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -242,16 +242,19 @@ async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String
         .await
         .map_err(|e| {
             log::warn!("groq stt: {e}");
-            "Tidak bisa menghubungi Groq. Periksa koneksi internet.".to_string()
+            crate::i18n::trf("stt_unreachable", &[("provider", "Groq")])
         })?;
     let status = res.status();
     let body = res.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
         log::warn!("groq stt {status}");
         return Err(match status.as_u16() {
-            401 | 403 => "API key Groq ditolak. Periksa kuncinya di Pengaturan > AI.".into(),
-            429 => "Batas pemakaian Groq tercapai. Coba lagi sebentar lagi.".into(),
-            _ => format!("Pengenalan suara Groq gagal ({status})."),
+            401 | 403 => crate::i18n::trf("stt_key_rejected", &[("provider", "Groq")]),
+            429 => crate::i18n::tr("stt_quota_groq"),
+            _ => crate::i18n::trf(
+                "stt_failed",
+                &[("provider", "Groq"), ("status", &status.to_string())],
+            ),
         });
     }
     let v: Verbose = serde_json::from_str(&body).map_err(|e| e.to_string())?;

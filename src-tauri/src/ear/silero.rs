@@ -31,7 +31,12 @@ impl Silero {
             .and_then(|m| m.with_input_fact(2, Tensor::from(16_000i64).into()))
             .and_then(|m| m.into_optimized())
             .and_then(|m| m.into_runnable())
-            .map_err(|e| format!("Model Silero VAD gagal dimuat: {e}"))?;
+            .map_err(|e| {
+                crate::i18n::trf(
+                    "model_load_failed",
+                    &[("name", "Silero VAD"), ("detail", &e.to_string())],
+                )
+            })?;
         Self::with_plan(plan)
     }
 

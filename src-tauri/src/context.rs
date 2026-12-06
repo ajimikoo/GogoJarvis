@@ -221,18 +221,18 @@ fn set_clipboard_internal(text: &str, private: bool) -> Result<(), String> {
     // SAFETY: membuka clipboard, mengalokasikan buffer global UTF-16, lalu menyerahkannya ke Windows.
     unsafe {
         if !open_clipboard_retry() {
-            return Err("Clipboard sedang dipakai aplikasi lain.".into());
+            return Err(crate::i18n::tr("clip_busy"));
         }
         let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
         if hmem.is_null() {
             CloseClipboard();
-            return Err("Gagal menyiapkan memori clipboard.".into());
+            return Err(crate::i18n::tr("clip_alloc_ctx"));
         }
         let ptr = GlobalLock(hmem) as *mut u16;
         if ptr.is_null() {
             GlobalFree(hmem);
             CloseClipboard();
-            return Err("Gagal mengunci memori clipboard.".into());
+            return Err(crate::i18n::tr("clip_lock_ctx"));
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
         GlobalUnlock(hmem);
@@ -249,7 +249,7 @@ fn set_clipboard_internal(text: &str, private: bool) -> Result<(), String> {
         if ok {
             Ok(())
         } else {
-            Err("Gagal menyalin teks ke clipboard.".into())
+            Err(crate::i18n::tr("clip_copy_text"))
         }
     }
 }
@@ -309,7 +309,7 @@ pub fn paste_and_restore(text: &str, alive: impl Fn() -> bool) -> Result<bool, S
 
 #[cfg(not(windows))]
 pub fn paste_and_restore(_text: &str, _alive: impl Fn() -> bool) -> Result<bool, String> {
-    Err("Dikte hanya tersedia di Windows.".into())
+    Err(crate::i18n::tr("dictate_windows_only"))
 }
 
 #[cfg(test)]

@@ -178,14 +178,14 @@ pub fn set_system_mic_muted(app: tauri::AppHandle, muted: bool) -> Result<bool, 
     #[cfg(windows)]
     {
         if muted && (!settings.island_enabled || !settings.meeting_mode_enabled) {
-            return Err(crate::i18n::text(&settings.language, "meeting_no_session").into());
+            return Err(crate::i18n::text(&settings.ui_language, "meeting_no_session").into());
         }
-        mic::set_muted(muted, &settings.language)
+        mic::set_muted(muted, &settings.ui_language)
     }
     #[cfg(not(windows))]
     {
         let _ = muted;
-        Err(crate::i18n::text(&settings.language, "meeting_windows_only").into())
+        Err(crate::i18n::text(&settings.ui_language, "meeting_windows_only").into())
     }
 }
 

@@ -82,7 +82,7 @@ fn pick_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, Str
     }
     let configs = device
         .supported_input_configs()
-        .map_err(|e| format!("Mikrofon tidak bisa dibuka: {e}"))?;
+        .map_err(|e| crate::i18n::trf("mic_open_failed", &[("detail", &e.to_string())]))?;
     for range in configs {
         if !is_supported_format(range.sample_format()) {
             continue;
@@ -205,7 +205,7 @@ pub fn open(id: Option<&str>, tx: Sender<(Instant, Vec<f32>)>) -> Result<Mic, St
         }
     }
     if candidates.is_empty() {
-        return Err("Mikrofon tidak ditemukan. Sambungkan mikrofon lalu coba lagi.".into());
+        return Err(crate::i18n::tr("mic_not_found"));
     }
     let mut last_err = String::new();
     for (i, device) in candidates.iter().enumerate() {
@@ -249,12 +249,17 @@ fn open_device(
         SampleFormat::I8 => build::<i8>(device, &config, channels, tx, failed.clone()),
         SampleFormat::U8 => build::<u8>(device, &config, channels, tx, failed.clone()),
         SampleFormat::F64 => build::<f64>(device, &config, channels, tx, failed.clone()),
-        other => return Err(format!("Format audio {other:?} belum didukung")),
+        other => {
+            return Err(crate::i18n::trf(
+                "mic_unsupported_format",
+                &[("format", &format!("{other:?}"))],
+            ))
+        }
     }
-    .map_err(|e| format!("Mikrofon tidak bisa dibuka: {e}"))?;
+    .map_err(|e| crate::i18n::trf("mic_open_failed", &[("detail", &e.to_string())]))?;
     stream
         .play()
-        .map_err(|e| format!("Mikrofon tidak bisa mulai merekam: {e}"))?;
+        .map_err(|e| crate::i18n::trf("mic_start_failed", &[("detail", &e.to_string())]))?;
 
     Ok(Mic {
         _stream: stream,

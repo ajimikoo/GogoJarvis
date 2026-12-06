@@ -26,8 +26,11 @@ pub fn synthesize(text: &str, locale: &str, speed: u8) -> Result<Vec<u8>, String
     use windows::Media::SpeechSynthesis::SpeechSynthesizer;
     use windows::Storage::Streams::DataReader;
 
-    let voice = find(locale).ok_or_else(|| format!("Suara Windows {locale} belum terpasang"))?;
-    let err = |e: windows::core::Error| format!("Suara Windows gagal: {e}");
+    let voice =
+        find(locale).ok_or_else(|| crate::i18n::trf("winvoice_missing", &[("locale", locale)]))?;
+    let err = |e: windows::core::Error| {
+        crate::i18n::trf("winvoice_failed", &[("detail", &e.to_string())])
+    };
     let synth = SpeechSynthesizer::new().map_err(err)?;
     synth.SetVoice(&voice).map_err(err)?;
     synth
@@ -38,7 +41,8 @@ pub fn synthesize(text: &str, locale: &str, speed: u8) -> Result<Vec<u8>, String
         .SynthesizeTextToStreamAsync(&HSTRING::from(text))
         .and_then(|op| op.join())
         .map_err(err)?;
-    let size = u32::try_from(stream.Size().map_err(err)?).map_err(|_| "Suara terlalu panjang")?;
+    let size = u32::try_from(stream.Size().map_err(err)?)
+        .map_err(|_| crate::i18n::tr("voice_too_long"))?;
     let reader =
         DataReader::CreateDataReader(&stream.GetInputStreamAt(0).map_err(err)?).map_err(err)?;
     reader
@@ -57,5 +61,5 @@ pub fn voice_name(_locale: &str) -> Option<String> {
 
 #[cfg(not(windows))]
 pub fn synthesize(_text: &str, _locale: &str, _speed: u8) -> Result<Vec<u8>, String> {
-    Err("Suara Windows hanya ada di Windows".into())
+    Err(crate::i18n::tr("winvoice_windows_only"))
 }

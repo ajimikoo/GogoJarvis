@@ -41,7 +41,7 @@ impl Owner {
             )
         };
         if hwnd.is_null() {
-            return Err("Gagal menyiapkan clipboard untuk dikte.".into());
+            return Err(crate::i18n::tr("clip_prepare"));
         }
         Ok(Self(hwnd))
     }
@@ -54,7 +54,7 @@ impl Owner {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        Err("Clipboard sedang dipakai aplikasi lain.".into())
+        Err(crate::i18n::tr("clip_busy"))
     }
 }
 
@@ -124,18 +124,16 @@ fn snapshot(_open: &Open) -> Result<Vec<Format>, String> {
                 return if GetLastError() == 0 {
                     Ok(formats)
                 } else {
-                    Err("Gagal membaca format clipboard.".into())
+                    Err(crate::i18n::tr("clip_read_format"))
                 };
             }
             // Owner-display/private GDI handles cannot be duplicated generically.
             if matches!(id, 0x80 | 0x82 | 0x83 | 0x8e) || (0x200..=0x3ff).contains(&id) {
-                return Err(
-                    "Format clipboard aplikasi ini tidak dapat dipulihkan dengan aman.".into(),
-                );
+                return Err(crate::i18n::tr("clip_format_unsafe"));
             }
             let original = GetClipboardData(id);
             if original.is_null() {
-                return Err("Gagal menyimpan isi clipboard sebelum dikte.".into());
+                return Err(crate::i18n::tr("clip_save"));
             }
             let copy = OleDuplicateData(
                 HANDLE(original),
@@ -143,7 +141,7 @@ fn snapshot(_open: &Open) -> Result<Vec<Format>, String> {
                 DUPLICATE_MOVEABLE,
             );
             if copy.is_invalid() {
-                return Err("Gagal menyalin format clipboard sebelum dikte.".into());
+                return Err(crate::i18n::tr("clip_copy_format"));
             }
             formats.push(Format { id, handle: copy.0 });
         }
@@ -156,12 +154,12 @@ fn text_format(text: &str) -> Result<Format, String> {
     unsafe {
         let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
         if handle.is_null() {
-            return Err("Gagal menyiapkan memori dikte.".into());
+            return Err(crate::i18n::tr("clip_alloc"));
         }
         let data = Format { id: 13, handle };
         let ptr = GlobalLock(handle) as *mut u16;
         if ptr.is_null() {
-            return Err("Gagal mengunci memori dikte.".into());
+            return Err(crate::i18n::tr("clip_lock"));
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
         GlobalUnlock(handle);
@@ -172,7 +170,7 @@ fn text_format(text: &str) -> Result<Format, String> {
 fn put(format: &mut Format, _open: &Open) -> Result<(), String> {
     // SAFETY: transfer ownership only after Windows accepts the valid format handle.
     if unsafe { SetClipboardData(format.id, format.handle) }.is_null() {
-        return Err("Gagal menulis format clipboard.".into());
+        return Err(crate::i18n::tr("clip_write_format"));
     }
     format.handle = std::ptr::null_mut();
     Ok(())
@@ -192,7 +190,7 @@ pub fn paste(text: &str, alive: impl Fn() -> bool) -> Result<bool, String> {
     }
     // SAFETY: clipboard is open and every original format has an owned duplicate.
     if unsafe { EmptyClipboard() } == 0 {
-        return Err("Gagal menyiapkan clipboard sementara.".into());
+        return Err(crate::i18n::tr("clip_temp"));
     }
     let written = put(&mut temporary, &opened);
     if written.is_ok() {
@@ -214,12 +212,10 @@ pub fn paste(text: &str, alive: impl Fn() -> bool) -> Result<bool, String> {
         if unsafe { GetClipboardSequenceNumber() } != sequence
             || unsafe { GetForegroundWindow() } != target
         {
-            return Err(
-                "Penempelan dibatalkan karena clipboard atau jendela aktif berubah.".into(),
-            );
+            return Err(crate::i18n::tr("clip_paste_cancelled"));
         }
         if !super::send_ctrl_v() {
-            return Err("Gagal mengirim pintasan tempel (Ctrl+V).".into());
+            return Err(crate::i18n::tr("clip_send_paste"));
         }
         std::thread::sleep(Duration::from_millis(700));
         Ok(true)
@@ -227,18 +223,18 @@ pub fn paste(text: &str, alive: impl Fn() -> bool) -> Result<bool, String> {
 
     let opened = owner
         .open(100)
-        .map_err(|e| format!("Clipboard belum dapat dipulihkan: {e}"))?;
+        .map_err(|e| crate::i18n::trf("clip_restore_failed", &[("detail", &e)]))?;
     // A user copy made during dictation always wins, even if the text happens to match.
     if unsafe { GetClipboardSequenceNumber() } == sequence {
         if unsafe { EmptyClipboard() } == 0 {
-            return Err("Gagal memulihkan clipboard setelah dikte.".into());
+            return Err(crate::i18n::tr("clip_restore"));
         }
         let mut failed = false;
         for format in &mut previous {
             failed |= put(format, &opened).is_err();
         }
         if failed {
-            return Err("Sebagian format clipboard tidak dapat dipulihkan.".into());
+            return Err(crate::i18n::tr("clip_restore_partial"));
         }
     }
     result

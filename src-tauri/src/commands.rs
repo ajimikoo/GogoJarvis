@@ -67,7 +67,9 @@ pub fn save_settings(
         );
     }
 
-    if saved.language != old.language && saved.jarvis_enabled == old.jarvis_enabled {
+    if (saved.language != old.language || saved.ui_language != old.ui_language)
+        && saved.jarvis_enabled == old.jarvis_enabled
+    {
         crate::tray::reflect_jarvis(&app);
     }
     crate::overlay::apply_settings(&saved, mic_muted);
@@ -108,6 +110,7 @@ pub fn save_settings(
         || saved.sensitivity != old.sensitivity
         || saved.prefix != old.prefix
         || saved.language != old.language
+        || saved.ui_language != old.ui_language
         || saved.wake_v2 != old.wake_v2
     {
         app.state::<Ear>().restart();
@@ -181,7 +184,7 @@ pub async fn test_voice(app: AppHandle) -> Result<(), String> {
         let mut s2 = s;
         s2.voice_enabled = true;
         if !crate::voice::ready(&app, &s2) {
-            return Err("Unduh suara Piper atau pasang suara Windows dulu.".to_string());
+            return Err(crate::i18n::tr("voice_test_unavailable"));
         }
         crate::voice::speak_with(&app, &s2, text, || true)
     })
@@ -414,9 +417,9 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             let mut cmd = Command::new("powershell");
             cmd.args(["-NoProfile", "-STA", "-Command", SCRIPT])
                 .creation_flags(0x0800_0000);
-            let out = cmd
-                .output()
-                .map_err(|e| format!("Gagal membuka dialog file: {e}"))?;
+            let out = cmd.output().map_err(|e| {
+                crate::i18n::trf("file_dialog_failed", &[("detail", &e.to_string())])
+            })?;
             let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if chosen.is_empty() {
                 return Ok(None);
@@ -450,11 +453,13 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                     .unwrap_or(0)
             );
             let dir = ringtones_dir();
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("Gagal membuat folder nada dering: {e}"))?;
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                crate::i18n::trf("ringtone_dir_failed", &[("detail", &e.to_string())])
+            })?;
             let dest = dir.join(format!("{id}.{ext}"));
-            std::fs::copy(&src, &dest)
-                .map_err(|e| format!("Gagal menyalin file audio alarm: {e}"))?;
+            std::fs::copy(&src, &dest).map_err(|e| {
+                crate::i18n::trf("ringtone_copy_failed", &[("detail", &e.to_string())])
+            })?;
 
             let store = app.state::<SettingsStore>();
             let saved = store.update(|next| {

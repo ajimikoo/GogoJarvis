@@ -65,7 +65,7 @@ fn plan_models(
     if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
         items.push(Item {
             key: whisper.key.into(),
-            label: crate::i18n::fill(&s.language, "setup_voice_model", "{model}", whisper.key),
+            label: crate::i18n::fill(&s.ui_language, "setup_voice_model", "{model}", whisper.key),
             approx_mb: whisper.approx_mb,
             optional: false,
         });
@@ -74,7 +74,7 @@ fn plan_models(
     if !have(&wake) {
         items.push(Item {
             key: wake,
-            label: crate::i18n::fill(&s.language, "setup_wake", "{prefix}", &s.prefix),
+            label: crate::i18n::fill(&s.ui_language, "setup_wake", "{prefix}", &s.prefix),
             approx_mb: 3,
             optional: true,
         });
@@ -82,7 +82,7 @@ fn plan_models(
     if !have(models::SILERO.key) {
         items.push(Item {
             key: models::SILERO.key.into(),
-            label: crate::i18n::text(&s.language, "setup_vad").into(),
+            label: crate::i18n::text(&s.ui_language, "setup_vad").into(),
             approx_mb: models::SILERO.approx_mb,
             optional: true,
         });
@@ -96,7 +96,7 @@ fn plan_models(
         };
         items.push(Item {
             key: voice.key.into(),
-            label: crate::i18n::text(&s.language, "setup_piper").into(),
+            label: crate::i18n::text(&s.ui_language, "setup_piper").into(),
             approx_mb: voice.approx_mb + engine,
             optional: false,
         });

@@ -103,7 +103,12 @@ impl V2 {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let err = |e: &dyn std::fmt::Display| format!("Model {name} gagal dimuat: {e}");
+        let err = |e: &dyn std::fmt::Display| {
+            crate::i18n::trf(
+                "model_load_failed",
+                &[("name", &name), ("detail", &e.to_string())],
+            )
+        };
         let plan = tract_onnx::onnx()
             .model_for_path(path)
             .and_then(|m| m.into_optimized())
@@ -202,7 +207,12 @@ fn load(path: &Path, shape: &[usize]) -> Result<Plan, String> {
         .and_then(|m| m.with_input_fact(0, f32::fact(shape).into()))
         .and_then(|m| m.into_optimized())
         .and_then(|m| m.into_runnable())
-        .map_err(|e| format!("Model {name} gagal dimuat: {e}"))
+        .map_err(|e| {
+            crate::i18n::trf(
+                "model_load_failed",
+                &[("name", &name), ("detail", &e.to_string())],
+            )
+        })
 }
 
 impl WakeWord {
