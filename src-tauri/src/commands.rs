@@ -67,7 +67,9 @@ pub fn save_settings(
         );
     }
 
-    if saved.language != old.language && saved.jarvis_enabled == old.jarvis_enabled {
+    if (saved.language != old.language || saved.ui_language != old.ui_language)
+        && saved.jarvis_enabled == old.jarvis_enabled
+    {
         crate::tray::reflect_jarvis(&app);
     }
     crate::overlay::apply_settings(&saved, mic_muted);
@@ -181,7 +183,7 @@ pub async fn test_voice(app: AppHandle) -> Result<(), String> {
         let mut s2 = s;
         s2.voice_enabled = true;
         if !crate::voice::ready(&app, &s2) {
-            return Err("Unduh suara Piper atau pasang suara Windows dulu.".to_string());
+            return Err(crate::i18n::tr("voice_test_unavailable"));
         }
         crate::voice::speak_with(&app, &s2, text, || true)
     })
@@ -328,10 +330,19 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     }
 }
 
-/// Catatan perubahan (CHANGELOG.md di root repo, disisipkan saat build).
+/// Catatan perubahan, disisipkan saat build: `CHANGELOG.md` (Indonesia) atau `CHANGELOG.en.md`
+/// (English). Tanpa `lang`, dipakai bahasa tampilan saat ini.
 #[tauri::command]
-pub fn changelog() -> &'static str {
-    include_str!("../../CHANGELOG.md")
+pub fn changelog(lang: Option<String>, store: State<'_, SettingsStore>) -> &'static str {
+    changelog_text(lang.as_deref().unwrap_or(&store.get().ui_language))
+}
+
+fn changelog_text(lang: &str) -> &'static str {
+    if lang == "id" {
+        include_str!("../../CHANGELOG.md")
+    } else {
+        include_str!("../../CHANGELOG.en.md")
+    }
 }
 
 // ---------- Memori, perintah gagal, briefing ----------
@@ -414,9 +425,9 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             let mut cmd = Command::new("powershell");
             cmd.args(["-NoProfile", "-STA", "-Command", SCRIPT])
                 .creation_flags(0x0800_0000);
-            let out = cmd
-                .output()
-                .map_err(|e| format!("Gagal membuka dialog file: {e}"))?;
+            let out = cmd.output().map_err(|e| {
+                crate::i18n::trf("file_dialog_failed", &[("detail", &e.to_string())])
+            })?;
             let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if chosen.is_empty() {
                 return Ok(None);
@@ -450,11 +461,13 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                     .unwrap_or(0)
             );
             let dir = ringtones_dir();
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("Gagal membuat folder nada dering: {e}"))?;
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                crate::i18n::trf("ringtone_dir_failed", &[("detail", &e.to_string())])
+            })?;
             let dest = dir.join(format!("{id}.{ext}"));
-            std::fs::copy(&src, &dest)
-                .map_err(|e| format!("Gagal menyalin file audio alarm: {e}"))?;
+            std::fs::copy(&src, &dest).map_err(|e| {
+                crate::i18n::trf("ringtone_copy_failed", &[("detail", &e.to_string())])
+            })?;
 
             let store = app.state::<SettingsStore>();
             let saved = store.update(|next| {
@@ -568,10 +581,10 @@ pub fn alarm_add(
             minute,
             label,
         },
-        _ => return Err("Isi lama timer atau jam alarm".into()),
+        _ => return Err(crate::i18n::tr("alarm_spec_needed")),
     };
-    let fire_at =
-        crate::alarm::resolve_fire_at(&spec, chrono::Local::now()).ok_or("Waktu tidak valid")?;
+    let fire_at = crate::alarm::resolve_fire_at(&spec, chrono::Local::now())
+        .ok_or_else(|| crate::i18n::tr("alarm_time_invalid"))?;
     let label = match spec {
         crate::alarm::AlarmSpec::In { seconds, label } if label.trim().is_empty() => {
             format!("timer {} menit", seconds / 60)
@@ -586,4 +599,17 @@ pub fn alarm_add(
 #[tauri::command]
 pub fn alarm_cancel(id: u64) -> Result<(), String> {
     crate::alarm::cancel_id(id).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changelog_text;
+
+    #[test]
+    fn changelog_follows_the_requested_language() {
+        assert!(changelog_text("en").contains("Changelog"));
+        assert!(changelog_text("en").contains("GogoJarvis release notes"));
+        assert!(changelog_text("id").contains("Catatan perubahan GogoJarvis"));
+        assert_eq!(changelog_text("auto"), changelog_text("en"));
+    }
 }

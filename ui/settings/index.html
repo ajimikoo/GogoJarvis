@@ -1,53 +1,54 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
   <link rel="icon" href="data:,">
   <meta charset="utf-8">
   <title>GogoJarvis</title>
   <link rel="stylesheet" href="../shared/tokens.css">
+  <script src="../shared/theme.js"></script>
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
   <div class="app">
     <aside class="side">
-      <div class="brand"><img class="logo" src="../shared/logo.svg" alt="" width="34" height="34"><b>GogoJarvis</b></div>
+      <div class="brand"><img class="logo" src="../shared/logo.svg" alt="" width="34" height="34"><b data-i18n="ui_gogojarvis">GogoJarvis</b></div>
       <div class="search-wrap">
-        <input class="input search-input" id="settings_search" type="search" placeholder="Cari setting (baterai, dikte, alarm)..." aria-label="Cari pengaturan" spellcheck="false">
+        <input class="input search-input" id="settings_search" type="search" placeholder="Search settings (battery, dictation, alarm)..." aria-label="Search settings" spellcheck="false" data-i18n-placeholder="ui_search_settings_battery_dictation_alarm" data-i18n-aria="ui_search_settings">
       </div>
-      <nav class="side-nav" role="tablist" aria-label="Bagian pengaturan">
+      <nav class="side-nav" role="tablist" aria-label="Settings sections" data-i18n-aria="ui_settings_sections">
         <div class="nav-section top-uncat">
           <div class="nav-list uncat">
-            <button class="nav" role="tab" aria-selected="true" data-tab="overview">Utama</button>
+            <button class="nav" role="tab" aria-selected="true" data-tab="overview" data-i18n="ui_overview">Overview</button>
           </div>
         </div>
         <div class="nav-section sep">
           <div class="nav-title">Jarvis</div>
           <div class="nav-list">
-            <button class="nav" role="tab" aria-selected="false" data-tab="general">General</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="input">Mic &amp; Dictation</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="voice">TTS &amp; Persona</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="ai">AI &amp; Chat</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="commands">Commands &amp; Kontak</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="timer">Timer &amp; Alarm</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="general" data-i18n="ui_general">General</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="input" data-i18n="ui_mic_dictation">Mic &amp; Dictation</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="voice" data-i18n="ui_tts_persona">TTS &amp; Persona</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="ai" data-i18n="ui_ai_chat">AI &amp; Chat</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="commands" data-i18n="ui_commands_contacts">Commands &amp; Contacts</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="timer" data-i18n="ui_timer_alarm">Timer &amp; Alarm</button>
           </div>
         </div>
         <div class="nav-section sep">
           <div class="nav-title">Dynamic Island</div>
           <div class="nav-list">
-            <button class="nav" role="tab" aria-selected="false" data-tab="island_style_widgets">Style &amp; Widget</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="island_gogo_notif">Gogo &amp; Notif</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="island_style_widgets" data-i18n="ui_style_widget">Style &amp; Widget</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="island_gogo_notif" data-i18n="ui_gogo_notif">Gogo &amp; Notif</button>
           </div>
         </div>
         <div class="nav-section sep">
           <div class="nav-title">Info &amp; Log</div>
           <div class="nav-list">
-            <button class="nav" role="tab" aria-selected="false" data-tab="history">History</button>
-            <button class="nav" role="tab" aria-selected="false" data-tab="changelog">Changelog</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="history" data-i18n="ui_history">History</button>
+            <button class="nav" role="tab" aria-selected="false" data-tab="changelog" data-i18n="ui_changelog">Changelog</button>
           </div>
         </div>
       </nav>
       <div class="side-foot">
-        <b><span class="dot"></span>Aktif di tray</b>
+        <b><span class="dot"></span><span data-i18n="ui_active_in_tray">Running in the tray</span></b>
         <span id="version">GogoJarvis</span>
       </div>
     </aside>
@@ -55,290 +56,300 @@
     <main class="main" id="main_content">
       <div class="p-head" id="search_head" hidden>
         <div>
-          <h1>Hasil Pencarian</h1>
-          <p class="muted">Menampilkan setelan yang cocok dari Jarvis, Dynamic Island, dan Info &amp; Log.</p>
+          <h1 data-i18n="ui_search_results">Search results</h1>
+          <p class="muted" data-i18n="ui_showing_matching_settings_from_jarvis_dynami">Showing matching settings from Jarvis, Dynamic Island, and Info &amp; Log.</p>
         </div>
       </div>
       <div class="search-banner" id="search_banner" hidden>
         <span id="search_summary"></span>
-        <button class="btn" id="search_clear" type="button">Reset pencarian</button>
+        <button class="btn" id="search_clear" type="button" data-i18n="ui_clear_search">Clear search</button>
       </div>
 
       <!-- Utama (tanpa kategori) -->
-      <section class="panel" data-panel="overview" data-cat="" data-label="Utama">
+      <section class="panel" data-panel="overview" data-cat="" data-label="Overview" data-i18n-label="ui_overview">
         <div class="p-head">
-          <div><h1>Utama</h1><p class="muted">Kontrol utama untuk menyalakan atau mematikan asisten suara Jarvis dan Dynamic Island kapan saja.</p></div>
+          <div><h1 data-i18n="ui_overview">Overview</h1><p class="muted" data-i18n="ui_main_controls_to_turn_the_jarvis_voice_assis">Main controls to turn the Jarvis voice assistant and the Dynamic Island on or off at any time.</p></div>
         </div>
-        <section class="group-sec" data-group-title="Kontrol Fitur">
-          <h2 class="group-title">Kontrol Fitur</h2>
+        <section class="group-sec" data-group-title="Feature controls" data-i18n-group="ui_feature_controls">
+          <h2 class="group-title" data-i18n="ui_feature_controls">Feature controls</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Aktifkan Jarvis</b><span>Menyalakan wake word, pintasan bicara, dikte cepat, dan jawaban AI. Jika dimatikan, mikrofon berhenti total.</span></div><button class="switch" role="switch" id="jarvis_enabled" aria-checked="true" aria-label="Aktifkan Jarvis"></button></div>
-            <div class="row child-row" data-parent="jarvis_enabled"><div class="lbl"><b>Mikrofon Jarvis aktif</b><span>Mendengarkan wake word di latar belakang. Tersinkron dengan menu tray dan Hub Dynamic Island.</span></div><button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Mikrofon Jarvis aktif"></button></div>
-            <div class="row"><div class="lbl"><b>Aktifkan Dynamic Island</b><span>Menampilkan Dynamic Island native di tepi atas layar (jam, baterai, musik, notifikasi, HUD, dan Drop Shelf).</span></div><button class="switch" role="switch" id="island_enabled" aria-checked="true" aria-label="Aktifkan Dynamic Island"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_turn_on_jarvis">Turn on Jarvis</b><span data-i18n="ui_turns_on_the_wake_word_talk_shortcut_quick_d">Turns on the wake word, talk shortcut, quick dictation, and AI answers. When off, the microphone stops completely.</span></div><button class="switch" role="switch" id="jarvis_enabled" aria-checked="true" aria-label="Turn on Jarvis" data-i18n-aria="ui_turn_on_jarvis"></button></div>
+            <div class="row child-row" data-parent="jarvis_enabled"><div class="lbl"><b data-i18n="ui_jarvis_microphone_on">Jarvis microphone on</b><span data-i18n="ui_listens_for_the_wake_word_in_the_background">Listens for the wake word in the background. Synced with the tray menu and the Dynamic Island Hub.</span></div><button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Jarvis microphone on" data-i18n-aria="ui_jarvis_microphone_on"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_turn_on_dynamic_island">Turn on Dynamic Island</b><span data-i18n="ui_shows_the_native_dynamic_island_at_the_top_e">Shows the native Dynamic Island at the top edge of the screen (clock, battery, music, notifications, HUD, and Drop Shelf).</span></div><button class="switch" role="switch" id="island_enabled" aria-checked="true" aria-label="Turn on Dynamic Island" data-i18n-aria="ui_turn_on_dynamic_island"></button></div>
           </div>
         </section>
       </section>
 
       <!-- Jarvis > General -->
-      <section class="panel" data-panel="general" data-cat="Jarvis" data-label="General" hidden>
+      <section class="panel" data-panel="general" data-cat="Jarvis" data-label="General" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_general">
         <div class="p-head">
-          <div><h1>General</h1><p class="muted">Startup Windows, pembaruan aplikasi, shortcut bicara, dan briefing harian. Tutup Pengaturan untuk kembali ke tray.</p></div>
-          <button class="btn primary" id="try">Coba bicara</button>
+          <div><h1 data-i18n="ui_general">General</h1><p class="muted" data-i18n="ui_windows_startup_app_updates_talk_shortcut_an">Windows startup, app updates, talk shortcut, and the daily briefing. Close Settings to go back to the tray.</p></div>
+          <button class="btn primary" id="try" data-i18n="ui_try_talking">Try talking</button>
         </div>
         <div class="setup" id="setup" hidden>
-          <div class="lbl"><b id="setup_title">Siapkan GogoJarvis</b><span id="setup_note"></span>
+          <div class="lbl"><b id="setup_title">Set up GogoJarvis</b><span id="setup_note"></span>
             <div class="progress" id="setup_progress" hidden><i id="setup_bar"></i></div></div>
-          <button class="btn primary" id="setup_start">Unduh semua</button>
+          <button class="btn primary" id="setup_start">Download all</button>
         </div>
-        <section class="group-sec" data-group-title="App &amp; Update">
-          <h2 class="group-title">App &amp; Update</h2>
+        <section class="group-sec" data-group-title="Language &amp; appearance" data-i18n-group="ui_language_appearance">
+          <h2 class="group-title" data-i18n="ui_language_appearance">Language &amp; appearance</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Jalankan saat Windows menyala</b><span>GogoJarvis langsung masuk ke system tray tanpa membuka jendela.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Jalankan saat Windows menyala"></button></div>
-            <div class="row"><div class="lbl"><b>Perbarui otomatis</b><span>Versi baru dari GitHub diunduh dan dipasang sendiri saat GogoJarvis sedang diam.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Perbarui otomatis"></button></div>
-            <div class="row"><div class="lbl"><b id="update_title">Pembaruan</b><span id="update_note">Belum dicek.</span></div><button class="btn" id="update_btn">Cek pembaruan</button></div>
-            <div class="row"><div class="lbl"><b>Log dan laporan crash</b><span>Kalau GogoJarvis tertutup sendiri, kirim file crash.log dan jarvis.log dari folder ini.</span></div><button class="btn" id="open_logs">Buka folder log</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_interface_language">Language</b><span data-i18n="ui_interface_language_note">Changes the whole app at once, and also sets the speech, voice, and AI language. “Auto-detect” in Mic &amp; Dictation stays as you chose it.</span></div>
+              <div class="seg" id="ui_language" role="group" aria-label="Interface language" data-i18n-aria="ui_interface_language_aria"><button data-value="en">English</button><button data-value="id">Bahasa Indonesia</button></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_theme">Theme</b><span data-i18n="ui_theme_note">Follow Windows switches between light and dark on its own.</span></div>
+              <div class="seg" id="theme" role="group" aria-label="Theme" data-i18n-aria="ui_theme_aria"><button data-value="system" data-i18n="ui_theme_system">Follow Windows</button><button data-value="light" data-i18n="ui_theme_light">Light</button><button data-value="dark" data-i18n="ui_theme_dark">Dark</button></div></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Shortcut">
-          <h2 class="group-title">Shortcut</h2>
+        <section class="group-sec" data-group-title="App &amp; Update" data-i18n-group="ui_app_update">
+          <h2 class="group-title" data-i18n="ui_app_update">App &amp; Update</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Pintasan bicara</b><span>Contoh: Ctrl+Space, Alt+J. Disimpan otomatis setelah selesai mengetik.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_run_when_windows_starts">Run when Windows starts</b><span data-i18n="ui_gogojarvis_goes_straight_to_the_system_tray">GogoJarvis goes straight to the system tray without opening a window.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Run when Windows starts" data-i18n-aria="ui_run_when_windows_starts"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_update_automatically">Update automatically</b><span data-i18n="ui_new_versions_are_downloaded_from_github_and">New versions are downloaded from GitHub and installed on their own while GogoJarvis is idle.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Update automatically" data-i18n-aria="ui_update_automatically"></button></div>
+            <div class="row"><div class="lbl"><b id="update_title">Updates</b><span id="update_note">Not checked yet.</span></div><button class="btn" id="update_btn" data-i18n="ui_check_for_updates">Check for updates</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_logs_and_crash_reports">Logs and crash reports</b><span data-i18n="ui_if_gogojarvis_closes_on_its_own_send_the_cra">If GogoJarvis closes on its own, send the crash.log and jarvis.log files from this folder.</span></div><button class="btn" id="open_logs" data-i18n="ui_open_log_folder">Open log folder</button></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Morning Briefing">
-          <h2 class="group-title">Morning Briefing</h2>
+        <section class="group-sec" data-group-title="Shortcut" data-i18n-group="ui_shortcut">
+          <h2 class="group-title" data-i18n="ui_shortcut">Shortcut</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Briefing pagi otomatis</b><span>Sekali sehari antara jam 5 dan 11 pagi, GogoJarvis membacakan cuaca, jadwal, dan berita. Bisa juga diminta kapan saja: “Hey Jarvis, briefing”.</span></div>
-              <button class="btn" id="briefing_now">Coba briefing</button>
-              <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Briefing pagi otomatis"></button></div>
-            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b>Kota untuk cuaca</b><span>Contoh: Bandung. Kosongkan kalau tidak perlu cuaca.</span></div>
-              <input class="input" id="briefing_city" spellcheck="false" placeholder="Nama kota"></div>
-            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b>Kalender (alamat iCal)</b><span>Google Calendar: Setelan kalender › “Alamat rahasia dalam format iCal”. Outlook juga bisa (.ics).</span></div>
-              <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/basic.ics"></div>
-            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b>Sertakan berita utama</b><span>Tiga judul teratas dari Google News.</span></div>
-              <button class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Sertakan berita"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_talk_shortcut">Talk shortcut</b><span data-i18n="ui_examples_ctrl_space_alt_j_saved_automaticall">Examples: Ctrl+Space, Alt+J. Saved automatically when you finish typing.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
+          </div>
+        </section>
+
+        <section class="group-sec" data-group-title="Morning Briefing" data-i18n-group="ui_morning_briefing">
+          <h2 class="group-title" data-i18n="ui_morning_briefing">Morning Briefing</h2>
+          <div class="group">
+            <div class="row"><div class="lbl"><b data-i18n="ui_automatic_morning_briefing">Automatic morning briefing</b><span data-i18n="ui_once_a_day_between_5_and_11_am_gogojarvis_re">Once a day between 5 and 11 AM, GogoJarvis reads out the weather, your schedule, and the news. You can also ask any time: “Hey Jarvis, briefing”.</span></div>
+              <button class="btn" id="briefing_now" data-i18n="ui_try_briefing">Try briefing</button>
+              <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Automatic morning briefing" data-i18n-aria="ui_automatic_morning_briefing"></button></div>
+            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b data-i18n="ui_city_for_the_weather">City for the weather</b><span data-i18n="ui_example_bandung_leave_empty_if_you_do_not_wa">Example: Bandung. Leave empty if you do not want the weather.</span></div>
+              <input class="input" id="briefing_city" spellcheck="false" placeholder="City name" data-i18n-placeholder="ui_city_name"></div>
+            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b data-i18n="ui_calendar_ical_address">Calendar (iCal address)</b><span data-i18n="ui_google_calendar_calendar_settings_secret_add">Google Calendar: Calendar settings › “Secret address in iCal format”. Outlook works too (.ics).</span></div>
+              <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/basic.ics" data-i18n-placeholder="ui_https_basic_ics"></div>
+            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b data-i18n="ui_include_top_news">Include top news</b><span data-i18n="ui_the_top_three_headlines_from_google_news">The top three headlines from Google News.</span></div>
+              <button class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Include news" data-i18n-aria="ui_include_news"></button></div>
           </div>
         </section>
       </section>
 
       <!-- Jarvis > Mic & Dictation -->
-      <section class="panel" data-panel="input" data-cat="Jarvis" data-label="Mic &amp; Dictation" hidden>
-        <div class="p-head"><div><h1>Mic &amp; Dictation</h1><p class="muted">Wake word lokal, mikrofon, dikte cepat tahan-tombol, dan pengenalan ucapan (STT). Ucapkan prefix lalu perintah, mis. “Hey Jarvis, buka Chrome”.</p></div></div>
+      <section class="panel" data-panel="input" data-cat="Jarvis" data-label="Mic &amp; Dictation" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_mic_dictation">
+        <div class="p-head"><div><h1 data-i18n="ui_mic_dictation">Mic &amp; Dictation</h1><p class="muted" data-i18n="ui_local_wake_word_microphone_hold_to_dictate_q">Local wake word, microphone, hold-to-dictate quick dictation, and speech recognition (STT). Say the prefix and then the command, e.g. “Hey Jarvis, open Chrome”.</p></div></div>
 
-        <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Menyiapkan…</span></div>
-        <p class="muted heard" id="heard">Terakhir terdengar: belum ada. Coba ucapkan “Hey Jarvis” lalu lihat apa yang ditangkap di sini.</p>
+        <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Getting ready…</span></div>
+        <p class="muted heard" id="heard">Last heard: nothing yet. Try saying “Hey Jarvis” and see what gets picked up here.</p>
 
-        <section class="group-sec" data-group-title="Wake Word &amp; Language">
-          <h2 class="group-title">Wake Word &amp; Language</h2>
+        <section class="group-sec" data-group-title="Wake Word &amp; Language" data-i18n-group="ui_wake_word_language">
+          <h2 class="group-title" data-i18n="ui_wake_word_language">Wake Word &amp; Language</h2>
           <div class="group">
-            <div class="row stack"><div class="lbl"><b>Pilih prefix</b><span>Tiap prefix punya model wake word siap pakai yang diunduh sekali dari sini. “Hey Jarvis” adalah bawaan dan paling teruji.</span></div>
-              <div class="chips" id="prefix"><button data-value="Hey Jarvis">Hey Jarvis (disarankan)</button><button data-value="Hey Luna">Hey Luna</button><button data-value="Alexa">Alexa</button></div></div>
-            <div class="row"><div class="lbl"><b id="wake_title">Model wake word</b><span id="wake_note"></span></div>
-              <button class="btn primary" id="wake_download">Unduh</button></div>
-            <div class="row stack" id="wake_v2_row" hidden><div class="lbl"><b>Model Hey Jarvis (BETA)</b><span id="wake_v2_note"></span></div>
-              <div class="chips" id="wake_engine"><button data-value="std">Standar</button><button data-value="v2">v2 (BETA)</button></div></div>
-            <div class="row"><div class="lbl"><b>Bahasa</b><span>Bahasa yang kamu pakai saat memberi perintah.</span></div>
-              <select class="select" id="language" aria-label="Bahasa"><option value="id">Bahasa Indonesia</option><option value="en">English</option><option value="auto">Deteksi otomatis</option></select></div>
+            <div class="row stack"><div class="lbl"><b data-i18n="ui_choose_a_prefix">Choose a prefix</b><span data-i18n="ui_each_prefix_has_a_ready_made_wake_word_model">Each prefix has a ready-made wake word model, downloaded once from here. “Hey Jarvis” is the default and the most tested.</span></div>
+              <div class="chips" id="prefix"><button data-value="Hey Jarvis" data-i18n="ui_hey_jarvis_recommended">Hey Jarvis (recommended)</button><button data-value="Hey Luna" data-i18n="ui_hey_luna">Hey Luna</button><button data-value="Alexa" data-i18n="ui_alexa">Alexa</button></div></div>
+            <div class="row"><div class="lbl"><b id="wake_title">Wake word model</b><span id="wake_note"></span></div>
+              <button class="btn primary" id="wake_download">Download</button></div>
+            <div class="row stack" id="wake_v2_row" hidden><div class="lbl"><b data-i18n="ui_hey_jarvis_model_beta">Hey Jarvis model (BETA)</b><span id="wake_v2_note"></span></div>
+              <div class="chips" id="wake_engine"><button data-value="std" data-i18n="ui_standard">Standard</button><button data-value="v2" data-i18n="ui_v2_beta">v2 (BETA)</button></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_language">Language</b><span data-i18n="ui_the_language_you_use_when_giving_commands">The language you use when giving commands.</span></div>
+              <select class="select" id="language" aria-label="Language" data-i18n-aria="ui_language"><option value="id" data-i18n="ui_bahasa_indonesia">Bahasa Indonesia</option><option value="en" data-i18n="ui_english">English</option><option value="auto" data-i18n="ui_auto_detect">Auto-detect</option></select></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Quick Dictation (Hold-to-Dictate)">
-          <h2 class="group-title">Quick Dictation (Hold-to-Dictate)</h2>
+        <section class="group-sec" data-group-title="Quick Dictation (Hold-to-Dictate)" data-i18n-group="ui_quick_dictation_hold_to_dictate">
+          <h2 class="group-title" data-i18n="ui_quick_dictation_hold_to_dictate">Quick Dictation (Hold-to-Dictate)</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Dikte cepat (tahan tombol)</b><span>Tahan tombol pemicu di aplikasi mana pun untuk mendikte suara, lalu lepaskan agar teks langsung ditempel di posisi kursor tanpa mengubah clipboard lama.</span></div>
-              <button class="switch" role="switch" id="dictation_enabled" aria-checked="false" aria-label="Dikte cepat saat tombol ditahan"></button></div>
-            <div class="row child-row" id="dictation_hotkey_row" data-parent="dictation_enabled"><div class="lbl"><b>Tombol tahan dikte</b><span>Pakai tombol yang tidak mengganggu ketikan biasa, lalu lepaskan setelah selesai bicara.</span></div>
-              <select class="select" id="dictation_hotkey" aria-label="Tombol tahan dikte">
-                <option value="RightCtrl">Ctrl kanan</option>
-                <option value="Ctrl+Win">Ctrl + Win</option>
-                <option value="RightAlt">Alt kanan</option>
-                <option value="Pause">Pause</option>
-                <option value="F8">F8</option>
+            <div class="row"><div class="lbl"><b data-i18n="ui_quick_dictation_hold_a_key">Quick dictation (hold a key)</b><span data-i18n="ui_hold_the_trigger_key_in_any_app_to_dictate_t">Hold the trigger key in any app to dictate, then release so the text is pasted at the cursor without changing your old clipboard.</span></div>
+              <button class="switch" role="switch" id="dictation_enabled" aria-checked="false" aria-label="Quick dictation while the key is held" data-i18n-aria="ui_quick_dictation_while_the_key_is_held"></button></div>
+            <div class="row child-row" id="dictation_hotkey_row" data-parent="dictation_enabled"><div class="lbl"><b data-i18n="ui_dictation_hold_key">Dictation hold key</b><span data-i18n="ui_use_a_key_that_does_not_get_in_the_way_of_no">Use a key that does not get in the way of normal typing, and release it when you finish speaking.</span></div>
+              <select class="select" id="dictation_hotkey" aria-label="Dictation hold key" data-i18n-aria="ui_dictation_hold_key">
+                <option value="RightCtrl" data-i18n="ui_right_ctrl">Right Ctrl</option>
+                <option value="Ctrl+Win" data-i18n="ui_ctrl_win">Ctrl + Win</option>
+                <option value="RightAlt" data-i18n="ui_right_alt">Right Alt</option>
+                <option value="Pause" data-i18n="ui_pause">Pause</option>
+                <option value="F8" data-i18n="ui_f8">F8</option>
               </select></div>
-            <div class="row child-row" id="dictation_cleanup_row" data-parent="dictation_enabled"><div class="lbl"><b>Rapikan tanda baca dikte</b><span>Memakai AI aktif (Gemini atau Groq) untuk memperbaiki kapitalisasi dan tanda baca sebelum teks ditempel.</span></div>
-              <button class="switch" role="switch" id="dictation_cleanup" aria-checked="false" aria-label="Rapikan tanda baca dikte"></button></div>
+            <div class="row child-row" id="dictation_cleanup_row" data-parent="dictation_enabled"><div class="lbl"><b data-i18n="ui_tidy_up_dictation_punctuation">Tidy up dictation punctuation</b><span data-i18n="ui_uses_the_active_ai_gemini_or_groq_to_fix_cap">Uses the active AI (Gemini or Groq) to fix capitalization and punctuation before the text is pasted.</span></div>
+              <button class="switch" role="switch" id="dictation_cleanup" aria-checked="false" aria-label="Tidy up dictation punctuation" data-i18n-aria="ui_tidy_up_dictation_punctuation"></button></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Microphone &amp; Barge-in">
-          <h2 class="group-title">Microphone &amp; Barge-in</h2>
+        <section class="group-sec" data-group-title="Microphone &amp; Barge-in" data-i18n-group="ui_microphone_barge_in">
+          <h2 class="group-title" data-i18n="ui_microphone_barge_in">Microphone &amp; Barge-in</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Mikrofon</b><span id="mic_name">Mikrofon default Windows</span></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_microphone">Microphone</b><span id="mic_name">Windows default microphone</span></div>
               <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-              <select class="select" id="mic_device" aria-label="Mikrofon"></select></div>
-            <div class="row stack"><div class="lbl"><b>Sensitivitas</b><span>Tinggi lebih mudah mendengar suara pelan, tapi lebih sering menyala karena suara lain.</span></div>
-              <div class="range"><input type="range" id="sensitivity" min="1" max="10" aria-label="Sensitivitas"><output id="sensitivity_out"></output></div></div>
-            <div class="row"><div class="lbl"><b>Potong GogoJarvis dengan suara</b><span>Ucapkan wake word saat GogoJarvis sedang bicara untuk memotongnya, tanpa harus menekan pintasan. Peredam gema membersihkan suara GogoJarvis sendiri dari mikrofon, dan hanya berjalan selama GogoJarvis bicara (sekitar 0,1% CPU).</span></div>
-              <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Potong GogoJarvis dengan suara"></button></div>
+              <select class="select" id="mic_device" aria-label="Microphone" data-i18n-aria="ui_microphone"></select></div>
+            <div class="row stack"><div class="lbl"><b data-i18n="ui_sensitivity">Sensitivity</b><span data-i18n="ui_higher_picks_up_quiet_voices_more_easily_but">Higher picks up quiet voices more easily, but triggers more often from other sounds.</span></div>
+              <div class="range"><input type="range" id="sensitivity" min="1" max="10" aria-label="Sensitivity" data-i18n-aria="ui_sensitivity"><output id="sensitivity_out"></output></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_interrupt_gogojarvis_with_your_voice">Interrupt GogoJarvis with your voice</b><span data-i18n="ui_say_the_wake_word_while_gogojarvis_is_talkin">Say the wake word while GogoJarvis is talking to interrupt it, without pressing the shortcut. Echo cancellation removes GogoJarvis's own voice from the microphone and only runs while GogoJarvis is talking (about 0.1% CPU).</span></div>
+              <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Interrupt GogoJarvis with your voice" data-i18n-aria="ui_interrupt_gogojarvis_with_your_voice"></button></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Speech Recognition (STT)">
-          <h2 class="group-title">Speech Recognition (STT)</h2>
+        <section class="group-sec" data-group-title="Speech Recognition (STT)" data-i18n-group="ui_speech_recognition_stt">
+          <h2 class="group-title" data-i18n="ui_speech_recognition_stt">Speech Recognition (STT)</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Pengenalan suara</b><span id="stt_note"></span></div>
-              <div class="seg" id="stt" role="group" aria-label="Pengenalan suara"><button data-value="auto">Otomatis</button><button data-value="groq">Groq</button><button data-value="gemini">Gemini</button><button data-value="local">Lokal</button></div></div>
-            <div class="row" id="whisper_row"><div class="lbl"><b>Model pengenalan suara</b><span>Base cepat untuk semua PC. Small lebih akurat untuk Bahasa Indonesia, tapi lebih berat.</span></div>
-              <div class="seg" id="whisper_model" role="group" aria-label="Model"><button data-value="base">Base</button><button data-value="small">Small</button></div></div>
-            <div class="row" id="model_row"><div class="lbl"><b id="model_title">Model Base</b><span id="model_note"></span>
+            <div class="row"><div class="lbl"><b data-i18n="ui_speech_recognition">Speech recognition</b><span id="stt_note"></span></div>
+              <div class="seg" id="stt" role="group" aria-label="Speech recognition" data-i18n-aria="ui_speech_recognition"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="groq" data-i18n="ui_groq">Groq</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button><button data-value="local" data-i18n="ui_local">Local</button></div></div>
+            <div class="row" id="whisper_row"><div class="lbl"><b data-i18n="ui_speech_recognition_model">Speech recognition model</b><span data-i18n="ui_base_is_fast_on_any_pc_small_is_more_accurat">Base is fast on any PC. Small is more accurate for Indonesian but heavier.</span></div>
+              <div class="seg" id="whisper_model" role="group" aria-label="Model" data-i18n-aria="ui_model"><button data-value="base" data-i18n="ui_base">Base</button><button data-value="small" data-i18n="ui_small">Small</button></div></div>
+            <div class="row" id="model_row"><div class="lbl"><b id="model_title">Base model</b><span id="model_note"></span>
                 <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>
-              <button class="btn primary" id="download">Unduh</button></div>
+              <button class="btn primary" id="download">Download</button></div>
             <!-- Akselerasi GPU disembunyikan dulu: installer dibangun tanpa Vulkan, Whisper selalu di CPU. -->
-            <div class="row" data-permanent-hidden="true" hidden><div class="lbl"><b>Akselerasi</b><span id="accel_note">Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal.</span></div>
-              <div class="seg" id="acceleration" role="group" aria-label="Akselerasi"><button data-value="auto">Otomatis</button><button data-value="cpu">CPU</button><button data-value="gpu">GPU</button></div></div>
+            <div class="row" data-permanent-hidden="true" hidden><div class="lbl"><b data-i18n="ui_acceleration">Acceleration</b><span id="accel_note">Automatically uses the GPU when available and falls back to the CPU if the GPU fails.</span></div>
+              <div class="seg" id="acceleration" role="group" aria-label="Acceleration" data-i18n-aria="ui_acceleration"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="cpu" data-i18n="ui_cpu">CPU</button><button data-value="gpu" data-i18n="ui_gpu">GPU</button></div></div>
           </div>
         </section>
       </section>
 
       <!-- Jarvis > TTS & Persona -->
-      <section class="panel" data-panel="voice" data-cat="Jarvis" data-label="TTS &amp; Persona" hidden>
+      <section class="panel" data-panel="voice" data-cat="Jarvis" data-label="TTS &amp; Persona" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_tts_persona">
         <div class="p-head">
-          <div><h1>TTS &amp; Persona</h1><p class="muted">Suara balasan berjalan di PC tanpa internet (Windows untuk Bahasa Indonesia, Piper untuk English) serta persona tiap wake word aktif.</p></div>
-          <button class="btn primary" id="test_voice">Tes suara</button>
+          <div><h1 data-i18n="ui_tts_persona">TTS &amp; Persona</h1><p class="muted" data-i18n="ui_spoken_replies_run_on_your_pc_without_intern">Spoken replies run on your PC without internet (Windows voices for Indonesian, Piper for English), plus a persona for each active wake word.</p></div>
+          <button class="btn primary" id="test_voice" data-i18n="ui_test_voice">Test voice</button>
         </div>
 
-        <section class="group-sec" data-group-title="Voice Output (TTS)">
-          <h2 class="group-title">Voice Output (TTS)</h2>
+        <section class="group-sec" data-group-title="Voice Output (TTS)" data-i18n-group="ui_voice_output_tts">
+          <h2 class="group-title" data-i18n="ui_voice_output_tts">Voice Output (TTS)</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>GogoJarvis membalas dengan suara</b><span>Kalau dimatikan, balasan hanya tampil sebagai teks di overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Balas dengan suara"></button></div>
-            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b>Bunyi tanda siap</b><span>“Ting” pendek saat wake word terdengar atau pintasan ditekan. Tekan pintasan saat GogoJarvis bicara untuk memotongnya.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Bunyi tanda siap"></button></div>
-            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b>Mesin suara</b><span id="tts_note"></span></div>
-              <div class="seg" id="tts" role="group" aria-label="Mesin suara"><button data-value="auto">Otomatis</button><button data-value="windows">Windows</button><button data-value="piper">Piper</button></div></div>
-            <div class="row child-row" id="winvoice_row" data-parent="voice_enabled" hidden><div class="lbl"><b>Suara Windows belum terpasang</b><span id="winvoice_note"></span></div>
-              <button class="btn" id="open_speech">Buka Settings Windows</button></div>
-            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b>Pilihan suara</b><span>Pilih suara yang sesuai dengan bahasa perintahmu.</span></div>
-              <select class="select" id="voice" aria-label="Pilihan suara">
-                <option value="voice-id">Bahasa Indonesia (news_tts)</option>
-                <option value="voice-en-gb">English, Inggris (Alan)</option>
-                <option value="voice-en-us">English, Amerika (Lessac)</option>
+            <div class="row"><div class="lbl"><b data-i18n="ui_gogojarvis_replies_with_voice">GogoJarvis replies with voice</b><span data-i18n="ui_when_off_replies_only_appear_as_text_in_the">When off, replies only appear as text in the overlay.</span></div><button class="switch" role="switch" id="voice_enabled" aria-checked="false" aria-label="Reply with voice" data-i18n-aria="ui_reply_with_voice"></button></div>
+            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b data-i18n="ui_ready_chime">Ready chime</b><span data-i18n="ui_a_short_ding_when_the_wake_word_is_heard_or">A short “ding” when the wake word is heard or the shortcut is pressed. Press the shortcut while GogoJarvis is talking to interrupt it.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Ready chime" data-i18n-aria="ui_ready_chime"></button></div>
+            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b data-i18n="ui_voice_engine">Voice engine</b><span id="tts_note"></span></div>
+              <div class="seg" id="tts" role="group" aria-label="Voice engine" data-i18n-aria="ui_voice_engine"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="windows" data-i18n="ui_windows">Windows</button><button data-value="piper" data-i18n="ui_piper">Piper</button></div></div>
+            <div class="row child-row" id="winvoice_row" data-parent="voice_enabled" hidden><div class="lbl"><b data-i18n="ui_windows_voice_not_installed">Windows voice not installed</b><span id="winvoice_note"></span></div>
+              <button class="btn" id="open_speech" data-i18n="ui_open_windows_settings">Open Windows Settings</button></div>
+            <div class="row child-row" data-parent="voice_enabled"><div class="lbl"><b data-i18n="ui_voice_choice">Voice choice</b><span data-i18n="ui_pick_a_voice_that_matches_the_language_of_yo">Pick a voice that matches the language of your commands.</span></div>
+              <select class="select" id="voice" aria-label="Voice choice" data-i18n-aria="ui_voice_choice">
+                <option value="voice-id" data-i18n="ui_indonesian_news_tts">Indonesian (news_tts)</option>
+                <option value="voice-en-gb" data-i18n="ui_english_british_alan">English, British (Alan)</option>
+                <option value="voice-en-us" data-i18n="ui_english_american_lessac">English, American (Lessac)</option>
               </select></div>
-            <div class="row child-row" id="voice_dl_row" data-parent="voice_enabled"><div class="lbl"><b id="voice_title">Suara</b><span id="voice_note"></span>
+            <div class="row child-row" id="voice_dl_row" data-parent="voice_enabled"><div class="lbl"><b id="voice_title">Voice</b><span id="voice_note"></span>
                 <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div></div>
-              <button class="btn primary" id="voice_download">Unduh</button></div>
-            <div class="row stack child-row" data-parent="voice_enabled"><div class="lbl"><b>Kecepatan bicara</b></div>
-              <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="10" aria-label="Kecepatan bicara"><output id="voice_speed_out"></output></div></div>
-            <div class="row stack child-row" data-parent="voice_enabled"><div class="lbl"><b>Volume</b></div>
-              <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5" aria-label="Volume"><output id="voice_volume_out"></output></div></div>
+              <button class="btn primary" id="voice_download">Download</button></div>
+            <div class="row stack child-row" data-parent="voice_enabled"><div class="lbl"><b data-i18n="ui_speaking_speed">Speaking speed</b></div>
+              <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="10" aria-label="Speaking speed" data-i18n-aria="ui_speaking_speed"><output id="voice_speed_out"></output></div></div>
+            <div class="row stack child-row" data-parent="voice_enabled"><div class="lbl"><b data-i18n="ui_volume">Volume</b></div>
+              <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5" aria-label="Volume" data-i18n-aria="ui_volume"><output id="voice_volume_out"></output></div></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Persona per Wake Word">
-          <h2 class="group-title">Persona per Wake Word</h2>
+        <section class="group-sec" data-group-title="Persona per wake word" data-i18n-group="ui_persona_per_wake_word">
+          <h2 class="group-title" data-i18n="ui_persona_per_wake_word">Persona per wake word</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Persona per wake word</b><span id="persona_note">Tiap wake word aktif (Hey Jarvis, Hey Luna, Alexa) punya gaya bicara, suara, dan kecepatan sendiri. Yang dipakai mengikuti pilihan di tab Mic &amp; Dictation.</span></div>
-              <button class="btn" id="persona_reset" type="button" data-parent="persona_enabled">Reset bawaan</button>
-              <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_persona_per_wake_word_2">Persona per wake word</b><span id="persona_note" data-i18n="ui_each_active_wake_word_hey_jarvis_hey_luna_al">Each active wake word (Hey Jarvis, Hey Luna, Alexa) has its own speaking style, voice, and speed. The one used follows the prefix chosen in the Mic &amp; Dictation tab.</span></div>
+              <button class="btn" id="persona_reset" type="button" data-parent="persona_enabled" data-i18n="ui_reset_to_defaults">Reset to defaults</button>
+              <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word" data-i18n-aria="ui_persona_per_wake_word_2"></button></div>
             <div id="persona_list" data-parent="persona_enabled"></div>
           </div>
         </section>
       </section>
 
       <!-- Jarvis > AI & Chat -->
-      <section class="panel" data-panel="ai" data-cat="Jarvis" data-label="AI &amp; Chat" hidden>
+      <section class="panel" data-panel="ai" data-cat="Jarvis" data-label="AI &amp; Chat" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_ai_chat">
         <div class="p-head">
-          <div><h1>AI &amp; Chat</h1><p class="muted">Untuk pertanyaan bebas, memori fakta, cadangan Wikipedia offline, dan pembaca pesan chat masuk. Perintah bawaan tetap jalan tanpa internet.</p></div>
-          <button class="btn primary" id="ai_test">Tes koneksi</button>
+          <div><h1 data-i18n="ui_ai_chat">AI &amp; Chat</h1><p class="muted" data-i18n="ui_for_free_form_questions_fact_memory_the_offl">For free-form questions, fact memory, the offline Wikipedia fallback, and the incoming chat reader. Built-in commands keep working without internet.</p></div>
+          <button class="btn primary" id="ai_test" data-i18n="ui_test_connection">Test connection</button>
         </div>
 
-        <section class="group-sec" data-group-title="AI Provider">
-          <h2 class="group-title">AI Provider</h2>
+        <section class="group-sec" data-group-title="AI Provider" data-i18n-group="ui_ai_provider">
+          <h2 class="group-title" data-i18n="ui_ai_provider">AI Provider</h2>
           <div class="group">
-            <div class="row stack"><div class="lbl"><b>Penyedia</b><span>Groq untuk respons cepat, Gemini untuk Bahasa Indonesia. API key Groq atau Gemini juga dipakai untuk pengenalan suara cloud.</span></div>
-              <div class="seg" id="ai_provider" role="group" aria-label="Penyedia AI">
-                <button data-value="none">Tidak dipakai</button><button data-value="gemini">Gemini</button><button data-value="groq">Groq</button>
+            <div class="row stack"><div class="lbl"><b data-i18n="ui_provider">Provider</b><span data-i18n="ui_groq_for_fast_responses_gemini_for_indonesia">Groq for fast responses, Gemini for Indonesian. The Groq or Gemini API key is also used for cloud speech recognition.</span></div>
+              <div class="seg" id="ai_provider" role="group" aria-label="AI provider" data-i18n-aria="ui_ai_provider_2">
+                <button data-value="none" data-i18n="ui_not_used">Not used</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button><button data-value="groq" data-i18n="ui_groq">Groq</button>
               </div></div>
           </div>
         </section>
 
-        <section class="group-sec" id="ai_details" data-group-title="API Key &amp; Model">
-          <h2 class="group-title">API Key &amp; Model</h2>
+        <section class="group-sec" id="ai_details" data-group-title="API Key &amp; Model" data-i18n-group="ui_api_key_model">
+          <h2 class="group-title" data-i18n="ui_api_key_model">API Key &amp; Model</h2>
           <div class="group">
             <div class="row" id="ai_key_row"><div class="lbl"><b id="ai_key_title">API key</b><span id="ai_key_note"></span></div>
-              <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Tempel API key">
-              <button class="btn primary" id="ai_key_save" disabled>Simpan</button></div>
-            <div class="row"><div class="lbl"><b>Model</b><span id="ai_model_note">Otomatis memilih model bawaan yang masih tersedia.</span></div>
-              <select class="select" id="ai_model" aria-label="Model AI"></select></div>
+              <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key" data-i18n-placeholder="ui_paste_api_key">
+              <button class="btn primary" id="ai_key_save" disabled data-i18n="ui_save">Save</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_model">Model</b><span id="ai_model_note">Automatically picks a default model that is still available.</span></div>
+              <select class="select" id="ai_model" aria-label="AI model" data-i18n-aria="ui_ai_model"></select></div>
           </div>
         </section>
 
         <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
 
-        <section class="group-sec" data-group-title="Fallback &amp; Memory">
-          <h2 class="group-title">Fallback &amp; Memory</h2>
+        <section class="group-sec" data-group-title="Fallback &amp; Memory" data-i18n-group="ui_fallback_memory">
+          <h2 class="group-title" data-i18n="ui_fallback_memory">Fallback &amp; Memory</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Cadangan Wikipedia</b><span>Kalau AI belum diatur, kuotanya habis, atau sedang gagal, pertanyaan seperti “apa itu lubang hitam” dijawab dari Wikipedia.</span></div>
-              <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Cadangan Wikipedia"></button></div>
-            <div class="row"><div class="lbl"><b>Memori</b><span id="memory_note">GogoJarvis mengingat fakta kecil tentangmu (nama, lagu favorit) dan memakainya saat menjawab. Tersimpan hanya di PC ini.</span></div>
-              <button class="btn" id="memory_clear">Hapus semua</button>
-              <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memori"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_wikipedia_fallback">Wikipedia fallback</b><span data-i18n="ui_when_ai_is_not_set_up_its_quota_is_used_up_o">When AI is not set up, its quota is used up, or it is failing, questions like “what is a black hole” are answered from Wikipedia.</span></div>
+              <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Wikipedia fallback" data-i18n-aria="ui_wikipedia_fallback"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_memory">Memory</b><span id="memory_note" data-i18n="ui_gogojarvis_remembers_small_facts_about_you_n">GogoJarvis remembers small facts about you (name, favorite song) and uses them when answering. Stored only on this PC.</span></div>
+              <button class="btn" id="memory_clear" data-i18n="ui_delete_all">Delete all</button>
+              <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memory" data-i18n-aria="ui_memory"></button></div>
             <div id="memory_list"></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Chat Reader">
-          <h2 class="group-title">Chat Reader</h2>
+        <section class="group-sec" data-group-title="Chat Reader" data-i18n-group="ui_chat_reader">
+          <h2 class="group-title" data-i18n="ui_chat_reader">Chat Reader</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Bacakan pesan chat yang masuk</b><span>Membacakan pesan baru dari WhatsApp, Discord, Telegram, dan aplikasi chat lain beserta nama pengirimnya secara otomatis.</span></div>
-              <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Bacakan pesan chat yang masuk"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_read_incoming_chat_messages">Read incoming chat messages</b><span data-i18n="ui_reads_new_messages_from_whatsapp_discord_tel">Reads new messages from WhatsApp, Discord, Telegram, and other chat apps aloud, along with the sender's name.</span></div>
+              <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Read incoming chat messages" data-i18n-aria="ui_read_incoming_chat_messages"></button></div>
           </div>
         </section>
       </section>
 
       <!-- Jarvis > Commands & Kontak -->
-      <section class="panel" data-panel="commands" data-cat="Jarvis" data-label="Commands &amp; Kontak" hidden>
+      <section class="panel" data-panel="commands" data-cat="Jarvis" data-label="Commands &amp; Contacts" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_commands_contacts">
         <div class="p-head">
-          <div><h1>Commands &amp; Kontak</h1><p class="muted">Ucapan yang langsung dijalankan tanpa menunggu AI, alias kontak WhatsApp, folder musik, dan daftar perintah bawaan.</p></div>
+          <div><h1 data-i18n="ui_commands_contacts">Commands &amp; Contacts</h1><p class="muted" data-i18n="ui_phrases_that_run_right_away_without_waiting">Phrases that run right away without waiting for AI, WhatsApp contact aliases, the music folder, and the list of built-in commands.</p></div>
           <div class="actions">
-            <button class="btn" id="cmd_export" title="Simpan perintah buatan sendiri ke file JSON">Ekspor</button>
-            <button class="btn" id="cmd_import" title="Gabungkan perintah dari file JSON">Impor</button>
-            <button class="btn primary" id="cmd_add">Tambah perintah</button>
+            <button class="btn" id="cmd_export" title="Save your own commands to a JSON file" data-i18n="ui_export" data-i18n-title="ui_save_your_own_commands_to_a_json_file">Export</button>
+            <button class="btn" id="cmd_import" title="Merge commands from a JSON file" data-i18n="ui_import" data-i18n-title="ui_merge_commands_from_a_json_file">Import</button>
+            <button class="btn primary" id="cmd_add" data-i18n="ui_add_command">Add command</button>
             <input type="file" id="cmd_import_file" accept=".json,application/json" hidden>
           </div>
         </div>
 
-        <section class="group-sec" data-group-title="Custom Commands">
-          <h2 class="group-title">Custom Commands</h2>
+        <section class="group-sec" data-group-title="Custom Commands" data-i18n-group="ui_custom_commands">
+          <h2 class="group-title" data-i18n="ui_custom_commands">Custom Commands</h2>
           <div class="group">
             <div id="cmd_list"></div>
-            <p class="muted small empty-note" id="cmd_empty">Belum ada perintah buatan sendiri. Contoh: ucapan “mode kerja”, jenis Perintah, isi <span class="mono">start slack &amp; start chrome</span>.</p>
+            <p class="muted small empty-note" id="cmd_empty"><span data-i18n="ui_no_custom_commands">No custom commands yet. Example: the phrase “work mode”, type Command, content</span> <span class="mono">start slack &amp; start chrome</span>.</p>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="WhatsApp Contacts">
-          <h2 class="group-title">WhatsApp Contacts</h2>
+        <section class="group-sec" data-group-title="WhatsApp Contacts" data-i18n-group="ui_whatsapp_contacts">
+          <h2 class="group-title" data-i18n="ui_whatsapp_contacts">WhatsApp Contacts</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Kontak WhatsApp</b><span>Simpan nama panggilan dan nomor WhatsApp (mis. 0812…) agar perintah “kirim pesan … ke Budi di WhatsApp” 100% akurat. Kontak yang belum disimpan tetap dicari otomatis di WhatsApp.</span></div>
-              <button class="btn primary" id="contact_add">Tambah kontak</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_whatsapp_contacts_2">WhatsApp contacts</b><span data-i18n="ui_save_nicknames_and_whatsapp_numbers_e_g_0812">Save nicknames and WhatsApp numbers (e.g. 0812…) so the command “send a message … to Budi on WhatsApp” is 100% accurate. Contacts you have not saved are still searched for in WhatsApp automatically.</span></div>
+              <button class="btn primary" id="contact_add" data-i18n="ui_add_contact">Add contact</button></div>
             <div id="contact_list"></div>
-            <p class="muted small empty-note" id="contact_empty">Belum ada alias kontak tersimpan.</p>
+            <p class="muted small empty-note" id="contact_empty" data-i18n="ui_no_contact_aliases_saved_yet">No contact aliases saved yet.</p>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Local Music">
-          <h2 class="group-title">Local Music</h2>
+        <section class="group-sec" data-group-title="Local Music" data-i18n-group="ui_local_music">
+          <h2 class="group-title" data-i18n="ui_local_music">Local Music</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Folder musik lokal</b><span>Untuk “putar musik lokal” atau “putar Hindia dari folder musik”. Kosongkan untuk memakai folder Music.</span></div>
-              <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music"></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_local_music_folder">Local music folder</b><span data-i18n="ui_for_play_local_music_or_play_hindia_from_the">For “play local music” or “play Hindia from the music folder”. Leave empty to use your Music folder.</span></div>
+              <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music" data-i18n-placeholder="ui_c_users_music"></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Frequent Misses">
-          <h2 class="group-title">Frequent Misses</h2>
+        <section class="group-sec" data-group-title="Frequent Misses" data-i18n-group="ui_frequent_misses">
+          <h2 class="group-title" data-i18n="ui_frequent_misses">Frequent Misses</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Sering tidak dikenali</b><span id="miss_note">Ucapan yang tidak cocok dengan perintah bawaan. Yang sering muncul bisa kamu jadikan perintah di atas supaya tidak perlu AI.</span></div>
-              <button class="btn" id="miss_clear">Kosongkan</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_often_not_recognized">Often not recognized</b><span id="miss_note" data-i18n="ui_phrases_that_did_not_match_a_built_in_comman">Phrases that did not match a built-in command. The ones that show up often can be turned into commands above so AI is not needed.</span></div>
+              <button class="btn" id="miss_clear" data-i18n="ui_clear">Clear</button></div>
             <div id="miss_list"></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Built-in Commands">
-          <h2 class="group-title">Built-in Commands</h2>
+        <section class="group-sec" data-group-title="Built-in Commands" data-i18n-group="ui_built_in_commands">
+          <h2 class="group-title" data-i18n="ui_built_in_commands">Built-in Commands</h2>
           <div class="group">
             <details class="builtin-accordion">
               <summary class="row accordion-summary">
-                <div class="lbl"><b>Perintah bawaan</b><span>Ucapkan setelah prefix, misalnya “Hey Jarvis, buka YouTube”. Klik untuk membuka daftar lengkap.</span></div>
+                <div class="lbl"><b data-i18n="ui_built_in_commands_2">Built-in commands</b><span data-i18n="ui_say_these_after_the_prefix_for_example_hey_j">Say these after the prefix, for example “Hey Jarvis, buka YouTube”. Click to open the full list.</span></div>
                 <svg class="accordion-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
               </summary>
               <div class="accordion-body">
@@ -369,167 +380,168 @@
       </section>
 
       <!-- Jarvis > Timer & Alarm -->
-      <section class="panel" data-panel="timer" data-cat="Jarvis" data-label="Timer &amp; Alarm" hidden>
+      <section class="panel" data-panel="timer" data-cat="Jarvis" data-label="Timer &amp; Alarm" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_timer_alarm">
         <div class="p-head">
-          <div><h1>Timer &amp; Alarm</h1><p class="muted">Berjalan tanpa internet, tetap tersimpan setelah PC dinyalakan ulang, dan atur nada dering di satu tempat. Bisa juga lewat suara: “Hey Jarvis, setel timer 10 menit”.</p></div>
+          <div><h1 data-i18n="ui_timer_alarm">Timer &amp; Alarm</h1><p class="muted" data-i18n="ui_works_without_internet_stays_saved_after_the">Works without internet, stays saved after the PC restarts, and sets the ringtone in one place. You can also use your voice: “Hey Jarvis, setel timer 10 menit”.</p></div>
         </div>
 
-        <section class="group-sec" data-group-title="Create Timer or Alarm">
-          <h2 class="group-title">Create Timer or Alarm</h2>
+        <section class="group-sec" data-group-title="Create Timer or Alarm" data-i18n-group="ui_create_timer_or_alarm">
+          <h2 class="group-title" data-i18n="ui_create_timer_or_alarm">Create Timer or Alarm</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Timer baru</b><span>Lama dalam menit. Satu jam terakhir sebelum berbunyi, hitung mundurnya tampil di pulau saat GogoJarvis diam.</span></div>
-              <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Menit">
-              <button class="btn primary" id="timer_add">Mulai</button></div>
-            <div class="row"><div class="lbl"><b>Alarm baru</b><span>Kalau jamnya sudah lewat hari ini, alarm berbunyi besok.</span></div>
-              <input class="input num" id="alarm_time" type="time" value="06:00" aria-label="Jam alarm">
-              <button class="btn primary" id="alarm_add">Pasang</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_new_timer">New timer</b><span data-i18n="ui_length_in_minutes_in_the_last_hour_before_it">Length in minutes. In the last hour before it rings, the countdown shows in the island while GogoJarvis is idle.</span></div>
+              <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Minutes" data-i18n-aria="ui_minutes">
+              <button class="btn primary" id="timer_add" data-i18n="ui_start">Start</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_new_alarm">New alarm</b><span data-i18n="ui_if_the_time_has_already_passed_today_the_ala">If the time has already passed today, the alarm rings tomorrow.</span></div>
+              <input class="input num" id="alarm_time" type="time" value="06:00" aria-label="Alarm time" data-i18n-aria="ui_alarm_time">
+              <button class="btn primary" id="alarm_add" data-i18n="ui_set">Set</button></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Active Timers &amp; Alarms">
-          <h2 class="group-title">Active Timers &amp; Alarms</h2>
+        <section class="group-sec" data-group-title="Active Timers &amp; Alarms" data-i18n-group="ui_active_timers_alarms">
+          <h2 class="group-title" data-i18n="ui_active_timers_alarms">Active Timers &amp; Alarms</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Aktif</b><span id="timer_note">Belum ada timer atau alarm.</span></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_active">Active</b><span id="timer_note">No timers or alarms yet.</span></div></div>
             <div id="timer_list"></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Alarm Ringtone">
-          <h2 class="group-title">Alarm Ringtone</h2>
+        <section class="group-sec" data-group-title="Alarm Ringtone" data-i18n-group="ui_alarm_ringtone">
+          <h2 class="group-title" data-i18n="ui_alarm_ringtone">Alarm Ringtone</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Nada dering alarm</b><span>Pilih nada dering bawaan atau tambahkan file audio sendiri (WAV, MP3, M4A, WMA).</span></div>
-              <select class="select" id="alarm_ringtone" aria-label="Nada dering alarm"></select>
-              <button class="btn" id="alarm_preview">Tes</button>
-              <button class="btn primary" id="alarm_add_audio">Tambah audio…</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_alarm_ringtone_2">Alarm ringtone</b><span data-i18n="ui_pick_a_built_in_ringtone_or_add_your_own_aud">Pick a built-in ringtone or add your own audio file (WAV, MP3, M4A, WMA).</span></div>
+              <select class="select" id="alarm_ringtone" aria-label="Alarm ringtone" data-i18n-aria="ui_alarm_ringtone_2"></select>
+              <button class="btn" id="alarm_preview" data-i18n="ui_test">Test</button>
+              <button class="btn primary" id="alarm_add_audio" data-i18n="ui_add_audio">Add audio…</button></div>
             <div id="alarm_custom_list"></div>
           </div>
         </section>
       </section>
 
       <!-- Dynamic Island > Style & Widget -->
-      <section class="panel" data-panel="island_style_widgets" data-cat="Dynamic Island" data-label="Style &amp; Widget" hidden>
+      <section class="panel" data-panel="island_style_widgets" data-cat="Dynamic Island" data-label="Style &amp; Widget" hidden data-i18n-cat="ui_dynamic_island" data-i18n-label="ui_style_widget">
         <div class="p-head">
-          <div><h1>Style &amp; Widget</h1><p class="muted">Bentuk fisik Dynamic Island, perilaku layar penuh, dan widget informasi di tepi atas layar.</p></div>
+          <div><h1 data-i18n="ui_style_widget">Style &amp; Widget</h1><p class="muted" data-i18n="ui_the_physical_shape_of_the_dynamic_island_ful">The physical shape of the Dynamic Island, full-screen behavior, and information widgets at the top edge of the screen.</p></div>
         </div>
 
-        <section class="group-sec" data-group-title="Style &amp; Behavior">
-          <h2 class="group-title">Style &amp; Behavior</h2>
+        <section class="group-sec" data-group-title="Style &amp; Behavior" data-i18n-group="ui_style_behavior">
+          <h2 class="group-title" data-i18n="ui_style_behavior">Style &amp; Behavior</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Bentuk Dynamic Island</b><span>Pilih antara menempel ke tepi atas layar (Notch) atau pil melayang terpisah (Capsule).</span></div>
-              <div class="seg" id="island_style" role="group" aria-label="Bentuk Dynamic Island"><button data-value="notch">Notch</button><button data-value="capsule">Capsule</button></div></div>
-            <div class="row"><div class="lbl"><b>Fisika animasi</b><span>Pegas Apple memberi pantulan halus saat pulau berubah ukuran.</span></div>
-              <div class="seg" id="island_physics" role="group" aria-label="Fisika animasi"><button data-value="spring">Spring Apple</button><button data-value="smooth">Smooth</button></div></div>
-            <div class="row"><div class="lbl"><b>Layar Dynamic Island</b><span>Pilih monitor tempat Dynamic Island tampil, atau ikuti layar tempat kursor berada.</span></div>
-              <div class="seg" id="island_monitor" role="group" aria-label="Layar Dynamic Island"><button data-value="primary">Utama</button><button data-value="secondary">Layar 2</button><button data-value="follow_cursor">Ikuti Kursor</button></div></div>
-            <div class="row stack"><div class="lbl"><b>Visibilitas saat buka aplikasi</b><span>Atur apakah Dynamic Island selalu tampil, mengecil jadi garis saat jendela diperbesar, atau sembunyi saat ada aplikasi terbuka (tetap muncul saat dipanggil atau ada notifikasi).</span></div>
-              <div class="seg" id="island_visibility" role="group" aria-label="Visibilitas saat buka aplikasi"><button data-value="always">Selalu tampil</button><button data-value="collapse_on_maximize">Ringkas jadi garis</button><button data-value="hide_on_app">Sembunyi saat buka app</button></div></div>
-            <div class="row"><div class="lbl"><b>Sembunyikan overlay setelah</b><span>Lama kartu jawaban tampil di Dynamic Island saat balasan suara dimatikan.</span></div>
-              <select class="select" id="hide_after_secs" aria-label="Sembunyikan overlay setelah"><option value="2">2 detik</option><option value="4">4 detik</option><option value="8">8 detik</option></select></div>
-            <div class="row"><div class="lbl"><b>Kehalusan animasi Dynamic Island</b><span>Atur frame rate seluruh tampilan dan animasi Dynamic Island (transisi ukuran, hover, pemutar musik, kartu asisten, dan maskot). Saat siaga penuh tetap diam agar hemat daya.</span></div>
-              <select class="select" id="mascot_fps" aria-label="Kehalusan animasi Dynamic Island"><option value="60">Halus (60 fps)</option><option value="30">Seimbang (30 fps)</option><option value="15">Hemat (15 fps)</option></select></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_dynamic_island_shape">Dynamic Island shape</b><span data-i18n="ui_choose_between_attached_to_the_top_edge_of_t">Choose between attached to the top edge of the screen (Notch) or a separate floating pill (Capsule).</span></div>
+              <div class="seg" id="island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape"><button data-value="notch" data-i18n="ui_notch">Notch</button><button data-value="capsule" data-i18n="ui_capsule">Capsule</button></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_animation_physics">Animation physics</b><span data-i18n="ui_apple_spring_gives_a_gentle_bounce_when_the">Apple spring gives a gentle bounce when the island changes size.</span></div>
+              <div class="seg" id="island_physics" role="group" aria-label="Animation physics" data-i18n-aria="ui_animation_physics"><button data-value="spring" data-i18n="ui_apple_spring">Apple spring</button><button data-value="smooth" data-i18n="ui_smooth">Smooth</button></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_dynamic_island_display">Dynamic Island display</b><span data-i18n="ui_choose_the_monitor_where_the_dynamic_island">Choose the monitor where the Dynamic Island appears, or follow the screen the cursor is on.</span></div>
+              <div class="seg" id="island_monitor" role="group" aria-label="Dynamic Island display" data-i18n-aria="ui_dynamic_island_display"><button data-value="primary" data-i18n="ui_primary_display">Primary</button><button data-value="secondary" data-i18n="ui_display_2">Display 2</button><button data-value="follow_cursor" data-i18n="ui_follow_cursor">Follow cursor</button></div></div>
+            <div class="row stack"><div class="lbl"><b data-i18n="ui_visibility_when_apps_are_open">Visibility when apps are open</b><span data-i18n="ui_choose_whether_the_dynamic_island_is_always">Choose whether the Dynamic Island is always shown, shrinks to a line when a window is maximized, or hides while an app is open (it still appears when called or on a notification).</span></div>
+              <div class="seg" id="island_visibility" role="group" aria-label="Visibility when apps are open" data-i18n-aria="ui_visibility_when_apps_are_open"><button data-value="always" data-i18n="ui_always_visible">Always visible</button><button data-value="collapse_on_maximize" data-i18n="ui_shrink_to_a_line">Shrink to a line</button><button data-value="hide_on_app" data-i18n="ui_hide_when_an_app_is_open">Hide when an app is open</button></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_hide_the_overlay_after">Hide the overlay after</b><span data-i18n="ui_how_long_the_answer_card_stays_in_the_dynami">How long the answer card stays in the Dynamic Island when voice replies are off.</span></div>
+              <select class="select" id="hide_after_secs" aria-label="Hide the overlay after" data-i18n-aria="ui_hide_the_overlay_after"><option value="2" data-i18n="ui_2_seconds">2 seconds</option><option value="4" data-i18n="ui_4_seconds">4 seconds</option><option value="8" data-i18n="ui_8_seconds">8 seconds</option></select></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_dynamic_island_animation_smoothness">Dynamic Island animation smoothness</b><span data-i18n="ui_sets_the_frame_rate_of_the_whole_dynamic_isl">Sets the frame rate of the whole Dynamic Island and its animations (size transitions, hover, music player, assistant card, and mascot). Fully idle it stays still to save power.</span></div>
+              <select class="select" id="mascot_fps" aria-label="Dynamic Island animation smoothness" data-i18n-aria="ui_dynamic_island_animation_smoothness"><option value="60" data-i18n="ui_smooth_60_fps">Smooth (60 fps)</option><option value="30" data-i18n="ui_balanced_30_fps">Balanced (30 fps)</option><option value="15" data-i18n="ui_saver_15_fps">Saver (15 fps)</option></select></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Widgets">
-          <h2 class="group-title">Widgets</h2>
+        <section class="group-sec" data-group-title="Widgets" data-i18n-group="ui_widgets">
+          <h2 class="group-title" data-i18n="ui_widgets">Widgets</h2>
           <div class="group">
-            <div class="row" id="island_media_row"><div class="lbl"><b>Tampilkan lagu yang diputar</b><span>Saat GogoJarvis diam, pulau di tepi atas layar jadi pemutar mini untuk Spotify, YouTube, dan pemutar lain. Arahkan kursor ke pulau untuk tombol putar/jeda, pilih output audio, atau atur posisi lagu.</span></div>
-              <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Tampilkan lagu yang diputar"></button></div>
-            <div class="row child-row" data-parent="island_media"><div class="lbl"><b>Tampilkan lirik lagu (LRCLIB)</b><span>Opsional: mengambil lirik sinkron dari lrclib.net saat lagu diputar dan menyimpannya di cache lokal.</span></div>
-              <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Tampilkan lirik lagu"></button></div>
-            <div class="row"><div class="lbl"><b>HUD volume di Dynamic Island</b><span>Menampilkan indikator singkat saat volume atau status bisu Windows berubah. Gulir roda mouse di atas pulau untuk mengatur volume.</span></div>
-              <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="HUD volume di Dynamic Island"></button></div>
-            <div class="row"><div class="lbl"><b>HUD perangkat keras</b><span>Menampilkan status singkat saat brightness, charger, baterai lemah, Bluetooth TWS, atau Caps Lock berubah.</span></div>
-              <button class="switch" role="switch" id="island_hardware_hud" aria-checked="true" aria-label="HUD perangkat keras"></button></div>
-            <div class="row"><div class="lbl"><b>Indikator privasi kamera &amp; mikrofon</b><span>Menampilkan ikon kamera hijau atau mikrofon amber secara langsung saat aplikasi lain mengaksesnya.</span></div>
-              <button class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Indikator privasi kamera dan mikrofon"></button></div>
-            <div class="row"><div class="lbl"><b>Drop Shelf seret file</b><span>Tarik file dari Explorer ke atas Dynamic Island untuk disimpan sementara dan ditanyakan ke Jarvis.</span></div>
-              <button class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drop Shelf seret file"></button></div>
-            <div class="row"><div class="lbl"><b>Pengingat jadwal kalender</b><span>Menampilkan hitung mundur acara iCal terdekat (15 menit sebelum mulai) ketika URL kalender diisi.</span></div>
-              <button class="switch" role="switch" id="island_calendar" aria-checked="true" aria-label="Pengingat jadwal kalender"></button></div>
-            <div class="row stack"><div class="lbl"><b>Isi tampilan Dynamic Island</b><span>Pilih elemen yang tampil di samping maskot saat siaga dan pemutar mini (jam dan/atau ikon baterai).</span></div>
-              <div class="seg" id="island_content" role="group" aria-label="Isi tampilan Dynamic Island"><button data-value="mascot">Maskot saja</button><button data-value="clock">Maskot + Jam</button><button data-value="battery">Maskot + Baterai</button><button data-value="all">Lengkap</button></div></div>
+            <div class="row" id="island_media_row"><div class="lbl"><b data-i18n="ui_show_the_song_that_is_playing">Show the song that is playing</b><span data-i18n="ui_while_gogojarvis_is_idle_the_island_at_the_t">While GogoJarvis is idle, the island at the top edge of the screen becomes a mini player for Spotify, YouTube, and other players. Hover over the island for play/pause, an audio output picker, or to set the song position.</span></div>
+              <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Show the song that is playing" data-i18n-aria="ui_show_the_song_that_is_playing"></button></div>
+            <div class="row child-row" data-parent="island_media"><div class="lbl"><b data-i18n="ui_show_song_lyrics_lrclib">Show song lyrics (LRCLIB)</b><span data-i18n="ui_optional_fetches_synced_lyrics_from_lrclib_n">Optional: fetches synced lyrics from lrclib.net while a song plays and keeps them in a local cache.</span></div>
+              <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Show song lyrics" data-i18n-aria="ui_show_song_lyrics"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_volume_hud_in_the_dynamic_island">Volume HUD in the Dynamic Island</b><span data-i18n="ui_shows_a_brief_indicator_when_the_windows_vol">Shows a brief indicator when the Windows volume or mute state changes. Scroll the mouse wheel over the island to change the volume.</span></div>
+              <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="Volume HUD in the Dynamic Island" data-i18n-aria="ui_volume_hud_in_the_dynamic_island"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_hardware_hud">Hardware HUD</b><span data-i18n="ui_shows_a_brief_status_when_brightness_the_cha">Shows a brief status when brightness, the charger, a low battery, Bluetooth TWS, or Caps Lock changes.</span></div>
+              <button class="switch" role="switch" id="island_hardware_hud" aria-checked="true" aria-label="Hardware HUD" data-i18n-aria="ui_hardware_hud"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_camera_and_microphone_privacy_indicator">Camera and microphone privacy indicator</b><span data-i18n="ui_shows_a_green_camera_icon_or_an_amber_microp">Shows a green camera icon or an amber microphone icon right away when another app uses them.</span></div>
+              <button class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Camera and microphone privacy indicator" data-i18n-aria="ui_camera_and_microphone_privacy_indicator_2"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_drag_and_drop_file_drop_shelf">Drag-and-drop file Drop Shelf</b><span data-i18n="ui_drag_a_file_from_explorer_onto_the_dynamic_i">Drag a file from Explorer onto the Dynamic Island to keep it temporarily and ask Jarvis about it.</span></div>
+              <button class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drag-and-drop file Drop Shelf" data-i18n-aria="ui_drag_and_drop_file_drop_shelf"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_calendar_event_reminder">Calendar event reminder</b><span data-i18n="ui_shows_a_countdown_to_the_nearest_ical_event">Shows a countdown to the nearest iCal event (15 minutes before it starts) when a calendar URL is set.</span></div>
+              <button class="switch" role="switch" id="island_calendar" aria-checked="true" aria-label="Calendar event reminder" data-i18n-aria="ui_calendar_event_reminder"></button></div>
+            <div class="row stack"><div class="lbl"><b data-i18n="ui_dynamic_island_content">Dynamic Island content</b><span data-i18n="ui_choose_what_appears_next_to_the_mascot_when">Choose what appears next to the mascot when idle and in the mini player (clock and/or battery icon).</span></div>
+              <div class="seg" id="island_content" role="group" aria-label="Dynamic Island content" data-i18n-aria="ui_dynamic_island_content"><button data-value="mascot" data-i18n="ui_mascot_only">Mascot only</button><button data-value="clock" data-i18n="ui_mascot_clock">Mascot + Clock</button><button data-value="battery" data-i18n="ui_mascot_battery">Mascot + Battery</button><button data-value="all" data-i18n="ui_everything">Everything</button></div></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Pomodoro Fokus">
-          <h2 class="group-title">Pomodoro Fokus</h2>
+        <section class="group-sec" data-group-title="Focus Pomodoro" data-i18n-group="ui_focus_pomodoro">
+          <h2 class="group-title" data-i18n="ui_focus_pomodoro">Focus Pomodoro</h2>
           <div class="group">
-            <div class="row stack"><div class="lbl"><b>Preset durasi fokus / istirahat</b><span>Dipakai saat memulai sesi Pomodoro dari halaman Smart Stack Dynamic Island.</span></div>
-              <div class="seg" id="pomodoro_preset" role="group" aria-label="Preset durasi Pomodoro"><button data-value="15/3">15 / 3 mnt</button><button data-value="25/5">25 / 5 mnt</button><button data-value="50/10">50 / 10 mnt</button></div></div>
-            <div class="row"><div class="lbl"><b>Jangan Ganggu saat sesi Fokus</b><span>Menahan banner notifikasi di Dynamic Island selama fase Fokus aktif agar konsentrasi tidak terputus.</span></div>
-              <button class="switch" role="switch" id="pomodoro_dnd" aria-checked="true" aria-label="Jangan Ganggu saat Fokus"></button></div>
-            <div class="row"><div class="lbl"><b>Lanjut fase otomatis</b><span>Langsung memulai hitungan Istirahat atau Fokus berikutnya setelah suara chime selesai.</span></div>
-              <button class="switch" role="switch" id="pomodoro_auto_next" aria-checked="true" aria-label="Lanjut fase otomatis"></button></div>
-            <div class="row"><div class="lbl"><b>Suara chime Pomodoro</b><span>Memutar nada lonceng lembut saat mulai, jeda, selesai fokus, atau menuntaskan siklus 4/4.</span></div>
-              <button class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Suara chime Pomodoro"></button></div>
+            <div class="row stack"><div class="lbl"><b data-i18n="ui_focus_break_length_preset">Focus / break length preset</b><span data-i18n="ui_used_when_you_start_a_pomodoro_session_from">Used when you start a Pomodoro session from the Dynamic Island Smart Stack page.</span></div>
+              <div class="seg" id="pomodoro_preset" role="group" aria-label="Pomodoro length preset" data-i18n-aria="ui_pomodoro_length_preset"><button data-value="15/3" data-i18n="ui_15_3_min">15 / 3 min</button><button data-value="25/5" data-i18n="ui_25_5_min">25 / 5 min</button><button data-value="50/10" data-i18n="ui_50_10_min">50 / 10 min</button></div></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_do_not_disturb_during_focus_sessions">Do Not Disturb during Focus sessions</b><span data-i18n="ui_holds_notification_banners_in_the_dynamic_is">Holds notification banners in the Dynamic Island while the Focus phase is active so your concentration is not broken.</span></div>
+              <button class="switch" role="switch" id="pomodoro_dnd" aria-checked="true" aria-label="Do Not Disturb during Focus" data-i18n-aria="ui_do_not_disturb_during_focus"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_continue_to_the_next_phase_automatically">Continue to the next phase automatically</b><span data-i18n="ui_starts_the_next_break_or_focus_countdown_rig">Starts the next Break or Focus countdown right after the chime finishes.</span></div>
+              <button class="switch" role="switch" id="pomodoro_auto_next" aria-checked="true" aria-label="Continue to the next phase automatically" data-i18n-aria="ui_continue_to_the_next_phase_automatically"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_pomodoro_chime_sound">Pomodoro chime sound</b><span data-i18n="ui_plays_a_soft_bell_tone_when_a_session_starts">Plays a soft bell tone when a session starts, pauses, or a focus block ends, or when the 4/4 cycle is completed.</span></div>
+              <button class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Pomodoro chime sound" data-i18n-aria="ui_pomodoro_chime_sound"></button></div>
           </div>
         </section>
       </section>
 
       <!-- Dynamic Island > Gogo & Notif -->
-      <section class="panel" data-panel="island_gogo_notif" data-cat="Dynamic Island" data-label="Gogo &amp; Notif" hidden>
+      <section class="panel" data-panel="island_gogo_notif" data-cat="Dynamic Island" data-label="Gogo &amp; Notif" hidden data-i18n-cat="ui_dynamic_island" data-i18n-label="ui_gogo_notif">
         <div class="p-head">
-          <div><h1>Gogo &amp; Notif</h1><p class="muted">Ekspresi maskot Gogo di pulau serta banner notifikasi Windows dan pembaruan aplikasi.</p></div>
+          <div><h1 data-i18n="ui_gogo_notif">Gogo &amp; Notif</h1><p class="muted" data-i18n="ui_gogo_mascot_expressions_in_the_island_plus_w">Gogo mascot expressions in the island, plus Windows notification banners and app updates.</p></div>
         </div>
 
-        <section class="group-sec" data-group-title="Maskot Gogo">
-          <h2 class="group-title">Maskot Gogo</h2>
+        <section class="group-sec" data-group-title="Gogo mascot" data-i18n-group="ui_gogo_mascot">
+          <h2 class="group-title" data-i18n="ui_gogo_mascot">Gogo mascot</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Maskot ekspresif</b><span>Maskot berkedip acak, melirik kursor, goyang saat pulau diklik, sayu saat larut malam, dan tertidur kalau lama tidak dipakai. Diam total saat siaga, tetap senyap saat layar penuh.</span></div>
-              <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Maskot ekspresif"></button></div>
-            <div class="row"><div class="lbl"><b>Nama panggilan</b><span>Dipakai maskot untuk menyapa saat GogoJarvis dibuka, mis. “Siang, Kak!”. Kosongkan kalau tidak perlu.</span></div>
-              <input class="input" id="nickname" aria-label="Nama panggilan" spellcheck="false" maxlength="24" placeholder="Nama panggilan"></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_expressive_mascot">Expressive mascot</b><span data-i18n="ui_the_mascot_blinks_at_random_glances_at_the_c">The mascot blinks at random, glances at the cursor, wiggles when the island is clicked, looks sleepy late at night, and dozes off when unused for a while. Completely still when idle, and quiet in full screen.</span></div>
+              <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Expressive mascot" data-i18n-aria="ui_expressive_mascot"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_nickname">Nickname</b><span data-i18n="ui_used_by_the_mascot_to_greet_you_when_gogojar">Used by the mascot to greet you when GogoJarvis opens, e.g. “Good afternoon, Kak!”. Leave empty if you do not need it.</span></div>
+              <input class="input" id="nickname" aria-label="Nickname" spellcheck="false" maxlength="24" placeholder="Nickname" data-i18n-aria="ui_nickname" data-i18n-placeholder="ui_nickname"></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Island Notifications">
-          <h2 class="group-title">Island Notifications</h2>
+        <section class="group-sec" data-group-title="Island Notifications" data-i18n-group="ui_island_notifications">
+          <h2 class="group-title" data-i18n="ui_island_notifications">Island Notifications</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Notifikasi Windows di Dynamic Island</b><span>Menampilkan banner notifikasi Windows langsung di Dynamic Island (klik untuk menutup) dan memutar nada lembut untuk notifikasi yang tidak punya suara bawaan.</span></div>
-              <button class="btn" id="open_notifications">Notifikasi Windows</button>
-              <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Notifikasi Windows di Dynamic Island"></button></div>
-            <div class="row child-row" id="island_hide_banner_row" data-parent="island_notifications"><div class="lbl"><b>Sembunyikan banner bawaan Windows</b><span>Memblokir popup notifikasi bawaan Windows lewat mode Jangan Ganggu selama GogoJarvis aktif supaya hanya tampil di Dynamic Island. Setelan Windows otomatis dikembalikan saat dimatikan atau GogoJarvis keluar.</span></div>
-              <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Sembunyikan banner bawaan Windows"></button></div>
-            <div class="row"><div class="lbl"><b>Notif update di Dynamic Island</b><span>Mengabari di pulau saat versi baru tersedia (dengan tombol Pasang dan Nanti), saat sedang dipasang, dan setelah selesai.</span></div>
-              <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Notif update di Dynamic Island"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_windows_notifications_in_the_dynamic_island">Windows notifications in the Dynamic Island</b><span data-i18n="ui_shows_windows_notification_banners_right_in">Shows Windows notification banners right in the Dynamic Island (click to dismiss) and plays a soft tone for notifications that have no sound of their own.</span></div>
+              <button class="btn" id="open_notifications" data-i18n="ui_windows_notifications">Windows notifications</button>
+              <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Windows notifications in the Dynamic Island" data-i18n-aria="ui_windows_notifications_in_the_dynamic_island"></button></div>
+            <div class="row child-row" id="island_hide_banner_row" data-parent="island_notifications"><div class="lbl"><b data-i18n="ui_hide_the_built_in_windows_banner">Hide the built-in Windows banner</b><span data-i18n="ui_blocks_the_built_in_windows_notification_pop">Blocks the built-in Windows notification popup through Do Not Disturb mode while GogoJarvis is running, so it only appears in the Dynamic Island. The Windows setting is restored automatically when this is turned off or GogoJarvis exits.</span></div>
+              <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Hide the built-in Windows banner" data-i18n-aria="ui_hide_the_built_in_windows_banner"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_update_notices_in_the_dynamic_island">Update notices in the Dynamic Island</b><span data-i18n="ui_tells_you_in_the_island_when_a_new_version_i">Tells you in the island when a new version is available (with Install and Later buttons), while it is installing, and when it is done.</span></div>
+              <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Update notices in the Dynamic Island" data-i18n-aria="ui_update_notices_in_the_dynamic_island"></button></div>
           </div>
         </section>
       </section>
 
       <!-- Info & Log > History -->
-      <section class="panel" data-panel="history" data-cat="Info &amp; Log" data-label="History" hidden>
+      <section class="panel" data-panel="history" data-cat="Info &amp; Log" data-label="History" hidden data-i18n-cat="ui_info_log" data-i18n-label="ui_history">
         <div class="p-head">
-          <div><h1>History</h1><p class="muted">Percakapan terakhir dengan GogoJarvis, tersimpan hanya di PC ini.</p></div>
-          <button class="btn" id="history_clear">Hapus riwayat</button>
+          <div><h1 data-i18n="ui_history">History</h1><p class="muted" data-i18n="ui_your_latest_conversations_with_gogojarvis_st">Your latest conversations with GogoJarvis, stored only on this PC.</p></div>
+          <button class="btn" id="history_clear" data-i18n="ui_clear_history">Clear history</button>
         </div>
 
-        <section class="group-sec" data-group-title="History Settings &amp; Filter">
-          <h2 class="group-title">History Settings &amp; Filter</h2>
+        <section class="group-sec" data-group-title="History Settings &amp; Filter" data-i18n-group="ui_history_settings_filter">
+          <h2 class="group-title" data-i18n="ui_history_settings_filter">History Settings &amp; Filter</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b>Simpan riwayat</b><span>Maksimal 300 percakapan terakhir.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Simpan riwayat"></button></div>
-            <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Cari ucapan, balasan, atau aksi…" aria-label="Cari riwayat"></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_save_history">Save history</b><span data-i18n="ui_at_most_the_last_300_conversations">At most the last 300 conversations.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Save history" data-i18n-aria="ui_save_history"></button></div>
+            <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Search phrases, replies, or actions…" aria-label="Search history" data-i18n-placeholder="ui_search_phrases_replies_or_actions" data-i18n-aria="ui_search_history"></div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Conversation Log" data-search-skip="true">
-          <h2 class="group-title">Conversation Log</h2>
+        <section class="group-sec" data-group-title="Conversation Log" data-search-skip="true" data-i18n-group="ui_conversation_log">
+          <h2 class="group-title" data-i18n="ui_conversation_log">Conversation Log</h2>
           <div class="group" id="history_list"></div>
-          <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Muat lebih banyak</button></div>
-          <p class="muted small" id="history_empty">Belum ada percakapan.</p>
+          <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Load more</button></div>
+          <p class="muted small" id="history_empty">No conversations yet.</p>
         </section>
       </section>
 
       <!-- Info & Log > Changelog -->
-      <section class="panel" data-panel="changelog" data-cat="Info &amp; Log" data-label="Changelog" hidden>
+      <section class="panel" data-panel="changelog" data-cat="Info &amp; Log" data-label="Changelog" hidden data-i18n-cat="ui_info_log" data-i18n-label="ui_changelog">
         <div class="p-head">
-          <div><h1>Changelog</h1><p class="muted" id="changelog_current">Perubahan di tiap versi GogoJarvis, terbaru di atas.</p></div>
+          <div><h1 data-i18n="ui_changelog">Changelog</h1><p class="muted" id="changelog_current" data-i18n="ui_changes_in_every_gogojarvis_version_newest_f">Changes in every GogoJarvis version, newest first.</p></div>
         </div>
         <div id="changelog"></div>
       </section>
     </main>
   </div>
   <div class="toast" id="toast" role="status" hidden></div>
+  <script src="../shared/i18n.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

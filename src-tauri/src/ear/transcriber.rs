@@ -16,11 +16,18 @@ impl Transcriber {
     pub fn load(model: &Path, use_gpu: bool) -> Result<Self, String> {
         let mut params = WhisperContextParameters::default();
         params.use_gpu(use_gpu);
-        let ctx = WhisperContext::new_with_params(model, params)
-            .map_err(|e| format!("Model Whisper gagal dimuat: {e}"))?;
-        let state = ctx
-            .create_state()
-            .map_err(|e| format!("Model Whisper gagal disiapkan: {e}"))?;
+        let ctx = WhisperContext::new_with_params(model, params).map_err(|e| {
+            crate::i18n::trf(
+                "model_load_failed",
+                &[("name", "Whisper"), ("detail", &e.to_string())],
+            )
+        })?;
+        let state = ctx.create_state().map_err(|e| {
+            crate::i18n::trf(
+                "model_prepare_failed",
+                &[("name", "Whisper"), ("detail", &e.to_string())],
+            )
+        })?;
         // Setengah dari thread logis ≈ jumlah core fisik; thread hyperthreading hampir
         // tidak mempercepat Whisper tapi membuat pemakaian CPU terlihat tinggi.
         let threads = std::thread::available_parallelism()

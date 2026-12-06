@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const ui = path.join(__dirname, "..", "ui");
 // Update this number downward as existing colors move to tokens.css.
-const BASELINE = 17;
+const BASELINE = 0;
 const excluded = new Set(["shared/tokens.css"]);
 const literals = /#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|\b(?:rgba?|hsla?)\(/gi;
 

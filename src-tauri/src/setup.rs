@@ -65,7 +65,7 @@ fn plan_models(
     if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
         items.push(Item {
             key: whisper.key.into(),
-            label: crate::i18n::fill(&s.language, "setup_voice_model", "{model}", whisper.key),
+            label: crate::i18n::fill(&s.ui_language, "setup_voice_model", "{model}", whisper.key),
             approx_mb: whisper.approx_mb,
             optional: false,
         });
@@ -74,7 +74,7 @@ fn plan_models(
     if !have(&wake) {
         items.push(Item {
             key: wake,
-            label: crate::i18n::fill(&s.language, "setup_wake", "{prefix}", &s.prefix),
+            label: crate::i18n::fill(&s.ui_language, "setup_wake", "{prefix}", &s.prefix),
             approx_mb: 3,
             optional: true,
         });
@@ -82,7 +82,7 @@ fn plan_models(
     if !have(models::SILERO.key) {
         items.push(Item {
             key: models::SILERO.key.into(),
-            label: crate::i18n::text(&s.language, "setup_vad").into(),
+            label: crate::i18n::text(&s.ui_language, "setup_vad").into(),
             approx_mb: models::SILERO.approx_mb,
             optional: true,
         });
@@ -96,7 +96,7 @@ fn plan_models(
         };
         items.push(Item {
             key: voice.key.into(),
-            label: crate::i18n::text(&s.language, "setup_piper").into(),
+            label: crate::i18n::text(&s.ui_language, "setup_piper").into(),
             approx_mb: voice.approx_mb + engine,
             optional: false,
         });
@@ -118,26 +118,46 @@ pub fn start(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let total = items.len();
+        let mut queue = items;
         let mut p = Progress {
             running: true,
-            total,
+            total: queue.len(),
             ..Default::default()
         };
-        for (i, item) in items.iter().enumerate() {
-            if !app.state::<SettingsStore>().get().jarvis_enabled {
-                break;
-            }
-            p.step = i + 1;
-            p.label = item.label.clone();
-            p.key = item.key.clone();
-            let _ = app.emit(EVENT, &p);
-            if let Err(e) = models::download(app.clone(), item.key.clone()).await {
-                log::warn!("persiapan {}: {e}", item.key);
-                if !item.optional {
-                    p.errors.push(format!("{}: {e}", item.label));
+        let mut next = 0;
+        loop {
+            while next < queue.len() {
+                if !app.state::<SettingsStore>().get().jarvis_enabled {
+                    break;
+                }
+                let item = queue[next].clone();
+                next += 1;
+                p.step = next;
+                p.label = item.label.clone();
+                p.key = item.key.clone();
+                let _ = app.emit(EVENT, &p);
+                if let Err(e) = models::download(app.clone(), item.key.clone()).await {
+                    log::warn!("persiapan {}: {e}", item.key);
+                    if !item.optional {
+                        p.errors.push(format!("{}: {e}", item.label));
+                    }
                 }
             }
+            // Setelan bisa berubah selama unduhan (mis. ganti bahasa memindah suara balasan).
+            // Model wajib yang baru dibutuhkan ikut diunduh sebelum persiapan dinyatakan selesai.
+            let current = app.state::<SettingsStore>().get();
+            if !current.jarvis_enabled {
+                break;
+            }
+            let extra: Vec<Item> = missing(&app, &current)
+                .into_iter()
+                .filter(|i| !i.optional && !queue.iter().any(|q| q.key == i.key))
+                .collect();
+            if extra.is_empty() {
+                break;
+            }
+            queue.extend(extra);
+            p.total = queue.len();
         }
         app.state::<Setup>().running.store(false, Ordering::SeqCst);
         p.running = false;

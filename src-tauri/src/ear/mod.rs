@@ -467,9 +467,9 @@ fn run(app: AppHandle) {
             if !jarvis_on || muted {
                 grace.clear();
                 let msg = if !jarvis_on {
-                    crate::i18n::text(&s.language, "ear_disabled")
+                    crate::i18n::text(&s.ui_language, "ear_disabled")
                 } else {
-                    crate::i18n::text(&s.language, "ear_muted")
+                    crate::i18n::text(&s.ui_language, "ear_muted")
                 };
                 set_status_full(&app, true, msg, None, gpu, wake.is_some());
                 while (!app.state::<SettingsStore>().get().jarvis_enabled
@@ -532,24 +532,19 @@ fn listen(
     let mut last_preferred = mic.preferred_id.clone();
     let message = if wake.is_some() {
         let mode = match stt {
-            _ if whisper.is_some() => "Whisper lokal",
+            _ if whisper.is_some() => crate::i18n::tr("ear_mode_local"),
             cloud::Engine::Groq if crate::brain::has_api_key("groq") => {
-                "perintah dikenali lewat Groq"
+                crate::i18n::tr("ear_mode_groq")
             }
             cloud::Engine::Gemini if crate::brain::has_api_key("gemini") => {
-                "perintah dikenali lewat Gemini"
+                crate::i18n::tr("ear_mode_gemini")
             }
-            cloud::Engine::Gemini => {
-                "isi API key Gemini di tab Model AI agar perintah bisa dikenali"
-            }
-            _ => "isi API key Groq di tab Model AI agar perintah bisa dikenali",
+            cloud::Engine::Gemini => crate::i18n::tr("ear_mode_need_gemini"),
+            _ => crate::i18n::tr("ear_mode_need_groq"),
         };
-        format!("Mendengarkan “{}” dengan wake word ({mode})", s.prefix)
+        crate::i18n::trf("ear_listening", &[("prefix", &s.prefix), ("mode", &mode)])
     } else {
-        format!(
-            "Model wake word “{}” belum ada. Unduh modelnya di Pengaturan > Prefix suara, atau tekan Ctrl+Space untuk memberi perintah.",
-            s.prefix
-        )
+        crate::i18n::trf("ear_wake_missing", &[("prefix", &s.prefix)])
     };
     set_status_full(
         app,
@@ -686,7 +681,7 @@ fn listen(
                     set_status(
                         app,
                         false,
-                        crate::i18n::text(&s.language, "ear_disconnected"),
+                        crate::i18n::text(&s.ui_language, "ear_disconnected"),
                         None,
                         gpu,
                     );
@@ -756,7 +751,7 @@ fn listen(
                         set_status(
                             app,
                             false,
-                            crate::i18n::text(&s.language, "ear_disconnected"),
+                            crate::i18n::text(&s.ui_language, "ear_disconnected"),
                             None,
                             gpu,
                         );
@@ -1010,10 +1005,7 @@ fn load_whisper(
 ) -> Result<(Transcriber, bool), String> {
     let model = models::whisper_path(app, &s.whisper_model);
     if !model.exists() {
-        return Err(
-            "Model pengenalan suara lokal belum diunduh. Unduh di Pengaturan > Prefix suara, atau pakai mode cloud."
-                .into(),
-        );
+        return Err(crate::i18n::tr("ear_local_missing"));
     }
     let want_gpu = s.acceleration != Acceleration::Cpu && cfg!(feature = "gpu-vulkan");
     Transcriber::load(&model, want_gpu)

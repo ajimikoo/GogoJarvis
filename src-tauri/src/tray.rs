@@ -190,7 +190,7 @@ fn sync_menu_now(app: &AppHandle) {
         return;
     };
     let settings = app.state::<SettingsStore>().get();
-    let language = &settings.language;
+    let language = &settings.ui_language;
     let jarvis_enabled = settings.jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
     let _ = state
@@ -232,7 +232,7 @@ fn sync_menu(app: &AppHandle) {
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let settings = app.state::<SettingsStore>().get();
-    let language = &settings.language;
+    let language = &settings.ui_language;
     let jarvis_enabled = settings.jarvis_enabled;
     let muted = app.state::<assistant::Assistant>().is_muted();
     let update_version = crate::updater::available_version();
@@ -345,7 +345,7 @@ pub fn set_muted(app: &AppHandle, muted: bool) -> Result<(), String> {
     let saved = mic_mute::save(&crate::data_dir().join(mic_mute::FILE_NAME), muted);
     if !muted {
         saved.as_ref().map_err(|e| {
-            let message = format!("Gagal mengaktifkan mikrofon: {e}");
+            let message = crate::i18n::trf("tray_mic_enable_failed", &[("detail", &e.to_string())]);
             log::warn!("{message}");
             message
         })?;
@@ -353,7 +353,7 @@ pub fn set_muted(app: &AppHandle, muted: bool) -> Result<(), String> {
     }
     let tooltip = match saved {
         Ok(()) => format_tooltip_with_jarvis(
-            &s.language,
+            &s.ui_language,
             s.jarvis_enabled,
             muted,
             false,
@@ -386,7 +386,7 @@ pub fn reflect_jarvis(app: &AppHandle) {
         Icon::Idle
     };
     let tip = format_tooltip_with_jarvis(
-        &s.language,
+        &s.ui_language,
         s.jarvis_enabled,
         muted,
         false,
@@ -428,7 +428,7 @@ pub fn reflect_update(app: &AppHandle, version: Option<&str>) {
     let settings = app.state::<SettingsStore>().get();
     let muted = app.state::<assistant::Assistant>().is_muted();
     let tip = format_tooltip_with_jarvis(
-        &settings.language,
+        &settings.ui_language,
         settings.jarvis_enabled,
         muted,
         false,
@@ -463,7 +463,7 @@ pub fn reflect_state(app: &AppHandle, state: AssistantState) {
     let active = !matches!(state, AssistantState::Idle);
     let icon = if active { Icon::Listening } else { Icon::Idle };
     let tip = format_tooltip_with_jarvis(
-        &app.state::<SettingsStore>().get().language,
+        &app.state::<SettingsStore>().get().ui_language,
         true,
         false,
         active,

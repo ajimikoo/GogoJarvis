@@ -7088,7 +7088,7 @@ impl Painter<'_> {
                 self.icon_mic(px, pcy, 0.72, APPLE_AMBER, 1.0, false)?;
                 px += 12.0;
                 let mic_name = if model.privacy.mic_apps.is_empty() {
-                    "Mikrofon".to_string()
+                    crate::i18n::text(model.language, "island_mic").to_string()
                 } else {
                     model.privacy.mic_apps.join(", ")
                 };
@@ -8544,24 +8544,33 @@ impl Painter<'_> {
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
         let cy = MINI_HEIGHT / 2.0;
+        let lang = crate::i18n::ui_language();
         let (label, done, failed) = match notice {
-            UpdateNotice::Downloading { version, .. } => {
-                (format!("Mengunduh v{version}"), false, false)
-            }
-            UpdateNotice::Installing { .. } => (
-                "Memasang, GogoJarvis dibuka lagi…".to_string(),
+            UpdateNotice::Downloading { version, .. } => (
+                crate::i18n::fill(lang, "island_downloading", "{version}", version),
                 false,
                 false,
             ),
-            UpdateNotice::Done { version } => (format!("Diperbarui ke v{version}"), true, false),
+            UpdateNotice::Installing { .. } => (
+                crate::i18n::text(lang, "island_installing").to_string(),
+                false,
+                false,
+            ),
+            UpdateNotice::Done { version } => (
+                crate::i18n::fill(lang, "island_updated", "{version}", version),
+                true,
+                false,
+            ),
             UpdateNotice::Failed => (
-                "Update gagal, coba dari Pengaturan".to_string(),
+                crate::i18n::text(lang, "island_update_failed").to_string(),
                 false,
                 true,
             ),
-            UpdateNotice::Available { version, .. } => {
-                (format!("Update v{version} tersedia"), false, false)
-            }
+            UpdateNotice::Available { version, .. } => (
+                crate::i18n::fill(lang, "island_update", "{version}", version),
+                false,
+                false,
+            ),
         };
         self.update_icon(x0 + 21.0, cy, done, failed)?;
 

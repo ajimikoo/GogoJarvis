@@ -1,5 +1,5 @@
 const { execFileSync } = require("node:child_process");
-const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 
 const root = resolve(__dirname, "..");
@@ -211,9 +211,13 @@ function buildVersion(ref, manifestVersion) {
 }
 
 // Use the same commits that determine the installer version. Handwritten notes win.
-function fillChangelog(commits) {
-  if (!commits.length) return;
-  const path = resolve(root, "CHANGELOG.md");
+// CHANGELOG.en.md (kalau ada) mendapat entri yang sama dengan judul kategori berbahasa Inggris;
+// judul commit tidak diterjemahkan otomatis, jadi tulis catatan Inggris manual bila perlu.
+const ENGLISH_CATEGORIES = { "### Baru": "### New", "### Perbaikan": "### Improvements" };
+
+function fillChangelogFile(file, commits, translateCategory = (category) => category) {
+  const path = resolve(root, file);
+  if (!existsSync(path)) return;
   const original = readFileSync(path, "utf8");
   const newline = original.includes("\r\n") ? "\r\n" : "\n";
   const heading = /^## (\d+\.\d+\.\d+)[ \t]*\r?$/gm;
@@ -221,7 +225,7 @@ function fillChangelog(commits) {
   const missing = commits.filter(({ version }) => !existing.has(version))
     .map(({ version, category, title }) => ({
       version,
-      notes: ["## " + version, category, "- " + title, "", ""].join(newline),
+      notes: ["## " + version, translateCategory(category), "- " + title, "", ""].join(newline),
     }));
   if (!missing.length) return;
   const updated = original.replace(heading, (line, version) => {
@@ -234,6 +238,12 @@ function fillChangelog(commits) {
   writeFileSync(path, missing.length
     ? updated.trimEnd() + newline.repeat(2) + missing.reverse().map(({ notes }) => notes).join("").trimEnd() + newline
     : updated);
+}
+
+function fillChangelog(commits) {
+  if (!commits.length) return;
+  fillChangelogFile("CHANGELOG.md", commits);
+  fillChangelogFile("CHANGELOG.en.md", commits, (category) => ENGLISH_CATEGORIES[category] ?? category);
 }
 
 function main() {

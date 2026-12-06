@@ -428,7 +428,10 @@ async fn fetch(
 ) -> Result<(), String> {
     const ATTEMPTS: u32 = 3;
     let spec = spec(key);
-    let language = app.state::<crate::settings::SettingsStore>().get().language;
+    let language = app
+        .state::<crate::settings::SettingsStore>()
+        .get()
+        .ui_language;
     let target = target.to_path_buf();
     let part = target.with_extension("part");
     let emit = |downloaded: u64, total: Option<u64>, done: bool, error: Option<Fetch>| {
@@ -472,10 +475,17 @@ async fn fetch(
             Ok(downloaded) => {
                 if let Some((expected_size, expected_sha)) = expected {
                     if downloaded != expected_size {
-                        break Err(Fetch::new(DownloadErrorKind::Checksum, format!(
-                                "Ukuran berkas {} tidak sesuai ({downloaded} != {expected_size} byte), kemungkinan unduhan korup.",
-                                spec.file
-                            )));
+                        break Err(Fetch::new(
+                            DownloadErrorKind::Checksum,
+                            crate::i18n::trf(
+                                "dl_size_mismatch",
+                                &[
+                                    ("file", spec.file),
+                                    ("actual", &downloaded.to_string()),
+                                    ("expected", &expected_size.to_string()),
+                                ],
+                            ),
+                        ));
                     }
                     let verify_path = part.clone();
                     let verify_res = tokio::task::spawn_blocking(move || sha256_file(&verify_path))
@@ -485,15 +495,15 @@ async fn fetch(
                     match verify_res {
                         Ok(actual_sha) if actual_sha == expected_sha => {}
                         Ok(_) => {
-                            break Err(Fetch::new(DownloadErrorKind::Checksum, format!(
-                                    "Checksum SHA-256 {} tidak cocok, unduhan korup atau dimodifikasi.",
-                                    spec.file
-                                )));
+                            break Err(Fetch::new(
+                                DownloadErrorKind::Checksum,
+                                crate::i18n::trf("dl_checksum_mismatch", &[("file", spec.file)]),
+                            ));
                         }
                         Err(e) => {
-                            break Err(Fetch::fatal(format!(
-                                "Gagal memverifikasi SHA-256 {}: {e}",
-                                spec.file
+                            break Err(Fetch::fatal(crate::i18n::trf(
+                                "dl_verify_failed",
+                                &[("file", spec.file), ("detail", &e)],
                             )));
                         }
                     }
@@ -628,26 +638,30 @@ async fn fetch_once(
         if e.is_connect() {
             Fetch::new(DownloadErrorKind::Offline, e.to_string())
         } else {
-            Fetch::retry(format!("Unduhan gagal: {e}"))
+            Fetch::retry(crate::i18n::trf("dl_failed", &[("detail", &e.to_string())]))
         }
     })?;
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("wake-") {
-        return Err(Fetch::fatal(format!(
-            "Model wake word tidak ditemukan di server ({}). Coba pilih prefix lain.",
-            spec.file
+        return Err(Fetch::fatal(crate::i18n::trf(
+            "dl_wake_missing",
+            &[("file", spec.file)],
         )));
     }
     if status == reqwest::StatusCode::NOT_FOUND && spec.key.starts_with("voice-") {
-        return Err(Fetch::fatal(
-            "Suara ini tidak ditemukan di server Piper. Coba pilih suara lain.".into(),
-        ));
+        return Err(Fetch::fatal(crate::i18n::tr("dl_voice_missing")));
     }
     if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err(Fetch::retry(format!("Server sibuk ({status})")));
+        return Err(Fetch::retry(crate::i18n::trf(
+            "dl_server_busy",
+            &[("status", &status.to_string())],
+        )));
     }
     if !status.is_success() {
-        return Err(Fetch::fatal(format!("Unduhan gagal ({status})")));
+        return Err(Fetch::fatal(crate::i18n::trf(
+            "dl_failed_status",
+            &[("status", &status.to_string())],
+        )));
     }
     // 206 = server melanjutkan dari byte `have`; 200 = mulai dari awal.
     let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -677,7 +691,7 @@ async fn fetch_once(
     file.flush().await.map_err(Fetch::io)?;
     if let Some(t) = total {
         if downloaded < t {
-            return Err(Fetch::retry("Unduhan terputus sebelum selesai".into()));
+            return Err(Fetch::retry(crate::i18n::tr("dl_cut_short")));
         }
     }
     Ok(downloaded)

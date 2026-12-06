@@ -127,11 +127,15 @@ pub fn set_api_key(provider: &str, key: &str) -> Result<(), String> {
                 remember_key(provider, false);
                 Ok(())
             }
-            Err(err) => Err(format!("API key tidak bisa dihapus: {err}")),
+            Err(err) => Err(crate::i18n::trf(
+                "ai_key_delete_failed",
+                &[("detail", &err.to_string())],
+            )),
         }
     } else {
-        e.set_password(key)
-            .map_err(|err| format!("API key tidak bisa disimpan: {err}"))?;
+        e.set_password(key).map_err(|err| {
+            crate::i18n::trf("ai_key_save_failed", &[("detail", &err.to_string())])
+        })?;
         remember_key(provider, true);
         Ok(())
     }
@@ -661,21 +665,20 @@ fn friendly_error(p: &Provider, status: reqwest::StatusCode, body: &str, model: 
         })
         .unwrap_or_default();
     let base = match status.as_u16() {
-        400 if detail.to_lowercase().contains("api key") => format!("API key {} ditolak.", p.name),
-        401 | 403 => format!(
-            "API key {} ditolak. Periksa lagi di Pengaturan > Model AI.",
-            p.name
+        400 if detail.to_lowercase().contains("api key") => {
+            crate::i18n::trf("ai_key_rejected", &[("provider", p.name)])
+        }
+        401 | 403 => crate::i18n::trf("ai_key_rejected_check", &[("provider", p.name)]),
+        404 => crate::i18n::trf(
+            "ai_model_missing",
+            &[("model", model), ("provider", p.name)],
         ),
-        404 => format!(
-            "Model “{model}” tidak ada di {}. Pilih model lain dari daftar.",
-            p.name
+        429 => crate::i18n::trf("ai_quota", &[("provider", p.name)]),
+        500..=599 => crate::i18n::trf("ai_server_error", &[("provider", p.name)]),
+        _ => crate::i18n::trf(
+            "ai_rejected_request",
+            &[("provider", p.name), ("status", &status.to_string())],
         ),
-        429 => format!(
-            "Kuota {} habis atau terlalu banyak permintaan. Coba lagi sebentar lagi.",
-            p.name
-        ),
-        500..=599 => format!("Server {} sedang bermasalah.", p.name),
-        _ => format!("{} menolak permintaan ({status}).", p.name),
     };
     if !detail.is_empty() {
         log::warn!("{}: {detail}", p.name);
@@ -693,8 +696,9 @@ async fn chat_with_tools(
     messages: Vec<Value>,
     tools: Option<Value>,
 ) -> Result<Reply, String> {
-    let p = provider(&s.ai_provider).ok_or("Pilih penyedia AI di Pengaturan > Model AI.")?;
-    let key = api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?;
+    let p = provider(&s.ai_provider).ok_or_else(|| crate::i18n::tr("ai_pick_provider"))?;
+    let key =
+        api_key(p.id).ok_or_else(|| crate::i18n::trf("ai_key_missing", &[("provider", p.name)]))?;
     let auto = s.ai_model.trim().is_empty();
     let model = if auto {
         resolved_default(&p, &key).await
@@ -707,7 +711,7 @@ async fn chat_with_tools(
             forget_default(p.id);
             let models = list_models_with(&p, &key).await?;
             let model = pick_default(&p, &models)
-                .ok_or_else(|| format!("Tidak ada model chat yang cocok di {}.", p.name))?;
+                .ok_or_else(|| crate::i18n::trf("ai_no_chat_model", &[("provider", p.name)]))?;
             remember_default(p.id, &model);
             send(&p, &key, &model, &messages, tools)
                 .await
@@ -780,9 +784,9 @@ async fn send(
     }
     let resp = req.body(body.to_string()).send().await.map_err(|e| {
         Failure::Other(if e.is_timeout() {
-            format!("{} terlalu lama menjawab.", p.name)
+            crate::i18n::trf("ai_timeout", &[("provider", p.name)])
         } else {
-            format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name)
+            crate::i18n::trf("ai_unreachable", &[("provider", p.name)])
         })
     })?;
     let status = resp.status();
@@ -998,7 +1002,7 @@ async fn list_models_with(p: &Provider, key: &str) -> Result<Vec<String>, String
     let resp = req
         .send()
         .await
-        .map_err(|_| format!("Tidak bisa terhubung ke {}. Periksa internet.", p.name))?;
+        .map_err(|_| crate::i18n::trf("ai_unreachable", &[("provider", p.name)]))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -1319,8 +1323,9 @@ async fn chat_stream(
     schema: Value,
     on_text: &mut dyn FnMut(&str, bool),
 ) -> Result<Reply, String> {
-    let p = provider(&s.ai_provider).ok_or("Pilih penyedia AI di Pengaturan > Model AI.")?;
-    let key = api_key(p.id).ok_or_else(|| format!("API key {} belum diisi.", p.name))?;
+    let p = provider(&s.ai_provider).ok_or_else(|| crate::i18n::tr("ai_pick_provider"))?;
+    let key =
+        api_key(p.id).ok_or_else(|| crate::i18n::trf("ai_key_missing", &[("provider", p.name)]))?;
     let model = if s.ai_model.trim().is_empty() {
         resolved_default(&p, &key).await
     } else {

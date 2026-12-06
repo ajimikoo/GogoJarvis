@@ -218,7 +218,7 @@ pub fn dictating(app: &AppHandle, session: u64) {
         &StatePayload {
             state: AssistantState::Listening,
             partial: crate::i18n::text(
-                &app.state::<SettingsStore>().get().language,
+                &app.state::<SettingsStore>().get().ui_language,
                 "dictate_recording",
             )
             .into(),
@@ -239,7 +239,7 @@ pub fn dictating_busy(app: &AppHandle, session: u64) {
         &StatePayload {
             state: AssistantState::Thinking,
             partial: crate::i18n::text(
-                &app.state::<SettingsStore>().get().language,
+                &app.state::<SettingsStore>().get().ui_language,
                 "dictate_processing",
             )
             .into(),
@@ -302,7 +302,7 @@ pub fn finish_dictation_done(
     let preview: String = pasted_text.chars().take(72).collect();
     let reply = error.unwrap_or_else(|| {
         crate::i18n::text(
-            &app.state::<SettingsStore>().get().language,
+            &app.state::<SettingsStore>().get().ui_language,
             "dictate_pasted",
         )
     });

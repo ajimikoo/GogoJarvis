@@ -258,6 +258,12 @@ pub struct Settings {
     pub wake_v2: bool,
     /// ID mikrofon dari cpal; `None` = mikrofon default Windows.
     pub mic_device: Option<String>,
+    /// Bahasa tampilan (Pengaturan, tray, pulau, pesan status): "en" atau "id". Bahasa
+    /// STT, suara, dan AI tetap di `language`; ganti keduanya sekaligus lewat
+    /// `set_primary_language`.
+    pub ui_language: String,
+    /// Tema Pengaturan: "system" (ikut Windows), "light", atau "dark".
+    pub theme: String,
     /// Kode bahasa Whisper: "id", "en", atau "auto".
     pub language: String,
     /// Pengenalan suara: "auto" (Groq kalau ada key-nya, lalu Gemini, lalu Whisper lokal),
@@ -360,14 +366,16 @@ impl Default for Settings {
             prefix: "Hey Jarvis".into(),
             wake_v2: false,
             mic_device: None,
-            language: "id".into(),
+            ui_language: "en".into(),
+            theme: "system".into(),
+            language: "en".into(),
             stt: "auto".into(),
             whisper_model: "base".into(),
             acceleration: Acceleration::Auto,
             sensitivity: 6,
             voice_enabled: true,
             tts: "auto".into(),
-            voice: "voice-id".into(),
+            voice: "voice-en-us".into(),
             voice_speed: 100,
             voice_volume: 80,
             chime_enabled: true,
@@ -397,6 +405,12 @@ impl Settings {
     ) -> Result<Self, String> {
         let has_vis = patch.contains_key("island_visibility");
         let has_line = patch.contains_key("island_fullscreen_line");
+        // Bahasa utama lewat patch: suara dan STT ikut, kecuali patch menyebutnya sendiri.
+        let primary = patch
+            .get("ui_language")
+            .and_then(|v| v.as_str())
+            .filter(|_| !patch.contains_key("language") && !patch.contains_key("voice"))
+            .map(str::to_owned);
         let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         value
             .as_object_mut()
@@ -405,6 +419,9 @@ impl Settings {
         let mut next = serde_json::from_value::<Self>(value)
             .map(Self::sanitized)
             .map_err(|e| e.to_string())?;
+        if let Some(lang) = primary {
+            next.set_primary_language(&lang);
+        }
         if has_vis && !has_line {
             next.island_fullscreen_line =
                 next.island_visibility == IslandVisibility::CollapseOnMaximize;
@@ -420,10 +437,22 @@ impl Settings {
 
     /// Baca konfigurasi TOML sekaligus migrasi opsi lama `island_fullscreen_line`.
     pub fn from_toml(raw: &str) -> Option<Self> {
-        let has_vis = toml::from_str::<toml::Table>(raw)
-            .ok()
-            .is_some_and(|t| t.contains_key("island_visibility"));
+        let table = toml::from_str::<toml::Table>(raw).ok();
+        let has = |key: &str| table.as_ref().is_some_and(|t| t.contains_key(key));
+        let has_vis = has("island_visibility");
         let mut parsed = toml::from_str::<Self>(raw).ok()?;
+        // Config sebelum v1.0 tidak punya `ui_language` dan memakai "id" bila `language` kosong.
+        // Pengguna lama tetap melihat bahasa yang selama ini mereka pakai.
+        if !has("language") {
+            parsed.language = "id".into();
+        }
+        // Config lama tanpa `voice` memakai suara Indonesia; default baru (en-us) hanya untuk instalasi baru.
+        if !has("voice") && parsed.language == "id" {
+            parsed.voice = "voice-id".into();
+        }
+        if !has("ui_language") {
+            parsed.ui_language = (if parsed.language == "id" { "id" } else { "en" }).into();
+        }
         if !has_vis {
             parsed.island_visibility = if parsed.island_fullscreen_line {
                 IslandVisibility::CollapseOnMaximize
@@ -449,7 +478,13 @@ impl Settings {
         }
         self.sensitivity = self.sensitivity.clamp(1, 10);
         if !matches!(self.language.as_str(), "id" | "en" | "auto") {
-            self.language = "id".into();
+            self.language = Settings::default().language;
+        }
+        if !matches!(self.ui_language.as_str(), "en" | "id") {
+            self.ui_language = Settings::default().ui_language;
+        }
+        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+            self.theme = Settings::default().theme;
         }
         // Versi lama: "cloud" = Groq saja; sekarang "auto" juga bisa memakai key Gemini.
         if !matches!(self.stt.as_str(), "auto" | "groq" | "gemini" | "local") {
@@ -553,6 +588,24 @@ impl Settings {
         self
     }
 
+    /// Ganti bahasa utama: tampilan, bahasa suara/AI, dan suara balasan sekaligus.
+    /// STT "auto" tidak ditimpa (pilihan lanjutan di Mic & Dictation). Ke Indonesia, suara
+    /// selalu `voice-id` (balasan Indonesia tidak cocok dengan suara Inggris). Ke Inggris,
+    /// suara Inggris yang sudah dipilih (mis. `voice-en-gb`) dipertahankan; hanya `voice-id`
+    /// yang diganti ke `voice-en-us`.
+    pub fn set_primary_language(&mut self, lang: &str) {
+        let lang = if lang == "id" { "id" } else { "en" };
+        self.ui_language = lang.into();
+        if self.language != "auto" {
+            self.language = lang.into();
+        }
+        if lang == "id" {
+            self.voice = "voice-id".into();
+        } else if self.voice == "voice-id" {
+            self.voice = "voice-en-us".into();
+        }
+    }
+
     /// Persona untuk prefix yang sedang dipakai ("Hey Jarvis" → persona "Jarvis").
     pub fn persona(&self) -> Option<&Persona> {
         if !self.persona_enabled {
@@ -597,6 +650,7 @@ impl SettingsStore {
             .unwrap_or_default()
             .sanitized();
         crate::memory::configure(current.memory_enabled);
+        crate::i18n::set_ui_language(&current.ui_language);
         Self {
             path,
             current: Mutex::new(current),
@@ -632,14 +686,20 @@ impl SettingsStore {
     fn write_sanitized(&self, settings: Settings) -> Result<Settings, String> {
         let settings = settings.sanitized();
         if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).map_err(|e| format!("Gagal membuat folder pengaturan: {e}"))?;
+            fs::create_dir_all(dir).map_err(|e| {
+                crate::i18n::trf("settings_dir_failed", &[("detail", &e.to_string())])
+            })?;
         }
         let text = toml::to_string_pretty(&settings).map_err(|e| e.to_string())?;
         let tmp = self.path.with_extension("toml.tmp");
-        fs::write(&tmp, text).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
-        fs::rename(&tmp, &self.path).map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
+        let save_err = |e: std::io::Error| {
+            crate::i18n::trf("settings_save_failed", &[("detail", &e.to_string())])
+        };
+        fs::write(&tmp, text).map_err(save_err)?;
+        fs::rename(&tmp, &self.path).map_err(save_err)?;
         let mut current = self.current.lock().unwrap();
         crate::memory::configure(settings.memory_enabled);
+        crate::i18n::set_ui_language(&settings.ui_language);
         *current = settings.clone();
         Ok(settings)
     }
@@ -904,5 +964,136 @@ mod tests {
         }
         .sanitized();
         assert_eq!(webcal.briefing_calendar, "https://example.com/cal.ics");
+    }
+
+    #[test]
+    fn fresh_install_starts_in_english_with_system_theme() {
+        let s = Settings::default();
+        assert_eq!(
+            (
+                s.ui_language.as_str(),
+                s.language.as_str(),
+                s.voice.as_str(),
+                s.theme.as_str()
+            ),
+            ("en", "en", "voice-en-us", "system")
+        );
+    }
+
+    #[test]
+    fn old_config_keeps_its_language_when_ui_language_is_missing() {
+        let indonesian = Settings::from_toml("language = \"id\"\nvoice = \"voice-id\"").unwrap();
+        assert_eq!(
+            (
+                indonesian.ui_language.as_str(),
+                indonesian.language.as_str()
+            ),
+            ("id", "id")
+        );
+        let english = Settings::from_toml("language = \"en\"\nvoice = \"voice-en-gb\"").unwrap();
+        assert_eq!(
+            (english.ui_language.as_str(), english.voice.as_str()),
+            ("en", "voice-en-gb")
+        );
+        // `language = "id"` tanpa `voice` (config lama) tetap memakai suara Indonesia.
+        let no_voice = Settings::from_toml("language = \"id\"").unwrap();
+        assert_eq!(no_voice.voice, "voice-id");
+        let auto = Settings::from_toml("language = \"auto\"").unwrap();
+        assert_eq!(
+            (auto.ui_language.as_str(), auto.language.as_str()),
+            ("en", "auto")
+        );
+        // Config lama tanpa `language` sama sekali dulu berarti Indonesia.
+        let bare = Settings::from_toml("island_media = false").unwrap();
+        assert_eq!(
+            (
+                bare.ui_language.as_str(),
+                bare.language.as_str(),
+                bare.voice.as_str()
+            ),
+            ("id", "id", "voice-id")
+        );
+        // Pilihan eksplisit yang sudah tersimpan tidak ditimpa migrasi.
+        let saved = Settings::from_toml("ui_language = \"en\"\nlanguage = \"id\"").unwrap();
+        assert_eq!(
+            (saved.ui_language.as_str(), saved.language.as_str()),
+            ("en", "id")
+        );
+    }
+
+    #[test]
+    fn primary_language_moves_ui_speech_and_voice_together() {
+        let mut s = Settings::default();
+        s.set_primary_language("id");
+        assert_eq!(
+            (
+                s.ui_language.as_str(),
+                s.language.as_str(),
+                s.voice.as_str()
+            ),
+            ("id", "id", "voice-id")
+        );
+        s.set_primary_language("en");
+        assert_eq!(
+            (
+                s.ui_language.as_str(),
+                s.language.as_str(),
+                s.voice.as_str()
+            ),
+            ("en", "en", "voice-en-us")
+        );
+        // Suara Inggris pilihan sendiri dan STT "auto" tidak ikut ditimpa.
+        s.voice = "voice-en-gb".into();
+        s.language = "auto".into();
+        s.set_primary_language("id");
+        assert_eq!(
+            (s.language.as_str(), s.voice.as_str()),
+            ("auto", "voice-id")
+        );
+        s.voice = "voice-en-gb".into();
+        s.set_primary_language("en");
+        assert_eq!(s.voice, "voice-en-gb");
+        s.set_primary_language("fr");
+        assert_eq!(s.ui_language, "en");
+    }
+
+    #[test]
+    fn language_patch_syncs_speech_unless_the_patch_sets_it() {
+        let patch = |value: serde_json::Value| value.as_object().unwrap().clone();
+        let id = Settings::default()
+            .with_patch(patch(serde_json::json!({"ui_language": "id"})))
+            .unwrap();
+        assert_eq!(
+            (id.language.as_str(), id.voice.as_str()),
+            ("id", "voice-id")
+        );
+        let own = Settings::default()
+            .with_patch(patch(
+                serde_json::json!({"ui_language": "id", "language": "auto"}),
+            ))
+            .unwrap();
+        assert_eq!(
+            (own.ui_language.as_str(), own.language.as_str()),
+            ("id", "auto")
+        );
+    }
+
+    #[test]
+    fn theme_and_ui_language_reject_unknown_values() {
+        let s = Settings {
+            theme: "sepia".into(),
+            ui_language: "fr".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!((s.theme.as_str(), s.ui_language.as_str()), ("system", "en"));
+        for theme in ["system", "light", "dark"] {
+            let s = Settings {
+                theme: theme.into(),
+                ..Settings::default()
+            }
+            .sanitized();
+            assert_eq!(s.theme, theme);
+        }
     }
 }

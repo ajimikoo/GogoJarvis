@@ -6,25 +6,52 @@
   --mono: "Cascadia Code", "SF Mono", Consolas, monospace;
 
   --bg-body: #f4f5f6; --bg-surface: #ffffff; --bg-muted: #eceef0; --bg-card: #ffffff;
-  --text-1: #111317; --text-2: #5b6068; --text-3: #8b9098;
+  --text-1: #111317; --text-2: #5b6068; --text-3: #656a72;
   --border: #11131714; --border-strong: #d9dde1;
   --accent: #2563eb; --on-accent: #ffffff;
   --hover: #0000000d; --shadow: #0000001a;
   --success: #198100; --error: #c9303a; --info: #0074e2;
+  --on-error: #ffffff; --knob: #ffffff; --knob-shadow: #00000040;
+  --chg-new-bg: #2563eb1a; --chg-new-fg: #1d4ed8;
+  --chg-fix-bg: #1113170f; --chg-fix-fg: #374151;
+  --chg-bug-bg: #c9303a1a; --chg-bug-fg: #b4232c;
+  --chg-code-bg: #1113170f;
+  color-scheme: light;
 
   --r-inner: 8px; --r-el: 12px; --r-box: 16px; --r-chat: 28px;
   --ease: cubic-bezier(0.24, 1, 0.4, 1); --fast: 175ms; --med: 410ms;
 }
+/* Gelap: otomatis saat Windows gelap (kecuali dipaksa Terang), atau dipaksa lewat data-theme="dark".
+   Isi kedua blok harus sama; scripts/contrast.test.js menjaganya. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg-body: #111317; --bg-surface: #1b1e23; --bg-muted: #111317; --bg-card: #15171b;
-    --text-1: #f4f5f6; --text-2: #9aa0a8; --text-3: #5b6068;
+    --text-1: #f4f5f6; --text-2: #9aa0a8; --text-3: #868c94;
     --border: #f4f5f61a; --border-strong: #3a3f46;
     --accent: #60a5fa; --on-accent: #181b22;
     --hover: #ffffff0d; --shadow: #0000004d;
     --success: #64af4c; --error: #ff705d; --info: #6d9cfe;
+    --on-error: #181b22; --knob: #ffffff; --knob-shadow: #00000040;
+    --chg-new-bg: #60a5fa24; --chg-new-fg: #93c5fd;
+    --chg-fix-bg: #f4f5f614; --chg-fix-fg: #cbd5e1;
+    --chg-bug-bg: #ff705d24; --chg-bug-fg: #fca5a5;
+    --chg-code-bg: #f4f5f614;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg-body: #111317; --bg-surface: #1b1e23; --bg-muted: #111317; --bg-card: #15171b;
+  --text-1: #f4f5f6; --text-2: #9aa0a8; --text-3: #868c94;
+  --border: #f4f5f61a; --border-strong: #3a3f46;
+  --accent: #60a5fa; --on-accent: #181b22;
+  --hover: #ffffff0d; --shadow: #0000004d;
+  --success: #64af4c; --error: #ff705d; --info: #6d9cfe;
+  --on-error: #181b22; --knob: #ffffff; --knob-shadow: #00000040;
+  --chg-new-bg: #60a5fa24; --chg-new-fg: #93c5fd;
+  --chg-fix-bg: #f4f5f614; --chg-fix-fg: #cbd5e1;
+  --chg-bug-bg: #ff705d24; --chg-bug-fg: #fca5a5;
+  --chg-code-bg: #f4f5f614;
+  color-scheme: dark;
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
