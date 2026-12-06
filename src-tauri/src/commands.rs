@@ -71,10 +71,6 @@ pub fn save_settings(
         crate::tray::reflect_jarvis(&app);
     }
     crate::overlay::apply_settings(&saved, mic_muted);
-    crate::dock::apply_settings(&saved);
-    if saved.dock_enabled != old.dock_enabled {
-        crate::tray::reflect_dock(&app);
-    }
     crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
     crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);
     if saved.island_enabled != old.island_enabled
@@ -590,9 +586,4 @@ pub fn alarm_add(
 #[tauri::command]
 pub fn alarm_cancel(id: u64) -> Result<(), String> {
     crate::alarm::cancel_id(id).map(|_| ())
-}
-
-#[tauri::command]
-pub fn dock_import_taskbar_pins() -> usize {
-    crate::dock::import_taskbar_pins()
 }

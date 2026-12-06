@@ -257,9 +257,6 @@ function applyLayout() {
       const parentOn = !!settings[el.dataset.parent];
       el.classList.toggle("disclosure-hidden", !searching && !parentOn);
     }
-    if ($("dock_details")) {
-      $("dock_details").hidden = !searching && !settings.dock_enabled;
-    }
   }
 
   for (const nav of document.querySelectorAll(".nav")) {
@@ -378,28 +375,11 @@ $("search_clear").addEventListener("click", () => {
 // ---------- Render pengaturan ----------
 
 function render(s) {
-  for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
-  $("dock_enabled_panel").setAttribute("aria-checked", String(Boolean(s.dock_enabled)));
-  $("dock_details").hidden = !s.dock_enabled;
+  for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["dock_magnification", "dock_show_start", "dock_show_trash", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
-  pressed("dock_size", s.dock_size ?? "auto");
-  const dockGlass = s.dock_glass ?? "liquid";
-  pressed("dock_glass", dockGlass);
-  pressed("dock_glass_overview", dockGlass);
-  pressed("dock_hide_taskbar", String(s.dock_hide_taskbar ?? true));
-  pressed("dock_visibility", s.dock_visibility ?? (s.dock_auto_hide === false ? "always" : "smart"));
-  pressed("dock_monitor", s.dock_monitor ?? "primary");
-  const dockOp = s.dock_opacity ?? 68;
-  const dockBlur = s.dock_blur ?? 70;
-  $("dock_opacity").value = String(dockOp);
-  $("dock_opacity_out").textContent = `${dockOp}%`;
-  $("dock_blur").value = String(dockBlur);
-  $("dock_blur_out").textContent = `${dockBlur}%`;
-  $("dock_blur").disabled = dockGlass === "solid";
-  $("dock_blur_row").classList.toggle("muted-row", dockGlass === "solid");
+  for (const id of ["mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
   pressed("island_style", s.island_style ?? "notch");
   pressed("island_physics", s.island_physics ?? "spring");
   pressed("island_monitor", s.island_monitor ?? "primary");
@@ -996,34 +976,9 @@ document.querySelectorAll(".nav").forEach((n) =>
   }),
 );
 
-for (const id of ["jarvis_enabled", "island_enabled", "dock_enabled", "dock_magnification", "dock_show_start", "dock_show_trash", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "voice_enabled", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
-$("dock_enabled_panel").addEventListener("click", () => save({ dock_enabled: !settings.dock_enabled }));
-$("dock_glass_overview").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b || b.disabled) return;
-  save({ dock_glass: b.dataset.value });
-});
-$("dock_hide_taskbar").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b || b.disabled) return;
-  save({ dock_hide_taskbar: b.dataset.value === "true" });
-});
-$("dock_opacity").addEventListener("input", (e) => ($("dock_opacity_out").textContent = `${e.target.value}%`));
-$("dock_opacity").addEventListener("change", (e) => save({ dock_opacity: Number(e.target.value) }));
-$("dock_blur").addEventListener("input", (e) => ($("dock_blur_out").textContent = `${e.target.value}%`));
-$("dock_blur").addEventListener("change", (e) => save({ dock_blur: Number(e.target.value) }));
-$("dock_import_pins").addEventListener("click", async () => {
-  try {
-    const added = await invoke("dock_import_taskbar_pins");
-    toast(added > 0
-      ? `Berhasil mengimpor ${added} pin dari taskbar Windows`
-      : "Semua pin taskbar Windows sudah ada di GogoDock");
-  } catch (err) {
-    toast(String(err), true);
-  }
-});
 $("jarvis_mic_active").addEventListener("click", async () => {
   try {
     micMuted = await invoke("set_mic_muted", { muted: !micMuted });
@@ -1045,7 +1000,7 @@ $("island_content").addEventListener("click", (e) => {
     island_battery: v === "battery" || v === "all",
   });
 });
-for (const id of ["dock_size", "dock_glass", "dock_visibility", "dock_monitor", "island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
+for (const id of ["island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
