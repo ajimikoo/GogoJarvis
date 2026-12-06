@@ -331,10 +331,19 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     }
 }
 
-/// Catatan perubahan (CHANGELOG.md di root repo, disisipkan saat build).
+/// Catatan perubahan, disisipkan saat build: `CHANGELOG.md` (Indonesia) atau `CHANGELOG.en.md`
+/// (English). Tanpa `lang`, dipakai bahasa tampilan saat ini.
 #[tauri::command]
-pub fn changelog() -> &'static str {
-    include_str!("../../CHANGELOG.md")
+pub fn changelog(lang: Option<String>, store: State<'_, SettingsStore>) -> &'static str {
+    changelog_text(lang.as_deref().unwrap_or(&store.get().ui_language))
+}
+
+fn changelog_text(lang: &str) -> &'static str {
+    if lang == "id" {
+        include_str!("../../CHANGELOG.md")
+    } else {
+        include_str!("../../CHANGELOG.en.md")
+    }
 }
 
 // ---------- Memori, perintah gagal, briefing ----------
@@ -573,10 +582,10 @@ pub fn alarm_add(
             minute,
             label,
         },
-        _ => return Err("Isi lama timer atau jam alarm".into()),
+        _ => return Err(crate::i18n::tr("alarm_spec_needed")),
     };
-    let fire_at =
-        crate::alarm::resolve_fire_at(&spec, chrono::Local::now()).ok_or("Waktu tidak valid")?;
+    let fire_at = crate::alarm::resolve_fire_at(&spec, chrono::Local::now())
+        .ok_or_else(|| crate::i18n::tr("alarm_time_invalid"))?;
     let label = match spec {
         crate::alarm::AlarmSpec::In { seconds, label } if label.trim().is_empty() => {
             format!("timer {} menit", seconds / 60)
@@ -591,4 +600,17 @@ pub fn alarm_add(
 #[tauri::command]
 pub fn alarm_cancel(id: u64) -> Result<(), String> {
     crate::alarm::cancel_id(id).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changelog_text;
+
+    #[test]
+    fn changelog_follows_the_requested_language() {
+        assert!(changelog_text("en").contains("Changelog"));
+        assert!(changelog_text("en").contains("GogoJarvis release notes"));
+        assert!(changelog_text("id").contains("Catatan perubahan GogoJarvis"));
+        assert_eq!(changelog_text("auto"), changelog_text("en"));
+    }
 }

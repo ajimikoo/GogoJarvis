@@ -49,7 +49,11 @@ pub fn tr(key: &str) -> String {
 
 /// Seperti `tr`, lalu mengisi tiap `{slot}` dengan nilainya.
 pub fn trf(key: &str, values: &[(&str, &str)]) -> String {
-    let mut out = tr(key);
+    trf_in(ui_language(), key, values)
+}
+
+fn trf_in(language: &str, key: &str, values: &[(&str, &str)]) -> String {
+    let mut out = text(language, key).to_string();
     for (slot, value) in values {
         out = out.replace(&format!("{{{slot}}}"), value);
     }
@@ -87,14 +91,13 @@ mod tests {
 
     #[test]
     fn active_language_fills_slots() {
-        set_ui_language("id");
+        // Tidak menyentuh bahasa global: tes settings lain ikut mengubahnya saat berjalan paralel.
         assert_eq!(
-            trf("settings_save_failed", &[("detail", "disk penuh")]),
+            trf_in("id", "settings_save_failed", &[("detail", "disk penuh")]),
             "Gagal menyimpan pengaturan: disk penuh"
         );
-        set_ui_language("en");
         assert_eq!(
-            trf("settings_save_failed", &[("detail", "disk full")]),
+            trf_in("en", "settings_save_failed", &[("detail", "disk full")]),
             "Could not save settings: disk full"
         );
     }

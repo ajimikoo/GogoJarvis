@@ -1577,7 +1577,10 @@ mod tests {
 
     #[test]
     fn keeps_brightness_when_whisper_splits_naikkan_as_naik_dan() {
-        let s = Settings::default();
+        let s = Settings {
+            language: "id".into(),
+            ..Settings::default()
+        };
         assert_eq!(
             intent::parse("Naik dan kecerahan 10", &s.commands),
             Intent::BrightnessUp(10)
@@ -1590,7 +1593,10 @@ mod tests {
 
     #[test]
     fn stop_alarm_ring_does_not_touch_scheduled_alarms() {
-        let s = Settings::default();
+        let s = Settings {
+            language: "id".into(),
+            ..Settings::default()
+        };
         let tok = crate::alarm::recent_stop_token();
         crate::alarm::clear_recently_stopped_if(tok);
 

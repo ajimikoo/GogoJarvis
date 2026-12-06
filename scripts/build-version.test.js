@@ -35,7 +35,9 @@ test("versi installer mengikuti merge dan stabil ketika build dijalankan ulang",
   git("switch", "-c", "prepare");
   const manualNotes = "# Changelog\r\n\r\n## 0.6.17\r\n- Catatan manual.\r\n\r\n## 0.6.16\r\n- Versi lama.\r\n";
   write("CHANGELOG.md", manualNotes);
-  git("add", "CHANGELOG.md");
+  const manualNotesEn = "# Changelog\r\n\r\n## 0.6.17\r\n- Manual notes.\r\n\r\n## 0.6.16\r\n- Old version.\r\n";
+  write("CHANGELOG.en.md", manualNotesEn);
+  git("add", "CHANGELOG.md", "CHANGELOG.en.md");
   git("commit", "-m", "Prepare changelog");
   copyFileSync(join(__dirname, "build-version.js"), join(repo, "scripts", "build-version.js"));
   git("add", "scripts/build-version.js");
@@ -73,15 +75,18 @@ test("versi installer mengikuti merge dan stabil ketika build dijalankan ulang",
   assert.match(read("src-tauri/Cargo.lock"), /^version = "0\.6\.18"$/m);
   const embeddedNotes = manualNotes.replace("## 0.6.17", "## 0.6.18\r\n### Bug fix\r\n- Perbaiki pemutar musik\r\n\r\n## 0.6.17");
   assert.equal(read("CHANGELOG.md"), embeddedNotes);
+  // Catatan Inggris ikut mendapat entri rilis yang sama, dengan judul kategori Inggris.
+  const embeddedNotesEn = manualNotesEn.replace("## 0.6.17", "## 0.6.18\r\n### Bug fix\r\n- Perbaiki pemutar musik\r\n\r\n## 0.6.17");
+  assert.equal(read("CHANGELOG.en.md"), embeddedNotesEn);
   git("restore", "--", "package.json", "src-tauri");
   assert.equal(build(main), "version=0.6.18");
   assert.equal(read("CHANGELOG.md"), embeddedNotes);
-  git("restore", "--", "CHANGELOG.md");
+  git("restore", "--", "CHANGELOG.md", "CHANGELOG.en.md");
   assert.equal(build("refs/tags/v0.6.18"), "version=0.6.18");
   assert.equal(read("CHANGELOG.md"), embeddedNotes);
   assert.throws(() => build("refs/tags/v0.6.99"), /harus cocok dengan versi installer v0\.6\.18/);
 
-  git("restore", "--", "CHANGELOG.md", "package.json", "src-tauri");
+  git("restore", "--", "CHANGELOG.md", "CHANGELOG.en.md", "package.json", "src-tauri");
   git("switch", "--detach", firstRelease);
   assert.equal(build("refs/tags/v0.6.17"), "version=0.6.17");
   assert.equal(read("CHANGELOG.md"), manualNotes);

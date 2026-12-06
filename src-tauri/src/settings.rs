@@ -962,4 +962,132 @@ mod tests {
         .sanitized();
         assert_eq!(webcal.briefing_calendar, "https://example.com/cal.ics");
     }
+
+    #[test]
+    fn fresh_install_starts_in_english_with_system_theme() {
+        let s = Settings::default();
+        assert_eq!(
+            (
+                s.ui_language.as_str(),
+                s.language.as_str(),
+                s.voice.as_str(),
+                s.theme.as_str()
+            ),
+            ("en", "en", "voice-en-us", "system")
+        );
+    }
+
+    #[test]
+    fn old_config_keeps_its_language_when_ui_language_is_missing() {
+        let indonesian = Settings::from_toml("language = \"id\"\nvoice = \"voice-id\"").unwrap();
+        assert_eq!(
+            (
+                indonesian.ui_language.as_str(),
+                indonesian.language.as_str()
+            ),
+            ("id", "id")
+        );
+        let english = Settings::from_toml("language = \"en\"\nvoice = \"voice-en-gb\"").unwrap();
+        assert_eq!(
+            (english.ui_language.as_str(), english.voice.as_str()),
+            ("en", "voice-en-gb")
+        );
+        let auto = Settings::from_toml("language = \"auto\"").unwrap();
+        assert_eq!(
+            (auto.ui_language.as_str(), auto.language.as_str()),
+            ("en", "auto")
+        );
+        // Config lama tanpa `language` sama sekali dulu berarti Indonesia.
+        let bare = Settings::from_toml("island_media = false").unwrap();
+        assert_eq!(
+            (
+                bare.ui_language.as_str(),
+                bare.language.as_str(),
+                bare.voice.as_str()
+            ),
+            ("id", "id", "voice-id")
+        );
+        // Pilihan eksplisit yang sudah tersimpan tidak ditimpa migrasi.
+        let saved = Settings::from_toml("ui_language = \"en\"\nlanguage = \"id\"").unwrap();
+        assert_eq!(
+            (saved.ui_language.as_str(), saved.language.as_str()),
+            ("en", "id")
+        );
+    }
+
+    #[test]
+    fn primary_language_moves_ui_speech_and_voice_together() {
+        let mut s = Settings::default();
+        s.set_primary_language("id");
+        assert_eq!(
+            (
+                s.ui_language.as_str(),
+                s.language.as_str(),
+                s.voice.as_str()
+            ),
+            ("id", "id", "voice-id")
+        );
+        s.set_primary_language("en");
+        assert_eq!(
+            (
+                s.ui_language.as_str(),
+                s.language.as_str(),
+                s.voice.as_str()
+            ),
+            ("en", "en", "voice-en-us")
+        );
+        // Suara Inggris pilihan sendiri dan STT "auto" tidak ikut ditimpa.
+        s.voice = "voice-en-gb".into();
+        s.language = "auto".into();
+        s.set_primary_language("id");
+        assert_eq!(
+            (s.language.as_str(), s.voice.as_str()),
+            ("auto", "voice-id")
+        );
+        s.voice = "voice-en-gb".into();
+        s.set_primary_language("en");
+        assert_eq!(s.voice, "voice-en-gb");
+        s.set_primary_language("fr");
+        assert_eq!(s.ui_language, "en");
+    }
+
+    #[test]
+    fn language_patch_syncs_speech_unless_the_patch_sets_it() {
+        let patch = |value: serde_json::Value| value.as_object().unwrap().clone();
+        let id = Settings::default()
+            .with_patch(patch(serde_json::json!({"ui_language": "id"})))
+            .unwrap();
+        assert_eq!(
+            (id.language.as_str(), id.voice.as_str()),
+            ("id", "voice-id")
+        );
+        let own = Settings::default()
+            .with_patch(patch(
+                serde_json::json!({"ui_language": "id", "language": "auto"}),
+            ))
+            .unwrap();
+        assert_eq!(
+            (own.ui_language.as_str(), own.language.as_str()),
+            ("id", "auto")
+        );
+    }
+
+    #[test]
+    fn theme_and_ui_language_reject_unknown_values() {
+        let s = Settings {
+            theme: "sepia".into(),
+            ui_language: "fr".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!((s.theme.as_str(), s.ui_language.as_str()), ("system", "en"));
+        for theme in ["system", "light", "dark"] {
+            let s = Settings {
+                theme: theme.into(),
+                ..Settings::default()
+            }
+            .sanitized();
+            assert_eq!(s.theme, theme);
+        }
+    }
 }

@@ -2,6 +2,13 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
+// Jendela disembunyikan sampai kamus terpasang (lihat settings.css); jaring pengaman bila init gagal.
+setTimeout(() => document.documentElement.classList.add("i18n-ready"), 4000);
+
+// Kamus terpasang saat init (lihat bagian paling bawah). Sebelum itu tx() jatuh ke nama kunci.
+let i18n = createI18n({ en: {}, id: {} }, "en");
+const tx = (key, values) => i18n.t(key, values);
+
 let settings = null;
 let models = [];
 let gpuBuild = false;
@@ -237,6 +244,8 @@ function rowMatchesQuery(row, q, contextText) {
     const body = accordion.querySelector(".accordion-body");
     if (body) cloneParts.push(body.textContent);
   }
+  // Teks bahasa lain ikut dicari, supaya kata kunci lama (mis. "baterai") tetap menemukan setelan di UI English.
+  cloneParts.push(i18n.alternateText(row));
   return cloneParts.join(" ").toLowerCase().includes(q);
 }
 
@@ -349,8 +358,8 @@ function applyLayout() {
 
   if (searching) {
     $("search_summary").textContent = totalMatches
-      ? `Ditemukan ${totalMatches} setelan untuk kata kunci "${rawQuery}".`
-      : `Tidak ada setelan yang cocok untuk "${rawQuery}".`;
+      ? tx("js_search_found", { count: totalMatches, query: rawQuery })
+      : tx("js_search_none", { query: rawQuery });
   }
 }
 
@@ -372,9 +381,45 @@ $("search_clear").addEventListener("click", () => {
   $("settings_search").focus();
 });
 
+// ---------- Bahasa tampilan ----------
+
+/** Pasang bahasa baru ke semua teks. Teks yang dibuat skrip ikut dirender ulang agar tidak tertinggal. */
+function setUiLanguage(language) {
+  const switching = document.documentElement.classList.contains("i18n-ready") && i18n.language !== language;
+  i18n.setLanguage(language);
+  i18n.apply(document);
+  document.documentElement.classList.add("i18n-ready");
+  syncAllSelects();
+  if (switching) relocalize();
+}
+
+function relocalize() {
+  $("version").textContent = appVersion ? tx("js_version", { version: appVersion }) : "GogoJarvis";
+  $("ai_model_note").textContent = tx("ui_automatically_picks_a_default_model_that_is");
+  if (update) {
+    renderUpdate(update);
+  } else {
+    $("update_title").textContent = tx("ui_updates");
+    $("update_note").textContent = tx("ui_not_checked_yet");
+  }
+  $("ear_message").textContent = tx("ui_getting_ready");
+  if (lastEarStatus) renderStatus(lastEarStatus);
+  renderHeard();
+  renderHistory();
+  renderTimers(lastTimers);
+  loadSetup().catch(() => {});
+  loadMics().catch(() => {});
+  loadMisses();
+  if (activeTab === "changelog") loadChangelog();
+}
+
 // ---------- Render pengaturan ----------
 
 function render(s) {
+  GogoTheme.apply(s.theme);
+  if (s.ui_language !== i18n.language) setUiLanguage(s.ui_language);
+  pressed("ui_language", s.ui_language);
+  pressed("theme", s.theme ?? "system");
   for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
@@ -434,11 +479,14 @@ function syncAiKeyButton(p = currentAiProvider()) {
   const btn = $("ai_key_save");
   const hasDraft = $("ai_key").value.trim().length > 0;
   const removeMode = Boolean(p?.has_key) && !hasDraft;
-  btn.textContent = removeMode ? "Hapus" : "Simpan";
+  btn.textContent = removeMode ? tx("js_delete") : tx("js_save");
   btn.classList.toggle("primary", !removeMode);
   btn.classList.toggle("danger", removeMode);
   btn.disabled = !p || (!p.has_key && !hasDraft);
-  btn.setAttribute("aria-label", removeMode ? `Hapus API key ${p.name}` : p ? `Simpan API key ${p.name}` : "Simpan API key");
+  btn.setAttribute(
+    "aria-label",
+    removeMode ? tx("js_ai_key_delete_aria", { name: p.name }) : p ? tx("js_ai_key_save_aria", { name: p.name }) : tx("js_ai_key_save_plain"),
+  );
 }
 
 function renderAi(skipModel = false) {
@@ -453,16 +501,16 @@ function renderAi(skipModel = false) {
     applyLayout();
     return;
   }
-  $("ai_key_title").textContent = `API key ${p.name}`;
+  $("ai_key_title").textContent = tx("js_ai_key_title", { name: p.name });
   const note = $("ai_key_note");
-  note.textContent = p.has_key ? "Tersimpan di Windows Credential Manager. Tempel key baru untuk mengganti. " : "Belum diisi. ";
+  note.textContent = (p.has_key ? tx("js_ai_key_stored") : tx("js_ai_key_empty")) + " ";
   const link = document.createElement("button");
   link.className = "link";
-  link.textContent = "Dapatkan API key";
+  link.textContent = tx("js_ai_key_get");
   link.addEventListener("click", () => invoke("open_link", { url: p.key_url }).catch((e) => toast(String(e), true)));
   note.append(link);
-  $("ai_key").placeholder = p.has_key ? "••••••••  (tersimpan)" : "Tempel API key";
-  if (!p.has_key) $("ai_model_note").textContent = "Otomatis memilih model bawaan yang masih tersedia.";
+  $("ai_key").placeholder = p.has_key ? tx("js_ai_key_placeholder_saved") : tx("ui_paste_api_key");
+  if (!p.has_key) $("ai_model_note").textContent = tx("ui_automatically_picks_a_default_model_that_is");
   syncAiKeyButton(p);
   renderModelList(p);
   applyLayout();
@@ -475,7 +523,7 @@ function renderModelList(p) {
   const list = modelLists[p.id] ?? [];
   const current = settings.ai_model;
   const names = current && !list.includes(current) ? [current, ...list] : list;
-  sel.replaceChildren(new Option("Otomatis (disarankan)", ""), ...names.map((m) => new Option(m, m)));
+  sel.replaceChildren(new Option(tx("js_auto_recommended"), ""), ...names.map((m) => new Option(m, m)));
   sel.value = current;
   syncSelect(sel);
   if (p.has_key && !(p.id in modelLists)) loadModelList(p);
@@ -484,19 +532,19 @@ async function loadModelList(p) {
   modelLists[p.id] = [];
   try {
     modelLists[p.id] = await invoke("ai_models", { provider: p.id });
-    $("ai_model_note").textContent = "Otomatis memilih model bawaan yang masih tersedia.";
+    $("ai_model_note").textContent = tx("ui_automatically_picks_a_default_model_that_is");
   } catch (err) {
     delete modelLists[p.id];
-    $("ai_model_note").textContent = `Daftar model tidak bisa diambil: ${err}`;
+    $("ai_model_note").textContent = tx("js_model_list_failed", { error: err });
     return;
   }
   if (settings.ai_provider === p.id) renderModelList(p);
 }
 
 const VOICE_NAMES = { "voice-id": "Bahasa Indonesia", "voice-en-gb": "English (Alan)", "voice-en-us": "English (Lessac)" };
+const LANG_NAME_KEYS = { "id-ID": "js_lang_id", "en-GB": "js_lang_en_gb", "en-US": "js_lang_en_us" };
 
 const LOCALES = { "voice-id": "id-ID", "voice-en-gb": "en-GB", "voice-en-us": "en-US" };
-const LANG_NAMES = { "id-ID": "Bahasa Indonesia", "en-GB": "English (Inggris)", "en-US": "English (Amerika)" };
 
 async function loadVoiceStatus() {
   try {
@@ -517,17 +565,19 @@ function prefersWindows() {
 function renderVoice() {
   if (!settings) return;
   const locale = LOCALES[settings.voice] ?? "id-ID";
-  const lang = LANG_NAMES[locale];
+  const lang = tx(LANG_NAME_KEYS[locale]);
   const wantWindows = prefersWindows();
   const usingWindows = voiceStatus.engine === "windows";
-  const auto = settings.tts === "auto" ? "Otomatis: " : "";
-  $("tts_note").textContent = usingWindows
-    ? `${auto}${voiceStatus.windows_voice} dari Windows. Offline, langsung jalan, tanpa unduhan.`
-    : wantWindows
-      ? `${auto}suara Windows ${lang} belum terpasang, jadi sementara pakai Piper.`
-      : `${auto}Piper, suara offline yang diunduh sekali. Paling bagus untuk English.`;
+  const auto = settings.tts === "auto" ? tx("js_tts_auto_prefix") : "";
+  $("tts_note").textContent =
+    auto +
+    (usingWindows
+      ? tx("js_tts_windows_active", { voice: voiceStatus.windows_voice })
+      : wantWindows
+        ? tx("js_tts_windows_missing", { lang })
+        : tx("js_tts_piper"));
   $("winvoice_row").hidden = !wantWindows || !!voiceStatus.windows_voice;
-  $("winvoice_note").textContent = `Di Windows: Waktu & bahasa > Ucapan > Tambah suara, pilih ${lang}. Setelah terpasang, buka lagi tab ini.`;
+  $("winvoice_note").textContent = tx("js_winvoice_help", { lang });
   // Suara Windows dipakai: Piper tidak perlu diunduh.
   $("voice_dl_row").hidden = usingWindows && wantWindows;
   const m = models.find((x) => x.key === settings.voice);
@@ -535,19 +585,19 @@ function renderVoice() {
   const busy = downloading === settings.voice;
   const installed = !!m?.installed && !!engine?.installed;
   const mb = (m ? m.approx_mb : 0) + (engine && !engine.installed ? engine.approx_mb : 0);
-  $("voice_title").textContent = `Suara ${VOICE_NAMES[settings.voice] ?? ""}`;
+  $("voice_title").textContent = tx("js_voice_title", { name: VOICE_NAMES[settings.voice] ?? "" });
   $("voice_note").textContent = installed
-    ? "Terpasang di PC ini."
-    : `Belum diunduh (sekitar ${mb} MB${engine && !engine.installed ? ", termasuk mesin Piper" : ""}). Sekali saja, setelah itu tanpa internet.`;
+    ? tx("js_installed_here")
+    : tx(engine && !engine.installed ? "js_voice_not_downloaded_engine" : "js_voice_not_downloaded", { mb });
   $("voice_download").hidden = installed;
   $("voice_download").disabled = busy;
-  $("voice_download").textContent = busy ? "Mengunduh…" : "Unduh suara";
+  $("voice_download").textContent = busy ? tx("js_downloading") : tx("js_download_voice");
   $("voice_progress").hidden = !busy;
   $("test_voice").disabled = !installed && !voiceStatus.engine;
   applyLayout();
 }
 
-const KIND_LABEL = { app: "Aplikasi / folder", url: "Situs", shell: "Perintah" };
+const KIND_LABEL_KEYS = { app: "js_kind_app", url: "js_kind_url", shell: "js_kind_shell" };
 const KIND_HINT = { app: "C:\\Program Files\\…\\app.exe", url: "https://…", shell: "start slack & start chrome" };
 
 function renderCommands() {
@@ -561,16 +611,16 @@ function renderCommands() {
     row.className = "cmd";
     const phrase = document.createElement("input");
     phrase.className = "input";
-    phrase.placeholder = "Ucapan, mis. mode kerja";
+    phrase.placeholder = tx("js_cmd_phrase_placeholder");
     phrase.value = c.phrase;
-    phrase.setAttribute("aria-label", "Ucapan");
+    phrase.setAttribute("aria-label", tx("js_cmd_phrase"));
     const kind = document.createElement("select");
     kind.className = "select";
-    kind.setAttribute("aria-label", "Jenis");
-    for (const [v, label] of Object.entries(KIND_LABEL)) {
+    kind.setAttribute("aria-label", tx("js_cmd_kind"));
+    for (const [v, labelKey] of Object.entries(KIND_LABEL_KEYS)) {
       const o = document.createElement("option");
       o.value = v;
-      o.textContent = label;
+      o.textContent = tx(labelKey);
       kind.append(o);
     }
     kind.value = c.kind;
@@ -578,12 +628,12 @@ function renderCommands() {
     target.className = "input mono";
     target.placeholder = KIND_HINT[c.kind];
     target.value = c.target;
-    target.setAttribute("aria-label", "Target");
+    target.setAttribute("aria-label", tx("js_cmd_target"));
     const del = document.createElement("button");
     del.className = "icon-btn";
     del.textContent = "×";
-    del.title = "Hapus";
-    del.setAttribute("aria-label", "Hapus perintah");
+    del.title = tx("js_delete");
+    del.setAttribute("aria-label", tx("js_cmd_delete"));
 
     const update = () => {
       const next = settings.commands.map((x, j) =>
@@ -628,7 +678,7 @@ async function downloadWake(key) {
   renderWake();
   try {
     await invoke("download_model", { key });
-    toast("Model wake word terpasang");
+    toast(tx("js_wake_installed"));
   } catch (err) {
     toast(String(err), true);
   } finally {
@@ -652,10 +702,8 @@ function renderWake() {
   const key = wakeKey(settings.prefix);
   const m = models.find((x) => x.key === key);
   const busy = downloading === key;
-  $("wake_title").textContent = `Model wake word “${settings.prefix}”`;
-  $("wake_note").textContent = m?.installed
-    ? "Terpasang. Pengenalan suara hanya menyala setelah prefix terdengar, jadi CPU tetap ringan."
-    : "Belum terpasang. Tanpa model ini GogoJarvis hanya bisa dipanggil dengan pintasan keyboard.";
+  $("wake_title").textContent = tx("js_wake_title", { prefix: settings.prefix });
+  $("wake_note").textContent = m?.installed ? tx("js_wake_note_installed") : tx("js_wake_note_missing");
   // Semua prefix di daftar bisa dipilih; modelnya diunduh dari sini kalau belum terpasang.
   for (const b of $("prefix").children) {
     const k = wakeKey(b.dataset.value);
@@ -663,7 +711,7 @@ function renderWake() {
   }
   $("wake_download").hidden = !!m?.installed;
   $("wake_download").disabled = busy;
-  $("wake_download").textContent = busy ? "Mengunduh…" : "Unduh model wake word";
+  $("wake_download").textContent = busy ? tx("js_downloading") : tx("js_wake_download");
   renderWakeV2();
 }
 
@@ -677,10 +725,10 @@ function renderWakeV2() {
   const busy = downloading === WAKE_V2_KEY;
   for (const b of $("wake_engine").children) b.disabled = busy;
   $("wake_v2_note").textContent = busy
-    ? "Mengunduh model v2…"
+    ? tx("js_wake_v2_downloading")
     : settings.wake_v2 && !installed
-      ? "Model v2 belum terpasang, sementara memakai model Standar. Pilih v2 lagi untuk mengunduh (sekitar 8 MB)."
-      : "Eksperimental: model LiveKit WakeWord (sekitar 8 MB, diunduh sekali, jalan offline). Kalau sering salah terpicu atau tidak merespons, kembali ke Standar.";
+      ? tx("js_wake_v2_missing")
+      : tx("js_wake_v2_note");
 }
 
 // Sama dengan ear::cloud::engine: Otomatis = Groq kalau ada key-nya, lalu Gemini, lalu lokal.
@@ -704,25 +752,27 @@ function renderModel() {
   const hasKey = (id) => aiProviders.some((p) => p.id === id && p.has_key);
   $("stt_note").textContent = local
     ? settings.stt === "auto"
-      ? "Otomatis: belum ada API key Groq atau Gemini, jadi Whisper berjalan di PC ini tanpa internet (lebih berat di CPU dan RAM)."
-      : "Whisper berjalan di PC ini tanpa internet. Lebih berat di CPU dan RAM."
-    : `${settings.stt === "auto" ? "Otomatis memakai " : ""}${sttName}: hanya perintah setelah prefix yang dikirim, hemat RAM. ${hasKey(engine) ? "API key sudah ada." : `Isi API key ${sttName} di tab AI & Chat.`}`;
+      ? tx("js_stt_auto_local")
+      : tx("js_stt_local")
+    : tx(settings.stt === "auto" ? "js_stt_cloud_auto" : "js_stt_cloud", { name: sttName }) +
+      " " +
+      (hasKey(engine) ? tx("js_stt_key_present") : tx("js_stt_key_missing", { name: sttName }));
   const m = models.find((x) => x.key === settings.whisper_model);
   const name = settings.whisper_model === "small" ? "Small" : "Base";
-  $("model_title").textContent = `Model ${name}`;
+  $("model_title").textContent = tx("js_model_title", { name });
   const busy = downloading === settings.whisper_model;
   $("download").hidden = !m || m.installed;
   $("download").disabled = busy;
-  $("download").textContent = busy ? "Mengunduh…" : `Unduh ${m ? m.approx_mb : ""} MB`;
+  $("download").textContent = busy ? tx("js_downloading") : tx("js_download_mb", { mb: m ? m.approx_mb : "" });
   $("progress").hidden = !busy;
   $("model_note").textContent = !m
     ? ""
     : m.installed
-      ? "Terpasang di PC ini."
-      : "Belum diunduh. Dibutuhkan sekali, setelah itu berjalan tanpa internet.";
+      ? tx("js_installed_here")
+      : tx("js_model_not_downloaded");
   $("accel_note").textContent = gpuBuild
-    ? "Otomatis memakai GPU kalau tersedia, dan kembali ke CPU kalau GPU gagal."
-    : "Versi ini dibangun tanpa dukungan GPU, jadi semua pilihan berjalan di CPU.";
+    ? tx("ui_automatically_uses_the_gpu_when_available_an")
+    : tx("js_no_gpu_build");
   applyLayout();
 }
 
@@ -751,7 +801,7 @@ async function persistSettings(patch) {
         ? { ...saved, commands: mergeIncompleteCommands(saved.commands ?? [], settings.commands) }
         : saved;
     render(settings);
-    toast("Tersimpan");
+    toast(tx("js_saved"));
     return true;
   } catch (err) {
     render(settings);
@@ -762,11 +812,15 @@ async function persistSettings(patch) {
 }
 
 let lastMicName = null;
+let lastEarStatus = null;
+let lastHeard = null;
+let appVersion = "";
 
 function renderStatus(st) {
   $("ear_status").classList.toggle("bad", !st.ok);
-  $("ear_message").textContent = st.message || "Menyiapkan…";
-  $("mic_name").textContent = st.mic ? `Sedang dipakai: ${st.mic}` : "Otomatis (headset / default Windows)";
+  lastEarStatus = st;
+  $("ear_message").textContent = st.message || tx("ui_getting_ready");
+  $("mic_name").textContent = st.mic ? tx("js_mic_in_use", { name: st.mic }) : tx("js_mic_auto");
   if (st.mic && st.mic !== lastMicName) {
     lastMicName = st.mic;
     loadMics();
@@ -779,7 +833,7 @@ async function loadMics() {
   sel.innerHTML = "";
   const def = document.createElement("option");
   def.value = "";
-  def.textContent = "Otomatis (Headset / Default)";
+  def.textContent = tx("js_mic_default_option");
   sel.append(def);
   for (const m of mics) {
     const o = document.createElement("option");
@@ -802,7 +856,7 @@ async function loadModels() {
 
 // ---------- Riwayat ----------
 const HIST_PAGE = 50;
-const histDateFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" });
+const histDateFmt = () => new Intl.DateTimeFormat(i18n.language === "id" ? "id-ID" : "en-US", { dateStyle: "medium", timeStyle: "short" });
 let historyEntries = [];
 let historyLimit = HIST_PAGE;
 let historyQuery = "";
@@ -810,7 +864,7 @@ let historyQuery = "";
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    toast("Jawaban disalin");
+    toast(tx("js_answer_copied"));
   } catch {
     const ta = document.createElement("textarea");
     ta.value = text;
@@ -820,7 +874,7 @@ async function copyText(text) {
     ta.select();
     const ok = document.execCommand("copy");
     ta.remove();
-    toast(ok ? "Jawaban disalin" : "Gagal menyalin jawaban", !ok);
+    toast(ok ? tx("js_answer_copied") : tx("js_answer_copy_failed"), !ok);
   }
 }
 
@@ -830,16 +884,16 @@ function histRow(e) {
   const meta = document.createElement("div");
   meta.className = "meta";
   const t = new Date(e.at);
-  const when = isNaN(t) ? e.at : histDateFmt.format(t);
+  const when = isNaN(t) ? e.at : histDateFmt().format(t);
   const info = document.createElement("span");
-  info.textContent = [when, e.action, e.latency_ms ? `${(e.latency_ms / 1000).toFixed(1).replace(".", ",")} dtk` : ""].filter(Boolean).join(" · ");
+  info.textContent = [when, e.action, e.latency_ms ? tx("js_latency", { seconds: (e.latency_ms / 1000).toFixed(1).replace(".", i18n.language === "id" ? "," : ".") }) : ""].filter(Boolean).join(" · ");
   meta.append(info);
   if (e.reply) {
     const copy = document.createElement("button");
     copy.className = "btn copy-btn";
     copy.type = "button";
-    copy.textContent = "Salin";
-    copy.title = "Salin jawaban GogoJarvis";
+    copy.textContent = tx("js_copy");
+    copy.title = tx("js_copy_answer");
     copy.addEventListener("click", () => copyText(e.reply));
     meta.append(copy);
   }
@@ -866,9 +920,9 @@ function renderHistory() {
   const remaining = filtered.length - shown.length;
   $("history_more_wrap").hidden = remaining <= 0;
   if (remaining > 0) {
-    $("history_more").textContent = `Muat lebih banyak (${remaining} lagi)`;
+    $("history_more").textContent = tx("js_history_more", { count: remaining });
   }
-  $("history_empty").textContent = q ? "Tidak ada percakapan yang cocok." : "Belum ada percakapan.";
+  $("history_empty").textContent = q ? tx("js_history_no_match") : tx("ui_no_conversations_yet");
   $("history_empty").hidden = filtered.length > 0;
 }
 
@@ -894,7 +948,7 @@ $("history_clear").addEventListener("click", async () => {
     historyQuery = "";
     $("history_search").value = "";
     await loadHistory();
-    toast("Riwayat dihapus");
+    toast(tx("js_history_cleared"));
   } catch (err) {
     toast(String(err), true);
   }
@@ -905,6 +959,7 @@ listen("history://added", (e) => {
 });
 
 // ---------- Persiapan pertama ----------
+let lastSetup = null;
 async function loadSetup() {
   const st = await invoke("setup_status");
   const required = st.items.filter((i) => !i.optional);
@@ -912,8 +967,9 @@ async function loadSetup() {
   box.hidden = required.length === 0 && !st.running;
   if (box.hidden) return;
   const mb = st.items.reduce((n, i) => n + i.approx_mb, 0);
-  $("setup_title").textContent = st.running ? "Menyiapkan GogoJarvis…" : "Siapkan GogoJarvis";
-  if (!st.running) $("setup_note").textContent = `GogoJarvis perlu mengunduh ${st.items.map((i) => i.label).join(", ")} (sekitar ${mb} MB), sekali saja.`;
+    lastSetup = st;
+  $("setup_title").textContent = st.running ? tx("js_setup_running") : tx("ui_set_up_gogojarvis");
+  if (!st.running) $("setup_note").textContent = tx("js_setup_note", { items: st.items.map((i) => i.label).join(", "), mb });
   $("setup_start").hidden = st.running;
   $("setup_progress").hidden = !st.running;
 }
@@ -931,20 +987,20 @@ listen("setup://progress", async (e) => {
     if (p.errors.length) {
       $("setup").hidden = false;
       $("setup").classList.add("bad");
-      $("setup_title").textContent = "Sebagian unduhan gagal";
+      $("setup_title").textContent = tx("js_setup_partial");
       $("setup_note").textContent = p.errors.join(" ");
       $("setup_start").hidden = false;
-      $("setup_start").textContent = "Coba lagi";
+      $("setup_start").textContent = tx("js_retry");
     } else {
-      toast("GogoJarvis siap dipakai");
+      toast(tx("js_setup_ready"));
     }
     return;
   }
   $("setup").hidden = false;
   $("setup_start").hidden = true;
   $("setup_progress").hidden = false;
-  $("setup_title").textContent = `Menyiapkan GogoJarvis (${p.step} dari ${p.total})`;
-  $("setup_note").textContent = `Mengunduh ${p.label}…`;
+  $("setup_title").textContent = tx("js_setup_step", { step: p.step, total: p.total });
+  $("setup_note").textContent = tx("js_setup_downloading", { label: p.label });
   setupStep = p;
   setSetupBar(0);
 });
@@ -983,7 +1039,7 @@ $("jarvis_mic_active").addEventListener("click", async () => {
   try {
     micMuted = await invoke("set_mic_muted", { muted: !micMuted });
     $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
-    toast(micMuted ? "Mikrofon dibisukan" : "Mikrofon aktif");
+    toast(micMuted ? tx("js_mic_muted") : tx("js_mic_on"));
   } catch (err) {
     toast(String(err), true);
   }
@@ -1000,7 +1056,7 @@ $("island_content").addEventListener("click", (e) => {
     island_battery: v === "battery" || v === "all",
   });
 });
-for (const id of ["island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
+for (const id of ["ui_language", "theme", "island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "tts", "whisper_model", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
@@ -1034,28 +1090,28 @@ function renderUpdate(u) {
   const btn = $("update_btn");
   btn.disabled = false;
   if (!u.enabled) {
-    $("update_title").textContent = "Pembaruan";
-    $("update_note").textContent = "Build ini dibuat sendiri, jadi tidak bisa update otomatis. Pakai installer dari halaman Releases.";
+    $("update_title").textContent = tx("ui_updates");
+    $("update_note").textContent = tx("js_update_custom_build");
     btn.hidden = true;
     return;
   }
   btn.hidden = false;
   if (u.installing) {
-    $("update_title").textContent = `Memasang versi ${u.available}`;
-    $("update_note").textContent = u.percent == null ? "Mengunduh…" : `Mengunduh… ${u.percent}%. GogoJarvis akan tertutup lalu terbuka lagi.`;
+    $("update_title").textContent = tx("js_update_installing", { version: u.available });
+    $("update_note").textContent = u.percent == null ? tx("js_downloading") : tx("js_update_downloading", { percent: u.percent });
     btn.disabled = true;
   } else if (u.available) {
-    $("update_title").textContent = `Versi ${u.available} tersedia`;
-    $("update_note").textContent = `Sekarang versi ${u.current}. GogoJarvis akan tertutup sebentar lalu terbuka lagi.`;
-    btn.textContent = `Pasang versi ${u.available}`;
+    $("update_title").textContent = tx("js_update_available", { version: u.available });
+    $("update_note").textContent = tx("js_update_available_note", { current: u.current });
+    btn.textContent = tx("js_update_install", { version: u.available });
   } else if (u.error) {
-    $("update_title").textContent = "Gagal cek pembaruan";
+    $("update_title").textContent = tx("js_update_check_failed");
     $("update_note").textContent = u.error;
-    btn.textContent = "Coba lagi";
+    btn.textContent = tx("js_retry");
   } else {
-    $("update_title").textContent = "Sudah versi terbaru";
-    $("update_note").textContent = `Versi ${u.current}.`;
-    btn.textContent = "Cek pembaruan";
+    $("update_title").textContent = tx("js_update_latest");
+    $("update_note").textContent = tx("js_update_version", { current: u.current });
+    btn.textContent = tx("ui_check_for_updates");
   }
 }
 $("update_btn").addEventListener("click", async () => {
@@ -1064,11 +1120,11 @@ $("update_btn").addEventListener("click", async () => {
     if (update?.available) {
       await invoke("install_update");
     } else {
-      $("update_note").textContent = "Mengecek…";
+      $("update_note").textContent = tx("js_update_checking");
       renderUpdate(await invoke("check_update"));
     }
   } catch (e) {
-    $("update_title").textContent = "Gagal memperbarui";
+    $("update_title").textContent = tx("js_update_failed");
     $("update_note").textContent = String(e);
     toast(String(e), true);
   } finally {
@@ -1104,7 +1160,7 @@ $("voice_download").addEventListener("click", async () => {
   renderVoice();
   try {
     await invoke("download_model", { key });
-    toast("Suara terpasang");
+    toast(tx("js_voice_installed"));
   } catch (err) {
     toast(String(err), true);
   } finally {
@@ -1140,7 +1196,7 @@ $("ai_key_save").addEventListener("click", async () => {
     delete modelLists[settings.ai_provider];
     if (deleting) $("ai_result").hidden = true;
     renderAi();
-    toast(deleting ? "API key dihapus" : "API key tersimpan");
+    toast(deleting ? tx("js_ai_key_deleted") : tx("js_ai_key_saved"));
   } catch (err) {
     toast(String(err), true);
   } finally {
@@ -1151,10 +1207,10 @@ $("ai_test").addEventListener("click", async () => {
   const box = $("ai_result");
   box.hidden = false;
   box.classList.remove("bad");
-  $("ai_result_text").textContent = "Menghubungi…";
+  $("ai_result_text").textContent = tx("js_ai_connecting");
   $("ai_test").disabled = true;
   try {
-    $("ai_result_text").textContent = `Tersambung. Jawaban: “${await invoke("test_ai")}”`;
+    $("ai_result_text").textContent = tx("js_ai_connected", { answer: await invoke("test_ai") });
   } catch (err) {
     box.classList.add("bad");
     $("ai_result_text").textContent = String(err);
@@ -1177,7 +1233,7 @@ $("download").addEventListener("click", async () => {
   renderModel();
   try {
     await invoke("download_model", { key });
-    toast("Model terpasang");
+    toast(tx("js_model_installed"));
   } catch (err) {
     toast(String(err), true);
   } finally {
@@ -1202,10 +1258,10 @@ listen("models://progress", (e) => {
   lastBytes[p.key] = p.downloaded;
   const frac = p.downloaded / p.total;
   const pct = `${Math.round(frac * 100)}%`;
-  const mb = `${Math.round(p.downloaded / 1048576)} dari ${Math.round(p.total / 1048576)} MB`;
+  const mb = tx("js_progress_mb", { done: Math.round(p.downloaded / 1048576), total: Math.round(p.total / 1048576) });
   if (setupStep && !$("setup_progress").hidden && p.key === setupStep.key) {
     setSetupBar(frac);
-    $("setup_note").textContent = `Mengunduh ${setupStep.label}… ${mb}`;
+    $("setup_note").textContent = `${tx("js_setup_downloading", { label: setupStep.label })} ${mb}`;
   }
   if (p.key === settings?.whisper_model) {
     $("progress_bar").style.width = pct;
@@ -1213,16 +1269,24 @@ listen("models://progress", (e) => {
   }
   if (downloading === settings?.voice && (p.key === "piper" || p.key === settings.voice)) {
     $("voice_progress_bar").style.width = pct;
-    $("voice_note").textContent = `${p.key === "piper" ? "Mesin Piper" : "Suara"}: ${mb}`;
+    $("voice_note").textContent = `${p.key === "piper" ? tx("js_piper_engine") : tx("ui_voice")}: ${mb}`;
   }
 });
 listen("ear://status", (e) => renderStatus(e.payload));
 window.addEventListener("focus", () => (activeTab === "input" || searchQuery.trim()) && loadMics());
-listen("ear://heard", (e) => {
-  const { text, for_jarvis } = e.payload;
+function renderHeard() {
+  if (!lastHeard) {
+    $("heard").textContent = tx("ui_last_heard_nothing_yet_try_saying_hey_jarvis");
+    return;
+  }
+  const { text, for_jarvis } = lastHeard;
   $("heard").textContent = text.startsWith("(")
-    ? `Terakhir terdengar: ${text}`
-    : `Terakhir terdengar: “${text}” ${for_jarvis ? "✓ untuk GogoJarvis" : "✗ bukan untuk GogoJarvis (prefix tidak cocok)"}`;
+    ? tx("js_heard_plain", { text })
+    : tx(for_jarvis ? "js_heard_for_jarvis" : "js_heard_not_for_jarvis", { text });
+}
+listen("ear://heard", (e) => {
+  lastHeard = e.payload;
+  renderHeard();
 });
 listen("ear://level", (e) => {
   if (activeTab !== "input" && !searchQuery.trim()) return;
@@ -1245,15 +1309,26 @@ listen("settings://changed", (e) => {
 });
 
 (async () => {
+  try {
+    const catalog = await (await fetch("../shared/translations.json")).json();
+    i18n = createI18n(catalog, "en");
+  } catch (err) {
+    console.error("kamus bahasa tidak bisa dimuat", err);
+  }
   syncAllSelects();
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
-  $("version").textContent = `Versi ${info.version}`;
+  appVersion = info.version;
+  $("version").textContent = tx("js_version", { version: appVersion });
   [settings, aiProviders, micMuted] = await Promise.all([
     invoke("get_settings"),
     invoke("ai_providers"),
     invoke("get_mic_muted"),
   ]);
+  i18n.setLanguage(settings.ui_language);
+  i18n.apply(document);
+  document.documentElement.classList.add("i18n-ready");
+  $("version").textContent = tx("js_version", { version: appVersion });
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
   renderStatus(await invoke("ear_status"));
@@ -1287,9 +1362,9 @@ function appendFormattedText(parent, raw) {
 
 function categoryMeta(label) {
   const key = label.trim().toLowerCase();
-  if (key.includes("bug")) return { label: "Bug fix", kind: "bug" };
-  if (key === "baru" || key === "yang baru" || key === "new") return { label: "Baru", kind: "new" };
-  return { label: "Perbaikan", kind: "fix" };
+  if (key.includes("bug")) return { labelKey: "js_chg_bug", kind: "bug" };
+  if (key === "baru" || key === "yang baru" || key === "new" || key === "added") return { labelKey: "js_chg_new", kind: "new" };
+  return { labelKey: "js_chg_fix", kind: "fix" };
 }
 
 function parseChangelogSections(text) {
@@ -1309,7 +1384,7 @@ function parseChangelogSections(text) {
       current.categories.push(bucket);
     } else if (item && current && item[1].trim()) {
       if (!bucket) {
-        bucket = { label: null, kind: null, items: [] };
+        bucket = { labelKey: null, kind: null, items: [] };
         current.categories.push(bucket);
       }
       bucket.items.push(item[1].trim());
@@ -1320,10 +1395,11 @@ function parseChangelogSections(text) {
 }
 
 // Changelog: CHANGELOG.md yang ikut di dalam aplikasi, ditampilkan per versi & kategori.
-let changelogLoaded = false;
+let changelogLoadedFor = null;
 async function loadChangelog() {
-  if (changelogLoaded) return;
-  const text = await invoke("changelog");
+  if (changelogLoadedFor === i18n.language) return;
+  const language = i18n.language;
+  const text = await invoke("changelog", { lang: language });
   const box = $("changelog");
   box.textContent = "";
   const versions = parseChangelogSections(text);
@@ -1333,17 +1409,17 @@ async function loadChangelog() {
     const top = document.createElement("div");
     top.className = "chg-top";
     const h = document.createElement("h2");
-    h.textContent = `Versi ${v.version}`;
+    h.textContent = tx("js_version", { version: v.version });
     top.append(h);
     if (idx === 0) {
       const latest = document.createElement("span");
       latest.className = "chg-latest";
-      latest.textContent = "Terbaru";
+      latest.textContent = tx("js_chg_latest");
       top.append(latest);
     }
     const count = document.createElement("span");
     count.className = "chg-count";
-    count.textContent = `${v.count} perubahan`;
+    count.textContent = tx("js_chg_count", { count: v.count });
     top.append(count);
     card.append(top);
 
@@ -1355,12 +1431,12 @@ async function loadChangelog() {
         appendFormattedText(li, line);
         ul.append(li);
       }
-      if (cat.label) {
+      if (cat.labelKey) {
         const wrap = document.createElement("div");
         wrap.className = "chg-cat";
         const badge = document.createElement("span");
         badge.className = `chg-tag ${cat.kind}`;
-        badge.textContent = cat.label;
+        badge.textContent = tx(cat.labelKey);
         wrap.append(badge, ul);
         card.append(wrap);
       } else {
@@ -1370,7 +1446,7 @@ async function loadChangelog() {
     }
     box.append(card);
   });
-  changelogLoaded = true;
+  changelogLoadedFor = language;
 }
 
 // ---------- Briefing, persona, memori, perintah gagal ----------
@@ -1415,20 +1491,20 @@ function renderPersonas() {
     }
     const voice = document.createElement("select");
     voice.className = "select";
-    voice.setAttribute("aria-label", `Suara ${prefixLabel}`);
-    voice.append(new Option("Suara umum", ""), ...Object.entries(VOICE_NAMES).map(([k, v]) => new Option(v, k)));
+    voice.setAttribute("aria-label", tx("js_persona_voice_aria", { name: prefixLabel }));
+    voice.append(new Option(tx("js_persona_voice_default"), ""), ...Object.entries(VOICE_NAMES).map(([k, v]) => new Option(v, k)));
     voice.value = p.voice;
     const speed = document.createElement("select");
     speed.className = "select";
-    speed.setAttribute("aria-label", `Kecepatan ${prefixLabel}`);
+    speed.setAttribute("aria-label", tx("js_persona_speed_aria", { name: prefixLabel }));
     for (const v of [80, 90, 100, 105, 110, 120, 130]) speed.append(new Option(`${v}%`, String(v)));
     if (![...speed.options].some((o) => o.value === String(p.speed))) speed.append(new Option(`${p.speed}%`, String(p.speed)));
     speed.value = String(p.speed);
     const style = document.createElement("input");
     style.className = "input";
     style.value = p.style;
-    style.placeholder = "Gaya bicara, mis. ceria dan santai";
-    style.setAttribute("aria-label", `Gaya bicara ${prefixLabel}`);
+    style.placeholder = tx("js_persona_style_placeholder");
+    style.setAttribute("aria-label", tx("js_persona_style_aria", { name: prefixLabel }));
     const update = () => {
       const personas = settings.personas.map((x, j) =>
         j === i ? { ...x, voice: voice.value, speed: Number(speed.value), style: style.value.trim() } : x,
@@ -1447,7 +1523,7 @@ function renderPersonas() {
 
 $("persona_reset").addEventListener("click", async () => {
   const ok = await save({ personas: [] });
-  if (ok) toast("Persona dikembalikan ke bawaan");
+  if (ok) toast(tx("js_persona_reset"));
 });
 
 function factRow(text, onDelete, count) {
@@ -1466,8 +1542,8 @@ function factRow(text, onDelete, count) {
     const del = document.createElement("button");
     del.className = "icon-btn";
     del.textContent = "×";
-    del.title = "Hapus";
-    del.setAttribute("aria-label", "Hapus");
+    del.title = tx("js_delete");
+    del.setAttribute("aria-label", tx("js_delete"));
     del.addEventListener("click", onDelete);
     row.append(del);
   }
@@ -1498,10 +1574,10 @@ async function loadMemory() {
 $("memory_clear").addEventListener("click", async () => {
   await invoke("memory_clear").catch((err) => toast(String(err), true));
   await loadMemory();
-  toast("Ingatan dihapus");
+  toast(tx("js_memory_cleared"));
 });
 
-const VIA_LABEL = { ai: "dijawab AI", wikipedia: "dijawab Wikipedia", lokal: "ditebak lokal", none: "tidak terjawab" };
+const VIA_LABEL_KEYS = { ai: "js_via_ai", wikipedia: "js_via_wikipedia", lokal: "js_via_local", none: "js_via_none" };
 function promoteMissToCommand(phraseText) {
   const phrase = phraseText.trim();
   if (!phrase || !settings) return;
@@ -1511,7 +1587,7 @@ function promoteMissToCommand(phraseText) {
     const row = $("cmd_list").children[existingIdx];
     row?.scrollIntoView({ behavior: "smooth", block: "center" });
     row?.querySelectorAll(".input")[1]?.focus();
-    toast("Sudah ada di daftar perintah");
+    toast(tx("js_cmd_exists"));
     return;
   }
   settings = { ...settings, commands: [...cmds, { phrase, kind: "app", target: "" }] };
@@ -1526,13 +1602,13 @@ async function loadMisses() {
     const list = await invoke("top_misses");
     $("miss_list").replaceChildren(
       ...list.map((m) => {
-        const row = factRow(m.text, null, [`${m.count}×`, VIA_LABEL[m.via] ?? m.via, m.action].filter(Boolean).join(" · "));
+        const row = factRow(m.text, null, [`${m.count}×`, VIA_LABEL_KEYS[m.via] ? tx(VIA_LABEL_KEYS[m.via]) : m.via, m.action].filter(Boolean).join(" · "));
         const add = document.createElement("button");
         add.className = "icon-btn add";
         add.type = "button";
         add.textContent = "+";
-        add.title = "Jadikan perintah buatan sendiri";
-        add.setAttribute("aria-label", `Jadikan “${m.text}” sebagai perintah`);
+        add.title = tx("js_miss_promote");
+        add.setAttribute("aria-label", tx("js_miss_promote_aria", { text: m.text }));
         add.addEventListener("click", () => promoteMissToCommand(m.text));
         row.append(add);
         return row;
@@ -1551,7 +1627,7 @@ $("miss_clear").addEventListener("click", async () => {
 // Ekspor & impor perintah buatan sendiri (JSON, mode gabung aman).
 $("cmd_export").addEventListener("click", () => {
   const cmds = (settings?.commands ?? []).filter((c) => c.phrase && c.target);
-  if (!cmds.length) return toast("Belum ada perintah untuk diekspor", true);
+  if (!cmds.length) return toast(tx("js_export_none"), true);
   const blob = new Blob([JSON.stringify(cmds, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -1559,7 +1635,7 @@ $("cmd_export").addEventListener("click", () => {
   a.download = "jarvis-perintah.json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`${cmds.length} perintah diekspor`);
+  toast(tx("js_exported", { count: cmds.length }));
 });
 $("cmd_import").addEventListener("click", () => $("cmd_import_file").click());
 $("cmd_import_file").addEventListener("change", async (e) => {
@@ -1568,7 +1644,7 @@ $("cmd_import_file").addEventListener("change", async (e) => {
   if (!file || !settings) return;
   try {
     const parsed = JSON.parse(await file.text());
-    if (!Array.isArray(parsed)) throw new Error("Format file harus berupa daftar JSON.");
+    if (!Array.isArray(parsed)) throw new Error(tx("js_import_format"));
     const drafts = (settings.commands ?? []).filter((c) => !c.phrase || !c.target);
     const existing = (settings.commands ?? []).filter((c) => c.phrase && c.target);
     const seen = new Set(existing.map((c) => c.phrase.trim().toLowerCase()));
@@ -1589,7 +1665,7 @@ $("cmd_import_file").addEventListener("change", async (e) => {
       added.push({ phrase, kind, target });
     }
     if (!added.length) {
-      toast(skipped ? `Semua perintah sudah ada (${skipped} dilewati)` : "Tidak ada perintah valid di file JSON", true);
+      toast(skipped ? tx("js_import_all_exist", { skipped }) : tx("js_import_none_valid"), true);
       return;
     }
     const ok = await saveCommands([...existing, ...added]);
@@ -1598,20 +1674,20 @@ $("cmd_import_file").addEventListener("change", async (e) => {
         settings = { ...settings, commands: mergeIncompleteCommands(settings.commands ?? [], drafts) };
         renderCommands();
       }
-      toast(skipped ? `${added.length} perintah diimpor (${skipped} sudah ada)` : `${added.length} perintah diimpor`);
+      toast(skipped ? tx("js_imported_skipped", { count: added.length, skipped }) : tx("js_imported", { count: added.length }));
     }
   } catch (err) {
-    toast(`Gagal impor JSON: ${err.message || err}`, true);
+    toast(tx("js_import_failed", { error: err.message || err }), true);
   }
 });
 
 // ---------- Nada dering alarm kustom ----------
 const BUILTIN_RINGTONES = [
-  ["classic", "Lonceng Klasik (bawaan)"],
-  ["radar", "Radar (bawaan)"],
-  ["gentle", "Lembut (bawaan)"],
-  ["digital", "Digital (bawaan)"],
-  ["morning", "Pagi Cerah (bawaan)"],
+  ["classic", "js_tone_classic"],
+  ["radar", "js_tone_radar"],
+  ["gentle", "js_tone_gentle"],
+  ["digital", "js_tone_digital"],
+  ["morning", "js_tone_morning"],
 ];
 
 function renderAlarmRingtones() {
@@ -1619,8 +1695,8 @@ function renderAlarmRingtones() {
   const sel = $("alarm_ringtone");
   const custom = settings.alarm_custom_tones ?? [];
   sel.replaceChildren(
-    ...BUILTIN_RINGTONES.map(([val, label]) => new Option(label, val)),
-    ...custom.map((t) => new Option(`${t.name} (kustom)`, `custom:${t.id}`)),
+    ...BUILTIN_RINGTONES.map(([val, labelKey]) => new Option(tx(labelKey), val)),
+    ...custom.map((t) => new Option(tx("js_tone_custom_option", { name: t.name }), `custom:${t.id}`)),
   );
   sel.value = settings.alarm_ringtone || "classic";
   syncSelect(sel);
@@ -1630,11 +1706,11 @@ function renderAlarmRingtones() {
         try {
           settings = await invoke("remove_alarm_audio", { id: t.id });
           render(settings);
-          toast("Nada kustom dihapus");
+          toast(tx("js_tone_removed"));
         } catch (err) {
           toast(String(err), true);
         }
-      }, "Audio kustom"),
+      }, tx("js_tone_custom_label")),
     ),
   );
 }
@@ -1645,18 +1721,18 @@ $("alarm_preview").addEventListener("click", async () => {
   if (btn.dataset.playing === "1") {
     await invoke("stop_alarm_preview").catch(() => {});
     btn.dataset.playing = "0";
-    btn.textContent = "Tes";
+    btn.textContent = tx("ui_test");
     return;
   }
   btn.dataset.playing = "1";
-  btn.textContent = "Hentikan";
+  btn.textContent = tx("js_stop");
   try {
     await invoke("preview_alarm_ringtone", { ringtone: $("alarm_ringtone").value });
   } catch (err) {
     toast(String(err), true);
   } finally {
     btn.dataset.playing = "0";
-    btn.textContent = "Tes";
+    btn.textContent = tx("ui_test");
   }
 });
 $("alarm_add_audio").addEventListener("click", async () => {
@@ -1667,7 +1743,7 @@ $("alarm_add_audio").addEventListener("click", async () => {
     if (updated) {
       settings = updated;
       render(settings);
-      toast("Nada dering kustom ditambahkan");
+      toast(tx("js_tone_added"));
     }
   } catch (err) {
     toast(String(err), true);
@@ -1687,19 +1763,19 @@ function renderContacts() {
     row.className = "contact-row";
     const name = document.createElement("input");
     name.className = "input";
-    name.placeholder = "Nama panggilan, mis. Budi / Mama";
+    name.placeholder = tx("js_contact_name_placeholder");
     name.value = c.name;
-    name.setAttribute("aria-label", "Nama kontak");
+    name.setAttribute("aria-label", tx("js_contact_name"));
     const phone = document.createElement("input");
     phone.className = "input mono";
-    phone.placeholder = "Nomor WA, mis. 081234567890";
+    phone.placeholder = tx("js_contact_phone_placeholder");
     phone.value = c.phone;
-    phone.setAttribute("aria-label", "Nomor WhatsApp");
+    phone.setAttribute("aria-label", tx("js_contact_phone"));
     const del = document.createElement("button");
     del.className = "icon-btn";
     del.textContent = "×";
-    del.title = "Hapus kontak";
-    del.setAttribute("aria-label", "Hapus kontak");
+    del.title = tx("js_contact_delete");
+    del.setAttribute("aria-label", tx("js_contact_delete"));
 
     const update = () => {
       const next = settings.contacts.map((x, j) =>
@@ -1728,23 +1804,25 @@ function timerLeft(t) {
   const secs = t.paused_left ?? Math.max(0, Math.ceil((t.fire_ms - Date.now()) / 1000));
   const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
   const left = h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
-  return t.paused_left == null ? left : `${left} (dijeda)`;
+  return t.paused_left == null ? left : tx("js_timer_paused", { left });
 }
+let lastTimers = [];
 function renderTimers(list) {
+  lastTimers = list;
   clearInterval(timerTick);
   const rows = list.map((t) =>
     factRow(
-      t.label ? `Jam ${t.clock} · ${t.label}` : `Alarm jam ${t.clock}`,
+      t.label ? tx("js_timer_label", { clock: t.clock, label: t.label }) : tx("js_alarm_label", { clock: t.clock }),
       () => invoke("alarm_cancel", { id: t.id }).catch((err) => toast(String(err), true)),
-      `sisa ${timerLeft(t)}`,
+      tx("js_timer_left", { left: timerLeft(t) }),
     ),
   );
   $("timer_list").replaceChildren(...rows);
-  $("timer_note").textContent = list.length ? "Klik × untuk membatalkan." : "Belum ada timer atau alarm.";
+  $("timer_note").textContent = list.length ? tx("js_timer_cancel_hint") : tx("ui_no_timers_or_alarms_yet");
   // Perbarui angka sisa saja, supaya tombol × tidak dibuat ulang tiap detik.
   if (list.length) {
     timerTick = setInterval(() => {
-      rows.forEach((row, i) => (row.querySelector(".count").textContent = `sisa ${timerLeft(list[i])}`));
+      rows.forEach((row, i) => (row.querySelector(".count").textContent = tx("js_timer_left", { left: timerLeft(list[i]) })));
     }, 1000);
   }
 }
@@ -1758,20 +1836,20 @@ async function loadTimers() {
 listen("alarms://changed", () => loadTimers());
 $("timer_add").addEventListener("click", async () => {
   const minutes = Math.round(Number($("timer_minutes").value));
-  if (!(minutes > 0)) return toast("Isi lama timer dalam menit", true);
+  if (!(minutes > 0)) return toast(tx("js_timer_minutes_needed"), true);
   try {
     await invoke("alarm_add", { minutes });
-    toast("Timer dimulai");
+    toast(tx("js_timer_started"));
   } catch (err) {
     toast(String(err), true);
   }
 });
 $("alarm_add").addEventListener("click", async () => {
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test($("alarm_time").value || "")) return toast("Pilih jam alarm", true);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test($("alarm_time").value || "")) return toast(tx("js_alarm_time_needed"), true);
   const [hour, minute] = $("alarm_time").value.split(":").map(Number);
   try {
     await invoke("alarm_add", { hour, minute });
-    toast("Alarm dipasang");
+    toast(tx("js_alarm_set"));
   } catch (err) {
     toast(String(err), true);
   }
