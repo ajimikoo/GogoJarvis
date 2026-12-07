@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "Izin untuk jendela pengaturan",
   "windows": [
-    "settings"
+    "settings",
+    "welcome"
   ],
   "permissions": [
     "core:default"

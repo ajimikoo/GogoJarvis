@@ -21,6 +21,8 @@
   --nav-active-bg: #2563eb; --nav-active-fg: #ffffff; --nav-active-ico: #ffffff38;
   --ico-cobalt: #2563eb; --ico-gray: #636366; --ico-red: #ff453a; --ico-amber: #ff9f0a;
   --ico-purple: #af52de; --ico-indigo: #5856d6; --ico-green: #30d158; --ico-sky: #32ade6; --ico-fg: #ffffff;
+  --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-eye: #181b22; --gogo-cheek: #fca5a5;
+  --warn-bg: #c9303a14; --warn-border: #c9303a40;
   color-scheme: light;
 
   --r-inner: 8px; --r-el: 12px; --r-box: 16px; --r-chat: 28px;
@@ -46,6 +48,8 @@
     --nav-active-bg: #2563eb; --nav-active-fg: #ffffff; --nav-active-ico: #ffffff38;
     --ico-cobalt: #2563eb; --ico-gray: #636366; --ico-red: #ff453a; --ico-amber: #ff9f0a;
     --ico-purple: #af52de; --ico-indigo: #5856d6; --ico-green: #30d158; --ico-sky: #32ade6; --ico-fg: #ffffff;
+    --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-eye: #181b22; --gogo-cheek: #fca5a5;
+    --warn-bg: #ff705d1a; --warn-border: #ff705d40;
     color-scheme: dark;
   }
 }
@@ -66,6 +70,8 @@
   --nav-active-bg: #2563eb; --nav-active-fg: #ffffff; --nav-active-ico: #ffffff38;
   --ico-cobalt: #2563eb; --ico-gray: #636366; --ico-red: #ff453a; --ico-amber: #ff9f0a;
   --ico-purple: #af52de; --ico-indigo: #5856d6; --ico-green: #30d158; --ico-sky: #32ade6; --ico-fg: #ffffff;
+  --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-eye: #181b22; --gogo-cheek: #fca5a5;
+  --warn-bg: #ff705d1a; --warn-border: #ff705d40;
   color-scheme: dark;
 }
 @media (prefers-reduced-motion: reduce) {

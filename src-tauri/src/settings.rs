@@ -166,11 +166,18 @@ pub fn normalize_whatsapp_phone(raw: &str) -> String {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Aktifkan asisten suara Jarvis (wake word, shortcut bicara, dikte, suara).
     pub jarvis_enabled: bool,
+    /// Sudah melewati jendela sambutan pertama kali (config lama dianggap sudah).
+    #[serde(default = "default_true")]
+    pub onboarding_done: bool,
     /// Aktifkan overlay Dynamic Island native di tepi atas layar.
     pub island_enabled: bool,
     /// Jalankan Jarvis saat Windows menyala (langsung ke tray).
@@ -325,6 +332,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             jarvis_enabled: true,
+            onboarding_done: false,
             island_enabled: true,
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
@@ -1112,5 +1120,12 @@ mod tests {
         }
         .sanitized();
         assert_eq!(legacy.tts, "auto");
+    }
+
+    #[test]
+    fn onboarding_done_defaults_false_for_fresh_and_true_for_legacy_toml() {
+        assert!(!Settings::default().onboarding_done);
+        let parsed = Settings::from_toml("jarvis_enabled = true").unwrap();
+        assert!(parsed.onboarding_done);
     }
 }

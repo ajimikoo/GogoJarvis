@@ -634,7 +634,23 @@
     "isl_prep_err": "Voice not ready yet",
     "isl_invite_ready": "Ready. Try saying \"Hey Jarvis\"",
     "isl_invite_muted": "Ready. Mic is still muted",
-    "isl_invite_btn": "Unmute"
+    "isl_invite_btn": "Unmute",
+    "pop_title": "Welcome to GogoJarvis",
+    "pop_sub": "Two things first. You can adjust the rest anytime.",
+    "pop_jarvis_desc": "Wake word, voice commands, and dictation.",
+    "pop_dl_need": "Needs a ~65 MB download after Done",
+    "pop_mic_title": "Jarvis microphone (starts muted)",
+    "mic_perm_t": "Microphone access is off in Windows",
+    "mic_perm_btn": "Open Mic Privacy",
+    "pop_piper_85": "Piper 85 MB",
+    "pop_play_sample": "Play sample",
+    "pop_island_desc": "Clock, music, and notifications at the top edge.",
+    "pop_done": "Done",
+    "pop_settings": "Open Settings",
+    "welcome_voice_sample": "Hi! I am GogoJarvis, ready to help.",
+    "ui_gogo_welcome": "Gogo Welcome",
+    "ui_gogo_welcome_note": "Show the first-run setup window again.",
+    "ui_show_again": "Show again"
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1271,6 +1287,22 @@
     "isl_prep_err": "Suara belum siap",
     "isl_invite_ready": "Siap. Coba bilang \"Hey Jarvis\"",
     "isl_invite_muted": "Siap. Mic masih bisu",
-    "isl_invite_btn": "Nyalakan"
+    "isl_invite_btn": "Nyalakan",
+    "pop_title": "Selamat datang di GogoJarvis",
+    "pop_sub": "Dua hal dulu. Sisanya bisa diatur kapan saja.",
+    "pop_jarvis_desc": "Wake word, perintah suara, dan dikte.",
+    "pop_dl_need": "Butuh unduhan ~65 MB setelah Selesai",
+    "pop_mic_title": "Mikrofon Jarvis (awalnya bisu)",
+    "mic_perm_t": "Izin mikrofon Windows sedang nonaktif",
+    "mic_perm_btn": "Buka Privasi Mic",
+    "pop_piper_85": "Piper 85 MB",
+    "pop_play_sample": "Putar sampel",
+    "pop_island_desc": "Jam, musik, dan notifikasi di tepi atas layar.",
+    "pop_done": "Selesai",
+    "pop_settings": "Buka Pengaturan",
+    "welcome_voice_sample": "Halo! Aku GogoJarvis, siap membantu.",
+    "ui_gogo_welcome": "Sambutan Gogo",
+    "ui_gogo_welcome_note": "Tampilkan kembali jendela sambutan awal.",
+    "ui_show_again": "Tampilkan lagi"
   }
 }

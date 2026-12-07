@@ -108,6 +108,11 @@ impl ReopenGrace {
     }
 }
 
+pub fn is_mic_permission_denied(ear: &Ear) -> bool {
+    let st = ear.status();
+    !st.ok && is_mic_permission_error(&st.message)
+}
+
 fn is_mic_permission_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     lower.contains("0x80070005")
