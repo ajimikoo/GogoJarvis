@@ -46,13 +46,7 @@ fn open_welcome(app: &AppHandle) {
     let win = match app.get_webview_window(WELCOME) {
         Some(w) => w,
         None => {
-            let Some(cfg) = app
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|w| w.label == WELCOME)
-            else {
+            let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == WELCOME) else {
                 return;
             };
             match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
