@@ -374,7 +374,7 @@ impl Default for Settings {
             acceleration: Acceleration::Auto,
             sensitivity: 6,
             voice_enabled: true,
-            tts: "auto".into(),
+            tts: "windows".into(),
             voice: "voice-en-us".into(),
             voice_speed: 100,
             voice_volume: 80,
@@ -499,7 +499,7 @@ impl Settings {
         self.voice_speed = self.voice_speed.clamp(50, 200);
         self.voice_volume = self.voice_volume.min(100);
         if !matches!(self.tts.as_str(), "auto" | "windows" | "piper") {
-            self.tts = "auto".into();
+            self.tts = "windows".into();
         }
         if !self.voice.starts_with("voice-") {
             self.voice = Settings::default().voice;
@@ -1095,5 +1095,22 @@ mod tests {
             .sanitized();
             assert_eq!(s.theme, theme);
         }
+    }
+
+    #[test]
+    fn tts_defaults_to_windows_and_keeps_legacy_auto() {
+        assert_eq!(Settings::default().tts, "windows");
+        let unknown = Settings {
+            tts: "bogus".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(unknown.tts, "windows");
+        let legacy = Settings {
+            tts: "auto".into(),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(legacy.tts, "auto");
     }
 }
