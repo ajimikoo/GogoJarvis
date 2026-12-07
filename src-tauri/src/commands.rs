@@ -251,6 +251,44 @@ pub fn open_speech_settings() -> Result<(), String> {
     crate::hands::system::shell_open("ms-settings:speech")
 }
 
+#[tauri::command]
+pub fn open_mic_privacy() -> Result<(), String> {
+    crate::hands::system::shell_open("ms-settings:privacy-microphone")
+}
+
+#[tauri::command]
+pub fn check_mic_permission(ear: State<'_, Ear>) -> bool {
+    !crate::ear::is_mic_permission_denied(&ear)
+}
+
+#[tauri::command]
+pub fn open_welcome(app: AppHandle) {
+    crate::windows::show_welcome(&app);
+}
+
+#[tauri::command]
+pub fn finish_welcome(app: AppHandle, open_settings: bool) {
+    crate::windows::finish_welcome(&app, open_settings);
+}
+
+#[tauri::command]
+pub async fn play_voice_sample(app: AppHandle, mode: String) -> Result<(), String> {
+    let lang = app.state::<SettingsStore>().get().ui_language;
+    let sample = crate::i18n::text(&lang, "welcome_voice_sample");
+    if mode == "piper" {
+        crate::voice::chime(&app);
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || {
+        let loc = if lang == "id" { "id-ID" } else { "en-US" };
+        if let Some(name) = crate::winvoice::voice_name(loc) {
+            let _ = crate::winvoice::speak(sample, &name, 100, 80);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Buka Settings Windows > Sistem > Notifikasi (untuk mengatur Jangan Ganggu bila diperlukan).
 #[tauri::command]
 pub fn open_notifications_settings() -> Result<(), String> {

@@ -126,8 +126,12 @@ pub fn run() {
                 &current.dictation_hotkey,
             );
 
-            // Dulu: bisa mengganti prefix yang tidak punya model wake word sebelum telinga mulai.
-            setup::first_run(&handle);
+            let tray_arg = std::env::args().any(|a| a == "--tray");
+            if !current.onboarding_done && !tray_arg {
+                windows::show_welcome(&handle);
+            } else {
+                setup::first_run(&handle);
+            }
             ear::start(handle.clone());
             voice::warm_up(&handle);
             hands::system::warm_start_apps();
@@ -177,6 +181,11 @@ pub fn run() {
             commands::test_voice,
             commands::voice_status,
             commands::open_speech_settings,
+            commands::open_mic_privacy,
+            commands::check_mic_permission,
+            commands::open_welcome,
+            commands::finish_welcome,
+            commands::play_voice_sample,
             commands::open_notifications_settings,
             commands::ai_providers,
             commands::set_api_key,

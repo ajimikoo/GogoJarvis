@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <link rel="icon" href="data:,">
+  <meta charset="utf-8">
+  <title>GogoJarvis</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <script src="../shared/theme.js"></script>
+  <link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+  <div class="welcome-shell" id="welcome_shell">
+    <div class="gogo-stage">
+      <div class="gogo-shadow" id="gogo_shadow" aria-hidden="true"></div>
+      <div class="gogo-wrap" id="gogo_wrap">
+        <button type="button" class="gogo-btn" id="gogo_poke" aria-label="Gogo mascot">
+          <svg id="gogo_svg" width="84" height="84" viewBox="0 0 200 200" aria-hidden="true">
+            <rect x="4" y="4" width="192" height="192" rx="46" fill="var(--ico-cobalt)"/>
+            <g transform="translate(100,104) scale(1.06) translate(-100,-110)">
+              <g id="gogo_leaf" transform="translate(100,72) scale(1,0.52) translate(-100,-72)">
+                <path d="M 98,74 C 90,56 76,45 61,49 C 54,52 58,64 73,66 C 84,68 93,68 96,74 Z" fill="var(--gogo-leaf)"/>
+                <path d="M 99,74 C 95,50 102,31 126,28 C 143,25 153,37 144,50 C 138,59 121,56 112,65 C 108,68 107,71 106,74 Z" fill="var(--gogo-leaf)"/>
+              </g>
+              <g transform="translate(100,120) scale(1.08,1) translate(-100,-120)">
+                <path d="M 100,68 C 127,68 142,84 151,106 C 162,134 156,172 100,172 C 44,172 38,134 49,106 C 58,84 73,68 100,68 Z" fill="var(--gogo-body)"/>
+              </g>
+              <g id="gogo_face">
+                <g id="eyes_open">
+                  <ellipse id="eye_l" cx="78" cy="121" rx="13" ry="16" fill="var(--gogo-eye)"/>
+                  <ellipse id="eye_r" cx="122" cy="121" rx="12.2" ry="16" fill="var(--gogo-eye)"/>
+                </g>
+                <g id="eyes_happy" hidden>
+                  <path d="M 66,122 Q 78,108 90,122" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round"/>
+                  <path d="M 110,122 Q 122,108 134,122" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round"/>
+                </g>
+                <g id="eyes_wink" hidden>
+                  <ellipse cx="78" cy="121" rx="13" ry="16" fill="var(--gogo-eye)"/>
+                  <path d="M 110,122 Q 122,108 134,122" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round"/>
+                </g>
+                <g id="eyes_shy" hidden>
+                  <path d="M 68,113 L 86,121 L 68,129" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M 132,113 L 114,121 L 132,129" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+                <g id="eyes_wide" hidden>
+                  <circle cx="78" cy="120" r="15" fill="var(--gogo-eye)"/>
+                  <circle cx="82" cy="115" r="4.5" fill="var(--gogo-body)"/>
+                  <circle cx="122" cy="120" r="15" fill="var(--gogo-eye)"/>
+                  <circle cx="126" cy="115" r="4.5" fill="var(--gogo-body)"/>
+                </g>
+                <g id="gogo_blush" opacity="0">
+                  <ellipse cx="62" cy="136" rx="9" ry="5" fill="var(--gogo-cheek)"/>
+                  <ellipse cx="138" cy="136" rx="9" ry="5" fill="var(--gogo-cheek)"/>
+                </g>
+                <ellipse id="mouth_o" hidden cx="100" cy="142" rx="5.5" ry="6.5" fill="var(--ico-cobalt)"/>
+                <g id="mouth_muted" hidden>
+                  <rect x="86" y="135" width="28" height="13" rx="6.5" fill="var(--gogo-leaf)" stroke="var(--accent)" stroke-width="1.8"/>
+                  <path d="M 96,138.8 L 104,144.2 M 104,138.8 L 96,144.2" fill="none" stroke="var(--ico-cobalt)" stroke-width="2.4" stroke-linecap="round"/>
+                </g>
+              </g>
+            </g>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="popup-card" role="dialog" aria-labelledby="pop_title">
+      <div class="seg seg-mini popup-lang-corner" id="pop_lang" role="group" aria-label="Language" data-i18n-aria="ui_interface_language_aria">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="id" aria-pressed="false">ID</button>
+      </div>
+      <div class="popup-head">
+        <h1 id="pop_title" data-i18n="pop_title">Welcome to GogoJarvis</h1>
+        <p class="popup-sub" data-i18n="pop_sub">Two things first. You can adjust the rest anytime.</p>
+      </div>
+
+      <div class="feature-stack">
+        <div class="feat-card" id="card_jarvis">
+          <div class="feat-top">
+            <div class="feat-icon cobalt" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3"/>
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="22"/>
+              </svg>
+            </div>
+            <div class="feat-copy">
+              <b data-i18n="ui_jarvis_pillar_t">Jarvis Voice Assistant</b>
+              <span id="pop_jarvis_desc" data-i18n="pop_dl_need">Needs a ~65 MB download after Done</span>
+            </div>
+            <button type="button" class="switch" role="switch" id="pop_jarvis" aria-checked="true" aria-label="Turn on Jarvis" data-i18n-aria="ui_turn_on_jarvis"></button>
+          </div>
+          <div class="feat-sub" id="pop_mic_row">
+            <span class="sub-title" data-i18n="pop_mic_title">Jarvis microphone (starts muted)</span>
+            <button type="button" class="switch" role="switch" id="pop_mic_active" aria-checked="false" aria-label="Jarvis microphone on" data-i18n-aria="ui_jarvis_microphone_on"></button>
+          </div>
+          <div class="pop-status-strip" id="pop_nomic_strip" hidden>
+            <b data-i18n="mic_perm_t">Microphone access is off in Windows</b>
+            <button type="button" class="btn sm" id="pop_open_mic_priv" data-i18n="mic_perm_btn">Open Mic Privacy</button>
+          </div>
+          <div class="vo-row" id="pop_voice_row">
+            <span class="vo-head" data-i18n="ui_voice_replies">Voice replies</span>
+            <div class="vo-opts" id="pop_vo" role="radiogroup" aria-label="Voice replies" data-i18n-aria="ui_voice_replies">
+              <span class="vo-opt" data-vo="off">
+                <button type="button" class="vo-pick" role="radio" aria-checked="false" data-i18n="ui_tts_off">Text only</button>
+              </span>
+              <span class="vo-opt is-sel" data-vo="windows">
+                <button type="button" class="vo-pick" role="radio" aria-checked="true" data-i18n="ui_windows">Windows</button>
+                <button type="button" class="vo-play" data-vo-play="windows" aria-label="Play sample" data-i18n-aria="pop_play_sample">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 9 5 2 9Z" fill="currentColor"/></svg>
+                </button>
+              </span>
+              <span class="vo-opt" data-vo="piper">
+                <button type="button" class="vo-pick" role="radio" aria-checked="false" id="pop_piper_pick" data-i18n="pop_piper_85">Piper 85 MB</button>
+                <button type="button" class="vo-play" data-vo-play="piper" aria-label="Play sample" data-i18n-aria="pop_play_sample">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 9 5 2 9Z" fill="currentColor"/></svg>
+                </button>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="feat-card" id="card_island">
+          <div class="feat-top">
+            <div class="feat-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="6" width="18" height="12" rx="6"/>
+                <circle cx="9.5" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+                <circle cx="14.5" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+              </svg>
+            </div>
+            <div class="feat-copy">
+              <b data-i18n="ui_dynamic_island">Dynamic Island</b>
+              <span data-i18n="pop_island_desc">Clock, music, and notifications at the top edge.</span>
+            </div>
+            <button type="button" class="switch" role="switch" id="pop_island" aria-checked="true" aria-label="Turn on Dynamic Island" data-i18n-aria="ui_turn_on_dynamic_island"></button>
+          </div>
+          <div class="feat-sub" id="pop_island_style_row">
+            <span class="sub-label" data-i18n="ui_ov_shape_t">Shape</span>
+            <div class="seg" id="pop_island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape">
+              <button type="button" data-value="notch" aria-pressed="true" data-i18n="ui_notch">Notch</button>
+              <button type="button" data-value="capsule" aria-pressed="false" data-i18n="ui_capsule">Capsule</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="popup-foot-col">
+        <button type="button" class="btn primary popup-done-btn" id="pop_done" data-i18n="pop_done">Done</button>
+        <div class="popup-foot-links">
+          <button type="button" class="link-btn" id="pop_open_settings" data-i18n="pop_settings">Open Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="../shared/i18n.js"></script>
+  <script src="welcome.js"></script>
+</body>
+</html>

@@ -1184,6 +1184,7 @@ $("jarvis_mic_active").addEventListener("click", async () => {
   }
 });
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
+$("open_welcome").addEventListener("click", () => invoke("open_welcome").catch((e) => toast(String(e), true)));
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
 $("dictation_hotkey").addEventListener("change", (e) => save({ dictation_hotkey: e.target.value }));
 $("island_content").addEventListener("click", (e) => {

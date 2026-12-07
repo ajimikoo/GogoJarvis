@@ -394,6 +394,9 @@ pub fn reflect_jarvis(app: &AppHandle) {
     );
     set_icon(app, icon, &tip);
     crate::overlay::set_jarvis_status(s.jarvis_enabled, muted);
+    if s.jarvis_enabled && s.onboarding_done {
+        crate::setup::first_run(app);
+    }
     sync_menu(app);
 }
 
