@@ -3506,7 +3506,8 @@ impl View {
             }
             HitAction::InviteUnmute => {
                 if let Some(app) = APP.get() {
-                    let muted = crate::assistant::set_muted(app, false).unwrap_or(false);
+                    let _ = crate::tray::set_muted(app, false);
+                    let muted = app.state::<crate::assistant::Assistant>().is_muted();
                     overlay::show_voice_invite(muted);
                     self.on_model();
                 }
@@ -4389,11 +4390,12 @@ impl Gfx {
                             APPLE_BLUE,
                             if hovered { 0.85 } else { 1.0 },
                         )?;
-                        let bt = self.text_label(
+                        let bt = p.text(
                             btn_lbl,
                             11.5,
                             DWRITE_FONT_WEIGHT_SEMI_BOLD,
                             btn_w - 8.0,
+                            false,
                         )?;
                         p.draw_text(
                             &bt,

@@ -349,7 +349,7 @@ struct Progress {
     total: Option<u64>,
     done: bool,
     error: Option<String>,
-    error_kind: Option<DownloadErrorKind>,
+    error_kind: Option<DownloadFailureKind>,
     can_resume: bool,
 }
 
@@ -957,12 +957,12 @@ mod tests {
     fn download_recovery_preserves_only_resumable_parts() {
         let no_space = std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 });
         let disk = Fetch::io(no_space);
-        assert_eq!(disk.kind, DownloadErrorKind::DiskFull);
+        assert_eq!(disk.kind, DownloadFailureKind::DiskFull);
         assert!(disk.can_resume());
         assert!(!disk.retry_automatically());
-        let offline = Fetch::new(DownloadErrorKind::Offline, String::new());
+        let offline = Fetch::new(DownloadFailureKind::Offline, String::new());
         assert!(offline.can_resume() && offline.retry_automatically());
-        let corrupt = Fetch::new(DownloadErrorKind::Checksum, String::new());
+        let corrupt = Fetch::new(DownloadFailureKind::Checksum, String::new());
         assert!(!corrupt.can_resume() && !corrupt.retry_automatically());
     }
 
