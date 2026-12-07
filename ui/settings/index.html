@@ -92,6 +92,7 @@
       <section class="panel" data-panel="overview" data-cat="" data-label="Overview" data-i18n-label="ui_overview">
         <div class="p-head">
           <div><h1 data-i18n="ui_overview">Overview</h1></div>
+          <button type="button" class="btn sm" id="btn_try_voice" data-i18n="ui_test_talk">Test talk</button>
         </div>
         <div class="ov-hero">
           <img src="../shared/logo.svg" width="62" height="62" alt="" aria-hidden="true">
@@ -109,6 +110,17 @@
             <div class="row ov-indent" data-parent="jarvis_enabled">
               <div class="lbl"><b data-i18n="ui_jarvis_microphone_on">Jarvis microphone on</b><span data-i18n="ui_listens_for_the_wake_word_in_the_background">Listens for the wake word in the background. Synced with the tray menu and the Dynamic Island Hub.</span></div>
               <button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Jarvis microphone on" data-i18n-aria="ui_jarvis_microphone_on"></button>
+            </div>
+            <div class="row ov-indent" id="ov_model_row" hidden>
+              <div class="lbl">
+                <b data-i18n="mdl_t">Voice model (~65 MB)</b>
+                <span id="mdl_desc"></span>
+                <div class="progress" id="mdl_prog" hidden><i id="mdl_bar"></i></div>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn sm" id="mdl_cancel" hidden data-i18n="dl_cancel">Cancel</button>
+                <button type="button" class="btn sm primary" id="mdl_retry" hidden data-i18n="dl_retry">Retry</button>
+              </div>
             </div>
             <div class="row ov-indent" data-parent="jarvis_enabled">
               <div class="lbl">

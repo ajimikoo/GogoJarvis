@@ -146,8 +146,41 @@ pub fn model_status(app: AppHandle) -> Vec<models::ModelStatus> {
 
 #[tauri::command]
 pub async fn download_model(app: AppHandle, key: String) -> Result<(), String> {
+    models::clear_cancel();
+    models::set_download_source(crate::overlay::DownloadSource::Settings);
     models::download(app.clone(), key).await?;
     app.state::<Ear>().restart();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn download_state() -> Option<crate::overlay::DownloadNotice> {
+    crate::overlay::current_download()
+}
+
+#[tauri::command]
+pub fn cancel_download() {
+    models::request_cancel();
+}
+
+#[tauri::command]
+pub async fn retry_download(app: AppHandle) -> Result<(), String> {
+    models::clear_cancel();
+    let current = crate::overlay::current_download();
+    if current
+        .as_ref()
+        .is_some_and(|d| d.source == crate::overlay::DownloadSource::Setup)
+    {
+        crate::setup::start(&app);
+        return Ok(());
+    }
+    if let Some(key) = current.map(|d| d.key).or_else(models::last_download_key) {
+        models::set_download_source(crate::overlay::DownloadSource::Settings);
+        models::download(app.clone(), key).await?;
+        app.state::<Ear>().restart();
+    } else {
+        crate::setup::start(&app);
+    }
     Ok(())
 }
 

@@ -115,6 +115,7 @@ button, input, select { font: inherit; color: inherit; }
 
 .btn { height: 32px; padding: 0 14px; border-radius: var(--r-el); border: 0; cursor: pointer; font-weight: 500; flex: none; transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), filter var(--fast) var(--ease), transform 80ms var(--ease); }
 .btn.sm { height: 28px; padding: 0 12px; font-size: 12.5px; }
+.btn-row { display: flex; gap: 6px; flex: none; }
 .btn:hover:not(:disabled) { background: var(--hover); }
 .btn:active:not(:disabled) { transform: scale(0.98); }
 .btn.primary { background: var(--accent); color: var(--on-accent); }

@@ -76,12 +76,52 @@ pub struct AlarmRinging {
     pub total: u8,
 }
 
-/// Progress unduhan aktif (model AI, suara Piper, atau pembaruan) untuk ring progres pulau.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadPhase {
+    Downloading,
+    Verifying,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadFailureKind {
+    Offline,
+    DiskFull,
+    Checksum,
+    Cancelled,
+    Interrupted,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadSource {
+    Setup,
+    Settings,
+}
+
+/// Progress unduhan aktif/gagal (model suara atau Piper) untuk bubble pulau, Hub, Settings, dan tray.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DownloadNotice {
     pub key: String,
     pub label: String,
+    pub phase: DownloadPhase,
+    pub downloaded: u64,
+    pub total: Option<u64>,
     pub percent: Option<u8>,
+    pub error_kind: Option<DownloadFailureKind>,
+    pub error: Option<String>,
+    pub source: DownloadSource,
+}
+
+/// Ajakan satu kali di pulau setelah model suara pertama kali siap (§5.7 G).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceInvite {
+    pub mic_muted: bool,
+    pub until: Instant,
 }
 
 /// Pengingat jadwal kalender iCal yang akan berlangsung dalam waktu dekat.
@@ -470,6 +510,8 @@ pub struct Model {
     pub update: Option<UpdateNotice>,
     /// Sapaan singkat maskot saat aplikasi dibuka, tampil sampai `until`.
     pub greeting: Option<Greeting>,
+    /// Ajakan satu kali di pulau setelah unduhan model suara pertama kali siap (§5.7 G).
+    pub voice_invite: Option<VoiceInvite>,
     /// Setelan Dynamic Island: fps, ekspresivitas, bentuk, fisika, dan monitor target.
     pub mascot_fps: u8,
     pub mascot_expressive: bool,
@@ -510,6 +552,7 @@ impl Default for Model {
             timer: None,
             update: None,
             greeting: None,
+            voice_invite: None,
             mascot_fps: 60,
             mascot_expressive: false,
             style: IslandStyle::default(),
@@ -723,6 +766,22 @@ pub fn set_download(notice: Option<DownloadNotice>) {
     let same = model().lock().unwrap().download == notice;
     if !same {
         update(|m| m.download = notice);
+    }
+}
+
+pub fn current_download() -> Option<DownloadNotice> {
+    model().lock().unwrap().download.clone()
+}
+
+pub fn show_voice_invite(mic_muted: bool) {
+    let until = Instant::now() + Duration::from_secs(6);
+    update(|m| m.voice_invite = Some(VoiceInvite { mic_muted, until }));
+}
+
+pub fn dismiss_voice_invite() {
+    let has = model().lock().unwrap().voice_invite.is_some();
+    if has {
+        update(|m| m.voice_invite = None);
     }
 }
 

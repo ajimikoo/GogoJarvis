@@ -19,6 +19,7 @@ let voiceStatus = { windows_voice: null, engine: null };
 let activeTab = "overview";
 let searchQuery = "";
 let micMuted = true;
+let downloadState = null;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -491,9 +492,63 @@ function render(s) {
   renderCommands();
   renderAi(true);
   renderVoice();
+  renderDownloadState();
   renderSidebarStatus();
   syncAllSelects();
   applyLayout();
+}
+
+function renderDownloadState() {
+  const row = $("ov_model_row");
+  if (!row) return;
+  const st = downloadState;
+  if (!st || st.phase === "ready") {
+    row.hidden = true;
+    return;
+  }
+  row.hidden = false;
+  const desc = $("mdl_desc");
+  const prog = $("mdl_prog");
+  const bar = $("mdl_bar");
+  const cancelBtn = $("mdl_cancel");
+  const retryBtn = $("mdl_retry");
+  if (st.phase === "verifying") {
+    desc.textContent = tx("dl_verify");
+    prog.hidden = false;
+    bar.style.width = "100%";
+    cancelBtn.hidden = true;
+    retryBtn.hidden = true;
+  } else if (st.phase === "failed") {
+    const errKey =
+      st.error_kind === "offline"
+        ? "dl_err_offline_l"
+        : st.error_kind === "disk_full"
+          ? "dl_err_disk_l"
+          : st.error_kind === "checksum"
+            ? "dl_err_checksum_l"
+            : st.error_kind === "cancelled"
+              ? "dl_err_cancelled_l"
+              : null;
+    desc.textContent = errKey ? tx(errKey) : st.error || tx("dl_hub_err_t");
+    prog.hidden = true;
+    bar.style.width = "0%";
+    cancelBtn.hidden = true;
+    retryBtn.hidden = false;
+    const retryKey =
+      st.error_kind === "offline" || st.error_kind === "cancelled"
+        ? "dl_resume"
+        : st.error_kind === "checksum"
+          ? "dl_again"
+          : "dl_retry";
+    retryBtn.textContent = tx(retryKey);
+  } else {
+    const pct = st.percent ?? 0;
+    desc.textContent = tx("mdl_progress", { p: pct });
+    prog.hidden = false;
+    bar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+    cancelBtn.hidden = false;
+    retryBtn.hidden = true;
+  }
 }
 
 function currentAiProvider() {
@@ -1101,6 +1156,19 @@ document.querySelectorAll("[data-try-chip]").forEach((btn) =>
 for (const id of ["btn_enable_island_1", "btn_enable_island_2"]) {
   $(id).addEventListener("click", () => save({ island_enabled: true }));
 }
+$("btn_try_voice").addEventListener("click", () => {
+  if (!settings?.jarvis_enabled) {
+    toast(tx("js_turn_on_jarvis_first"), true);
+    return;
+  }
+  invoke("talk_now").catch((err) => toast(String(err), true));
+});
+$("mdl_cancel").addEventListener("click", () => {
+  invoke("cancel_download").catch((err) => toast(String(err), true));
+});
+$("mdl_retry").addEventListener("click", () => {
+  invoke("retry_download").catch((err) => toast(String(err), true));
+});
 
 for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_media", "island_lyrics", "island_volume_hud", "island_hardware_hud", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
@@ -1381,6 +1449,10 @@ listen("assistant://mute", (e) => {
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   renderSidebarStatus();
 });
+listen("download://state", (e) => {
+  downloadState = e.payload ?? null;
+  renderDownloadState();
+});
 listen("settings://changed", (e) => {
   if (e.payload && typeof e.payload === "object") {
     settings =
@@ -1402,10 +1474,11 @@ listen("settings://changed", (e) => {
   const info = await invoke("build_info");
   gpuBuild = info.gpu_build;
   appVersion = info.version;
-  [settings, aiProviders, micMuted] = await Promise.all([
+  [settings, aiProviders, micMuted, downloadState] = await Promise.all([
     invoke("get_settings"),
     invoke("ai_providers"),
     invoke("get_mic_muted"),
+    invoke("download_state"),
   ]);
   i18n.setLanguage(settings.ui_language);
   i18n.apply(document);

@@ -117,6 +117,8 @@ pub fn start(app: &AppHandle) {
         return;
     }
     let app = app.clone();
+    models::clear_cancel();
+    models::set_download_source(crate::overlay::DownloadSource::Setup);
     tauri::async_runtime::spawn(async move {
         let mut queue = items;
         let mut p = Progress {
@@ -127,7 +129,9 @@ pub fn start(app: &AppHandle) {
         let mut next = 0;
         loop {
             while next < queue.len() {
-                if !app.state::<SettingsStore>().get().jarvis_enabled {
+                if !app.state::<SettingsStore>().get().jarvis_enabled
+                    || models::is_cancel_requested()
+                {
                     break;
                 }
                 let item = queue[next].clone();
@@ -138,15 +142,18 @@ pub fn start(app: &AppHandle) {
                 let _ = app.emit(EVENT, &p);
                 if let Err(e) = models::download(app.clone(), item.key.clone()).await {
                     log::warn!("persiapan {}: {e}", item.key);
-                    if !item.optional {
+                    if !item.optional || models::is_cancel_requested() {
                         p.errors.push(format!("{}: {e}", item.label));
+                    }
+                    if models::is_cancel_requested() {
+                        break;
                     }
                 }
             }
             // Setelan bisa berubah selama unduhan (mis. ganti bahasa memindah suara balasan).
             // Model wajib yang baru dibutuhkan ikut diunduh sebelum persiapan dinyatakan selesai.
             let current = app.state::<SettingsStore>().get();
-            if !current.jarvis_enabled {
+            if !current.jarvis_enabled || models::is_cancel_requested() {
                 break;
             }
             let extra: Vec<Item> = missing(&app, &current)
@@ -163,9 +170,38 @@ pub fn start(app: &AppHandle) {
         p.running = false;
         p.done = true;
         let _ = app.emit(EVENT, &p);
+        if p.errors.is_empty() && !models::is_cancel_requested() {
+            let _ = app.emit(
+                models::DOWNLOAD_STATE_EVENT,
+                &Option::<crate::overlay::DownloadNotice>::None,
+            );
+            crate::overlay::set_download(None);
+            maybe_show_voice_invite(&app);
+        }
+        crate::tray::reflect_download(&app);
         app.state::<Ear>().restart();
         crate::voice::warm_up(&app);
     });
+}
+
+fn maybe_show_voice_invite(app: &AppHandle) {
+    let s = app.state::<SettingsStore>().get();
+    if !s.jarvis_enabled || !s.island_enabled {
+        return;
+    }
+    let Some(dir) = app.path().app_local_data_dir().ok() else {
+        return;
+    };
+    let marker = dir.join("models").join(".voice_invited");
+    if marker.exists() {
+        return;
+    }
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, b"1");
+    let muted = app.state::<crate::assistant::Assistant>().is_muted();
+    crate::overlay::show_voice_invite(muted);
 }
 
 /// Saat Jarvis mulai, unduh model yang belum ada (pertama kali jalan, atau setelah pembaruan).
