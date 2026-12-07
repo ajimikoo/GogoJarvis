@@ -438,7 +438,13 @@ fn format_tooltip_with_download(
             return crate::i18n::fill(&s.ui_language, "dl_tray_tip", "{p}", &pct);
         }
     }
-    format_tooltip_with_jarvis(&s.ui_language, s.jarvis_enabled, muted, active, update_version)
+    format_tooltip_with_jarvis(
+        &s.ui_language,
+        s.jarvis_enabled,
+        muted,
+        active,
+        update_version,
+    )
 }
 
 /// Perbarui tooltip tray saat status unduhan berubah (terutama saat Dynamic Island mati).

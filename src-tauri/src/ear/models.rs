@@ -516,7 +516,12 @@ async fn fetch(
         match fetch_once(from, &spec, &part, expected.map(|(b, _)| b), &emit).await {
             Ok(downloaded) => {
                 if let Some((expected_size, expected_sha)) = expected {
-                    emit(downloaded, Some(expected_size), DownloadPhase::Verifying, None);
+                    emit(
+                        downloaded,
+                        Some(expected_size),
+                        DownloadPhase::Verifying,
+                        None,
+                    );
                     if downloaded != expected_size {
                         break Err(Fetch::new(
                             DownloadFailureKind::Checksum,
@@ -585,13 +590,19 @@ async fn fetch(
             DownloadFailureKind::Interrupted => {
                 crate::i18n::fill(&language, "download_interrupted", "{detail}", &e.message)
             }
-            DownloadFailureKind::Cancelled => crate::i18n::text(&language, "dl_err_cancelled").into(),
+            DownloadFailureKind::Cancelled => {
+                crate::i18n::text(&language, "dl_err_cancelled").into()
+            }
             _ => e.message,
         };
         let message = e.message.clone();
         let err_kind = e.kind;
         emit(
-            if err_kind == DownloadFailureKind::Checksum { 0 } else { retained },
+            if err_kind == DownloadFailureKind::Checksum {
+                0
+            } else {
+                retained
+            },
             expected.map(|(size, _)| size),
             DownloadPhase::Failed,
             Some(e),
@@ -615,13 +626,18 @@ fn schedule_offline_retry(app: AppHandle, key: String, source: DownloadSource) {
             }
             let notice = crate::overlay::current_download();
             let still_offline = notice.as_ref().is_some_and(|n| {
-                n.phase == DownloadPhase::Failed && n.error_kind == Some(DownloadFailureKind::Offline)
+                n.phase == DownloadPhase::Failed
+                    && n.error_kind == Some(DownloadFailureKind::Offline)
             });
             if !still_offline {
                 break;
             }
             if source == DownloadSource::Setup {
-                if !app.state::<crate::settings::SettingsStore>().get().jarvis_enabled {
+                if !app
+                    .state::<crate::settings::SettingsStore>()
+                    .get()
+                    .jarvis_enabled
+                {
                     break;
                 }
                 if !crate::setup::is_running(&app) {

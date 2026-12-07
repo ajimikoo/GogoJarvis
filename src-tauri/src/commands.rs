@@ -174,10 +174,7 @@ pub async fn retry_download(app: AppHandle) -> Result<(), String> {
         crate::setup::start(&app);
         return Ok(());
     }
-    if let Some(key) = current
-        .map(|d| d.key)
-        .or_else(models::last_download_key)
-    {
+    if let Some(key) = current.map(|d| d.key).or_else(models::last_download_key) {
         models::set_download_source(crate::overlay::DownloadSource::Settings);
         models::download(app.clone(), key).await?;
         app.state::<Ear>().restart();

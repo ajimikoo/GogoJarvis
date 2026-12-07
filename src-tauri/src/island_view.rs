@@ -69,11 +69,10 @@ use crate::island_anim::{
     lyric_curve, mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width,
     mini_width_for, mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius,
     shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect, split_left,
-    split_secondary, target_y, update_line_width, wave, window_region_bounds_px,
-    MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, SplitSide, UiHints, WindowMode,
-    BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH, DROP_WIDTH,
-    HUB_WIDTH, HUD_WIDTH, ISLAND_EAR,
-    ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH,
+    split_secondary, target_y, update_line_width, wave, window_region_bounds_px, MiniRightLayout,
+    Mode, PxRect, Smooth, SplitSecondary, SplitSide, UiHints, WindowMode, BT_HUD_WIDTH,
+    CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH,
+    ISLAND_EAR, ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH,
     MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH,
     POMODORO_EXPANDED_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
 };
@@ -2709,9 +2708,12 @@ impl View {
             || self.place.moving(now)
             || !self.outgoing.is_empty()
             || lyric_ease(self.lyric_anim_started, now) < 1.0;
-        let verifying = self.scene.model.download.as_ref().is_some_and(|d| {
-            d.phase == crate::overlay::DownloadPhase::Verifying
-        });
+        let verifying = self
+            .scene
+            .model
+            .download
+            .as_ref()
+            .is_some_and(|d| d.phase == crate::overlay::DownloadPhase::Verifying);
         if busy
             || mode == Mode::Card
             || mode == Mode::Alarm
@@ -3875,7 +3877,8 @@ impl View {
         let shape = match g.shape.as_ref().filter(|shape| shape.size == size) {
             Some(shape) => shape.geometry.clone(),
             None => {
-                let geometry = p.island_shape(style, x0, x1, h, r, split_left_active, split_right_active)?;
+                let geometry =
+                    p.island_shape(style, x0, x1, h, r, split_left_active, split_right_active)?;
                 g.shape = Some(IslandShape {
                     size,
                     geometry: geometry.clone(),
@@ -3980,13 +3983,7 @@ impl View {
                 };
                 sp.fill_round([sb.left, sb.top, sb.right, sb.bottom], br, ISL, 1.0)?;
                 if style == IslandStyle::Capsule {
-                    sp.stroke_round(
-                        [sb.left, sb.top, sb.right, sb.bottom],
-                        br,
-                        WHITE,
-                        0.14,
-                        1.0,
-                    )?;
+                    sp.stroke_round([sb.left, sb.top, sb.right, sb.bottom], br, WHITE, 0.14, 1.0)?;
                 }
                 sp.split_bubble(sec, &self.scene.model, sb, frame.time)?;
             }
@@ -4392,18 +4389,40 @@ impl Gfx {
                             APPLE_BLUE,
                             if hovered { 0.85 } else { 1.0 },
                         )?;
-                        let bt = self.text_label(btn_lbl, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, btn_w - 8.0)?;
-                        p.draw_text(&bt, (rect.left + rect.right - bt.w) / 2.0, cy - bt.h / 2.0, WHITE, 1.0)?;
+                        let bt = self.text_label(
+                            btn_lbl,
+                            11.5,
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                            btn_w - 8.0,
+                        )?;
+                        p.draw_text(
+                            &bt,
+                            (rect.left + rect.right - bt.w) / 2.0,
+                            cy - bt.h / 2.0,
+                            WHITE,
+                            1.0,
+                        )?;
                         hit.rects.push((rect, HitAction::InviteUnmute));
                         right_edge = rect.left - 8.0;
                     }
-                    let key = if inv.mic_muted { "isl_invite_muted" } else { "isl_invite_ready" };
+                    let key = if inv.mic_muted {
+                        "isl_invite_muted"
+                    } else {
+                        "isl_invite_ready"
+                    };
                     let msg = crate::i18n::text(scene.model.language, key);
                     let tx = x0 + COMPACT_TEXT_X;
                     let lt = &scene
                         .text
                         .heard
-                        .get(&self.dw, msg, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, (right_edge - tx).max(1.0), false)?
+                        .get(
+                            &self.dw,
+                            msg,
+                            12.5,
+                            DWRITE_FONT_WEIGHT_MEDIUM,
+                            (right_edge - tx).max(1.0),
+                            false,
+                        )?
                         .text;
                     p.draw_text(lt, tx, cy - lt.h / 2.0, WHITE, 0.94)?;
                 }
@@ -7161,16 +7180,35 @@ impl Painter<'_> {
                             APPLE_BLUE,
                             if hovered { 0.85 } else { 1.0 },
                         )?;
-                        let bt = self.text(btn_lbl, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 76.0, false)?;
-                        self.draw_text(&bt, (rect.left + rect.right - bt.w) / 2.0, row_y - bt.h / 2.0, WHITE, 1.0)?;
+                        let bt =
+                            self.text(btn_lbl, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 76.0, false)?;
+                        self.draw_text(
+                            &bt,
+                            (rect.left + rect.right - bt.w) / 2.0,
+                            row_y - bt.h / 2.0,
+                            WHITE,
+                            1.0,
+                        )?;
                         hit.rects.push((rect, HitAction::DownloadRetry));
                     } else {
                         let bar_l = x0 + 18.0;
                         let bar_r = x1 - 18.0;
-                        let frac = dl.percent.map_or(0.15, |p| (f32::from(p.min(100)) / 100.0).max(0.05));
-                        self.fill_round([bar_l, row_y - 2.0, bar_r, row_y + 2.0], 2.0, WHITE, 0.14)?;
+                        let frac = dl
+                            .percent
+                            .map_or(0.15, |p| (f32::from(p.min(100)) / 100.0).max(0.05));
                         self.fill_round(
-                            [bar_l, row_y - 2.0, bar_l + (bar_r - bar_l) * frac, row_y + 2.0],
+                            [bar_l, row_y - 2.0, bar_r, row_y + 2.0],
+                            2.0,
+                            WHITE,
+                            0.14,
+                        )?;
+                        self.fill_round(
+                            [
+                                bar_l,
+                                row_y - 2.0,
+                                bar_l + (bar_r - bar_l) * frac,
+                                row_y + 2.0,
+                            ],
                             2.0,
                             APPLE_BLUE,
                             1.0,

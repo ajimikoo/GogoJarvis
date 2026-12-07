@@ -129,7 +129,9 @@ pub fn start(app: &AppHandle) {
         let mut next = 0;
         loop {
             while next < queue.len() {
-                if !app.state::<SettingsStore>().get().jarvis_enabled || models::is_cancel_requested() {
+                if !app.state::<SettingsStore>().get().jarvis_enabled
+                    || models::is_cancel_requested()
+                {
                     break;
                 }
                 let item = queue[next].clone();
@@ -169,7 +171,10 @@ pub fn start(app: &AppHandle) {
         p.done = true;
         let _ = app.emit(EVENT, &p);
         if p.errors.is_empty() && !models::is_cancel_requested() {
-            let _ = app.emit(models::DOWNLOAD_STATE_EVENT, &Option::<crate::overlay::DownloadNotice>::None);
+            let _ = app.emit(
+                models::DOWNLOAD_STATE_EVENT,
+                &Option::<crate::overlay::DownloadNotice>::None,
+            );
             crate::overlay::set_download(None);
             maybe_show_voice_invite(&app);
         }

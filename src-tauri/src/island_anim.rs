@@ -1309,11 +1309,23 @@ mod tests {
         );
         assert!(rl >= 0);
         assert!(rr <= ISLAND_WIN_WIDTH as i32);
-        let (_, _, split_r, _) =
-            split_bubble_bounds_px(SplitSide::Right, IslandStyle::Notch, MINI_LYRIC_MAX_WIDTH, 0.0, true, 1.0);
+        let (_, _, split_r, _) = split_bubble_bounds_px(
+            SplitSide::Right,
+            IslandStyle::Notch,
+            MINI_LYRIC_MAX_WIDTH,
+            0.0,
+            true,
+            1.0,
+        );
         assert!(split_r <= ISLAND_WIN_WIDTH as i32);
-        let (dl_l, _, dl_r, _) =
-            split_bubble_bounds_px(SplitSide::Left, IslandStyle::Notch, MINI_LYRIC_MAX_WIDTH, 0.0, false, 1.0);
+        let (dl_l, _, dl_r, _) = split_bubble_bounds_px(
+            SplitSide::Left,
+            IslandStyle::Notch,
+            MINI_LYRIC_MAX_WIDTH,
+            0.0,
+            false,
+            1.0,
+        );
         assert!(dl_l >= 0 && dl_r < (ISLAND_WIN_WIDTH / 2.0) as i32);
     }
 
