@@ -2,13 +2,46 @@
 //! Whisper (pengenalan suara), openWakeWord (deteksi prefix), Silero (deteksi suara),
 //! dan Piper (suara balasan).
 
+use crate::overlay::{DownloadFailureKind, DownloadNotice, DownloadPhase, DownloadSource};
 use futures_util::StreamExt;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
 pub const PROGRESS_EVENT: &str = "models://progress";
+pub const DOWNLOAD_STATE_EVENT: &str = "download://state";
+
+static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+static OFFLINE_RETRY_RUNNING: AtomicBool = AtomicBool::new(false);
+static ACTIVE_SOURCE: Mutex<DownloadSource> = Mutex::new(DownloadSource::Settings);
+static LAST_KEY: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn request_cancel() {
+    CANCEL_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+pub fn clear_cancel() {
+    CANCEL_REQUESTED.store(false, Ordering::SeqCst);
+}
+
+pub fn is_cancel_requested() -> bool {
+    CANCEL_REQUESTED.load(Ordering::SeqCst)
+}
+
+pub fn set_download_source(source: DownloadSource) {
+    *ACTIVE_SOURCE.lock().unwrap() = source;
+}
+
+pub fn current_download_source() -> DownloadSource {
+    *ACTIVE_SOURCE.lock().unwrap()
+}
+
+pub fn last_download_key() -> Option<String> {
+    LAST_KEY.lock().unwrap().clone()
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct ModelSpec {
@@ -434,7 +467,9 @@ async fn fetch(
         .ui_language;
     let target = target.to_path_buf();
     let part = target.with_extension("part");
-    let emit = |downloaded: u64, total: Option<u64>, done: bool, error: Option<Fetch>| {
+    *LAST_KEY.lock().unwrap() = Some(key.to_string());
+    clear_cancel();
+    let emit = |downloaded: u64, total: Option<u64>, phase: DownloadPhase, error: Option<Fetch>| {
         let failed = error.is_some();
         let _ = app.emit(
             PROGRESS_EVENT,
@@ -442,27 +477,34 @@ async fn fetch(
                 key: spec.key.into(),
                 downloaded,
                 total,
-                done,
+                done: phase == DownloadPhase::Ready || failed,
                 error: error.as_ref().map(|e| e.message.clone()),
                 error_kind: error.as_ref().map(|e| e.kind),
                 can_resume: error.as_ref().is_some_and(Fetch::can_resume),
             },
         );
-        let island_on = app
-            .try_state::<crate::settings::SettingsStore>()
-            .is_some_and(|st| st.get().island_enabled);
-        if done || failed || !island_on {
-            crate::overlay::set_download(None);
+        let source = current_download_source();
+        let percent = total
+            .filter(|&t| t > 0)
+            .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
+        let notice = if phase == DownloadPhase::Ready && source == DownloadSource::Settings {
+            None
         } else {
-            let percent = total
-                .filter(|&t| t > 0)
-                .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
-            crate::overlay::set_download(Some(crate::overlay::DownloadNotice {
+            Some(DownloadNotice {
                 key: spec.key.into(),
                 label: spec.file.into(),
+                phase,
+                downloaded,
+                total,
                 percent,
-            }));
-        }
+                error_kind: error.as_ref().map(|e| e.kind),
+                error: error.as_ref().map(|e| e.message.clone()),
+                source,
+            })
+        };
+        let _ = app.emit(DOWNLOAD_STATE_EVENT, &notice);
+        crate::overlay::set_download(notice);
+        crate::tray::reflect_download(app);
     };
 
     let is_sidecar_json = target.extension().is_some_and(|e| e == "json");
@@ -474,9 +516,10 @@ async fn fetch(
         match fetch_once(from, &spec, &part, expected.map(|(b, _)| b), &emit).await {
             Ok(downloaded) => {
                 if let Some((expected_size, expected_sha)) = expected {
+                    emit(downloaded, Some(expected_size), DownloadPhase::Verifying, None);
                     if downloaded != expected_size {
                         break Err(Fetch::new(
-                            DownloadErrorKind::Checksum,
+                            DownloadFailureKind::Checksum,
                             crate::i18n::trf(
                                 "dl_size_mismatch",
                                 &[
@@ -496,7 +539,7 @@ async fn fetch(
                         Ok(actual_sha) if actual_sha == expected_sha => {}
                         Ok(_) => {
                             break Err(Fetch::new(
-                                DownloadErrorKind::Checksum,
+                                DownloadFailureKind::Checksum,
                                 crate::i18n::trf("dl_checksum_mismatch", &[("file", spec.file)]),
                             ));
                         }
@@ -511,10 +554,10 @@ async fn fetch(
                 if let Err(e) = tokio::fs::rename(&part, &target).await {
                     break Err(Fetch::io(e));
                 }
-                emit(downloaded, Some(downloaded), true, None);
+                emit(downloaded, Some(downloaded), DownloadPhase::Ready, None);
                 break Ok(());
             }
-            Err(e) if e.retry_automatically() && attempt < ATTEMPTS => {
+            Err(e) if e.retry_automatically() && attempt < ATTEMPTS && !is_cancel_requested() => {
                 log::warn!(
                     "unduh {key}: {}; mencoba lagi ({attempt}/{ATTEMPTS})",
                     e.message
@@ -533,35 +576,71 @@ async fn fetch(
         }
         let retained = std::fs::metadata(&part).map_or(0, |m| m.len());
         e.message = match e.kind {
-            DownloadErrorKind::Offline => {
+            DownloadFailureKind::Offline => {
                 crate::i18n::fill(&language, "download_offline", "{detail}", &e.message)
             }
-            DownloadErrorKind::DiskFull => {
+            DownloadFailureKind::DiskFull => {
                 crate::i18n::fill(&language, "download_io", "{detail}", &e.message)
             }
-            DownloadErrorKind::Interrupted => {
+            DownloadFailureKind::Interrupted => {
                 crate::i18n::fill(&language, "download_interrupted", "{detail}", &e.message)
             }
+            DownloadFailureKind::Cancelled => crate::i18n::text(&language, "dl_err_cancelled").into(),
             _ => e.message,
         };
         let message = e.message.clone();
-        emit(retained, expected.map(|(size, _)| size), true, Some(e));
+        let err_kind = e.kind;
+        emit(
+            if err_kind == DownloadFailureKind::Checksum { 0 } else { retained },
+            expected.map(|(size, _)| size),
+            DownloadPhase::Failed,
+            Some(e),
+        );
+        if err_kind == DownloadFailureKind::Offline {
+            schedule_offline_retry(app.clone(), key.to_string(), current_download_source());
+        }
         message
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum DownloadErrorKind {
-    Offline,
-    DiskFull,
-    Checksum,
-    Interrupted,
-    Other,
+fn schedule_offline_retry(app: AppHandle, key: String, source: DownloadSource) {
+    if OFFLINE_RETRY_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..24 {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            if is_cancel_requested() {
+                break;
+            }
+            let notice = crate::overlay::current_download();
+            let still_offline = notice.as_ref().is_some_and(|n| {
+                n.phase == DownloadPhase::Failed && n.error_kind == Some(DownloadFailureKind::Offline)
+            });
+            if !still_offline {
+                break;
+            }
+            if source == DownloadSource::Setup {
+                if !app.state::<crate::settings::SettingsStore>().get().jarvis_enabled {
+                    break;
+                }
+                if !crate::setup::is_running(&app) {
+                    crate::setup::start(&app);
+                    break;
+                }
+            } else {
+                let res = download(app.clone(), key.clone()).await;
+                if res.is_ok() {
+                    break;
+                }
+            }
+        }
+        OFFLINE_RETRY_RUNNING.store(false, Ordering::SeqCst);
+    });
 }
 
 struct Fetch {
-    kind: DownloadErrorKind,
+    kind: DownloadFailureKind,
     message: String,
 }
 
@@ -577,31 +656,35 @@ fn is_disk_full(error: &std::io::Error) -> bool {
 }
 
 impl Fetch {
-    fn new(kind: DownloadErrorKind, message: String) -> Self {
+    fn new(kind: DownloadFailureKind, message: String) -> Self {
         Self { kind, message }
     }
     fn fatal(message: String) -> Self {
-        Self::new(DownloadErrorKind::Other, message)
+        Self::new(DownloadFailureKind::Other, message)
     }
     fn retry(message: String) -> Self {
-        Self::new(DownloadErrorKind::Interrupted, message)
+        Self::new(DownloadFailureKind::Interrupted, message)
     }
     fn io(error: std::io::Error) -> Self {
         let kind = if is_disk_full(&error) {
-            DownloadErrorKind::DiskFull
+            DownloadFailureKind::DiskFull
         } else {
-            DownloadErrorKind::Other
+            DownloadFailureKind::Other
         };
         Self::new(kind, error.to_string())
     }
     fn retry_automatically(&self) -> bool {
         matches!(
             self.kind,
-            DownloadErrorKind::Offline | DownloadErrorKind::Interrupted
+            DownloadFailureKind::Offline | DownloadFailureKind::Interrupted
         )
     }
     fn can_resume(&self) -> bool {
-        self.retry_automatically() || self.kind == DownloadErrorKind::DiskFull
+        self.retry_automatically()
+            || matches!(
+                self.kind,
+                DownloadFailureKind::DiskFull | DownloadFailureKind::Cancelled
+            )
     }
 }
 
@@ -610,8 +693,14 @@ async fn fetch_once(
     spec: &ModelSpec,
     part: &std::path::Path,
     expected_len: Option<u64>,
-    emit: &impl Fn(u64, Option<u64>, bool, Option<Fetch>),
+    emit: &impl Fn(u64, Option<u64>, DownloadPhase, Option<Fetch>),
 ) -> Result<u64, Fetch> {
+    if is_cancel_requested() {
+        return Err(Fetch::new(
+            DownloadFailureKind::Cancelled,
+            crate::i18n::tr("dl_err_cancelled"),
+        ));
+    }
     use std::time::{Duration, Instant};
     if let Some(dir) = part.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(Fetch::io)?;
@@ -636,7 +725,7 @@ async fn fetch_once(
     }
     let resp = req.send().await.map_err(|e| {
         if e.is_connect() {
-            Fetch::new(DownloadErrorKind::Offline, e.to_string())
+            Fetch::new(DownloadFailureKind::Offline, e.to_string())
         } else {
             Fetch::retry(crate::i18n::trf("dl_failed", &[("detail", &e.to_string())]))
         }
@@ -678,14 +767,21 @@ async fn fetch_once(
     let mut stream = resp.bytes_stream();
     let mut downloaded = start;
     let mut last_emit = Instant::now();
-    emit(downloaded, total, false, None);
+    emit(downloaded, total, DownloadPhase::Downloading, None);
     while let Some(chunk) = stream.next().await {
+        if is_cancel_requested() {
+            let _ = file.flush().await;
+            return Err(Fetch::new(
+                DownloadFailureKind::Cancelled,
+                crate::i18n::tr("dl_err_cancelled"),
+            ));
+        }
         let chunk = chunk.map_err(|e| Fetch::retry(e.to_string()))?;
         file.write_all(&chunk).await.map_err(Fetch::io)?;
         downloaded += chunk.len() as u64;
         if last_emit.elapsed() >= Duration::from_millis(200) {
             last_emit = Instant::now();
-            emit(downloaded, total, false, None);
+            emit(downloaded, total, DownloadPhase::Downloading, None);
         }
     }
     file.flush().await.map_err(Fetch::io)?;

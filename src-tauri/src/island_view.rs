@@ -68,10 +68,11 @@ use crate::island_anim::{
     frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
     lyric_curve, mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width,
     mini_width_for, mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius,
-    shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect, split_secondary, target_y,
-    update_line_width, wave, window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth,
-    SplitSecondary, UiHints, WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT,
-    COLLAPSED_LINE_WIDTH, DOWNLOAD_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR,
+    shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect, split_left,
+    split_secondary, target_y, update_line_width, wave, window_region_bounds_px,
+    MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, SplitSide, UiHints, WindowMode,
+    BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH, DROP_WIDTH,
+    HUB_WIDTH, HUD_WIDTH, ISLAND_EAR,
     ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH,
     MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH,
     POMODORO_EXPANDED_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
@@ -707,7 +708,7 @@ struct Gfx {
 }
 
 struct IslandShape {
-    size: (IslandStyle, f32, f32, f32, bool),
+    size: (IslandStyle, f32, f32, f32, bool, bool),
     geometry: ID2D1PathGeometry,
 }
 
@@ -884,6 +885,7 @@ struct View {
     frame_anchor: Option<Instant>,
     region_pixels: Option<(i32, i32, i32, i32)>,
     region_split_pixels: Option<(i32, i32, i32, i32)>,
+    region_split_left_pixels: Option<(i32, i32, i32, i32)>,
     idle_since: Instant,
     gaze: [Smooth; 2],
     /// Maskot Gogo (Gogo-Sprout): satu objek untuk semua mode (pose + letak yang meluncur).
@@ -1078,6 +1080,8 @@ enum HitAction {
     NotifyClose,
     UpdateInstall,
     UpdateLater,
+    DownloadRetry,
+    InviteUnmute,
 }
 
 #[derive(Default)]
@@ -1196,6 +1200,7 @@ fn run() -> Result<()> {
             frame_anchor: None,
             region_pixels: None,
             region_split_pixels: None,
+            region_split_left_pixels: None,
             idle_since: now,
             gaze: [Smooth::new(0.0); 2],
             mascot: Animator::new(now),
@@ -2099,7 +2104,7 @@ impl View {
                     alpha: 1.0,
                 }
             }
-            Mode::Compact | Mode::Greet => Place {
+            Mode::Compact | Mode::Greet | Mode::VoiceInvite => Place {
                 dx: 24.0,
                 cy: MINI_HEIGHT / 2.0,
                 size: 28.0,
@@ -2139,7 +2144,7 @@ impl View {
                 _ if expressive && mascot::is_apology(&a.reply) => Mood::Oops,
                 _ => Mood::Speak,
             },
-            Mode::Greet | Mode::Hub => Mood::Idle,
+            Mode::Greet | Mode::VoiceInvite | Mode::Hub => Mood::Idle,
             _ => self.resting_mood(),
         };
         let fresh = !matches!(was, Mode::Compact | Mode::Card | Mode::Greet);
@@ -2518,7 +2523,15 @@ impl View {
                 }
             }
             Mode::Calendar => self.target_size(CALENDAR_WIDTH, MINI_HEIGHT, 18.0),
-            Mode::Download => self.target_size(DOWNLOAD_WIDTH, 38.0, 19.0),
+            Mode::VoiceInvite => {
+                let muted = self
+                    .scene
+                    .model
+                    .voice_invite
+                    .as_ref()
+                    .is_some_and(|v| v.mic_muted);
+                self.target_size(if muted { 272.0 } else { 230.0 }, MINI_HEIGHT, 18.0)
+            }
             Mode::HudPeek => {
                 let is_bt = self
                     .scene
@@ -2696,10 +2709,13 @@ impl View {
             || self.place.moving(now)
             || !self.outgoing.is_empty()
             || lyric_ease(self.lyric_anim_started, now) < 1.0;
+        let verifying = self.scene.model.download.as_ref().is_some_and(|d| {
+            d.phase == crate::overlay::DownloadPhase::Verifying
+        });
         if busy
             || mode == Mode::Card
             || mode == Mode::Alarm
-            || mode == Mode::Download
+            || verifying
             || media_playing
             || (mascot_next > 0 && mascot_next <= frame_ms)
         {
@@ -3004,6 +3020,13 @@ impl View {
             .flatten()
     }
 
+    fn active_split_left(&self) -> Option<SplitSecondary> {
+        if self.line_hover || self.hover || self.hub_pinned {
+            return None;
+        }
+        split_left(&self.scene.model, self.scene.mode, self.window_mode)
+    }
+
     /// Potong region jendela seukuran pulau (+ gelembung Split bila aktif): di luar itu klik
     /// tembus ke jendela di bawahnya.
     fn region(&mut self) {
@@ -3014,6 +3037,7 @@ impl View {
                 && self.scene.model.privacy.visible_cam()
                 && self.scene.model.privacy.visible_mic();
             split_bubble_bounds_px(
+                SplitSide::Right,
                 self.scene.model.style,
                 self.w.value,
                 self.y.value,
@@ -3021,14 +3045,27 @@ impl View {
                 self.scale(),
             )
         });
-        if self.region_pixels == Some(bounds) && self.region_split_pixels == split_bounds {
+        let split_left_bounds = self.active_split_left().map(|_| {
+            split_bubble_bounds_px(
+                SplitSide::Left,
+                self.scene.model.style,
+                self.w.value,
+                self.y.value,
+                false,
+                self.scale(),
+            )
+        });
+        if self.region_pixels == Some(bounds)
+            && self.region_split_pixels == split_bounds
+            && self.region_split_left_pixels == split_left_bounds
+        {
             return;
         }
         // SAFETY: Windows mengambil alih region hanya jika SetWindowRgn sukses.
         unsafe {
             let rgn = CreateRectRgn(bounds.0, bounds.1, bounds.2, bounds.3);
             if !rgn.is_invalid() {
-                if let Some(sb) = split_bounds {
+                for sb in [split_bounds, split_left_bounds].into_iter().flatten() {
                     let bubble = CreateRectRgn(sb.0, sb.1, sb.2, sb.3);
                     if !bubble.is_invalid() {
                         let _ = CombineRgn(Some(rgn), Some(rgn), Some(bubble), RGN_OR);
@@ -3038,6 +3075,7 @@ impl View {
                 if SetWindowRgn(self.hwnd, Some(rgn), false) != 0 {
                     self.region_pixels = Some(bounds);
                     self.region_split_pixels = split_bounds;
+                    self.region_split_left_pixels = split_left_bounds;
                     if self.line_hover && !self.tracking {
                         self.sync_cursor_watch();
                     }
@@ -3457,6 +3495,20 @@ impl View {
                 overlay::dismiss_privacy();
                 self.on_model();
             }
+            HitAction::DownloadRetry => {
+                if let Some(app) = APP.get().cloned() {
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::commands::retry_download(app).await;
+                    });
+                }
+            }
+            HitAction::InviteUnmute => {
+                if let Some(app) = APP.get() {
+                    let muted = crate::assistant::set_muted(app, false).unwrap_or(false);
+                    overlay::show_voice_invite(muted);
+                    self.on_model();
+                }
+            }
             HitAction::OutputCycle => {
                 let _ = crate::audio_out::cycle_output();
                 self.output_devices = crate::audio_out::list_render_devices();
@@ -3696,6 +3748,7 @@ impl View {
         self.gfx = None;
         self.region_pixels = None;
         self.region_split_pixels = None;
+        self.region_split_left_pixels = None;
         self.scene.text = AssistantLayouts::default();
         for previous in &mut self.outgoing {
             previous.scene.text = AssistantLayouts::default();
@@ -3801,7 +3854,9 @@ impl View {
 
     fn draw_inner(&mut self, frame: SceneFrame) -> Result<Option<f32>> {
         let split = self.active_split();
-        let split_active = split.is_some();
+        let split_left_sec = self.active_split_left();
+        let split_right_active = split.is_some();
+        let split_left_active = split_left_sec.is_some();
         let g = self.gfx.as_mut().ok_or_else(Error::empty)?;
         let dc = g.dc.clone();
         let p = Painter {
@@ -3816,11 +3871,11 @@ impl View {
         let (pose, place) = (self.pose, self.place_now);
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
-        let size = (style, w, h, r, split_active);
+        let size = (style, w, h, r, split_left_active, split_right_active);
         let shape = match g.shape.as_ref().filter(|shape| shape.size == size) {
             Some(shape) => shape.geometry.clone(),
             None => {
-                let geometry = p.island_shape(style, x0, x1, h, r, split_active)?;
+                let geometry = p.island_shape(style, x0, x1, h, r, split_left_active, split_right_active)?;
                 g.shape = Some(IslandShape {
                     size,
                     geometry: geometry.clone(),
@@ -3913,12 +3968,34 @@ impl View {
             }
         }
         if draw.is_ok() && solid > 0.1 {
+            if let Some(sec) = split_left_sec {
+                let sb = split_bubble_dip_rect(SplitSide::Left, style, w, 0.0, false);
+                let br = (sb.bottom - sb.top) / 2.0;
+                let sp = Painter {
+                    dc: &dc,
+                    dw: &g.dw,
+                    cover: None,
+                    icon: None,
+                    opacity: self.opacity.value * solid,
+                };
+                sp.fill_round([sb.left, sb.top, sb.right, sb.bottom], br, ISL, 1.0)?;
+                if style == IslandStyle::Capsule {
+                    sp.stroke_round(
+                        [sb.left, sb.top, sb.right, sb.bottom],
+                        br,
+                        WHITE,
+                        0.14,
+                        1.0,
+                    )?;
+                }
+                sp.split_bubble(sec, &self.scene.model, sb, frame.time)?;
+            }
             if let Some(sec) = split {
                 let both_priv = sec == SplitSecondary::Privacy
                     && self.scene.model.privacy_enabled
                     && self.scene.model.privacy.visible_cam()
                     && self.scene.model.privacy.visible_mic();
-                let sb = split_bubble_dip_rect(style, w, 0.0, both_priv);
+                let sb = split_bubble_dip_rect(SplitSide::Right, style, w, 0.0, both_priv);
                 let br = (sb.bottom - sb.top) / 2.0;
                 let sp = Painter {
                     dc: &dc,
@@ -4293,9 +4370,42 @@ impl Gfx {
                     p.calendar(ev, frame.clock_now)?;
                 }
             }
-            Mode::Download => {
-                if let Some(dl) = scene.model.download.as_ref() {
-                    p.download(dl, t)?;
+            Mode::VoiceInvite => {
+                if let Some(inv) = scene.model.voice_invite.as_ref() {
+                    let x0 = (WIN_W - frame.width) / 2.0;
+                    let x1 = x0 + frame.width;
+                    let cy = MINI_HEIGHT / 2.0;
+                    let mut right_edge = x1 - 14.0;
+                    if inv.mic_muted {
+                        let btn_lbl = crate::i18n::text(scene.model.language, "isl_invite_btn");
+                        let btn_w = 72.0;
+                        let rect = D2D_RECT_F {
+                            left: right_edge - btn_w,
+                            top: cy - 11.0,
+                            right: right_edge,
+                            bottom: cy + 11.0,
+                        };
+                        let hovered = frame.hover_btn == Some(HitAction::InviteUnmute);
+                        p.fill_round(
+                            [rect.left, rect.top, rect.right, rect.bottom],
+                            11.0,
+                            APPLE_BLUE,
+                            if hovered { 0.85 } else { 1.0 },
+                        )?;
+                        let bt = self.text_label(btn_lbl, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, btn_w - 8.0)?;
+                        p.draw_text(&bt, (rect.left + rect.right - bt.w) / 2.0, cy - bt.h / 2.0, WHITE, 1.0)?;
+                        hit.rects.push((rect, HitAction::InviteUnmute));
+                        right_edge = rect.left - 8.0;
+                    }
+                    let key = if inv.mic_muted { "isl_invite_muted" } else { "isl_invite_ready" };
+                    let msg = crate::i18n::text(scene.model.language, key);
+                    let tx = x0 + COMPACT_TEXT_X;
+                    let lt = &scene
+                        .text
+                        .heard
+                        .get(&self.dw, msg, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, (right_edge - tx).max(1.0), false)?
+                        .text;
+                    p.draw_text(lt, tx, cy - lt.h / 2.0, WHITE, 0.94)?;
                 }
             }
             Mode::Shelf => {
@@ -4871,7 +4981,8 @@ impl Painter<'_> {
         x1: f32,
         h: f32,
         r: f32,
-        split_active: bool,
+        split_left_active: bool,
+        split_right_active: bool,
     ) -> Result<ID2D1PathGeometry> {
         let r = shape_corner_radius(style, h, r);
         if style == IslandStyle::Capsule {
@@ -4904,13 +5015,13 @@ impl Painter<'_> {
             unsafe {
                 s.BeginFigure(
                     Vector2 {
-                        X: x0 - ear,
+                        X: if split_left_active { x0 } else { x0 - ear },
                         Y: 0.0,
                     },
                     D2D1_FIGURE_BEGIN_FILLED,
                 )
             };
-            if split_active {
+            if split_right_active {
                 Self::line(s, x1, 0.0);
             } else {
                 Self::line(s, x1 + ear, 0.0);
@@ -4920,8 +5031,12 @@ impl Painter<'_> {
             Self::arc(s, x1 - r, h, r, CW);
             Self::line(s, x0 + r, h);
             Self::arc(s, x0, h - r, r, CW);
-            Self::line(s, x0, ear);
-            Self::arc(s, x0 - ear, 0.0, ear, CCW);
+            if split_left_active {
+                Self::line(s, x0, 0.0);
+            } else {
+                Self::line(s, x0, ear);
+                Self::arc(s, x0 - ear, 0.0, ear, CCW);
+            }
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
         })
@@ -6646,6 +6761,40 @@ impl Painter<'_> {
                     (false, false) => {}
                 }
             }
+            SplitSecondary::Download => {
+                if let Some(dl) = model.download.as_ref() {
+                    let radius = (bh - 14.0).max(5.5) / 2.0;
+                    match dl.phase {
+                        crate::overlay::DownloadPhase::Downloading => {
+                            let frac = dl
+                                .percent
+                                .map_or(0.18, |p| (f32::from(p.min(100)) / 100.0).max(0.08));
+                            self.ring_progress(cx, cy, radius, 2.2, frac, APPLE_BLUE, 1.0, 0.18)?;
+                        }
+                        crate::overlay::DownloadPhase::Verifying => {
+                            let pulse = 0.45 + 0.55 * (0.5 + 0.5 * (time * 4.0).sin());
+                            self.ring_progress(cx, cy, radius, 2.2, 1.0, APPLE_BLUE, pulse, 0.18)?;
+                        }
+                        crate::overlay::DownloadPhase::Ready => {
+                            self.ring_progress(cx, cy, radius, 2.2, 1.0, APPLE_GREEN, 1.0, 0.18)?;
+                        }
+                        crate::overlay::DownloadPhase::Failed => {
+                            let warn = matches!(
+                                dl.error_kind,
+                                Some(
+                                    crate::overlay::DownloadFailureKind::Offline
+                                        | crate::overlay::DownloadFailureKind::Cancelled
+                                )
+                            );
+                            let col = if warn { APPLE_AMBER } else { APPLE_RED };
+                            self.ring_progress(cx, cy, radius, 2.0, 1.0, col, 0.9, 0.2)?;
+                            let sym = if warn { "||" } else { "!" };
+                            let t = self.text(sym, 10.0, DWRITE_FONT_WEIGHT_BOLD, 16.0, false)?;
+                            self.draw_text(&t, cx - t.w / 2.0, cy - t.h / 2.0, col, 1.0)?;
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -6967,17 +7116,67 @@ impl Painter<'_> {
                     120.0,
                     false,
                 )?;
-                let st_txt = if !model.jarvis_enabled {
-                    "Nonaktif"
+                let st_txt = if let Some(dl) = model.download.as_ref() {
+                    if dl.phase == crate::overlay::DownloadPhase::Failed {
+                        crate::i18n::text(model.language, "dl_hub_err_t").to_string()
+                    } else if dl.phase == crate::overlay::DownloadPhase::Verifying {
+                        crate::i18n::text(model.language, "dl_verify").to_string()
+                    } else {
+                        let pct = dl.percent.unwrap_or(0).to_string();
+                        crate::i18n::fill(model.language, "isl_preparing", "{p}", &pct)
+                    }
+                } else if !model.jarvis_enabled {
+                    "Nonaktif".to_string()
                 } else if !model.jarvis_mic_muted {
-                    "Mic mendengarkan"
+                    "Mic mendengarkan".to_string()
                 } else {
-                    "Mic mati"
+                    "Mic mati".to_string()
                 };
-                let sub = self.text(st_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 130.0, false)?;
+                let sub = self.text(&st_txt, 11.5, DWRITE_FONT_WEIGHT_NORMAL, 130.0, false)?;
                 let top_t = cy - (title.h + sub.h) / 2.0;
                 self.draw_text(&title, tx, top_t, WHITE, 0.96)?;
                 self.draw_text(&sub, tx, top_t + title.h, WHITE, 0.60)?;
+                if let Some(dl) = model.download.as_ref() {
+                    let row_y = cy + 27.0;
+                    if dl.phase == crate::overlay::DownloadPhase::Failed {
+                        let btn_key = match dl.error_kind {
+                            Some(
+                                crate::overlay::DownloadFailureKind::Offline
+                                | crate::overlay::DownloadFailureKind::Cancelled,
+                            ) => "dl_resume",
+                            Some(crate::overlay::DownloadFailureKind::Checksum) => "dl_again",
+                            _ => "dl_retry",
+                        };
+                        let btn_lbl = crate::i18n::text(model.language, btn_key);
+                        let rect = D2D_RECT_F {
+                            left: x1 - 16.0 - 84.0,
+                            top: row_y - 10.0,
+                            right: x1 - 16.0,
+                            bottom: row_y + 10.0,
+                        };
+                        let hovered = frame.hover_btn == Some(HitAction::DownloadRetry);
+                        self.fill_round(
+                            [rect.left, rect.top, rect.right, rect.bottom],
+                            10.0,
+                            APPLE_BLUE,
+                            if hovered { 0.85 } else { 1.0 },
+                        )?;
+                        let bt = self.text(btn_lbl, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 76.0, false)?;
+                        self.draw_text(&bt, (rect.left + rect.right - bt.w) / 2.0, row_y - bt.h / 2.0, WHITE, 1.0)?;
+                        hit.rects.push((rect, HitAction::DownloadRetry));
+                    } else {
+                        let bar_l = x0 + 18.0;
+                        let bar_r = x1 - 18.0;
+                        let frac = dl.percent.map_or(0.15, |p| (f32::from(p.min(100)) / 100.0).max(0.05));
+                        self.fill_round([bar_l, row_y - 2.0, bar_r, row_y + 2.0], 2.0, WHITE, 0.14)?;
+                        self.fill_round(
+                            [bar_l, row_y - 2.0, bar_l + (bar_r - bar_l) * frac, row_y + 2.0],
+                            2.0,
+                            APPLE_BLUE,
+                            1.0,
+                        )?;
+                    }
+                }
 
                 let specs = [
                     HitAction::HubMic,
@@ -7351,47 +7550,6 @@ impl Painter<'_> {
         let tw = (bx - 10.0 - tx).max(1.0);
         let title = self.text(&ev.title, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, tw, false)?;
         self.draw_text(&title, tx, cy - title.h / 2.0, WHITE, 0.94)
-    }
-
-    fn download(&self, dl: &crate::overlay::DownloadNotice, time: f32) -> Result<()> {
-        let x0 = (WIN_W - DOWNLOAD_WIDTH) / 2.0;
-        let x1 = x0 + DOWNLOAD_WIDTH;
-        let cy = 38.0 / 2.0;
-        let frac = dl
-            .percent
-            .map_or_else(|| (time * 0.65) % 1.0, |p| f32::from(p.min(100)) / 100.0);
-        self.ring_progress(
-            x0 + 21.0,
-            cy,
-            7.6,
-            2.2,
-            frac.max(0.08),
-            APPLE_BLUE,
-            1.0,
-            0.16,
-        )?;
-
-        let mut right = x1 - 16.0;
-        if let Some(pct) = dl.percent {
-            let p_txt = self.text(
-                &format!("{}%", pct.min(100)),
-                12.0,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                44.0,
-                false,
-            )?;
-            self.draw_text(&p_txt, right - p_txt.w, cy - p_txt.h / 2.0, APPLE_SKY, 0.96)?;
-            right -= p_txt.w + 10.0;
-        }
-        let tx = x0 + 38.0;
-        let lbl = self.text(
-            &dl.label,
-            12.5,
-            DWRITE_FONT_WEIGHT_MEDIUM,
-            (right - tx).max(1.0),
-            false,
-        )?;
-        self.draw_text(&lbl, tx, cy - lbl.h / 2.0, WHITE, 0.94)
     }
 
     fn hud_bar(

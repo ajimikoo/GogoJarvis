@@ -423,6 +423,39 @@ fn format_tooltip_with_jarvis(
     }
 }
 
+fn format_tooltip_with_download(
+    s: &crate::settings::Settings,
+    muted: bool,
+    active: bool,
+    update_version: Option<&str>,
+) -> String {
+    if !s.island_enabled {
+        if let Some(dl) = crate::overlay::current_download() {
+            if dl.phase == crate::overlay::DownloadPhase::Failed {
+                return crate::i18n::text(&s.ui_language, "dl_tray_err").to_string();
+            }
+            let pct = dl.percent.unwrap_or(0).to_string();
+            return crate::i18n::fill(&s.ui_language, "dl_tray_tip", "{p}", &pct);
+        }
+    }
+    format_tooltip_with_jarvis(&s.ui_language, s.jarvis_enabled, muted, active, update_version)
+}
+
+/// Perbarui tooltip tray saat status unduhan berubah (terutama saat Dynamic Island mati).
+pub fn reflect_download(app: &AppHandle) {
+    let settings = app.state::<SettingsStore>().get();
+    let muted = app.state::<assistant::Assistant>().is_muted();
+    let tip = format_tooltip_with_download(
+        &settings,
+        muted,
+        false,
+        crate::updater::available_version().as_deref(),
+    );
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
 /// Perbarui tooltip dan menu tray saat ketersediaan update berubah.
 pub fn reflect_update(app: &AppHandle, version: Option<&str>) {
     let settings = app.state::<SettingsStore>().get();

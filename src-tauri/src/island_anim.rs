@@ -437,8 +437,15 @@ pub fn update_line_width(n: &UpdateNotice) -> f32 {
     }
 }
 
-/// Ukuran dan posisi DIP trailing detached bubble saat Split Live Activity aktif.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitSide {
+    Left,
+    Right,
+}
+
+/// Ukuran dan posisi DIP detached bubble saat Split Live Activity aktif.
 pub fn split_bubble_dip_rect(
+    side: SplitSide,
     style: IslandStyle,
     w_value: f32,
     y_value: f32,
@@ -451,7 +458,10 @@ pub fn split_bubble_dip_rect(
     };
     let bw = if split_both_priv { base + 12.0 } else { base };
     let bh = base;
-    let bx0 = (ISLAND_WIN_WIDTH + w_value) / 2.0 + SPLIT_GAP;
+    let bx0 = match side {
+        SplitSide::Right => (ISLAND_WIN_WIDTH + w_value) / 2.0 + SPLIT_GAP,
+        SplitSide::Left => (ISLAND_WIN_WIDTH - w_value) / 2.0 - SPLIT_GAP - bw,
+    };
     let by0 = match style {
         IslandStyle::Capsule => y_value,
         IslandStyle::Notch => 3.0,
@@ -465,6 +475,7 @@ pub fn split_bubble_dip_rect(
 }
 
 pub fn split_bubble_bounds_px(
+    side: SplitSide,
     style: IslandStyle,
     w_value: f32,
     y_value: f32,
@@ -472,7 +483,7 @@ pub fn split_bubble_bounds_px(
     scale: f32,
 ) -> (i32, i32, i32, i32) {
     let s = scale.max(1.0);
-    let r = split_bubble_dip_rect(style, w_value, y_value, split_both_priv);
+    let r = split_bubble_dip_rect(side, style, w_value, y_value, split_both_priv);
     (
         ((r.left - 3.0) * s) as i32,
         ((r.top - 3.0).max(0.0) * s) as i32,
@@ -538,7 +549,7 @@ pub enum Mode {
     Stopwatch,
     Pomodoro,
     Calendar,
-    Download,
+    VoiceInvite,
     Shelf,
     /// Kartu "Update tersedia" dengan tombol Pasang / Nanti.
     UpdateCard,
@@ -583,6 +594,33 @@ pub enum SplitSecondary {
     Pomodoro,
     Timer,
     Privacy,
+    Download,
+}
+
+/// Bubble unduhan di kiri pill utama; disembunyikan saat kartu Hub/Pomodoro/Timer terbuka.
+pub fn split_left(m: &Model, mode: Mode, window: WindowMode) -> Option<SplitSecondary> {
+    if !m.enabled
+        || window == WindowMode::Fullscreen
+        || window.shows_line(m.effective_visibility())
+        || matches!(
+            mode,
+            Mode::None
+                | Mode::CollapsedLine
+                | Mode::Hub
+                | Mode::Pomodoro
+                | Mode::Timer
+                | Mode::Stopwatch
+                | Mode::Shelf
+                | Mode::Card
+                | Mode::Alarm
+                | Mode::UpdateCard
+                | Mode::Notify
+                | Mode::VoiceInvite
+        )
+    {
+        return None;
+    }
+    m.download.as_ref().map(|_| SplitSecondary::Download)
 }
 
 pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<SplitSecondary> {
@@ -714,7 +752,6 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
                         | Mode::UpdateCard
                         | Mode::UpdateLine
                         | Mode::HudPeek
-                        | Mode::Download
                         | Mode::Shelf
                         | Mode::Calendar
                 ))
@@ -741,7 +778,6 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
                     | Mode::HudPeek
                     | Mode::UpdateCard
                     | Mode::UpdateLine
-                    | Mode::Download
                     | Mode::Shelf
                     | Mode::Calendar
             )
@@ -763,10 +799,10 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
                 | Mode::Pomodoro
                 | Mode::Calendar
                 | Mode::HudPeek
-                | Mode::Download
                 | Mode::Shelf
                 | Mode::UpdateLine
                 | Mode::Greet
+                | Mode::VoiceInvite
         ) || mode.is_media())
     {
         Mode::None
@@ -814,8 +850,12 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         .is_some_and(|h| h.until > std::time::Instant::now())
     {
         Mode::HudPeek
-    } else if m.download.is_some() {
-        Mode::Download
+    } else if m.jarvis_enabled
+        && m.voice_invite
+            .as_ref()
+            .is_some_and(|v| v.until > std::time::Instant::now())
+    {
+        Mode::VoiceInvite
     } else if let Some(update) = &m.update {
         if update.is_card() {
             Mode::UpdateCard
@@ -1270,8 +1310,11 @@ mod tests {
         assert!(rl >= 0);
         assert!(rr <= ISLAND_WIN_WIDTH as i32);
         let (_, _, split_r, _) =
-            split_bubble_bounds_px(IslandStyle::Notch, MINI_LYRIC_MAX_WIDTH, 0.0, true, 1.0);
+            split_bubble_bounds_px(SplitSide::Right, IslandStyle::Notch, MINI_LYRIC_MAX_WIDTH, 0.0, true, 1.0);
         assert!(split_r <= ISLAND_WIN_WIDTH as i32);
+        let (dl_l, _, dl_r, _) =
+            split_bubble_bounds_px(SplitSide::Left, IslandStyle::Notch, MINI_LYRIC_MAX_WIDTH, 0.0, false, 1.0);
+        assert!(dl_l >= 0 && dl_r < (ISLAND_WIN_WIDTH / 2.0) as i32);
     }
 
     #[test]

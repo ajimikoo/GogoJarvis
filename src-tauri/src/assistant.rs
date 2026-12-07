@@ -160,6 +160,19 @@ pub fn talk_now(app: &AppHandle) {
     if !app.state::<SettingsStore>().get().jarvis_enabled || assistant.is_muted() {
         return;
     }
+    if let Some(dl) = overlay::current_download() {
+        if dl.source == overlay::DownloadSource::Setup {
+            let lang = app.state::<SettingsStore>().get().ui_language;
+            let msg = if dl.phase == overlay::DownloadPhase::Failed {
+                crate::i18n::text(&lang, "isl_prep_err").to_string()
+            } else {
+                let pct = dl.percent.unwrap_or(0).to_string();
+                crate::i18n::fill(&lang, "isl_preparing", "{p}", &pct)
+            };
+            say(app, &msg);
+            return;
+        }
+    }
     crate::alarm::stop_ringing();
     let interrupted = assistant.is_busy();
     app.state::<Ear>().arm();
@@ -184,6 +197,7 @@ pub fn talk_from_island(app: &AppHandle) {
 
 /// Tampilkan overlay dalam mode mendengar dengan transkrip terbaru.
 pub fn listening(app: &AppHandle, heard: &str) {
+    overlay::dismiss_voice_invite();
     if heard.is_empty() {
         crate::alarm::stop_ringing();
     }
