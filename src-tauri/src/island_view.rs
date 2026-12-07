@@ -3357,7 +3357,7 @@ impl View {
                         .then(|| Instant::now() + Duration::from_secs(6));
                     self.on_model();
                 }
-                None => {}
+                Some(SplitSecondary::Download) | None => {}
             },
             HitAction::StackPrev | HitAction::StackNext | HitAction::StackDot(_) => {
                 let cur = match self.scene.mode {
