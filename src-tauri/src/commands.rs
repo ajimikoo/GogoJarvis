@@ -274,15 +274,26 @@ pub fn finish_welcome(app: AppHandle, open_settings: bool) {
 #[tauri::command]
 pub async fn play_voice_sample(app: AppHandle, mode: String) -> Result<(), String> {
     let lang = app.state::<SettingsStore>().get().ui_language;
-    let sample = crate::i18n::text(&lang, "welcome_voice_sample");
-    if mode == "piper" {
+    let sample = crate::i18n::text(&lang, "welcome_voice_sample").to_string();
+    let mut s = app.state::<SettingsStore>().get();
+    s.voice_enabled = true;
+    s.tts = if mode == "piper" {
+        "piper".into()
+    } else {
+        "windows".into()
+    };
+    s.voice = if lang == "id" {
+        "voice-id".into()
+    } else {
+        "voice-en-us".into()
+    };
+    if mode == "piper" && !crate::voice::ready(&app, &s) {
         crate::voice::chime(&app);
         return Ok(());
     }
     tokio::task::spawn_blocking(move || {
-        let loc = if lang == "id" { "id-ID" } else { "en-US" };
-        if let Some(name) = crate::winvoice::voice_name(loc) {
-            let _ = crate::winvoice::speak(sample, &name, 100, 80);
+        if crate::voice::ready(&app, &s) {
+            let _ = crate::voice::speak_with(&app, &s, &sample, || true);
         }
     })
     .await
