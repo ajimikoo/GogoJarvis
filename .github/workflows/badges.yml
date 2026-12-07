@@ -23,19 +23,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          total=$(gh api "repos/${{ github.repository }}/releases" --paginate | node -e '
-            const fs = require("fs");
-            const releases = JSON.parse(fs.readFileSync(0, "utf8"));
-            let sum = 0;
-            for (const r of releases) {
-              for (const a of r.assets || []) {
-                if (typeof a.name === "string" && a.name.endsWith(".exe")) {
-                  sum += a.download_count || 0;
-                }
-              }
-            }
-            process.stdout.write(String(sum));
-          ')
+          total=$(gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate | jq -s '[.[][].assets[]? | select((.name // "") | endswith(".exe")) | (.download_count // 0)] | add // 0')
           echo "total=$total" >> "$GITHUB_OUTPUT"
           echo "Total unduhan .exe: $total"
 
@@ -50,26 +38,11 @@ jobs:
             exit 0
           fi
           export GH_TOKEN="$GIST_TOKEN"
-          current=$(gh api "gists/$GIST_ID" --jq '.files["downloads.json"].content // ""' | node -e '
-            const fs = require("fs");
-            try {
-              const j = JSON.parse(fs.readFileSync(0, "utf8"));
-              process.stdout.write(String(j.message ?? ""));
-            } catch {}
-          ')
+          current=$(gh api "gists/$GIST_ID" --jq '.files["downloads.json"].content // ""' | jq -r '.message // ""' 2>/dev/null || true)
           if [ "$current" = "$TOTAL" ]; then
             echo "Jumlah unduhan tidak berubah ($TOTAL)."
             exit 0
           fi
           tmp=$(mktemp -d)
-          node -e '
-            const fs = require("fs");
-            const payload = {
-              schemaVersion: 1,
-              label: "unduhan",
-              message: process.env.TOTAL,
-              color: "2563eb",
-            };
-            fs.writeFileSync(process.argv[1], JSON.stringify(payload) + "\n");
-          ' "$tmp/downloads.json"
+          jq -n --arg msg "$TOTAL" '{schemaVersion: 1, label: "unduhan", message: $msg, color: "2563eb"}' > "$tmp/downloads.json"
           gh gist edit "$GIST_ID" "$tmp/downloads.json"
