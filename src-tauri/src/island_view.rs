@@ -3507,7 +3507,8 @@ impl View {
             HitAction::InviteUnmute => {
                 if let Some(app) = APP.get() {
                     let _ = crate::tray::set_muted(app, false);
-                    let muted = app.state::<crate::assistant::Assistant>().is_muted();
+                    let muted =
+                        tauri::Manager::state::<crate::assistant::Assistant>(app).is_muted();
                     overlay::show_voice_invite(muted);
                     self.on_model();
                 }
