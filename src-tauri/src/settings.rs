@@ -183,8 +183,8 @@ fn append_glossary_terms<'a>(
     mut out: Vec<String>,
     items: impl IntoIterator<Item = &'a str>,
 ) -> Vec<String> {
-    let mut chars_used: usize = out.iter().map(|s| s.chars().count()).sum::<usize>()
-        + out.len().saturating_sub(1) * 2;
+    let mut chars_used: usize =
+        out.iter().map(|s| s.chars().count()).sum::<usize>() + out.len().saturating_sub(1) * 2;
     for raw in items {
         if out.len() >= MAX_GLOSSARY_WORDS {
             break;

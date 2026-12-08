@@ -2291,8 +2291,7 @@ impl View {
                 self.hit = PlayerHit::default();
             }
             if let Some(app) = APP.get() {
-                if let Some(win) =
-                    tauri::Manager::get_webview_window(app, crate::windows::SETTINGS)
+                if let Some(win) = tauri::Manager::get_webview_window(app, crate::windows::SETTINGS)
                 {
                     let _ = tauri::Emitter::emit(&win, "display://changed", ());
                 }
