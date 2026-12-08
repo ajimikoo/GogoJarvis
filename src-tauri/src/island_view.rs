@@ -5048,6 +5048,7 @@ impl Painter<'_> {
 
     /// Bentuk pulau: notch menempel ke tepi layar (hilangkan telinga kanan saat Split),
     /// atau kapsul melayang dengan sudut penuh.
+    #[allow(clippy::too_many_arguments)]
     fn island_shape(
         &self,
         style: IslandStyle,

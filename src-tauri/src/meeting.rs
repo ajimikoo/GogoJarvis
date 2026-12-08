@@ -115,8 +115,11 @@ mod mic {
     pub fn set_active(value: bool) {
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
         *active = value && !EXITING.load(Ordering::Acquire);
-        if !value && !restore() {
-            log::warn!("Smart Call could not restore the recorded microphone endpoint");
+        if !value {
+            if !restore() {
+                log::warn!("Smart Call could not restore the recorded microphone endpoint");
+            }
+            crate::overlay::set_sys_mic_muted(false);
         }
     }
 
@@ -180,7 +183,9 @@ pub fn set_system_mic_muted(app: tauri::AppHandle, muted: bool) -> Result<bool, 
         if muted && (!settings.island_enabled || !settings.meeting_mode_enabled) {
             return Err(crate::i18n::text(&settings.ui_language, "meeting_no_session").into());
         }
-        mic::set_muted(muted, &settings.ui_language)
+        let next = mic::set_muted(muted, &settings.ui_language)?;
+        crate::overlay::set_sys_mic_muted(next);
+        Ok(next)
     }
     #[cfg(not(windows))]
     {
