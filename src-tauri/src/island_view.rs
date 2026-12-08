@@ -2285,9 +2285,18 @@ impl View {
     }
 
     fn on_reposition(&mut self, kind: RepositionKind) {
-        if kind == RepositionKind::DisplayChanged && self.gfx.is_some() {
-            self.drop_graphics();
-            self.hit = PlayerHit::default();
+        if kind == RepositionKind::DisplayChanged {
+            if self.gfx.is_some() {
+                self.drop_graphics();
+                self.hit = PlayerHit::default();
+            }
+            if let Some(app) = APP.get() {
+                if let Some(win) =
+                    tauri::Manager::get_webview_window(app, crate::windows::SETTINGS)
+                {
+                    let _ = tauri::Emitter::emit(&win, "display://changed", ());
+                }
+            }
         }
         if self.shown {
             self.position_on_target_monitor();

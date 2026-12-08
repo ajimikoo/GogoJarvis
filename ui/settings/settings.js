@@ -279,7 +279,7 @@ function applyLayout() {
     nav.setAttribute("aria-selected", String(!searching && nav.dataset.tab === activeTab));
   }
 
-  const auxSelectors = [".status-line:not(#ai_result)", ".heard", "#setup", "#changelog", "#history_more_wrap", "#history_empty", ".calm-banner", ".group-note"];
+  const auxSelectors = [".status-line:not(#ai_result)", ".heard", "#setup", "#changelog", "#history_more_wrap", "#history_empty", ".calm-banner:not(#monitor_banner)", ".group-note"];
   for (const sel of auxSelectors) {
     for (const el of document.querySelectorAll(sel)) {
       el.classList.toggle("search-aux-hidden", searching);
@@ -367,9 +367,13 @@ function applyLayout() {
   }
 
   if (searching) {
+    const monRowHidden = $("island_monitor")?.closest(".row")?.classList.contains("search-hidden");
+    $("monitor_banner")?.classList.toggle("search-aux-hidden", Boolean(monRowHidden));
     $("search_summary").textContent = totalMatches
       ? tx("js_search_found", { count: totalMatches, query: rawQuery })
       : tx("js_search_none", { query: rawQuery });
+  } else {
+    $("monitor_banner")?.classList.remove("search-aux-hidden");
   }
 }
 
@@ -474,6 +478,8 @@ function render(s) {
   $("voice_barge_in").setAttribute("aria-checked", String(s.voice_barge_in));
   $("dictation_enabled").setAttribute("aria-checked", String(s.dictation_enabled));
   $("dictation_cleanup").setAttribute("aria-checked", String(s.dictation_cleanup));
+  if (document.activeElement !== $("stt_glossary")) $("stt_glossary").value = s.stt_glossary ?? "";
+  $("stt_glossary_contacts").setAttribute("aria-checked", String(s.stt_glossary_contacts ?? true));
   const dkSel = $("dictation_hotkey");
   const dkVal = s.dictation_hotkey || "RightCtrl";
   if (![...dkSel.options].some((o) => o.value === dkVal)) dkSel.add(new Option(dkVal, dkVal));
@@ -1183,7 +1189,7 @@ $("mdl_retry").addEventListener("click", () => {
   invoke("retry_download").catch((err) => toast(String(err), true));
 });
 
-for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "stt_glossary_contacts", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("jarvis_mic_active").addEventListener("click", async () => {
@@ -1249,6 +1255,8 @@ $("language").addEventListener("change", (e) => save({ language: e.target.value 
 $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textContent = e.target.value));
 $("sensitivity").addEventListener("change", (e) => save({ sensitivity: Number(e.target.value) }));
 $("mic_device").addEventListener("change", (e) => save({ mic_device: e.target.value || null }));
+$("stt_glossary").addEventListener("change", (e) => save({ stt_glossary: e.target.value }));
+listen("display://changed", () => loadDisplays());
 $("try").addEventListener("click", () => invoke("talk_now"));
 // Pembaruan otomatis
 let update = null;

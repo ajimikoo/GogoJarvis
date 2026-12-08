@@ -646,7 +646,7 @@ fn listen(
                 let normalized = resample::normalize_speech(&seg);
                 let app_clone = app.clone();
                 if let Some(w) = whisper.as_deref_mut() {
-                    let text = run_whisper(w, &normalized, &settings.language);
+                    let text = run_whisper(w, &normalized, &settings);
                     std::thread::spawn(move || {
                         deliver_dictation(app_clone, text, settings, session)
                     });
@@ -916,7 +916,7 @@ fn listen(
                     let settings = app.state::<SettingsStore>().get();
                     let normalized = resample::normalize_speech(&segment);
                     let text = match whisper.as_deref_mut() {
-                        Some(w) => Ok(run_whisper(w, &normalized, &settings.language)),
+                        Some(w) => Ok(run_whisper(w, &normalized, &settings)),
                         None => cloud::transcribe(stt, &normalized, &settings),
                     };
                     if assistant.is_muted()
@@ -957,7 +957,7 @@ fn listen(
             last_partial = Instant::now();
             let settings = app.state::<SettingsStore>().get();
             let text = w
-                .transcribe(vad.current_segment(), &settings.language)
+                .transcribe(vad.current_segment(), &settings.language, None)
                 .unwrap_or_default();
             if !text.is_empty()
                 && (showing || segment_armed || prefix::strip(&text, &settings.prefix).is_some())
@@ -1043,11 +1043,18 @@ fn load_whisper(
         })
 }
 
-fn run_whisper(whisper: &mut Transcriber, audio: &[f32], language: &str) -> String {
-    whisper.transcribe(audio, language).unwrap_or_else(|e| {
-        log::warn!("whisper: {e}");
-        String::new()
-    })
+fn run_whisper(
+    whisper: &mut Transcriber,
+    audio: &[f32],
+    settings: &crate::settings::Settings,
+) -> String {
+    let prompt = crate::settings::format_stt_prompt(settings);
+    whisper
+        .transcribe(audio, &settings.language, prompt.as_deref())
+        .unwrap_or_else(|e| {
+            log::warn!("whisper: {e}");
+            String::new()
+        })
 }
 
 /// Potongan yang terlalu pendek atau pelan hampir selalu jadi halusinasi Whisper

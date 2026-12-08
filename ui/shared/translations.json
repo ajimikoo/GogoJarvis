@@ -725,7 +725,12 @@
     "island_capture_hide_failed": "Could not hide the Dynamic Island from screen capture on this Windows setup.",
     "ui_monitor_single_t": "Only one display detected",
     "ui_monitor_single_d": "Display 2 is selected, so the Dynamic Island stays on your primary screen until a second monitor is connected.",
-    "ui_use_primary_display": "Use primary display"
+    "ui_use_primary_display": "Use primary display",
+    "ui_stt_glossary": "Dictation and voice dictionary",
+    "ui_stt_glossary_desc": "Names, contacts, or technical terms so speech recognition and dictation cleanup spell them right (max 100 entries, 500 characters).",
+    "ui_stt_glossary_ph": "Examples: GogoJarvis, Budi, TypeScript",
+    "ui_stt_glossary_contacts": "Include WhatsApp contacts automatically",
+    "ui_stt_glossary_contacts_desc": "Automatically hints saved contact names to speech recognition and dictation cleanup."
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1453,6 +1458,11 @@
     "island_capture_hide_failed": "Pulau dinamis tidak bisa disembunyikan dari rekam layar di perangkat Windows ini.",
     "ui_monitor_single_t": "Hanya satu layar terdeteksi",
     "ui_monitor_single_d": "Layar 2 dipilih, sehingga pulau dinamis tetap tampil di layar utama sampai monitor kedua terhubung.",
-    "ui_use_primary_display": "Pakai layar utama"
+    "ui_use_primary_display": "Pakai layar utama",
+    "ui_stt_glossary": "Kamus dikte & pengenalan suara",
+    "ui_stt_glossary_desc": "Daftar nama, kontak, atau istilah teknis agar pengenalan suara dan rapikan dikte mengejanya dengan tepat (maks 100 kata, 500 karakter).",
+    "ui_stt_glossary_ph": "Contoh: GogoJarvis, Budi, TypeScript",
+    "ui_stt_glossary_contacts": "Otomatis ikutkan nama kontak WhatsApp",
+    "ui_stt_glossary_contacts_desc": "Otomatis menyertakan nama kontak tersimpan sebagai petunjuk ejaan ke pengenalan suara dan rapikan dikte."
   }
 }

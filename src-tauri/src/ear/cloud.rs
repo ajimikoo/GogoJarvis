@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::transcriber::{clean, is_hallucination, NO_SPEECH};
+use super::transcriber::{clean, is_hallucination, is_prompt_echo, NO_SPEECH};
 
 const URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 const MODEL: &str = "whisper-large-v3-turbo";
@@ -78,7 +78,10 @@ pub fn transcribe(
                         .into(),
                 );
             };
-            tauri::async_runtime::block_on(send(audio, language, &key))
+            let prompt = (audio.len() >= 16_000)
+                .then(|| crate::settings::format_stt_prompt(settings))
+                .flatten();
+            tauri::async_runtime::block_on(send(audio, language, prompt.as_deref(), &key))
         }
     }
 }
@@ -105,6 +108,19 @@ async fn send_gemini(
         "id" => "Bahasa Indonesia",
         _ => "bahasa yang diucapkan",
     };
+    let glossary_note = if audio.len() >= 16_000 {
+        let terms = crate::settings::effective_glossary_terms(settings);
+        if terms.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Daftar ejaan istilah/nama bila terdengar: {}.",
+                terms.join(", ")
+            )
+        }
+    } else {
+        String::new()
+    };
     let make_body = |with_thinking: bool| {
         let mut cfg = serde_json::json!({"temperature": 0, "maxOutputTokens": 1024});
         if with_thinking {
@@ -115,7 +131,7 @@ async fn send_gemini(
                 {"text": format!(
                     "Transkripsikan ucapan dalam audio ini kata per kata dalam {lang}. \
                      Ini perintah suara untuk asisten komputer. Tulis HANYA transkripnya, tanpa \
-                     komentar, tanpa tanda kutip. Kalau tidak ada ucapan yang jelas, jawab kosong."
+                     komentar, tanpa tanda kutip. Kalau tidak ada ucapan yang jelas, jawab kosong.{glossary_note}"
                 )},
                 {"inline_data": {"mime_type": "audio/wav", "data": base64(&wav(audio))}}
             ]}],
@@ -220,7 +236,12 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String> {
+async fn send(
+    audio: &[f32],
+    language: &str,
+    prompt: Option<&str>,
+    key: &str,
+) -> Result<String, String> {
     let file = reqwest::multipart::Part::bytes(wav(audio))
         .file_name("perintah.wav")
         .mime_str("audio/wav")
@@ -232,6 +253,9 @@ async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String
         .text("temperature", "0");
     if language != "auto" {
         form = form.text("language", language.to_string());
+    }
+    if let Some(p) = prompt.map(str::trim).filter(|p| !p.is_empty()) {
+        form = form.text("prompt", p.to_string());
     }
     let res = crate::net::client()
         .post(URL)
@@ -258,7 +282,12 @@ async fn send(audio: &[f32], language: &str, key: &str) -> Result<String, String
         });
     }
     let v: Verbose = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    Ok(pick_text(v))
+    let out = pick_text(v);
+    Ok(if is_prompt_echo(&out, prompt) {
+        String::new()
+    } else {
+        out
+    })
 }
 
 /// Buang segmen yang kemungkinan besar hening/bising, lalu halusinasi umum.
