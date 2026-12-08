@@ -552,7 +552,12 @@ where
             emit(&app, &p);
             return;
         }
-        if asked_ai && (outcome.asks || brain::asks_back(&p.reply)) {
+        if asked_ai
+            && !outcome.ai_failed
+            && !outcome.unknown
+            && p.card_action.is_none()
+            && (outcome.asks || brain::asks_back(&p.reply))
+        {
             // AI bertanya balik (juga setelah menjalankan aksi, mis. membuka Spotify):
             // dengarkan jawabannya tanpa perlu menyebut prefix lagi. Pertanyaannya tetap
             // tampil di pulau dengan hitung mundur selama Jarvis menunggu.
@@ -701,6 +706,7 @@ fn decide(
         misses::record(command, via, outcome.action.clone());
     }
     if outcome.unknown || (local_miss && outcome.ai_failed && via != "wikipedia") {
+        asked_ai = false;
         if let Some(hint) = miss_guess_hint(settings, prediction.as_ref()) {
             if !outcome.reply.trim().is_empty() {
                 outcome.reply.push(' ');
@@ -842,6 +848,16 @@ pub fn say_if_idle(app: &AppHandle, message: &str, generation: u64) -> bool {
     let app = app.clone();
     std::thread::spawn(move || finish_say(&app, next, &reply));
     true
+}
+
+/// Tampilkan pesan hanya bila asisten benar-benar siaga (tidak memotong respons atau konfirmasi aktif).
+pub fn say_if_completely_idle(app: &AppHandle, message: &str) -> bool {
+    let assistant = app.state::<Assistant>();
+    if assistant.has_pending() {
+        return false;
+    }
+    let gen = assistant.generation();
+    say_if_idle(app, message, gen)
 }
 
 fn show_speech(app: &AppHandle, message: &str) -> String {

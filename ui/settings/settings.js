@@ -1756,6 +1756,9 @@ listen("settings://make-command", (e) => {
   invoke("take_pending_command").catch(() => null);
   handleMakeCommand(e.payload);
 });
+listen("settings://toast", (e) => {
+  if (e.payload) toast(String(e.payload), true);
+});
 function promoteMissToCommand(phraseText) {
   const phrase = phraseText.trim();
   if (!phrase || !settings) return;

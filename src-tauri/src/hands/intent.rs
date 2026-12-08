@@ -309,6 +309,26 @@ fn within_unverbed_slot_budget(has_verb: bool, has_win_word: bool, target: Optio
     has_verb || has_win_word || target.is_none_or(|t| t.split(' ').count() <= 2)
 }
 
+fn parse_side_slot_suffix(w: &[&str]) -> Option<(usize, WindowSlot)> {
+    let mut trim = w.len();
+    while trim > 1
+        && matches!(
+            w[trim - 1],
+            "half" | "side" | "screen" | "layar" | "monitor"
+        )
+    {
+        trim -= 1;
+    }
+    let last = *w.get(trim.checked_sub(1)?)?;
+    let slot = match last {
+        "kiri" | "left" => WindowSlot::Left,
+        "kanan" | "right" => WindowSlot::Right,
+        "tengah" | "center" | "centre" => WindowSlot::Center,
+        _ => return None,
+    };
+    Some((trim, slot))
+}
+
 /// "chrome kiri", "snap word left", "geser ke kanan", "pindahkan ke layar lain".
 fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     if w.is_empty() {
@@ -374,14 +394,9 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     }
     let has_verb = has_any(w, ARRANGE_VERBS);
     let has_win_word = has_any(w, &["jendela", "window", "aplikasi", "app"]);
-    let has_side_word = has_any(
-        w,
-        &[
-            "kiri", "left", "kanan", "right", "tengah", "center", "centre",
-        ],
-    );
+    let side_match = parse_side_slot_suffix(w);
 
-    if !has_side_word
+    if side_match.is_none()
         && has_any(w, &["layar", "monitor", "screen"])
         && has_any(
             w,
@@ -412,22 +427,7 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
         return None;
     }
 
-    let mut trim = w.len();
-    while trim > 1
-        && matches!(
-            w[trim - 1],
-            "half" | "side" | "screen" | "layar" | "monitor"
-        )
-    {
-        trim -= 1;
-    }
-    let last = *w.get(trim.checked_sub(1)?)?;
-    let slot = match last {
-        "kiri" | "left" => WindowSlot::Left,
-        "kanan" | "right" => WindowSlot::Right,
-        "tengah" | "center" | "centre" => WindowSlot::Center,
-        _ => return None,
-    };
+    let (trim, slot) = side_match?;
     let head = &w[..trim - 1];
     let target = extract_window_target(
         head,
@@ -2322,6 +2322,13 @@ mod tests {
             Intent::ArrangeWindow {
                 target: None,
                 slot: WindowSlot::Left,
+            }
+        );
+        assert_eq!(
+            p("move left notes to other monitor"),
+            Intent::ArrangeWindow {
+                target: Some("left notes".into()),
+                slot: WindowSlot::OtherMonitor,
             }
         );
         assert_eq!(p("tutup Chrome kiri"), Intent::Close("chrome kiri".into()));

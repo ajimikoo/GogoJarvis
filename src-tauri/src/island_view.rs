@@ -2419,7 +2419,12 @@ impl View {
                             self.scene.model.language,
                             "island_capture_hide_failed",
                         );
-                        crate::assistant::say(app, msg);
+                        if let Some(win) =
+                            tauri::Manager::get_webview_window(app, crate::windows::SETTINGS)
+                        {
+                            let _ = tauri::Emitter::emit(&win, "settings://toast", msg);
+                        }
+                        let _ = crate::assistant::say_if_completely_idle(app, msg);
                     }
                 }
             }
