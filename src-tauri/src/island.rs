@@ -247,6 +247,12 @@ pub fn media_control(action: String) -> Result<(), String> {
     imp::control(&action)
 }
 
+/// Jeda pemutar media Windows sekali saja kalau sedang berstatus Playing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pause_if_playing() {
+    imp::pause_if_playing();
+}
+
 #[cfg(windows)]
 pub fn fullscreen_busy() -> bool {
     imp::fullscreen_busy()
@@ -600,6 +606,28 @@ mod imp {
         }
     }
 
+    pub fn pause_if_playing() {
+        let Ok(op) = Manager::RequestAsync() else {
+            return;
+        };
+        let Ok(manager) = op.join() else {
+            return;
+        };
+        let Ok(s) = manager.GetCurrentSession() else {
+            return;
+        };
+        let playing = s
+            .GetPlaybackInfo()
+            .ok()
+            .and_then(|i| i.PlaybackStatus().ok())
+            == Some(Status::Playing);
+        if playing {
+            if let Ok(op) = s.TryPauseAsync() {
+                let _ = op.join();
+            }
+        }
+    }
+
     pub fn seek(position_ms: u64) -> Result<(), String> {
         let manager = Manager::RequestAsync()
             .and_then(|op| op.join())
@@ -650,6 +678,8 @@ mod imp {
     pub fn control(_action: &str) -> Result<(), String> {
         Err("Kontrol media hanya tersedia di Windows.".into())
     }
+
+    pub fn pause_if_playing() {}
 
     pub fn fullscreen_busy() -> bool {
         false

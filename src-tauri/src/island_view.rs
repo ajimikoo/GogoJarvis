@@ -69,12 +69,13 @@ use crate::island_anim::{
     lyric_curve, mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width,
     mini_width_for, mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius,
     shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect, split_left,
-    split_secondary, target_y, update_line_width, wave, window_region_bounds_px, MiniRightLayout,
-    Mode, PxRect, Smooth, SplitSecondary, SplitSide, UiHints, WindowMode, BT_HUD_WIDTH,
-    CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH,
-    ISLAND_EAR, ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH,
-    MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH,
-    POMODORO_EXPANDED_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
+    split_secondary, stack_pages, target_y, update_line_width, wave, window_region_bounds_px,
+    MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, SplitSide, StackPage, UiHints,
+    WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
+    DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS,
+    MEETING_WIDTH, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH, MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH,
+    NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH, POMODORO_EXPANDED_WIDTH, SHELF_WIDTH,
+    TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{
@@ -847,6 +848,7 @@ struct View {
     hub_pinned: bool,
     timer_focus: bool,
     pomodoro_focus: bool,
+    meeting_focus: bool,
     stack_page: u8,
     stack_origin: StackOrigin,
     pomo_quote: Option<(&'static str, Instant)>,
@@ -1081,6 +1083,8 @@ enum HitAction {
     UpdateLater,
     DownloadRetry,
     InviteUnmute,
+    MeetingToggleSysMic,
+    MeetingOpenHub,
 }
 
 #[derive(Default)]
@@ -1163,6 +1167,7 @@ fn run() -> Result<()> {
             hub_pinned: false,
             timer_focus: false,
             pomodoro_focus: false,
+            meeting_focus: false,
             stack_page: 0,
             stack_origin: StackOrigin::Hub,
             pomo_quote: None,
@@ -1936,6 +1941,7 @@ impl View {
                 self.hover = false;
                 self.timer_focus = false;
                 self.pomodoro_focus = false;
+                self.meeting_focus = false;
                 self.stack_page = 0;
             }
             self.window_mode = mode;
@@ -1964,6 +1970,7 @@ impl View {
             hub_pinned: self.hub_pinned,
             timer_focus: self.timer_focus,
             pomodoro_focus: self.pomodoro_focus,
+            meeting_focus: self.meeting_focus,
             shelf_drag: self.drag_near,
             lyrics_hidden: !self.lyrics_enabled,
         };
@@ -1983,7 +1990,13 @@ impl View {
         if !mode.is_pomodoro() {
             self.pomodoro_focus = false;
         }
-        if !matches!(mode, Mode::Hub | Mode::Player) {
+        if mode != Mode::Meeting {
+            self.meeting_focus = false;
+        }
+        let pages = stack_pages(&model);
+        if !matches!(mode, Mode::Hub | Mode::Player)
+            || !pages.iter().any(|&p| stack_page_id(p) == self.stack_page)
+        {
             self.stack_page = 0;
         }
         if mode != Mode::Shelf {
@@ -2103,7 +2116,7 @@ impl View {
                     alpha: 1.0,
                 }
             }
-            Mode::Compact | Mode::Greet | Mode::VoiceInvite => Place {
+            Mode::Compact | Mode::Greet | Mode::VoiceInvite | Mode::Meeting => Place {
                 dx: 24.0,
                 cy: MINI_HEIGHT / 2.0,
                 size: 28.0,
@@ -2143,7 +2156,7 @@ impl View {
                 _ if expressive && mascot::is_apology(&a.reply) => Mood::Oops,
                 _ => Mood::Speak,
             },
-            Mode::Greet | Mode::VoiceInvite | Mode::Hub => Mood::Idle,
+            Mode::Greet | Mode::VoiceInvite | Mode::Hub | Mode::Meeting => Mood::Idle,
             _ => self.resting_mood(),
         };
         let fresh = !matches!(was, Mode::Compact | Mode::Card | Mode::Greet);
@@ -2522,6 +2535,7 @@ impl View {
                 }
             }
             Mode::Calendar => self.target_size(CALENDAR_WIDTH, MINI_HEIGHT, 18.0),
+            Mode::Meeting => self.target_size(MEETING_WIDTH, MINI_HEIGHT, 18.0),
             Mode::VoiceInvite => {
                 let muted = self
                     .scene
@@ -2996,12 +3010,14 @@ impl View {
             || self.line_hover
             || self.timer_focus
             || self.pomodoro_focus
+            || self.meeting_focus
             || self.hub_pinned
             || self.stack_page != 0;
         self.hover = false;
         self.line_hover = false;
         self.timer_focus = false;
         self.pomodoro_focus = false;
+        self.meeting_focus = false;
         self.hub_pinned = false;
         self.stack_page = 0;
         changed
@@ -3338,6 +3354,7 @@ impl View {
                 Some(SplitSecondary::Pomodoro) => {
                     self.hover = false;
                     self.timer_focus = false;
+                    self.meeting_focus = false;
                     self.pomodoro_focus = true;
                     self.split_focus_until = Some(Instant::now() + Duration::from_secs(6));
                     self.on_model();
@@ -3345,7 +3362,17 @@ impl View {
                 Some(SplitSecondary::Timer) => {
                     self.hover = false;
                     self.pomodoro_focus = false;
+                    self.meeting_focus = false;
                     self.timer_focus = true;
+                    self.split_focus_until = Some(Instant::now() + Duration::from_secs(6));
+                    self.on_model();
+                }
+                Some(SplitSecondary::Meeting) => {
+                    self.hover = false;
+                    self.hub_pinned = false;
+                    self.pomodoro_focus = false;
+                    self.timer_focus = false;
+                    self.meeting_focus = true;
                     self.split_focus_until = Some(Instant::now() + Duration::from_secs(6));
                     self.on_model();
                 }
@@ -3360,13 +3387,7 @@ impl View {
                 Some(SplitSecondary::Download) | None => {}
             },
             HitAction::StackPrev | HitAction::StackNext | HitAction::StackDot(_) => {
-                let cur = match self.scene.mode {
-                    Mode::Hub | Mode::Player => i32::from(self.stack_page),
-                    Mode::Pomodoro => 1,
-                    Mode::Timer | Mode::Stopwatch => 2,
-                    Mode::Shelf => 3,
-                    _ => 0,
-                };
+                let cur = self.current_stack_idx().unwrap_or(0);
                 match act {
                     HitAction::StackPrev => self.go_stack_page(cur - 1, true),
                     HitAction::StackNext => self.go_stack_page(cur + 1, true),
@@ -3513,6 +3534,22 @@ impl View {
                     self.on_model();
                 }
             }
+            HitAction::MeetingToggleSysMic => {
+                if let Some(app) = APP.get().cloned() {
+                    let next = !self.scene.model.sys_mic_muted;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) = crate::meeting::set_system_mic_muted(app, next) {
+                            log::warn!("smart call mic: {e}");
+                        }
+                    });
+                }
+            }
+            HitAction::MeetingOpenHub => {
+                self.meeting_focus = false;
+                self.idle_hover = true;
+                self.hub_pinned = true;
+                self.on_model();
+            }
             HitAction::OutputCycle => {
                 let _ = crate::audio_out::cycle_output();
                 self.output_devices = crate::audio_out::list_render_devices();
@@ -3538,11 +3575,14 @@ impl View {
     }
 
     fn go_stack_page(&mut self, raw_idx: i32, wrap: bool) {
-        let idx = if wrap {
-            raw_idx.rem_euclid(4) as u8
+        let pages = stack_pages(&self.scene.model);
+        let len = pages.len().max(1) as i32;
+        let pos = if wrap {
+            raw_idx.rem_euclid(len) as usize
         } else {
-            raw_idx.clamp(0, 3) as u8
+            raw_idx.clamp(0, len - 1) as usize
         };
+        let idx = stack_page_id(pages[pos]);
         if self.scene.mode == Mode::Shelf {
             overlay::set_shelf_open(false);
         }
@@ -3550,6 +3590,7 @@ impl View {
         self.hit.pomo_adjust_rect = None;
         self.pomodoro_focus = false;
         self.timer_focus = false;
+        self.meeting_focus = false;
         self.show_output_menu = false;
         if self.stack_origin == StackOrigin::Player && self.scene.model.media.is_some() {
             self.hover = true;
@@ -3565,13 +3606,19 @@ impl View {
     }
 
     fn current_stack_idx(&self) -> Option<i32> {
-        match self.scene.mode {
-            Mode::Hub | Mode::Player => Some(i32::from(self.stack_page)),
-            Mode::Pomodoro => Some(1),
-            Mode::Timer | Mode::Stopwatch => Some(2),
-            Mode::Shelf => Some(3),
-            _ => None,
-        }
+        let logical = match self.scene.mode {
+            Mode::Hub | Mode::Player => self.stack_page,
+            Mode::Pomodoro => 1,
+            Mode::Timer | Mode::Stopwatch => 2,
+            Mode::Shelf => 3,
+            _ => return None,
+        };
+        let pages = stack_pages(&self.scene.model);
+        pages
+            .iter()
+            .position(|&p| stack_page_id(p) == logical)
+            .map(|i| i as i32)
+            .or(Some(0))
     }
 
     fn wheel_flip_stack(&mut self, delta: i32, cur: i32) {
@@ -3624,7 +3671,8 @@ impl View {
         }
         if self.scene.mode == Mode::Player {
             if self.stack_page > 0 {
-                self.wheel_flip_stack(delta, i32::from(self.stack_page));
+                let cur = self.current_stack_idx().unwrap_or(0);
+                self.wheel_flip_stack(delta, cur);
                 return;
             }
             if let Some((r, duration)) = self.hit.seek_area {
@@ -3642,7 +3690,8 @@ impl View {
             }
         }
         if self.scene.mode == Mode::Hub {
-            self.wheel_flip_stack(delta, i32::from(self.stack_page));
+            let cur = self.current_stack_idx().unwrap_or(0);
+            self.wheel_flip_stack(delta, cur);
             return;
         }
         if allows_master_volume_scroll(
@@ -4368,6 +4417,9 @@ impl Gfx {
                 if let Some(ev) = scene.model.calendar.as_ref() {
                     p.calendar(ev, frame.clock_now)?;
                 }
+            }
+            Mode::Meeting => {
+                p.meeting_pill(&scene.model, frame, hit)?;
             }
             Mode::VoiceInvite => {
                 if let Some(inv) = scene.model.voice_invite.as_ref() {
@@ -6606,7 +6658,13 @@ impl Painter<'_> {
         let date_t = self.text(&date_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
         self.draw_text(&date_t, x0 + 16.0, cy - date_t.h / 2.0, WHITE, 0.52)?;
 
-        if let Some(active) = stack_idx {
+        if let Some(logical) = stack_idx {
+            let pages = stack_pages(model);
+            let active = pages
+                .iter()
+                .position(|&p| stack_page_id(p) == logical)
+                .unwrap_or(0) as u8;
+            let count = pages.len().max(1) as u8;
             let mid = x0 + width / 2.0;
             let bar_w = 96.0;
             let bar_rect = [mid - bar_w / 2.0, cy - 8.5, mid + bar_w / 2.0, cy + 8.5];
@@ -6662,8 +6720,9 @@ impl Painter<'_> {
                 HitAction::StackNext,
             ));
 
-            let mut dx = mid - 20.0;
-            for idx in 0_u8..4 {
+            let dots_w = 11.0 + f32::from(count.saturating_sub(1)) * 9.5;
+            let mut dx = mid - dots_w / 2.0;
+            for idx in 0_u8..count {
                 let is_cur = idx == active;
                 let dot_w = if is_cur { 11.0 } else { 4.5 };
                 let hov = hover_btn == Some(HitAction::StackDot(idx));
@@ -6782,6 +6841,14 @@ impl Painter<'_> {
                     (false, true) => self.icon_mic(cx, cy, 0.78, APPLE_AMBER, 1.0, false)?,
                     (false, false) => {}
                 }
+            }
+            SplitSecondary::Meeting => {
+                let col = if model.sys_mic_muted {
+                    APPLE_RED
+                } else {
+                    APPLE_GREEN
+                };
+                self.icon_mic(cx, cy, 0.78, col, 1.0, model.sys_mic_muted)?;
             }
             SplitSecondary::Download => {
                 if let Some(dl) = model.download.as_ref() {
@@ -6989,12 +7056,110 @@ impl Painter<'_> {
             WHITE,
             0.46,
         )?;
+        if pomo.dnd {
+            let dnd_active = model.pomodoro_enabled && pomo.is_dnd_blocking_at(Instant::now());
+            let dnd_t = self.text("DND", 9.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
+            let pw = dnd_t.w + 10.0;
+            let ph = 15.0;
+            let px0 = rx - 36.0 - tgt_t.w - 8.0 - pw;
+            let pt = dot_row_y - ph / 2.0;
+            if dnd_active {
+                self.fill_round([px0, pt, px0 + pw, pt + ph], ph / 2.0, WHITE, 0.96)?;
+                self.draw_text(
+                    &dnd_t,
+                    px0 + (pw - dnd_t.w) / 2.0,
+                    dot_row_y - dnd_t.h / 2.0,
+                    ISL,
+                    0.96,
+                )?;
+            } else {
+                self.stroke_round(
+                    [px0 + 0.5, pt + 0.5, px0 + pw - 0.5, pt + ph - 0.5],
+                    ph / 2.0,
+                    WHITE,
+                    0.36,
+                    1.0,
+                )?;
+                self.draw_text(
+                    &dnd_t,
+                    px0 + (pw - dnd_t.w) / 2.0,
+                    dot_row_y - dnd_t.h / 2.0,
+                    WHITE,
+                    0.72,
+                )?;
+            }
+        }
         hit.pomo_adjust_rect = Some(D2D_RECT_F {
             left: rx - 120.0,
             top: body_top,
             right: x1,
             bottom: body_top + 74.0,
         });
+        Ok(())
+    }
+
+    fn meeting_pill(&self, model: &Model, frame: SceneFrame, hit: &mut PlayerHit) -> Result<()> {
+        let Some(meeting) = model.meeting.as_ref() else {
+            return Ok(());
+        };
+        let x0 = (WIN_W - frame.width) / 2.0;
+        let x1 = x0 + frame.width;
+        let cy = MINI_HEIGHT / 2.0;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: x0 + 6.0,
+                top: 2.0,
+                right: x0 + 42.0,
+                bottom: MINI_HEIGHT - 2.0,
+            },
+            HitAction::MeetingOpenHub,
+        ));
+        let key = if model.sys_mic_muted {
+            "isl_meeting_muted"
+        } else {
+            "isl_meeting_mute"
+        };
+        let btn_lbl = crate::i18n::text(model.language, key);
+        let bt = self.text(btn_lbl, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 96.0, false)?;
+        let btn_w = (bt.w + 18.0).clamp(72.0, 108.0);
+        let right_edge = x1 - 12.0;
+        let rect = D2D_RECT_F {
+            left: right_edge - btn_w,
+            top: cy - 11.0,
+            right: right_edge,
+            bottom: cy + 11.0,
+        };
+        let hovered = frame.hover_btn == Some(HitAction::MeetingToggleSysMic);
+        let (fill_col, fill_a) = if model.sys_mic_muted {
+            (APPLE_RED, if hovered { 0.84 } else { 0.96 })
+        } else {
+            (WHITE, if hovered { 0.24 } else { 0.14 })
+        };
+        self.fill_round(
+            [rect.left, rect.top, rect.right, rect.bottom],
+            11.0,
+            fill_col,
+            fill_a,
+        )?;
+        self.draw_text(
+            &bt,
+            (rect.left + rect.right - bt.w) / 2.0,
+            cy - bt.h / 2.0,
+            WHITE,
+            1.0,
+        )?;
+        hit.rects.push((rect, HitAction::MeetingToggleSysMic));
+        let dot_x = x0 + COMPACT_TEXT_X + 2.0;
+        let dot_col = if model.sys_mic_muted {
+            APPLE_RED
+        } else {
+            APPLE_GREEN
+        };
+        self.circle(dot_x, cy, 3.2, dot_col, 1.0)?;
+        let tx = dot_x + 8.0;
+        let max_w = (rect.left - 8.0 - tx).max(1.0);
+        let app_t = self.text(&meeting.app, 12.5, DWRITE_FONT_WEIGHT_MEDIUM, max_w, false)?;
+        self.draw_text(&app_t, tx, cy - app_t.h / 2.0, WHITE, 0.94)?;
         Ok(())
     }
 
@@ -9587,6 +9752,15 @@ mod timeline_tests {
 
         scene.model.media.as_mut().unwrap().duration_ms = 0;
         assert_eq!(scene.timeline_interval(scene.position_at(now), 16), 0);
+    }
+}
+
+fn stack_page_id(page: StackPage) -> u8 {
+    match page {
+        StackPage::Hub => 0,
+        StackPage::Pomodoro => 1,
+        StackPage::Timer => 2,
+        StackPage::Shelf => 3,
     }
 }
 

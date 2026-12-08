@@ -110,7 +110,7 @@ pub fn run() {
                 current.island_style,
             );
             overlay::apply_settings(&current, muted);
-            if current.island_enabled {
+            if current.island_enabled && current.island_greeting {
                 overlay::greet(&mascot::greeting(
                     chrono::Timelike::hour(&chrono::Local::now()),
                     &current.nickname,
