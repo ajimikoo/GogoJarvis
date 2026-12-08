@@ -48,7 +48,9 @@ pub fn cpu_usage_pct(prev: CpuTimes, cur: CpuTimes) -> u8 {
         return 0;
     }
     let busy = total.saturating_sub(idle);
-    ((busy as f64 / total as f64) * 100.0).round().clamp(0.0, 100.0) as u8
+    ((busy as f64 / total as f64) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8
 }
 
 pub fn format_rate(bytes_per_sec: u64) -> String {

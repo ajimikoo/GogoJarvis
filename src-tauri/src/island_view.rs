@@ -7113,7 +7113,12 @@ impl Painter<'_> {
         )?;
 
         let tx0 = x0 + pad_x + tile_w + gap_x;
-        self.fill_round([tx0, row1_y, tx0 + tile_w, row1_y + tile_h], 7.0, WHITE, 0.06)?;
+        self.fill_round(
+            [tx0, row1_y, tx0 + tile_w, row1_y + tile_h],
+            7.0,
+            WHITE,
+            0.06,
+        )?;
         let net_lbl = self.text("NET", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 34.0, false)?;
         let rate_str = format!(
             "↓{} ↑{}",
@@ -7161,7 +7166,12 @@ impl Painter<'_> {
         self.fill_round([bar_l, bar_y, bar_r, bar_y + 2.8], 1.4, WHITE, 0.12)?;
         let fill_w = (bar_r - bar_l) * frac.clamp(0.0, 1.0);
         if fill_w > 1.0 {
-            self.fill_round([bar_l, bar_y, bar_l + fill_w, bar_y + 2.8], 1.4, WHITE, 0.78)?;
+            self.fill_round(
+                [bar_l, bar_y, bar_l + fill_w, bar_y + 2.8],
+                1.4,
+                WHITE,
+                0.78,
+            )?;
         }
         Ok(())
     }
@@ -7282,7 +7292,12 @@ impl Painter<'_> {
                 0.38
             };
             self.stroke_round(
-                [dnd_l + 0.5, dnd_t_y + 0.5, btn_rx - 0.5, dnd_t_y + dnd_h - 0.5],
+                [
+                    dnd_l + 0.5,
+                    dnd_t_y + 0.5,
+                    btn_rx - 0.5,
+                    dnd_t_y + dnd_h - 0.5,
+                ],
                 dnd_h / 2.0,
                 WHITE,
                 stroke_a,
@@ -7376,8 +7391,12 @@ impl Painter<'_> {
         } else {
             u64::from(focus_m)
         };
-        let next_str =
-            crate::i18n::fill(model.language, "isl_pomo_next_fmt", "{mins}", &next_m.to_string());
+        let next_str = crate::i18n::fill(
+            model.language,
+            "isl_pomo_next_fmt",
+            "{mins}",
+            &next_m.to_string(),
+        );
         let next_t = self.text(&next_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
         self.draw_text(&next_t, rx1 - next_t.w, info_y, WHITE, 0.52)?;
 
@@ -7390,7 +7409,12 @@ impl Painter<'_> {
 
         // Garis pemisah tipis & bar kontrol satu baris di bawah.
         let line_y = body_top + 91.0;
-        self.fill_round([x0 + 16.0, line_y, x1 - 16.0, line_y + 0.8], 0.4, WHITE, 0.10)?;
+        self.fill_round(
+            [x0 + 16.0, line_y, x1 - 16.0, line_y + 0.8],
+            0.4,
+            WHITE,
+            0.10,
+        )?;
         let ctrl_cy = body_top + 109.0;
         let btn_h = 22.0;
         let btn_top = ctrl_cy - btn_h / 2.0;
@@ -7525,7 +7549,13 @@ impl Painter<'_> {
             WHITE,
             if rh { 0.22 } else { 0.10 },
         )?;
-        self.draw_text(&reset_t, crx - rw + 7.0, ctrl_cy - reset_t.h / 2.0, WHITE, 0.80)?;
+        self.draw_text(
+            &reset_t,
+            crx - rw + 7.0,
+            ctrl_cy - reset_t.h / 2.0,
+            WHITE,
+            0.80,
+        )?;
         hit.rects.push((
             D2D_RECT_F {
                 left: crx - rw,
@@ -7552,7 +7582,13 @@ impl Painter<'_> {
             WHITE,
             if skh { 0.22 } else { 0.10 },
         )?;
-        self.draw_text(&skip_t, crx - skw + 7.0, ctrl_cy - skip_t.h / 2.0, WHITE, 0.84)?;
+        self.draw_text(
+            &skip_t,
+            crx - skw + 7.0,
+            ctrl_cy - skip_t.h / 2.0,
+            WHITE,
+            0.84,
+        )?;
         hit.rects.push((
             D2D_RECT_F {
                 left: crx - skw,
@@ -8076,7 +8112,14 @@ impl Painter<'_> {
             frame.hover_btn,
             hit,
         )?;
-        self.pomodoro_body(model, x0, POMODORO_EXPANDED_WIDTH, hdr_bottom + 4.0, frame, hit)
+        self.pomodoro_body(
+            model,
+            x0,
+            POMODORO_EXPANDED_WIDTH,
+            hdr_bottom + 4.0,
+            frame,
+            hit,
+        )
     }
 
     fn timer_sw_snapshot(model: &Model, now: Instant) -> (bool, bool, String, String, u32) {
