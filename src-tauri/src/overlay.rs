@@ -124,6 +124,12 @@ pub struct VoiceInvite {
     pub until: Instant,
 }
 
+/// Sesi panggilan aktif untuk Smart Call (§5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingState {
+    pub app: String,
+}
+
 /// Pengingat jadwal kalender iCal yang akan berlangsung dalam waktu dekat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarEvent {
@@ -501,6 +507,12 @@ pub struct Model {
     pub shelf_enabled: bool,
     pub calendar_enabled: bool,
     pub hardware_hud_enabled: bool,
+    pub pomodoro_enabled: bool,
+    pub timer_enabled: bool,
+    pub meeting_enabled: bool,
+    pub meeting_auto_dnd_pause: bool,
+    pub meeting: Option<MeetingState>,
+    pub sys_mic_muted: bool,
     pub fullscreen_line: bool,
     /// Perilaku visibilitas Dynamic Island terhadap jendela aplikasi.
     pub visibility: IslandVisibility,
@@ -547,6 +559,12 @@ impl Default for Model {
             shelf_enabled: true,
             calendar_enabled: true,
             hardware_hud_enabled: true,
+            pomodoro_enabled: true,
+            timer_enabled: true,
+            meeting_enabled: true,
+            meeting_auto_dnd_pause: true,
+            meeting: None,
+            sys_mic_muted: false,
             fullscreen_line: false,
             visibility: IslandVisibility::default(),
             timer: None,
@@ -697,6 +715,10 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         m.shelf_enabled = s.island_shelf;
         m.calendar_enabled = s.island_calendar;
         m.hardware_hud_enabled = s.island_hardware_hud;
+        m.pomodoro_enabled = s.pomodoro_enabled;
+        m.timer_enabled = s.island_timer;
+        m.meeting_enabled = s.meeting_mode_enabled;
+        m.meeting_auto_dnd_pause = s.meeting_auto_dnd_pause;
         m.pomodoro.dnd = s.pomodoro_dnd;
         m.pomodoro.auto_next = s.pomodoro_auto_next;
         m.pomodoro.sound = s.pomodoro_sound;
@@ -706,6 +728,19 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         }
         m.pomodoro
             .rollover_stats_for(chrono::Local::now().date_naive());
+        if !s.pomodoro_enabled {
+            m.pomodoro.stop();
+        }
+        if !s.island_timer && m.stopwatch.active && !m.stopwatch.paused {
+            if let Some(started) = m.stopwatch.started_at.take() {
+                m.stopwatch.accumulated += Instant::now().saturating_duration_since(started);
+            }
+            m.stopwatch.paused = true;
+        }
+        if !s.island_enabled || !s.meeting_mode_enabled {
+            m.meeting = None;
+            m.sys_mic_muted = false;
+        }
         if !s.island_shelf {
             m.shelf_open = false;
         }
@@ -1128,7 +1163,32 @@ fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
 /// Benarkah banner notifikasi pulau harus ditahan karena sesi Fokus Pomodoro sedang aktif?
 pub fn is_pomodoro_dnd_active() -> bool {
     let now = Instant::now();
-    model().lock().unwrap().pomodoro.is_dnd_blocking_at(now)
+    let m = model().lock().unwrap();
+    m.pomodoro_enabled && m.pomodoro.is_dnd_blocking_at(now)
+}
+
+/// Benarkah DND pulau aktif (Fokus Pomodoro berjalan atau Smart Call tahan notif)?
+pub fn is_island_dnd_active() -> bool {
+    let now = Instant::now();
+    let m = model().lock().unwrap();
+    (m.pomodoro_enabled && m.pomodoro.is_dnd_blocking_at(now))
+        || (m.meeting_enabled && m.meeting_auto_dnd_pause && m.meeting.is_some())
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn set_meeting(app: Option<String>) {
+    let next = app.map(|app| MeetingState { app });
+    update(|m| {
+        if next.is_none() {
+            m.sys_mic_muted = false;
+        }
+        m.meeting = next;
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn set_sys_mic_muted(muted: bool) {
+    update(|m| m.sys_mic_muted = muted);
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1137,6 +1197,9 @@ pub fn pomodoro_start(app: Option<&AppHandle>) {
     let today = chrono::Local::now().date_naive();
     let sound_on = {
         let mut guard = model().lock().unwrap();
+        if !guard.pomodoro_enabled {
+            return;
+        }
         guard.pomodoro.start_on(now, today);
         guard.pomodoro.sound
     };

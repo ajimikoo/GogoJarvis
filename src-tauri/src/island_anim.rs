@@ -154,7 +154,7 @@ pub const BT_HUD_WIDTH: f32 = 296.0;
 pub const HUB_WIDTH: f32 = 376.0;
 pub const SHELF_WIDTH: f32 = 448.0;
 pub const CALENDAR_WIDTH: f32 = 292.0;
-pub const DOWNLOAD_WIDTH: f32 = 274.0;
+pub const MEETING_WIDTH: f32 = 308.0;
 pub const TIMER_COMPACT_WIDTH: f32 = 244.0;
 pub const TIMER_EXPANDED_WIDTH: f32 = 376.0;
 pub const POMODORO_COMPACT_WIDTH: f32 = 268.0;
@@ -549,6 +549,7 @@ pub enum Mode {
     Stopwatch,
     Pomodoro,
     Calendar,
+    Meeting,
     VoiceInvite,
     Shelf,
     /// Kartu "Update tersedia" dengan tombol Pasang / Nanti.
@@ -590,11 +591,35 @@ impl Mode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackPage {
+    Hub,
+    Pomodoro,
+    Timer,
+    Shelf,
+}
+
+/// Halaman Smart Stack yang sedang aktif, selalu dimulai dari Hub lalu halaman lain yang menyala.
+pub fn stack_pages(m: &Model) -> Vec<StackPage> {
+    let mut pages = vec![StackPage::Hub];
+    if m.pomodoro_enabled {
+        pages.push(StackPage::Pomodoro);
+    }
+    if m.timer_enabled {
+        pages.push(StackPage::Timer);
+    }
+    if m.shelf_enabled {
+        pages.push(StackPage::Shelf);
+    }
+    pages
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitSecondary {
     Pomodoro,
     Timer,
     Privacy,
     Download,
+    Meeting,
 }
 
 /// Bubble unduhan di kiri pill utama; disembunyikan saat kartu Hub/Pomodoro/Timer terbuka.
@@ -629,10 +654,19 @@ pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<Spli
         return None;
     }
     let privacy = m.privacy_enabled && m.privacy.any_visible();
-    let timer_active = m.timer.is_some() || m.stopwatch.active;
+    let timer_active = m.timer.is_some() || (m.timer_enabled && m.stopwatch.active);
+    let pomo_active = m.pomodoro_enabled && m.pomodoro.active;
+    let meeting_active = m.meeting_enabled && m.meeting.is_some();
     match mode {
+        Mode::Player | Mode::Hub => {
+            if meeting_active {
+                Some(SplitSecondary::Meeting)
+            } else {
+                None
+            }
+        }
         Mode::Mini => {
-            if m.pomodoro.active {
+            if pomo_active {
                 Some(SplitSecondary::Pomodoro)
             } else if timer_active {
                 Some(SplitSecondary::Timer)
@@ -643,7 +677,9 @@ pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<Spli
             }
         }
         Mode::Pomodoro => {
-            if timer_active {
+            if meeting_active {
+                Some(SplitSecondary::Meeting)
+            } else if timer_active {
                 Some(SplitSecondary::Timer)
             } else if privacy {
                 Some(SplitSecondary::Privacy)
@@ -652,8 +688,21 @@ pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<Spli
             }
         }
         Mode::Timer | Mode::Stopwatch => {
-            if m.pomodoro.active {
+            if meeting_active {
+                Some(SplitSecondary::Meeting)
+            } else if pomo_active {
                 Some(SplitSecondary::Pomodoro)
+            } else if privacy {
+                Some(SplitSecondary::Privacy)
+            } else {
+                None
+            }
+        }
+        Mode::Meeting => {
+            if pomo_active {
+                Some(SplitSecondary::Pomodoro)
+            } else if timer_active {
+                Some(SplitSecondary::Timer)
             } else if privacy {
                 Some(SplitSecondary::Privacy)
             } else {
@@ -672,6 +721,7 @@ pub struct UiHints {
     pub hub_pinned: bool,
     pub timer_focus: bool,
     pub pomodoro_focus: bool,
+    pub meeting_focus: bool,
     pub shelf_drag: bool,
     pub lyrics_hidden: bool,
 }
@@ -798,6 +848,7 @@ pub fn mode_with_hints(m: &Model, hints: UiHints, window: WindowMode) -> Mode {
                 | Mode::Stopwatch
                 | Mode::Pomodoro
                 | Mode::Calendar
+                | Mode::Meeting
                 | Mode::HudPeek
                 | Mode::Shelf
                 | Mode::UpdateLine
@@ -864,25 +915,27 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         }
     } else if hints.hub_pinned {
         Mode::Hub
-    } else if hints.pomodoro_focus && m.pomodoro.active {
+    } else if hints.pomodoro_focus && m.pomodoro_enabled && m.pomodoro.active {
         Mode::Pomodoro
-    } else if hints.timer_focus && (m.timer.is_some() || m.stopwatch.active) {
+    } else if hints.timer_focus && (m.timer.is_some() || (m.timer_enabled && m.stopwatch.active)) {
         if m.timer.is_some() {
             Mode::Timer
         } else {
             Mode::Stopwatch
         }
+    } else if m.media.is_some() && hints.media_hover {
+        Mode::Player
+    } else if hints.meeting_focus && m.meeting_enabled && m.meeting.is_some() {
+        Mode::Meeting
+    } else if m.meeting_enabled && m.meeting.is_some() {
+        Mode::Meeting
     } else if m.media.is_some() {
-        if hints.media_hover {
-            Mode::Player
-        } else {
-            Mode::Mini
-        }
-    } else if m.pomodoro.active {
+        Mode::Mini
+    } else if m.pomodoro_enabled && m.pomodoro.active {
         Mode::Pomodoro
     } else if m.timer.is_some() {
         Mode::Timer
-    } else if m.stopwatch.active {
+    } else if m.timer_enabled && m.stopwatch.active {
         Mode::Stopwatch
     } else if m.calendar_enabled && m.calendar.is_some() {
         Mode::Calendar
@@ -1327,6 +1380,70 @@ mod tests {
             1.0,
         );
         assert!(dl_l >= 0 && dl_r < (ISLAND_WIN_WIDTH / 2.0) as i32);
+    }
+
+    #[test]
+    fn smart_stack_pages_filter_disabled_features() {
+        let mut m = Model::default();
+        assert_eq!(
+            stack_pages(&m),
+            vec![
+                StackPage::Hub,
+                StackPage::Pomodoro,
+                StackPage::Timer,
+                StackPage::Shelf
+            ]
+        );
+        m.pomodoro_enabled = false;
+        m.shelf_enabled = false;
+        assert_eq!(stack_pages(&m), vec![StackPage::Hub, StackPage::Timer]);
+        m.timer_enabled = false;
+        assert_eq!(stack_pages(&m), vec![StackPage::Hub]);
+    }
+
+    #[test]
+    fn smart_call_mode_priority_and_split_bubble() {
+        let mut m = Model {
+            meeting_enabled: true,
+            meeting: Some(crate::overlay::MeetingState {
+                app: "Google Meet".into(),
+            }),
+            media: Some(NowPlaying {
+                title: "Song".into(),
+                artist: "Artist".into(),
+                source: "Spotify".into(),
+                playing: true,
+                duration_ms: 1000,
+                position_ms: 0,
+                can_seek: false,
+                artwork: None,
+            }),
+            ..Model::default()
+        };
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Meeting
+        );
+        assert_eq!(
+            mode_with_hints(
+                &m,
+                UiHints {
+                    media_hover: true,
+                    ..Default::default()
+                },
+                WindowMode::Normal
+            ),
+            Mode::Player
+        );
+        assert_eq!(
+            split_secondary(&m, Mode::Player, WindowMode::Normal),
+            Some(SplitSecondary::Meeting)
+        );
+        m.meeting_enabled = false;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Mini
+        );
     }
 
     #[test]

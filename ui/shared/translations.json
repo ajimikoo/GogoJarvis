@@ -650,7 +650,18 @@
     "welcome_voice_sample": "Hi! I am GogoJarvis, ready to help.",
     "ui_gogo_welcome": "Gogo Welcome",
     "ui_gogo_welcome_note": "Show the first-run setup window again.",
-    "ui_show_again": "Show again"
+    "ui_show_again": "Show again",
+    "isl_meeting_mute": "Mute mic",
+    "isl_meeting_muted": "Mic muted",
+    "ui_greeting_on_launch": "Greeting on launch",
+    "ui_shows_a_brief_greeting_in_the_island_when_g": "Shows a brief greeting in the Dynamic Island when GogoJarvis opens.",
+    "ui_focus_timer_and_daily_goal_tracker_in_the_d": "Focus timer and daily goal tracker in the Dynamic Island Smart Stack.",
+    "ui_timer_and_stopwatch": "Timer and Stopwatch",
+    "ui_quick_timer_and_stopwatch_controls_in_smart": "Quick Timer and Stopwatch controls in Smart Stack. Running timers and alarms continue even when this page is off.",
+    "ui_automatic_smart_call": "Automatic Smart Call",
+    "ui_shows_a_call_card_during_zoom_teams_or_goog": "Shows a compact call card with a 1-click microphone mute button during Zoom, Microsoft Teams, or Google Meet calls.",
+    "ui_hold_notifications_and_pause_music_during_c": "Hold notifications and pause music during calls",
+    "ui_holds_island_notification_banners_and_pause": "Holds Dynamic Island notification banners and pauses playing media once when a call starts."
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1303,6 +1314,17 @@
     "welcome_voice_sample": "Halo! Aku GogoJarvis, siap membantu.",
     "ui_gogo_welcome": "Sambutan Gogo",
     "ui_gogo_welcome_note": "Tampilkan kembali jendela sambutan awal.",
-    "ui_show_again": "Tampilkan lagi"
+    "ui_show_again": "Tampilkan lagi",
+    "isl_meeting_mute": "Bisukan mic",
+    "isl_meeting_muted": "Mic bisu",
+    "ui_greeting_on_launch": "Sapaan saat dibuka",
+    "ui_shows_a_brief_greeting_in_the_island_when_g": "Menampilkan sapaan singkat di Dynamic Island saat GogoJarvis dibuka.",
+    "ui_focus_timer_and_daily_goal_tracker_in_the_d": "Timer fokus dan pelacak target harian di Smart Stack Dynamic Island.",
+    "ui_timer_and_stopwatch": "Timer dan Stopwatch",
+    "ui_quick_timer_and_stopwatch_controls_in_smart": "Kontrol cepat Timer dan Stopwatch di Smart Stack. Timer dan alarm yang sudah dipasang tetap berjalan walau halaman ini dimatikan.",
+    "ui_automatic_smart_call": "Smart Call otomatis",
+    "ui_shows_a_call_card_during_zoom_teams_or_goog": "Menampilkan kartu panggilan ringkas beserta tombol bisukan mikrofon 1-klik saat memakai Zoom, Microsoft Teams, atau Google Meet.",
+    "ui_hold_notifications_and_pause_music_during_c": "Tahan notifikasi dan jeda musik saat panggilan",
+    "ui_holds_island_notification_banners_and_pause": "Menahan banner notifikasi di pulau dan menjeda musik yang sedang diputar sekali saat panggilan dimulai."
   }
 }

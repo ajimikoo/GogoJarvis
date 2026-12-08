@@ -208,6 +208,18 @@ pub struct Settings {
     /// Pulau: tampilkan indikator kamera/mikrofon langsung ketika aplikasi memakainya.
     pub island_privacy: bool,
     pub meeting_mode_enabled: bool,
+    /// Smart Call: tahan notifikasi & jeda musik otomatis saat panggilan berlangsung.
+    #[serde(default = "default_true")]
+    pub meeting_auto_dnd_pause: bool,
+    /// Pulau: tampilkan halaman Pomodoro di Smart Stack dan izinkan sesinya.
+    #[serde(default = "default_true")]
+    pub pomodoro_enabled: bool,
+    /// Pulau: tampilkan halaman Timer dan Stopwatch di Smart Stack.
+    #[serde(default = "default_true")]
+    pub island_timer: bool,
+    /// Pulau: tampilkan sapaan Gogo saat aplikasi pertama dibuka.
+    #[serde(default = "default_true")]
+    pub island_greeting: bool,
     /// Pulau: aktifkan Drop Shelf seret-lepas file bergaya AirDrop.
     pub island_shelf: bool,
     /// Pulau: tampilkan pengingat jadwal rapat iCal yang akan datang di pulau.
@@ -348,6 +360,10 @@ impl Default for Settings {
             island_battery: false,
             island_privacy: true,
             meeting_mode_enabled: true,
+            meeting_auto_dnd_pause: true,
+            pomodoro_enabled: true,
+            island_timer: true,
+            island_greeting: true,
             island_shelf: true,
             island_calendar: true,
             pomodoro_preset: "25/5".into(),
@@ -1127,5 +1143,9 @@ mod tests {
         assert!(!Settings::default().onboarding_done);
         let parsed = Settings::from_toml("jarvis_enabled = true").unwrap();
         assert!(parsed.onboarding_done);
+        assert!(parsed.pomodoro_enabled);
+        assert!(parsed.island_timer);
+        assert!(parsed.island_greeting);
+        assert!(parsed.meeting_auto_dnd_pause);
     }
 }

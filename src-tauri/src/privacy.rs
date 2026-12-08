@@ -318,6 +318,7 @@ mod imp {
             if !detect {
                 if meeting.active.is_some() {
                     crate::meeting::set_active(false);
+                    overlay::set_meeting(None);
                     let _ = app.emit("meeting://changed", Option::<String>::None);
                 }
                 meeting = crate::meeting::Session::default();
@@ -344,13 +345,27 @@ mod imp {
             }
 
             let mic = scan_active(MIC_PATH);
-            if detect && meeting.observe(meeting_candidate(&mic), Instant::now()) {
-                crate::meeting::set_active(meeting.active.is_some());
-                let _ = app.emit("meeting://changed", &meeting.active);
+            let cam = if s.island_privacy || detect {
+                scan_active(CAM_PATH)
+            } else {
+                Vec::new()
+            };
+            if detect {
+                let was_active = meeting.active.is_some();
+                let candidate = meeting_candidate(&mic).or_else(|| meeting_candidate(&cam));
+                if meeting.observe(candidate, Instant::now()) {
+                    let is_active = meeting.active.is_some();
+                    crate::meeting::set_active(is_active);
+                    overlay::set_meeting(meeting.active.clone());
+                    let _ = app.emit("meeting://changed", &meeting.active);
+                    if !was_active && is_active && s.meeting_auto_dnd_pause {
+                        std::thread::spawn(crate::island::pause_if_playing);
+                    }
+                }
             }
-            let browser_active = detect && browser_capturing(&mic);
+            let browser_active = detect && (browser_capturing(&mic) || browser_capturing(&cam));
             let (cam, mic) = if s.island_privacy {
-                (scan_active(CAM_PATH), mic)
+                (cam, mic)
             } else {
                 (Vec::new(), Vec::new())
             };

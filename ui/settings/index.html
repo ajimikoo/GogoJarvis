@@ -551,6 +551,8 @@
               <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Expressive mascot" data-i18n-aria="ui_expressive_mascot"></button></div>
             <div class="row"><div class="lbl"><label for="nickname" data-i18n="ui_nickname">Nickname</label><span data-i18n="ui_used_by_the_mascot_to_greet_you_when_gogojar">Used by the mascot to greet you when GogoJarvis opens, e.g. “Good afternoon, Kak!”. Leave empty if you do not need it.</span></div>
               <input class="input" id="nickname" aria-label="Nickname" spellcheck="false" maxlength="24" placeholder="Nickname" data-i18n-aria="ui_nickname" data-i18n-placeholder="ui_nickname"></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_greeting_on_launch">Greeting on launch</b><span data-i18n="ui_shows_a_brief_greeting_in_the_island_when_g">Shows a brief greeting in the Dynamic Island when GogoJarvis opens.</span></div>
+              <button class="switch" role="switch" id="island_greeting" aria-checked="true" aria-label="Greeting on launch" data-i18n-aria="ui_greeting_on_launch"></button></div>
           </div>
         </section>
       </section>
@@ -582,14 +584,18 @@
         <section class="group-sec" data-group-title="Smart Stack pages" data-i18n-group="ui_sec_stack">
           <h2 class="group-title" data-i18n="ui_sec_stack">Smart Stack pages</h2>
           <div class="group">
-            <div class="row stack"><div class="lbl"><b data-i18n="ui_focus_break_length_preset">Focus / break length preset</b><span data-i18n="ui_used_when_you_start_a_pomodoro_session_from">Used when you start a Pomodoro session from the Dynamic Island Smart Stack page.</span></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_focus_pomodoro">Focus Pomodoro</b><span data-i18n="ui_focus_timer_and_daily_goal_tracker_in_the_d">Focus timer and daily goal tracker in the Dynamic Island Smart Stack.</span></div>
+              <button class="switch" role="switch" id="pomodoro_enabled" aria-checked="true" aria-label="Focus Pomodoro" data-i18n-aria="ui_focus_pomodoro"></button></div>
+            <div class="row stack child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_focus_break_length_preset">Focus / break length preset</b><span data-i18n="ui_used_when_you_start_a_pomodoro_session_from">Used when you start a Pomodoro session from the Dynamic Island Smart Stack page.</span></div>
               <div class="seg" id="pomodoro_preset" role="group" aria-label="Pomodoro length preset" data-i18n-aria="ui_pomodoro_length_preset"><button data-value="15/3" data-i18n="ui_15_3_min">15 / 3 min</button><button data-value="25/5" data-i18n="ui_25_5_min">25 / 5 min</button><button data-value="50/10" data-i18n="ui_50_10_min">50 / 10 min</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_do_not_disturb_during_focus_sessions">Do Not Disturb during Focus sessions</b><span data-i18n="ui_holds_notification_banners_in_the_dynamic_is">Holds notification banners in the Dynamic Island while the Focus phase is active so your concentration is not broken.</span></div>
+            <div class="row child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_do_not_disturb_during_focus_sessions">Do Not Disturb during Focus sessions</b><span data-i18n="ui_holds_notification_banners_in_the_dynamic_is">Holds notification banners in the Dynamic Island while the Focus phase is active so your concentration is not broken.</span></div>
               <button class="switch" role="switch" id="pomodoro_dnd" aria-checked="true" aria-label="Do Not Disturb during Focus" data-i18n-aria="ui_do_not_disturb_during_focus"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_continue_to_the_next_phase_automatically">Continue to the next phase automatically</b><span data-i18n="ui_starts_the_next_break_or_focus_countdown_rig">Starts the next Break or Focus countdown right after the chime finishes.</span></div>
+            <div class="row child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_continue_to_the_next_phase_automatically">Continue to the next phase automatically</b><span data-i18n="ui_starts_the_next_break_or_focus_countdown_rig">Starts the next Break or Focus countdown right after the chime finishes.</span></div>
               <button class="switch" role="switch" id="pomodoro_auto_next" aria-checked="true" aria-label="Continue to the next phase automatically" data-i18n-aria="ui_continue_to_the_next_phase_automatically"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_pomodoro_chime_sound">Pomodoro chime sound</b><span data-i18n="ui_plays_a_soft_bell_tone_when_a_session_starts">Plays a soft bell tone when a session starts, pauses, or a focus block ends, or when the 4/4 cycle is completed.</span></div>
+            <div class="row child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_pomodoro_chime_sound">Pomodoro chime sound</b><span data-i18n="ui_plays_a_soft_bell_tone_when_a_session_starts">Plays a soft bell tone when a session starts, pauses, or a focus block ends, or when the 4/4 cycle is completed.</span></div>
               <button class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Pomodoro chime sound" data-i18n-aria="ui_pomodoro_chime_sound"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_timer_and_stopwatch">Timer and Stopwatch</b><span data-i18n="ui_quick_timer_and_stopwatch_controls_in_smart">Quick Timer and Stopwatch controls in Smart Stack. Running timers and alarms continue even when this page is off.</span></div>
+              <button class="switch" role="switch" id="island_timer" aria-checked="true" aria-label="Timer and Stopwatch" data-i18n-aria="ui_timer_and_stopwatch"></button></div>
             <div class="row"><div class="lbl"><b data-i18n="ui_drag_and_drop_file_drop_shelf">Drag-and-drop file Drop Shelf</b><span data-i18n="ui_drag_a_file_from_explorer_onto_the_dynamic_i">Drag a file from Explorer onto the Dynamic Island to keep it temporarily and ask Jarvis about it.</span></div>
               <button class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drag-and-drop file Drop Shelf" data-i18n-aria="ui_drag_and_drop_file_drop_shelf"></button></div>
           </div>
@@ -599,6 +605,10 @@
         <section class="group-sec" data-group-title="Calls and privacy" data-i18n-group="ui_sec_call">
           <h2 class="group-title" data-i18n="ui_sec_call">Calls and privacy</h2>
           <div class="group">
+            <div class="row"><div class="lbl"><b data-i18n="ui_automatic_smart_call">Automatic Smart Call</b><span data-i18n="ui_shows_a_call_card_during_zoom_teams_or_goog">Shows a compact call card with a 1-click microphone mute button during Zoom, Microsoft Teams, or Google Meet calls.</span></div>
+              <button class="switch" role="switch" id="meeting_mode_enabled" aria-checked="true" aria-label="Automatic Smart Call" data-i18n-aria="ui_automatic_smart_call"></button></div>
+            <div class="row child-row" data-parent="meeting_mode_enabled"><div class="lbl"><b data-i18n="ui_hold_notifications_and_pause_music_during_c">Hold notifications and pause music during calls</b><span data-i18n="ui_holds_island_notification_banners_and_pause">Holds Dynamic Island notification banners and pauses playing media once when a call starts.</span></div>
+              <button class="switch" role="switch" id="meeting_auto_dnd_pause" aria-checked="true" aria-label="Hold notifications and pause music during calls" data-i18n-aria="ui_hold_notifications_and_pause_music_during_c"></button></div>
             <div class="row"><div class="lbl"><b data-i18n="ui_camera_and_microphone_privacy_indicator">Camera and microphone privacy indicator</b><span data-i18n="ui_shows_a_green_camera_icon_or_an_amber_microp">Shows a green camera icon or an amber microphone icon right away when another app uses them.</span></div>
               <button class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Camera and microphone privacy indicator" data-i18n-aria="ui_camera_and_microphone_privacy_indicator_2"></button></div>
           </div>
