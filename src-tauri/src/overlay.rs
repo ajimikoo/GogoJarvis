@@ -1160,13 +1160,6 @@ fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
     cvar.notify_all();
 }
 
-/// Benarkah banner notifikasi pulau harus ditahan karena sesi Fokus Pomodoro sedang aktif?
-pub fn is_pomodoro_dnd_active() -> bool {
-    let now = Instant::now();
-    let m = model().lock().unwrap();
-    m.pomodoro_enabled && m.pomodoro.is_dnd_blocking_at(now)
-}
-
 /// Benarkah DND pulau aktif (Fokus Pomodoro berjalan atau Smart Call tahan notif)?
 pub fn is_island_dnd_active() -> bool {
     let now = Instant::now();

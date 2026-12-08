@@ -923,10 +923,10 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         } else {
             Mode::Stopwatch
         }
-    } else if m.media.is_some() && hints.media_hover {
-        Mode::Player
     } else if hints.meeting_focus && m.meeting_enabled && m.meeting.is_some() {
         Mode::Meeting
+    } else if m.media.is_some() && hints.media_hover {
+        Mode::Player
     } else if m.meeting_enabled && m.meeting.is_some() {
         Mode::Meeting
     } else if m.media.is_some() {
@@ -1413,10 +1413,7 @@ mod tests {
                 artist: "Artist".into(),
                 source: "Spotify".into(),
                 playing: true,
-                duration_ms: 1000,
-                position_ms: 0,
-                can_seek: false,
-                artwork: None,
+                ..NowPlaying::default()
             }),
             ..Model::default()
         };
