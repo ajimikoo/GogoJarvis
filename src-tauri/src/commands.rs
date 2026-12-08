@@ -350,7 +350,9 @@ pub fn report_issue(app: AppHandle) -> Result<(), String> {
 #[cfg(windows)]
 fn windows_version_label() -> String {
     fn reg_sz(name: &str) -> Option<String> {
-        use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+        use windows_sys::Win32::System::Registry::{
+            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+        };
         let sub: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
             .encode_utf16()
             .collect();

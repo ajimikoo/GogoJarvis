@@ -376,7 +376,10 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     let has_win_word = has_any(w, &["jendela", "window", "aplikasi", "app"]);
 
     if has_any(w, &["layar", "monitor", "screen"])
-        && has_any(w, &["sebelah", "lain", "berikutnya", "other", "next", "second"])
+        && has_any(
+            w,
+            &["sebelah", "lain", "berikutnya", "other", "next", "second"],
+        )
     {
         let target = extract_window_target(
             w,
@@ -403,7 +406,12 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     }
 
     let mut trim = w.len();
-    while trim > 1 && matches!(w[trim - 1], "half" | "side" | "screen" | "layar" | "monitor") {
+    while trim > 1
+        && matches!(
+            w[trim - 1],
+            "half" | "side" | "screen" | "layar" | "monitor"
+        )
+    {
         trim -= 1;
     }
     let last = *w.get(trim.checked_sub(1)?)?;
@@ -417,15 +425,7 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     let target = extract_window_target(
         head,
         &[
-            "sebelah",
-            "sisi",
-            "bagian",
-            "setengah",
-            "separuh",
-            "half",
-            "side",
-            "layar",
-            "screen",
+            "sebelah", "sisi", "bagian", "setengah", "separuh", "half", "side", "layar", "screen",
         ],
     );
     within_unverbed_slot_budget(has_verb, has_win_word, target.as_deref())
