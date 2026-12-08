@@ -510,6 +510,8 @@ pub struct Model {
     pub hardware_hud_enabled: bool,
     pub pomodoro_enabled: bool,
     pub timer_enabled: bool,
+    /// Pulau: sembunyikan dari tangkapan layar/rekam layar (`SetWindowDisplayAffinity`).
+    pub hide_from_capture: bool,
     pub meeting_enabled: bool,
     pub meeting_auto_dnd_pause: bool,
     pub meeting: Option<MeetingState>,
@@ -563,6 +565,7 @@ impl Default for Model {
             hardware_hud_enabled: true,
             pomodoro_enabled: true,
             timer_enabled: true,
+            hide_from_capture: false,
             meeting_enabled: true,
             meeting_auto_dnd_pause: true,
             meeting: None,
@@ -720,6 +723,7 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         m.hardware_hud_enabled = s.island_hardware_hud;
         m.pomodoro_enabled = s.pomodoro_enabled;
         m.timer_enabled = s.island_timer;
+        m.hide_from_capture = s.hide_from_capture;
         m.meeting_enabled = s.meeting_mode_enabled;
         m.meeting_auto_dnd_pause = s.meeting_auto_dnd_pause;
         m.pomodoro.dnd = s.pomodoro_dnd;

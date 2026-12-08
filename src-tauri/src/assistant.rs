@@ -41,6 +41,14 @@ pub enum AssistantState {
     Speaking,
 }
 
+/// Aksi cepat di kartu Dynamic Island untuk pemulihan error atau perintah tidak dikenal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardAction {
+    OpenMicPrivacy,
+    RetryVoice,
+    Miss { phrase: String },
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct StatePayload {
     pub state: AssistantState,
@@ -54,6 +62,9 @@ pub struct StatePayload {
     pub latency_ms: Option<u32>,
     /// Jarvis menunggu jawaban atas pertanyaannya selama sekian detik (hitung mundur di pulau).
     pub wait_secs: Option<u8>,
+    /// Tombol pemulihan pada kartu (izin mic, coba lagi, jadikan perintah).
+    #[serde(skip)]
+    pub card_action: Option<CardAction>,
 }
 
 /// Lama menunggu jawaban atas pertanyaan balik atau konfirmasi "ya".
@@ -486,6 +497,10 @@ where
             p.reply_shown = reply.chars().count();
             p.reply = reply;
             p.action = outcome.action.clone();
+            p.card_action = outcome
+                .miss_phrase
+                .clone()
+                .map(|phrase| CardAction::Miss { phrase });
             p.latency_ms = Some(started.elapsed().as_millis() as u32);
             emit(&app, &p);
             if !outcome.skip_remember {
@@ -537,7 +552,12 @@ where
             emit(&app, &p);
             return;
         }
-        if asked_ai && (outcome.asks || brain::asks_back(&p.reply)) {
+        if asked_ai
+            && !outcome.ai_failed
+            && !outcome.unknown
+            && p.card_action.is_none()
+            && (outcome.asks || brain::asks_back(&p.reply))
+        {
             // AI bertanya balik (juga setelah menjalankan aksi, mis. membuka Spotify):
             // dengarkan jawabannya tanpa perlu menyebut prefix lagi. Pertanyaannya tetap
             // tampil di pulau dengan hitung mundur selama Jarvis menunggu.
@@ -550,7 +570,12 @@ where
             return;
         }
 
-        let until = Instant::now() + linger(spoke, settings.hide_after_secs);
+        let wait = if p.card_action.is_some() {
+            Duration::from_secs(8.max(u64::from(settings.hide_after_secs)))
+        } else {
+            linger(spoke, settings.hide_after_secs)
+        };
+        let until = Instant::now() + wait;
         while Instant::now() < until {
             if !alive() {
                 return;
@@ -680,11 +705,109 @@ fn decide(
     if local_miss && logging {
         misses::record(command, via, outcome.action.clone());
     }
+    if outcome.unknown || (local_miss && outcome.ai_failed && via != "wikipedia") {
+        asked_ai = false;
+        if let Some(hint) = miss_guess_hint(settings, prediction.as_ref()) {
+            if !outcome.reply.trim().is_empty() {
+                outcome.reply.push(' ');
+            }
+            outcome.reply.push_str(&hint);
+        }
+        let phrase = command.trim().to_string();
+        if !phrase.is_empty() {
+            outcome.miss_phrase = Some(phrase);
+        }
+        outcome.guess = prediction;
+    }
     log::info!(
         "perintah diproses: aksi={}, sumber={via}",
         outcome.action.is_some()
     );
     (outcome, asked_ai)
+}
+
+fn miss_guess_hint(
+    settings: &crate::settings::Settings,
+    prediction: Option<&hands::Prediction>,
+) -> Option<String> {
+    let p = prediction?;
+    if p.label == "none" || p.confidence < 0.35 {
+        return None;
+    }
+    let key = format!("guess_skill_{}", p.label);
+    let label = crate::i18n::text(&settings.ui_language, &key);
+    if label == key {
+        return None;
+    }
+    Some(
+        crate::i18n::text(&settings.ui_language, "card_miss_did_you_mean")
+            .replace("{guess}", label),
+    )
+}
+
+/// Tampilkan kartu error mikrofon satu kali per gangguan dengan pintasan Privasi Mikrofon Windows.
+pub fn show_mic_error(app: &AppHandle, perm_denied: bool) {
+    let assistant = app.state::<Assistant>();
+    if assistant.is_muted() {
+        return;
+    }
+    let gen = assistant.next_generation();
+    let s = app.state::<SettingsStore>().get();
+    let key = if perm_denied {
+        "card_mic_permission_denied"
+    } else {
+        "card_mic_lost"
+    };
+    let reply = crate::i18n::text(&s.ui_language, key).to_string();
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Speaking,
+            reply_shown: reply.chars().count(),
+            reply,
+            card_action: Some(CardAction::OpenMicPrivacy),
+            ..Default::default()
+        },
+    );
+    overlay::show(app);
+    let secs = 9u64.max(u64::from(s.hide_after_secs));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(secs));
+        if app.state::<Assistant>().is_current(gen) {
+            finish(&app);
+        }
+    });
+}
+
+/// Tampilkan umpan balik singkat pada kartu saat ucapan terlalu pelan atau kosong.
+pub fn not_heard(app: &AppHandle) {
+    let assistant = app.state::<Assistant>();
+    if assistant.is_muted() {
+        return;
+    }
+    let gen = assistant.next_generation();
+    let s = app.state::<SettingsStore>().get();
+    let reply = crate::i18n::text(&s.ui_language, "card_not_heard").to_string();
+    emit(
+        app,
+        &StatePayload {
+            state: AssistantState::Speaking,
+            reply_shown: reply.chars().count(),
+            reply,
+            card_action: Some(CardAction::RetryVoice),
+            ..Default::default()
+        },
+    );
+    overlay::show(app);
+    let secs = 6u64.max(u64::from(s.hide_after_secs));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(secs));
+        if app.state::<Assistant>().is_current(gen) {
+            finish(&app);
+        }
+    });
 }
 
 /// Berapa lama overlay tetap tampil setelah selesai. Kalau balasannya sudah diucapkan,
@@ -725,6 +848,16 @@ pub fn say_if_idle(app: &AppHandle, message: &str, generation: u64) -> bool {
     let app = app.clone();
     std::thread::spawn(move || finish_say(&app, next, &reply));
     true
+}
+
+/// Tampilkan pesan hanya bila asisten benar-benar siaga (tidak memotong respons atau konfirmasi aktif).
+pub fn say_if_completely_idle(app: &AppHandle, message: &str) -> bool {
+    let assistant = app.state::<Assistant>();
+    if assistant.has_pending() {
+        return false;
+    }
+    let gen = assistant.generation();
+    say_if_idle(app, message, gen)
 }
 
 fn show_speech(app: &AppHandle, message: &str) -> String {

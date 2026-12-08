@@ -3,14 +3,33 @@
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 pub const SETTINGS: &str = "settings";
 pub const WELCOME: &str = "welcome";
 
+static PENDING_MAKE_COMMAND: Mutex<Option<String>> = Mutex::new(None);
+
 pub fn show_settings(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || open_settings(&app));
+}
+
+pub fn show_settings_make_command(app: &AppHandle, phrase: String) {
+    let phrase = phrase.trim().to_string();
+    if phrase.is_empty() {
+        show_settings(app);
+        return;
+    }
+    *PENDING_MAKE_COMMAND.lock().unwrap() = Some(phrase.clone());
+    if let Some(win) = app.get_webview_window(SETTINGS) {
+        let _ = win.emit("settings://make-command", phrase);
+    }
+    show_settings(app);
+}
+
+pub fn take_pending_make_command() -> Option<String> {
+    PENDING_MAKE_COMMAND.lock().unwrap().take()
 }
 
 pub fn show_welcome(app: &AppHandle) {

@@ -207,6 +207,9 @@ pub struct Settings {
     pub island_battery: bool,
     /// Pulau: tampilkan indikator kamera/mikrofon langsung ketika aplikasi memakainya.
     pub island_privacy: bool,
+    /// Pulau: sembunyikan Dynamic Island dari tangkapan layar dan perekam layar Windows.
+    #[serde(default)]
+    pub hide_from_capture: bool,
     pub meeting_mode_enabled: bool,
     /// Smart Call: tahan notifikasi & jeda musik otomatis saat panggilan berlangsung.
     #[serde(default = "default_true")]
@@ -362,6 +365,7 @@ impl Default for Settings {
             island_clock: true,
             island_battery: false,
             island_privacy: true,
+            hide_from_capture: false,
             meeting_mode_enabled: true,
             meeting_auto_dnd_pause: true,
             pomodoro_enabled: true,
@@ -801,6 +805,7 @@ mod tests {
         assert!(def.island_clock);
         assert!(!def.island_battery);
         assert!(def.island_privacy);
+        assert!(!def.hide_from_capture);
         assert!(def.island_hardware_hud);
         assert!(def.island_shelf);
         assert!(def.island_hw_monitor);

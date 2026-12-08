@@ -912,6 +912,8 @@ struct View {
     /// Tombol kiri ditekan di pulau (bukan di jendela lain lalu dilepas di sini).
     pressed_here: bool,
     transparent: bool,
+    applied_hide_from_capture: bool,
+    capture_affinity_warned: bool,
     current_monitor: isize,
     cursor_watch: CursorWatch,
 }
@@ -1091,6 +1093,9 @@ enum HitAction {
     InviteUnmute,
     MeetingToggleSysMic,
     MeetingOpenHub,
+    CardMicPrivacy,
+    CardRetry,
+    CardMakeCommand,
 }
 
 #[derive(Default)]
@@ -1232,6 +1237,8 @@ fn run() -> Result<()> {
             pressed_update: false,
             pressed_here: false,
             transparent: true,
+            applied_hide_from_capture: false,
+            capture_affinity_warned: false,
             current_monitor: initial_mon.0 as isize,
             cursor_watch: CursorWatch::start(hwnd),
         });
@@ -1967,6 +1974,9 @@ impl View {
     fn on_model(&mut self) {
         let now = Instant::now();
         let model = overlay::snapshot();
+        if model.hide_from_capture != self.applied_hide_from_capture {
+            self.set_capture_hidden(model.hide_from_capture);
+        }
         let was = self.scene.mode;
         let can_reveal = self.window_mode.shows_line(model.effective_visibility());
         if !can_reveal {
@@ -2094,10 +2104,13 @@ impl View {
             }
             self.y.target = target_y(self.scene.model.style, mode, self.h.value);
         }
+        let card_interactive =
+            mode == Mode::Card && self.scene.model.assistant.card_action.is_some();
         let click_through = matches!(
             mode,
             Mode::CollapsedLine | Mode::Compact | Mode::Card | Mode::HudPeek | Mode::UpdateLine
-        ) && !self.drag_near
+        ) && !card_interactive
+            && !self.drag_near
             && !(can_reveal && self.line_hover);
         self.set_click_through(mode == Mode::None || click_through);
         if mode != Mode::None && (self.region_pixels.is_none() || self.line_hover) {
@@ -2382,6 +2395,39 @@ impl View {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
+        }
+    }
+
+    fn set_capture_hidden(&mut self, hide: bool) {
+        let affinity = if hide {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        // SAFETY: `self.hwnd` jendela tingkat atas milik thread ini.
+        match unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) } {
+            Ok(()) => {
+                self.applied_hide_from_capture = hide;
+                self.capture_affinity_warned = false;
+            }
+            Err(e) => {
+                log::warn!("pulau: SetWindowDisplayAffinity({hide}): {e}");
+                if !self.capture_affinity_warned {
+                    self.capture_affinity_warned = true;
+                    if let Some(app) = APP.get() {
+                        let msg = crate::i18n::text(
+                            self.scene.model.language,
+                            "island_capture_hide_failed",
+                        );
+                        if let Some(win) =
+                            tauri::Manager::get_webview_window(app, crate::windows::SETTINGS)
+                        {
+                            let _ = tauri::Emitter::emit(&win, "settings://toast", msg);
+                        }
+                        let _ = crate::assistant::say_if_completely_idle(app, msg);
+                    }
+                }
+            }
         }
     }
 
@@ -3680,6 +3726,31 @@ impl View {
                     self.on_model();
                 }
             }
+            HitAction::CardMicPrivacy => {
+                let _ = crate::commands::open_mic_privacy();
+                if let Some(app) = APP.get() {
+                    crate::assistant::cancel(app);
+                }
+            }
+            HitAction::CardRetry => {
+                if let Some(app) = APP.get() {
+                    crate::assistant::talk_from_island(app);
+                }
+            }
+            HitAction::CardMakeCommand => {
+                let phrase = match &self.scene.model.assistant.card_action {
+                    Some(crate::assistant::CardAction::Miss { phrase }) => Some(phrase.clone()),
+                    _ => None,
+                };
+                if let Some(app) = APP.get() {
+                    if let Some(phrase) = phrase {
+                        crate::windows::show_settings_make_command(app, phrase);
+                    } else {
+                        crate::windows::show_settings(app);
+                    }
+                    crate::assistant::cancel(app);
+                }
+            }
             HitAction::AlarmStop
             | HitAction::NotifyClose
             | HitAction::UpdateInstall
@@ -4418,6 +4489,8 @@ impl Gfx {
                         t,
                         frame.clock_now,
                         frame.battery.filter(|_| scene.model.battery),
+                        frame.hover_btn,
+                        hit,
                     )
                     .map(Some);
             }
@@ -5919,6 +5992,8 @@ impl Painter<'_> {
         t: f32,
         clock_now: DateTime<Local>,
         battery: Option<BatteryInfo>,
+        hover_btn: Option<HitAction>,
+        hit: &mut PlayerHit,
     ) -> Result<f32> {
         let mut ignored = PlayerHit::default();
         let hdr_bottom = self.ext_header(
@@ -6045,6 +6120,75 @@ impl Painter<'_> {
             self.circle(x0 + pad + 3.0, y + chip.h / 2.0, 2.5, COBALT, 1.0)?;
             self.draw_text(chip, x0 + pad + 14.0, y, WHITE, 0.7)?;
             y += chip.h;
+        }
+        if a.state != AssistantState::Listening && a.state != AssistantState::Thinking {
+            if let Some(ca) = a.card_action.as_ref() {
+                let lang = scene.model.language;
+                let mut pills: Vec<(&str, HitAction, bool)> = Vec::new();
+                match ca {
+                    crate::assistant::CardAction::OpenMicPrivacy => pills.push((
+                        crate::i18n::text(lang, "card_btn_mic_privacy"),
+                        HitAction::CardMicPrivacy,
+                        true,
+                    )),
+                    crate::assistant::CardAction::RetryVoice => pills.push((
+                        crate::i18n::text(lang, "card_btn_try_again"),
+                        HitAction::CardRetry,
+                        true,
+                    )),
+                    crate::assistant::CardAction::Miss { .. } => {
+                        pills.push((
+                            crate::i18n::text(lang, "card_btn_make_command"),
+                            HitAction::CardMakeCommand,
+                            true,
+                        ));
+                        pills.push((
+                            crate::i18n::text(lang, "card_btn_try_again"),
+                            HitAction::CardRetry,
+                            false,
+                        ));
+                    }
+                }
+                y += 12.0;
+                let pill_h = 26.0;
+                let mut px = x0 + pad;
+                for (label, act, primary) in pills {
+                    let bt = self.text(label, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, text_w, false)?;
+                    let pw = (bt.w + 24.0).clamp(76.0, text_w);
+                    if px + pw > x1 - pad + 0.5 && px > x0 + pad {
+                        px = x0 + pad;
+                        y += pill_h + 8.0;
+                    }
+                    let rect = D2D_RECT_F {
+                        left: px,
+                        top: y,
+                        right: px + pw,
+                        bottom: y + pill_h,
+                    };
+                    let hovered = hover_btn == Some(act);
+                    let (bg_hex, bg_alpha) = if primary {
+                        (APPLE_BLUE, if hovered { 0.85 } else { 1.0 })
+                    } else {
+                        (WHITE, if hovered { 0.24 } else { 0.14 })
+                    };
+                    self.fill_round(
+                        [rect.left, rect.top, rect.right, rect.bottom],
+                        pill_h / 2.0,
+                        bg_hex,
+                        bg_alpha,
+                    )?;
+                    self.draw_text(
+                        &bt,
+                        (rect.left + rect.right - bt.w) / 2.0,
+                        y + (pill_h - bt.h) / 2.0,
+                        WHITE,
+                        1.0,
+                    )?;
+                    hit.rects.push((rect, act));
+                    px += pw + 8.0;
+                }
+                y += pill_h;
+            }
         }
         Ok((y + 14.0).ceil())
     }

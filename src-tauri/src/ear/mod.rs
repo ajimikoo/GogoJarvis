@@ -65,6 +65,7 @@ enum ReopenDecision {
 #[derive(Debug, Default)]
 struct ReopenGrace {
     deadline: Option<Instant>,
+    error_notified: bool,
 }
 
 impl ReopenGrace {
@@ -76,6 +77,11 @@ impl ReopenGrace {
 
     fn clear(&mut self) {
         self.deadline = None;
+    }
+
+    fn on_audio_received(&mut self) {
+        self.clear();
+        self.error_notified = false;
     }
 
     fn on_open_error(&mut self, now: Instant, err: &str) -> ReopenDecision {
@@ -526,7 +532,12 @@ fn listen(
                     wait_restart(app, gen, delay);
                 }
                 ReopenDecision::ReportFailure(delay) => {
+                    let perm_denied = is_mic_permission_error(&e);
                     set_status(app, false, e, None, gpu);
+                    if !grace.error_notified {
+                        grace.error_notified = true;
+                        assistant::show_mic_error(app, perm_denied);
+                    }
                     // Coba lagi berkala, siapa tahu mikrofon baru dicolok.
                     wait_restart(app, gen, delay);
                 }
@@ -732,7 +743,7 @@ fn listen(
             Ok(c) => {
                 if !received_audio {
                     received_audio = true;
-                    grace.clear();
+                    grace.on_audio_received();
                 }
                 last_chunk = Instant::now();
                 c
@@ -760,6 +771,10 @@ fn listen(
                             None,
                             gpu,
                         );
+                        if !grace.error_notified {
+                            grace.error_notified = true;
+                            assistant::show_mic_error(app, false);
+                        }
                         wait_restart(app, gen, delay);
                     }
                 }
@@ -887,6 +902,9 @@ fn listen(
                     }
                     if too_faint(&segment) {
                         log::debug!("ucapan terlalu pendek/pelan, dilewati");
+                        ear.disarm();
+                        showing = false;
+                        assistant::not_heard(app);
                         continue;
                     }
                     let assistant = app.state::<Assistant>();
@@ -1082,9 +1100,13 @@ fn on_final(
     }
 
     match command {
-        // Bukan untuk Jarvis. Tutup overlay kalau tadi sempat muncul dari tebakan parsial.
+        // Bukan untuk Jarvis. Tutup overlay kalau tadi sempat muncul dari tebakan parsial,
+        // atau beri umpan balik singkat bila Jarvis memang dipanggil tapi ucapan kosong.
         None => {
-            if showing && !armed {
+            if armed {
+                ear.disarm();
+                assistant::not_heard(app);
+            } else if showing {
                 assistant::cancel_if_listening(app);
             }
         }
