@@ -278,7 +278,7 @@ fn dictation_current(app: &AppHandle, session: u64) -> bool {
         && settings.dictation_enabled
 }
 
-fn deliver_dictation(app: AppHandle, text: String, session: u64) {
+fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings, session: u64) {
     if !dictation_current(&app, session) {
         return;
     }
@@ -287,10 +287,30 @@ fn deliver_dictation(app: AppHandle, text: String, session: u64) {
         assistant::cancel_dictation_session(&app, session);
         return;
     }
-    // Baca ulang setelan terbaru tepat sebelum pemanggilan AI agar opt-out berlaku seketika.
-    let s = app.state::<SettingsStore>().get();
-    let final_text = if s.dictation_cleanup {
-        crate::brain::clean_dictation(&text, &s).unwrap_or(text)
+    // Hormati opt-out seketika tanpa menambah izin atau provider baru ke proses berjalan.
+    let live = app.state::<SettingsStore>().get();
+    let final_text = if s.dictation_cleanup
+        && live.dictation_cleanup
+        && live.ai_provider == s.ai_provider
+    {
+        let mut cleanup_s = s;
+        cleanup_s.stt_glossary_contacts &= live.stt_glossary_contacts;
+        if live.stt_glossary != cleanup_s.stt_glossary {
+            let live_terms: Vec<String> = live
+                .stt_glossary
+                .split([',', ';', '\r', '\n'])
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+            cleanup_s.stt_glossary = cleanup_s
+                .stt_glossary
+                .split([',', ';', '\r', '\n'])
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && live_terms.contains(&t.to_lowercase()))
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        crate::brain::clean_dictation(&text, &cleanup_s).unwrap_or(text)
     } else {
         text
     };
@@ -649,11 +669,13 @@ fn listen(
                 let app_clone = app.clone();
                 if let Some(w) = whisper.as_deref_mut() {
                     let text = run_whisper(w, &normalized, &settings);
-                    std::thread::spawn(move || deliver_dictation(app_clone, text, session));
+                    std::thread::spawn(move || {
+                        deliver_dictation(app_clone, text, settings, session)
+                    });
                 } else {
                     std::thread::spawn(move || {
                         match cloud::transcribe(stt, &normalized, &settings) {
-                            Ok(text) => deliver_dictation(app_clone, text, session),
+                            Ok(text) => deliver_dictation(app_clone, text, settings, session),
                             Err(err) => {
                                 if !dictation_current(&app_clone, session) {
                                     return;

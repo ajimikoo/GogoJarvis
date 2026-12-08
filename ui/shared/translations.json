@@ -730,7 +730,8 @@
     "ui_stt_glossary_desc": "Names, contacts, or technical terms so speech recognition and dictation cleanup spell them right. Also sent to your active cloud speech recognition (Groq/Gemini) or AI cleanup provider when used (max 100 entries, 500 characters).",
     "ui_stt_glossary_ph": "Examples: GogoJarvis, Budi, TypeScript",
     "ui_stt_glossary_contacts": "Include WhatsApp contacts automatically",
-    "ui_stt_glossary_contacts_desc": "Off by default. When enabled, sends saved contact names to your active speech recognition (including Groq/Gemini) and AI cleanup provider."
+    "ui_stt_glossary_contacts_desc": "Off by default. When enabled, sends saved contact names to your active speech recognition (including Groq/Gemini) and AI cleanup provider.",
+    "js_stt_glossary_limit": "Dictionary is too long ({count} entries, {chars}/500 formatted chars). Trim it to at most 100 entries and 500 characters."
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1463,6 +1464,7 @@
     "ui_stt_glossary_desc": "Daftar nama, kontak, atau istilah teknis agar pengenalan suara dan rapikan dikte mengejanya dengan tepat. Ikut dikirim ke layanan pengenalan suara cloud (Groq/Gemini) atau AI perapian yang aktif (maks 100 kata, 500 karakter).",
     "ui_stt_glossary_ph": "Contoh: GogoJarvis, Budi, TypeScript",
     "ui_stt_glossary_contacts": "Otomatis ikutkan nama kontak WhatsApp",
-    "ui_stt_glossary_contacts_desc": "Mati secara default. Bila dinyalakan, ikut mengirim nama kontak tersimpan ke pengenalan suara aktif (termasuk Groq/Gemini) dan AI perapian dikte saat dipakai."
+    "ui_stt_glossary_contacts_desc": "Mati secara default. Bila dinyalakan, ikut mengirim nama kontak tersimpan ke pengenalan suara aktif (termasuk Groq/Gemini) dan AI perapian dikte saat dipakai.",
+    "js_stt_glossary_limit": "Kamus terlalu panjang ({count} entri, {chars}/500 karakter setelah dirapikan). Kurangi hingga maks 100 entri dan 500 karakter."
   }
 }

@@ -478,7 +478,9 @@ function render(s) {
   $("voice_barge_in").setAttribute("aria-checked", String(s.voice_barge_in));
   $("dictation_enabled").setAttribute("aria-checked", String(s.dictation_enabled));
   $("dictation_cleanup").setAttribute("aria-checked", String(s.dictation_cleanup));
-  if (document.activeElement !== $("stt_glossary")) $("stt_glossary").value = s.stt_glossary ?? "";
+  if (document.activeElement !== $("stt_glossary") && !$("stt_glossary").classList.contains("invalid")) {
+    $("stt_glossary").value = s.stt_glossary ?? "";
+  }
   $("stt_glossary_contacts").setAttribute("aria-checked", String(s.stt_glossary_contacts ?? false));
   const dkSel = $("dictation_hotkey");
   const dkVal = s.dictation_hotkey || "RightCtrl";
@@ -1255,7 +1257,32 @@ $("language").addEventListener("change", (e) => save({ language: e.target.value 
 $("sensitivity").addEventListener("input", (e) => ($("sensitivity_out").textContent = e.target.value));
 $("sensitivity").addEventListener("change", (e) => save({ sensitivity: Number(e.target.value) }));
 $("mic_device").addEventListener("change", (e) => save({ mic_device: e.target.value || null }));
-$("stt_glossary").addEventListener("change", (e) => save({ stt_glossary: e.target.value }));
+function uniqueGlossaryTerms(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const part of String(raw ?? "").split(/[,;\r\n]+/)) {
+    const clean = part.replace(/[\x00-\x1f\x7f]/g, "").replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push(clean);
+  }
+  return out;
+}
+$("stt_glossary").addEventListener("input", (e) => e.target.classList.remove("invalid"));
+$("stt_glossary").addEventListener("change", (e) => {
+  const terms = uniqueGlossaryTerms(e.target.value);
+  const formatted = terms.join(", ");
+  const chars = [...formatted].length;
+  if (terms.length > 100 || chars > 500) {
+    e.target.classList.add("invalid");
+    toast(tx("js_stt_glossary_limit", { count: terms.length, chars }), true);
+    return;
+  }
+  e.target.classList.remove("invalid");
+  save({ stt_glossary: formatted });
+});
 listen("display://changed", () => loadDisplays());
 $("try").addEventListener("click", () => invoke("talk_now"));
 // Pembaruan otomatis

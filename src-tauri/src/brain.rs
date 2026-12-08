@@ -1302,19 +1302,31 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
-fn glossary_span_matches(src_slice: &[String], glossary_joined: &str) -> bool {
-    let src_joined = src_slice.concat();
-    if src_joined == glossary_joined {
+fn glossary_span_matches(
+    src_slice: &[String],
+    glossary_toks: &[String],
+    glossary_joined: &str,
+) -> bool {
+    if src_slice.concat() == glossary_joined {
         return true;
     }
-    let a: Vec<char> = src_joined.chars().collect();
-    let b: Vec<char> = glossary_joined.chars().collect();
-    let min_len = a.len().min(b.len());
-    if min_len < 3 {
+    // Never absorb extra neighboring words fuzzily; only allow 1-to-1 per-token spelling fixes.
+    if src_slice.len() != glossary_toks.len() {
         return false;
     }
-    let max_dist = (min_len / 2).clamp(1, 3);
-    edit_distance(&a, &b) <= max_dist
+    src_slice.iter().zip(glossary_toks.iter()).all(|(sw, gw)| {
+        if sw == gw {
+            return true;
+        }
+        let a: Vec<char> = sw.chars().collect();
+        let b: Vec<char> = gw.chars().collect();
+        let min_chars = a.len().min(b.len());
+        if min_chars < 4 {
+            return false;
+        }
+        let max_dist = if min_chars >= 7 { 2 } else { 1 };
+        edit_distance(&a, &b) <= max_dist
+    })
 }
 
 fn acceptable_cleanup(source: &str, output: &str, glossary: &[String]) -> bool {
@@ -1366,7 +1378,7 @@ fn acceptable_cleanup(source: &str, output: &str, glossary: &[String]) -> bool {
                 j + g_len <= out.len()
                     && out[j..j + g_len] == toks[..]
                     && (1..=(g_len + 1).min(src.len() - i)).any(|k| {
-                        glossary_span_matches(&src[i..i + k], joined)
+                        glossary_span_matches(&src[i..i + k], toks, joined)
                             && can_align(i + k, j + g_len, src, out, entries, cols, memo)
                     })
             })
@@ -1495,6 +1507,16 @@ mod tests {
             "halo teman",
             "Halo Budi.",
             &["Budi".into()]
+        ));
+        assert!(!acceptable_cleanup(
+            "do not delete files",
+            "Do Delete files.",
+            &["Delete".into()]
+        ));
+        assert!(!acceptable_cleanup(
+            "do not save",
+            "Do now save.",
+            &["now".into()]
         ));
         assert!(!acceptable_cleanup(
             "apa ibu kota Prancis",
