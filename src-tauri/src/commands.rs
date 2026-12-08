@@ -327,6 +327,21 @@ pub fn take_pending_command() -> Option<String> {
     crate::windows::take_pending_make_command()
 }
 
+#[tauri::command]
+pub fn display_count() -> usize {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
+        // SAFETY: `GetSystemMetrics(SM_CMONITORS)` baca-saja dan mengecualikan pseudo-monitor.
+        let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+        count.max(1) as usize
+    }
+    #[cfg(not(windows))]
+    {
+        1
+    }
+}
+
 /// Buka formulir laporan masalah GitHub dengan versi app, Windows, dan mode STT terisi.
 #[tauri::command]
 pub fn report_issue(app: AppHandle) -> Result<(), String> {

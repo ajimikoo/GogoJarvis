@@ -722,7 +722,10 @@
     "card_btn_make_command": "Make command",
     "window_single_monitor": "Only one monitor is connected.",
     "window_arrange_failed": "Could not move that window.",
-    "island_capture_hide_failed": "Could not hide the Dynamic Island from screen capture on this Windows setup."
+    "island_capture_hide_failed": "Could not hide the Dynamic Island from screen capture on this Windows setup.",
+    "ui_monitor_single_t": "Only one display detected",
+    "ui_monitor_single_d": "Display 2 is selected, so the Dynamic Island stays on your primary screen until a second monitor is connected.",
+    "ui_use_primary_display": "Use primary display"
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1447,6 +1450,9 @@
     "card_btn_make_command": "Jadikan perintah",
     "window_single_monitor": "Hanya satu monitor yang terpasang.",
     "window_arrange_failed": "Jendela tersebut tidak bisa dipindahkan.",
-    "island_capture_hide_failed": "Pulau dinamis tidak bisa disembunyikan dari rekam layar di perangkat Windows ini."
+    "island_capture_hide_failed": "Pulau dinamis tidak bisa disembunyikan dari rekam layar di perangkat Windows ini.",
+    "ui_monitor_single_t": "Hanya satu layar terdeteksi",
+    "ui_monitor_single_d": "Layar 2 dipilih, sehingga pulau dinamis tetap tampil di layar utama sampai monitor kedua terhubung.",
+    "ui_use_primary_display": "Pakai layar utama"
   }
 }

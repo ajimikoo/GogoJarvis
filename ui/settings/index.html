@@ -399,7 +399,7 @@
             <button class="btn" id="cmd_export" title="Save your own commands to a JSON file" data-i18n="ui_export" data-i18n-title="ui_save_your_own_commands_to_a_json_file">Export</button>
             <button class="btn" id="cmd_import" title="Merge commands from a JSON file" data-i18n="ui_import" data-i18n-title="ui_merge_commands_from_a_json_file">Import</button>
             <button class="btn primary" id="cmd_add" data-i18n="ui_add_command">Add command</button>
-            <input type="file" id="cmd_import_file" accept=".json,application/json" hidden>
+            <input type="file" id="cmd_import_file" accept=".json,application/json" aria-label="Import" data-i18n-aria="ui_import" hidden>
           </div>
         </div>
 
@@ -541,6 +541,13 @@
               <select class="select" id="mascot_fps" aria-label="Dynamic Island animation smoothness" data-i18n-aria="ui_dynamic_island_animation_smoothness"><option value="60" data-i18n="ui_smooth_60_fps">Smooth (60 fps)</option><option value="30" data-i18n="ui_balanced_30_fps">Balanced (30 fps)</option><option value="15" data-i18n="ui_saver_15_fps">Saver (15 fps)</option></select></div>
             <div class="row stack"><div class="lbl"><b data-i18n="ui_dynamic_island_content">Dynamic Island content</b><span data-i18n="ui_choose_what_appears_next_to_the_mascot_when">Choose what appears next to the mascot when idle and in the mini player (clock and/or battery icon).</span></div>
               <div class="seg" id="island_content" role="group" aria-label="Dynamic Island content" data-i18n-aria="ui_dynamic_island_content"><button data-value="mascot" data-i18n="ui_mascot_only">Mascot only</button><button data-value="clock" data-i18n="ui_mascot_clock">Mascot + Clock</button><button data-value="battery" data-i18n="ui_mascot_battery">Mascot + Battery</button><button data-value="all" data-i18n="ui_everything">Everything</button></div></div>
+          </div>
+          <div class="calm-banner" id="monitor_banner" hidden>
+            <div>
+              <b data-i18n="ui_monitor_single_t">Only one display detected</b>
+              <span data-i18n="ui_monitor_single_d">Display 2 is selected, so the Dynamic Island stays on your primary screen until a second monitor is connected.</span>
+            </div>
+            <button type="button" class="btn sm" id="btn_monitor_primary" data-i18n="ui_use_primary_display">Use primary display</button>
           </div>
         </section>
 
