@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
 use windows::core::{w, Error, IUnknown, Interface, Ref, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
@@ -870,6 +870,10 @@ struct View {
     split_focus_until: Option<Instant>,
     show_output_menu: bool,
     lyrics_enabled: bool,
+    reduce_motion: bool,
+    hw_sampler: crate::hw_monitor::HwSampler,
+    hw_snapshot: crate::hw_monitor::HwSnapshot,
+    hw_sampled_at: Option<Instant>,
     output_devices: Vec<crate::audio_out::AudioDevice>,
     shelf_scroll: f32,
     shelf_max_scroll: f32,
@@ -1032,6 +1036,7 @@ struct SceneFrame {
     drag_ready: bool,
     drag_files_over: bool,
     stack_page: u8,
+    reduce_motion: bool,
     pomo_quote: Option<&'static str>,
     inline_vol: Option<(u8, bool)>,
     lyric_ease: f32,
@@ -1056,11 +1061,12 @@ enum HitAction {
     HubTalk,
     HubSettings,
     HubGogo,
-    StackPrev,
-    StackNext,
     StackDot(u8),
     PomodoroStart,
-    PomodoroPresetCycle,
+    PomodoroSelectPreset(u8),
+    PomodoroToggleDnd,
+    PomodoroToggleSound,
+    PomodoroAdd5m,
     PomodoroToggle,
     PomodoroSkip,
     PomodoroStop,
@@ -1188,6 +1194,10 @@ fn run() -> Result<()> {
             split_focus_until: None,
             show_output_menu: false,
             lyrics_enabled: true,
+            reduce_motion: read_reduce_motion(),
+            hw_sampler: crate::hw_monitor::HwSampler::new(),
+            hw_snapshot: crate::hw_monitor::HwSnapshot::default(),
+            hw_sampled_at: None,
             output_devices: Vec::new(),
             shelf_scroll: 0.0,
             shelf_max_scroll: 0.0,
@@ -1538,6 +1548,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             | WM_DRAG_HOVER
             | WM_TIMER
             | WM_POWERBROADCAST
+            | WM_SETTINGCHANGE
             | WM_MOUSEACTIVATE
             | WM_MOUSEMOVE
             | WM_MOUSEWHEEL
@@ -1654,6 +1665,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 view.frame();
             }
             LRESULT(1)
+        }
+        WM_SETTINGCHANGE => {
+            view.refresh_reduce_motion();
+            LRESULT(0)
         }
         // Klik di pulau tidak boleh merebut fokus dari aplikasi yang sedang dipakai.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -2222,6 +2237,21 @@ impl View {
         self.shown = true;
     }
 
+    fn refresh_reduce_motion(&mut self) {
+        let next = read_reduce_motion();
+        if next != self.reduce_motion {
+            self.reduce_motion = next;
+            self.schedule_anim();
+        }
+    }
+
+    fn hw_monitor_open(&self) -> bool {
+        self.shown
+            && matches!(self.scene.mode, Mode::Hub | Mode::Player)
+            && self.stack_page == 4
+            && self.scene.model.hw_monitor_enabled
+    }
+
     fn on_power_resume(&mut self) {
         let now = Instant::now();
         self.last_frame = now;
@@ -2506,7 +2536,11 @@ impl View {
                 }
             }
             Mode::Hub => {
-                let base_h = if self.stack_page == 1 { 136.0 } else { 114.0 };
+                let base_h = match self.stack_page {
+                    1 => 162.0,
+                    4 => 122.0,
+                    _ => 114.0,
+                };
                 let hub_h = if cam_priv || mic_priv {
                     base_h + 34.0
                 } else {
@@ -2529,7 +2563,7 @@ impl View {
             }
             Mode::Pomodoro => {
                 if self.hover || self.pomodoro_focus {
-                    self.target_size(POMODORO_EXPANDED_WIDTH, 136.0, 28.0)
+                    self.target_size(POMODORO_EXPANDED_WIDTH, 162.0, 28.0)
                 } else {
                     self.target_size(POMODORO_COMPACT_WIDTH, MINI_HEIGHT, 18.0)
                 }
@@ -2579,7 +2613,11 @@ impl View {
             }
             Mode::Player => {
                 if self.stack_page > 0 {
-                    let h = if self.stack_page == 1 { 136.0 } else { 114.0 };
+                    let h = match self.stack_page {
+                        1 => 162.0,
+                        4 => 122.0,
+                        _ => 114.0,
+                    };
                     self.target_size(PLAYER_WIDTH, h, 26.0);
                 } else {
                     let is_yt = self
@@ -2618,24 +2656,38 @@ impl View {
                 .media
                 .as_ref()
                 .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
-        if mini_lyric_resize {
-            self.w
-                .step_critically_damped(dt, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6);
+        if self.reduce_motion {
+            self.w.snap(self.w.target);
+            for s in [&mut self.h, &mut self.r, &mut self.y] {
+                s.snap(s.target);
+            }
+            self.opacity.snap(self.opacity.target);
+            self.scene.player_open.snap(self.scene.player_open.target);
+            self.outgoing.clear();
+            for axis in &mut self.gaze {
+                axis.snap(axis.target);
+            }
+            self.place_now = self.place.target();
         } else {
-            self.w.step_with(dt, self.scene.model.physics);
-        }
-        for s in [&mut self.h, &mut self.r, &mut self.y] {
-            s.step_with(dt, self.scene.model.physics);
-        }
-        self.opacity.step_to(dt, 0.01);
-        self.scene.player_open.step_to(dt, 0.01);
-        for previous in &mut self.outgoing {
-            previous.opacity.step_to(dt, 0.01);
-        }
-        self.outgoing
-            .retain(|previous| previous.opacity.value > 0.0);
-        for axis in &mut self.gaze {
-            axis.step_to(dt, 0.05);
+            if mini_lyric_resize {
+                self.w
+                    .step_critically_damped(dt, MINI_LYRIC_WIDTH_OMEGA, 0.25, 0.6);
+            } else {
+                self.w.step_with(dt, self.scene.model.physics);
+            }
+            for s in [&mut self.h, &mut self.r, &mut self.y] {
+                s.step_with(dt, self.scene.model.physics);
+            }
+            self.opacity.step_to(dt, 0.01);
+            self.scene.player_open.step_to(dt, 0.01);
+            for previous in &mut self.outgoing {
+                previous.opacity.step_to(dt, 0.01);
+            }
+            self.outgoing
+                .retain(|previous| previous.opacity.value > 0.0);
+            for axis in &mut self.gaze {
+                axis.step_to(dt, 0.05);
+            }
         }
         if mode == Mode::None && !self.y.moving() {
             // Sudah naik ke luar layar: sembunyikan dan berhenti menggambar.
@@ -2644,6 +2696,8 @@ impl View {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
+            self.hw_sampler.reset();
+            self.hw_sampled_at = None;
             self.sync_cursor_watch();
             overlay::set_update_visible(false);
             self.painted_notify_id = None;
@@ -2691,6 +2745,21 @@ impl View {
             self.sync_cursor_watch();
         }
         self.sync_lyric_transition(now);
+        if self.reduce_motion {
+            self.lyric_anim_started = None;
+        }
+        if self.hw_monitor_open() {
+            if self
+                .hw_sampled_at
+                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(950))
+            {
+                self.hw_snapshot = self.hw_sampler.sample();
+                self.hw_sampled_at = Some(now);
+            }
+        } else if self.hw_sampled_at.is_some() {
+            self.hw_sampler.reset();
+            self.hw_sampled_at = None;
+        }
         let frame = self.scene_frame(now, clock_now, battery);
         match self.draw(frame) {
             Ok(Some(height)) => self.h.target = height,
@@ -2728,11 +2797,17 @@ impl View {
             .download
             .as_ref()
             .is_some_and(|d| d.phase == crate::overlay::DownloadPhase::Verifying);
+        let pomo_anim = !self.reduce_motion
+            && self.scene.model.pomodoro.active
+            && !self.scene.model.pomodoro.paused
+            && (mode == Mode::Pomodoro
+                || (matches!(mode, Mode::Hub | Mode::Player) && self.stack_page == 1));
         if busy
             || mode == Mode::Card
             || mode == Mode::Alarm
             || verifying
             || media_playing
+            || pomo_anim
             || (mascot_next > 0 && mascot_next <= frame_ms)
         {
             self.schedule_next_frame(now);
@@ -2757,6 +2832,7 @@ impl View {
                     {
                         1000
                     }
+                    4 if self.scene.model.hw_monitor_enabled => 1000,
                     _ => 0,
                 }
             } else {
@@ -3386,14 +3462,8 @@ impl View {
                 }
                 Some(SplitSecondary::Download) | None => {}
             },
-            HitAction::StackPrev | HitAction::StackNext | HitAction::StackDot(_) => {
-                let cur = self.current_stack_idx().unwrap_or(0);
-                match act {
-                    HitAction::StackPrev => self.go_stack_page(cur - 1, true),
-                    HitAction::StackNext => self.go_stack_page(cur + 1, true),
-                    HitAction::StackDot(idx) => self.go_stack_page(i32::from(idx), false),
-                    _ => {}
-                }
+            HitAction::StackDot(idx) => {
+                self.go_stack_page(i32::from(idx), false);
             }
             HitAction::PomodoroStart => {
                 overlay::pomodoro_start(APP.get());
@@ -3404,8 +3474,13 @@ impl View {
                 }
                 self.on_model();
             }
-            HitAction::PomodoroPresetCycle => {
-                let preset = overlay::pomodoro_cycle_preset().to_string();
+            HitAction::PomodoroSelectPreset(idx) => {
+                let choice = match idx {
+                    0 => crate::overlay::PomodoroPreset::Short15_3,
+                    2 => crate::overlay::PomodoroPreset::Deep50_10,
+                    _ => crate::overlay::PomodoroPreset::Classic25_5,
+                };
+                let preset = overlay::pomodoro_select_preset(choice).to_string();
                 let seq = POMO_PRESET_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
                 if let Some(app) = APP.get().cloned() {
                     tauri::async_runtime::spawn_blocking(move || {
@@ -3423,17 +3498,44 @@ impl View {
                 }
                 self.on_model();
             }
+            HitAction::PomodoroToggleDnd => {
+                let dnd = overlay::pomodoro_toggle_dnd();
+                if let Some(app) = APP.get().cloned() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        use tauri::Manager;
+                        let store = app.state::<crate::settings::SettingsStore>();
+                        let _ = store.update(|s| s.pomodoro_dnd = dnd);
+                    });
+                }
+                self.on_model();
+            }
+            HitAction::PomodoroToggleSound => {
+                let sound = overlay::pomodoro_toggle_sound();
+                if let Some(app) = APP.get().cloned() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        use tauri::Manager;
+                        let store = app.state::<crate::settings::SettingsStore>();
+                        let _ = store.update(|s| s.pomodoro_sound = sound);
+                    });
+                }
+                self.on_model();
+            }
+            HitAction::PomodoroAdd5m => {
+                overlay::pomodoro_adjust_minutes(5);
+                self.on_model();
+            }
             HitAction::PomodoroToggle => {
                 overlay::pomodoro_toggle_pause();
                 self.on_model();
             }
             HitAction::PomodoroSkip => {
                 let next_phase = overlay::pomodoro_skip(APP.get());
-                let msg = if next_phase == PomodoroPhase::Focus {
-                    "Lanjut fokus!"
+                let key = if next_phase == PomodoroPhase::Focus {
+                    "isl_pomo_quote_focus_next"
                 } else {
-                    "Waktunya istirahat!"
+                    "isl_pomo_quote_break_next"
                 };
+                let msg = crate::i18n::text(self.scene.model.language, key);
                 self.pomo_quote = Some((msg, Instant::now() + Duration::from_secs(3)));
                 self.idle_since = Instant::now();
                 self.mascot.poke(Instant::now());
@@ -3446,14 +3548,25 @@ impl View {
             }
             HitAction::PomodoroGogoPoke => {
                 let now = Instant::now();
-                let focus_quotes = ["Fokus yuk!", "Gas dikit lagi!", "Mode serius ON"];
-                let break_quotes = ["Minum air dulu", "Tarik napas dulu", "Rileks sebentar"];
+                let focus_keys = [
+                    "isl_pomo_quote_f1",
+                    "isl_pomo_quote_f2",
+                    "isl_pomo_quote_f3",
+                ];
+                let break_keys = [
+                    "isl_pomo_quote_b1",
+                    "isl_pomo_quote_b2",
+                    "isl_pomo_quote_b3",
+                ];
                 let pool = if self.scene.model.pomodoro.phase == PomodoroPhase::Focus {
-                    focus_quotes
+                    focus_keys
                 } else {
-                    break_quotes
+                    break_keys
                 };
-                let quote = pool[self.pomo_quote_seq % pool.len()];
+                let quote = crate::i18n::text(
+                    self.scene.model.language,
+                    pool[self.pomo_quote_seq % pool.len()],
+                );
                 self.pomo_quote_seq = self.pomo_quote_seq.wrapping_add(1);
                 self.pomo_quote = Some((quote, now + Duration::from_secs(3)));
                 if self.scene.model.mascot_expressive {
@@ -3669,12 +3782,7 @@ impl View {
             }
             return;
         }
-        if self.scene.mode == Mode::Player {
-            if self.stack_page > 0 {
-                let cur = self.current_stack_idx().unwrap_or(0);
-                self.wheel_flip_stack(delta, cur);
-                return;
-            }
+        if self.scene.mode == Mode::Player && self.stack_page == 0 {
             if let Some((r, duration)) = self.hit.seek_area {
                 if Self::point_in_rect(x, ly, r) && duration > 0 {
                     let cur = self.scene.position_at(Instant::now());
@@ -3688,11 +3796,6 @@ impl View {
                     return;
                 }
             }
-        }
-        if self.scene.mode == Mode::Hub {
-            let cur = self.current_stack_idx().unwrap_or(0);
-            self.wheel_flip_stack(delta, cur);
-            return;
         }
         if allows_master_volume_scroll(
             self.scene.mode,
@@ -3898,6 +4001,7 @@ impl View {
             drag_ready: self.drag_near,
             drag_files_over: self.drag_files_over,
             stack_page: self.stack_page,
+            reduce_motion: self.reduce_motion,
             pomo_quote,
             inline_vol,
             lyric_ease: lyric_ease(self.lyric_anim_started, now),
@@ -3984,6 +4088,7 @@ impl View {
                     frame,
                     PrevLyrics::default(),
                     &self.output_devices,
+                    &self.hw_snapshot,
                     &mut ignored,
                 )?;
             }
@@ -3997,6 +4102,7 @@ impl View {
                     next: self.lyric_prev_next.as_deref(),
                 },
                 &self.output_devices,
+                &self.hw_snapshot,
                 &mut self.hit,
             )?;
             if place.alpha > 0.01 {
@@ -4151,12 +4257,14 @@ struct PrevLyrics<'a> {
 }
 
 impl Gfx {
+    #[allow(clippy::too_many_arguments)]
     fn draw_scene(
         &mut self,
         scene: &mut Scene,
         frame: SceneFrame,
         prev_lyrics: PrevLyrics<'_>,
         output_devices: &[crate::audio_out::AudioDevice],
+        hw: &crate::hw_monitor::HwSnapshot,
         hit: &mut PlayerHit,
     ) -> Result<Option<f32>> {
         let reveal = frame.player_reveal;
@@ -4283,6 +4391,7 @@ impl Gfx {
                 frame,
                 frame.clock_now,
                 frame.battery.filter(|_| scene.model.battery),
+                hw,
                 hit,
             )?,
             Mode::Alarm => {
@@ -4389,6 +4498,7 @@ impl Gfx {
                         lyric_win,
                         prev_lyrics,
                         output_devices,
+                        hw,
                         hit,
                     )?;
                     if scene.mode != Mode::Player || frame.opacity * reveal < 0.8 {
@@ -4890,8 +5000,36 @@ impl MiniLabel {
     }
 }
 
-/// Ada di Windows 10 dan 11 (Segoe UI Variable hanya di Windows 11).
-const FONT: PCWSTR = w!("Segoe UI");
+static FONT_FAMILY: OnceLock<Vec<u16>> = OnceLock::new();
+
+fn has_font_family(dw: &IDWriteFactory, family: PCWSTR) -> bool {
+    // SAFETY: membaca koleksi font sistem DirectWrite.
+    unsafe {
+        let mut coll = None;
+        if dw.GetSystemFontCollection(&mut coll, false).is_err() {
+            return false;
+        }
+        let Some(coll) = coll else {
+            return false;
+        };
+        let mut idx = 0_u32;
+        let mut exists = BOOL(0);
+        coll.FindFamilyName(family, &mut idx, &mut exists).is_ok() && exists.as_bool()
+    }
+}
+
+/// Pilih Segoe UI Variable Text di Windows 11, jatuh ke Segoe UI di Windows 10.
+fn font_family(dw: &IDWriteFactory) -> PCWSTR {
+    let wide = FONT_FAMILY.get_or_init(|| {
+        let name = if has_font_family(dw, w!("Segoe UI Variable Text")) {
+            "Segoe UI Variable Text\0"
+        } else {
+            "Segoe UI\0"
+        };
+        name.encode_utf16().collect()
+    });
+    PCWSTR(wide.as_ptr())
+}
 
 impl Painter<'_> {
     fn brush(&self, hex: u32, a: f32) -> Result<ID2D1SolidColorBrush> {
@@ -4931,7 +5069,7 @@ impl Text {
         // SAFETY: format dan layout DirectWrite dari string lokal.
         unsafe {
             let format = dw.CreateTextFormat(
-                FONT,
+                font_family(dw),
                 None,
                 style.weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -5941,38 +6079,6 @@ impl Painter<'_> {
         Ok(())
     }
 
-    fn icon_chevron(
-        &self,
-        cx: f32,
-        cy: f32,
-        s: f32,
-        left: bool,
-        hex: u32,
-        alpha: f32,
-    ) -> Result<()> {
-        let dx = if left { -s * 0.55 } else { s * 0.55 };
-        let g = self.path(|s_sink| {
-            // SAFETY: sink terbuka.
-            unsafe {
-                s_sink.BeginFigure(
-                    Vector2 {
-                        X: cx - dx,
-                        Y: cy - s,
-                    },
-                    D2D1_FIGURE_BEGIN_HOLLOW,
-                );
-                Self::line(s_sink, cx + dx, cy);
-                Self::line(s_sink, cx - dx, cy + s);
-                s_sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            }
-        })?;
-        let br = self.brush(hex, alpha)?;
-        let st = self.stroke()?;
-        // SAFETY: menggambar ikon panah chevron.
-        unsafe { self.dc.DrawGeometry(&g, &br, 1.5, &st) };
-        Ok(())
-    }
-
     fn icon_hourglass(&self, cx: f32, cy: f32, hex: u32, alpha: f32) -> Result<()> {
         let g = self.path(|s| {
             // SAFETY: sink terbuka (jam pasir Apple Timer).
@@ -6460,6 +6566,7 @@ impl Painter<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn pomo_gogo(
         &self,
         cx: f32,
@@ -6468,6 +6575,7 @@ impl Painter<'_> {
         paused: bool,
         poked: bool,
         compact: bool,
+        anim_t: Option<f32>,
     ) -> Result<()> {
         let s = if compact { 0.82 } else { 1.0 };
         let st = self.stroke()?;
@@ -6503,6 +6611,7 @@ impl Painter<'_> {
             return Ok(());
         }
         if phase == PomodoroPhase::Focus {
+            let sway = anim_t.map_or(0.0, |t| (t * 2.8).sin() * 0.9 * s);
             let band_br = self.brush(APPLE_RED, 0.96)?;
             let band = self.path(|sink| {
                 // SAFETY: ikat kepala fokus merah (#FF453A) + simpul kanan.
@@ -6532,7 +6641,7 @@ impl Painter<'_> {
                         },
                         D2D1_FIGURE_BEGIN_HOLLOW,
                     );
-                    Self::line(sink, cx + 10.6 * s, cy - 6.6 * s);
+                    Self::line(sink, cx + 10.6 * s, cy - 6.6 * s + sway);
                     sink.EndFigure(D2D1_FIGURE_END_OPEN);
                     sink.BeginFigure(
                         Vector2 {
@@ -6541,7 +6650,7 @@ impl Painter<'_> {
                         },
                         D2D1_FIGURE_BEGIN_HOLLOW,
                     );
-                    Self::line(sink, cx + 10.4 * s, cy - 2.6 * s);
+                    Self::line(sink, cx + 10.4 * s, cy - 2.6 * s - sway * 0.7);
                     sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 }
             })?;
@@ -6564,6 +6673,7 @@ impl Painter<'_> {
                 )?;
             }
         } else {
+            let drift = anim_t.map_or(0.0, |t| (t * 2.2).sin() * 1.1 * s);
             let br = self.brush(APPLE_GREEN, 0.96)?;
             let relax = self.path(|sink| {
                 // SAFETY: mata santai + uap teh saat istirahat.
@@ -6597,11 +6707,11 @@ impl Painter<'_> {
                     );
                     sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
                         point1: Vector2 {
-                            X: cx + 7.8 * s,
+                            X: cx + 7.8 * s + drift,
                             Y: cy - 1.8 * s,
                         },
                         point2: Vector2 {
-                            X: cx + 9.8 * s,
+                            X: cx + 9.8 * s - drift * 0.5,
                             Y: cy - 4.4 * s,
                         },
                     });
@@ -6665,15 +6775,13 @@ impl Painter<'_> {
                 .iter()
                 .position(|&p| stack_page_id(p) == logical)
                 .unwrap_or(0) as u8;
-            let count = pages.len().max(1) as u8;
+            let count = pages.len().max(1);
+            let slot_w = 24.0;
+            let bar_w = count as f32 * slot_w + 10.0;
             let mid = x0 + width / 2.0;
-            let bar_w = 96.0;
-            let bar_rect = [mid - bar_w / 2.0, cy - 8.5, mid + bar_w / 2.0, cy + 8.5];
-            let bar_hov = matches!(
-                hover_btn,
-                Some(HitAction::StackPrev | HitAction::StackNext | HitAction::StackDot(_))
-            );
-            self.fill_round(bar_rect, 8.5, WHITE, if bar_hov { 0.14 } else { 0.08 })?;
+            let bar_rect = [mid - bar_w / 2.0, cy - 10.0, mid + bar_w / 2.0, cy + 10.0];
+            let bar_hov = matches!(hover_btn, Some(HitAction::StackDot(_)));
+            self.fill_round(bar_rect, 10.0, WHITE, if bar_hov { 0.14 } else { 0.08 })?;
             hit.stack_bar_rect = Some(D2D_RECT_F {
                 left: bar_rect[0],
                 top: bar_rect[1],
@@ -6681,70 +6789,44 @@ impl Painter<'_> {
                 bottom: bar_rect[3],
             });
 
-            let prev_cx = mid - bar_w / 2.0 + 10.0;
-            let prev_hov = hover_btn == Some(HitAction::StackPrev);
-            self.icon_chevron(
-                prev_cx,
-                cy,
-                3.2,
-                true,
-                WHITE,
-                if prev_hov { 1.0 } else { 0.72 },
-            )?;
-            hit.rects.push((
-                D2D_RECT_F {
-                    left: bar_rect[0],
-                    top: bar_rect[1],
-                    right: prev_cx + 7.0,
-                    bottom: bar_rect[3],
-                },
-                HitAction::StackPrev,
-            ));
-
-            let next_cx = mid + bar_w / 2.0 - 10.0;
-            let next_hov = hover_btn == Some(HitAction::StackNext);
-            self.icon_chevron(
-                next_cx,
-                cy,
-                3.2,
-                false,
-                WHITE,
-                if next_hov { 1.0 } else { 0.72 },
-            )?;
-            hit.rects.push((
-                D2D_RECT_F {
-                    left: next_cx - 7.0,
-                    top: bar_rect[1],
-                    right: bar_rect[2],
-                    bottom: bar_rect[3],
-                },
-                HitAction::StackNext,
-            ));
-
-            let dots_w = 11.0 + f32::from(count.saturating_sub(1)) * 9.5;
-            let mut dx = mid - dots_w / 2.0;
-            for idx in 0_u8..count {
+            let mut sx = mid - (count as f32 * slot_w) / 2.0;
+            for (pos, &page) in pages.iter().enumerate() {
+                let idx = pos as u8;
                 let is_cur = idx == active;
-                let dot_w = if is_cur { 11.0 } else { 4.5 };
                 let hov = hover_btn == Some(HitAction::StackDot(idx));
-                let a = if is_cur {
-                    0.96
+                if is_cur {
+                    self.fill_round(
+                        [sx + 1.5, cy - 8.0, sx + slot_w - 1.5, cy + 8.0],
+                        8.0,
+                        WHITE,
+                        0.22,
+                    )?;
                 } else if hov {
-                    0.65
+                    self.fill_round(
+                        [sx + 1.5, cy - 8.0, sx + slot_w - 1.5, cy + 8.0],
+                        8.0,
+                        WHITE,
+                        0.10,
+                    )?;
+                }
+                let a = if is_cur {
+                    0.98
+                } else if hov {
+                    0.78
                 } else {
-                    0.32
+                    0.44
                 };
-                self.fill_round([dx, cy - 2.25, dx + dot_w, cy + 2.25], 2.25, WHITE, a)?;
+                self.icon_stack_page(page, sx + slot_w / 2.0, cy, a)?;
                 hit.rects.push((
                     D2D_RECT_F {
-                        left: dx - 2.0,
+                        left: sx,
                         top: bar_rect[1],
-                        right: dx + dot_w + 2.0,
+                        right: sx + slot_w,
                         bottom: bar_rect[3],
                     },
                     HitAction::StackDot(idx),
                 ));
-                dx += dot_w + 5.0;
+                sx += slot_w;
             }
         }
 
@@ -6889,17 +6971,222 @@ impl Painter<'_> {
         Ok(())
     }
 
+    fn icon_stack_page(&self, page: StackPage, cx: f32, cy: f32, alpha: f32) -> Result<()> {
+        match page {
+            StackPage::Hub => {
+                self.icon_wave_static(cx, cy, WHITE, alpha)?;
+            }
+            StackPage::Pomodoro => {
+                self.ring_progress(cx, cy, 4.4, 1.5, 0.75, WHITE, alpha, 0.24)?;
+                self.circle(cx, cy - 5.2, 1.1, WHITE, alpha)?;
+            }
+            StackPage::Timer => {
+                self.circle_ring(cx, cy, 4.6, WHITE, alpha, 1.3)?;
+                self.fill_round([cx - 0.6, cy - 3.2, cx + 0.6, cy + 0.4], 0.5, WHITE, alpha)?;
+                self.fill_round([cx - 0.4, cy - 0.5, cx + 2.6, cy + 0.6], 0.5, WHITE, alpha)?;
+            }
+            StackPage::Shelf => {
+                self.icon_shelf(cx, cy, 0.58, WHITE, alpha)?;
+            }
+            StackPage::HwMonitor => {
+                self.stroke_round(
+                    [cx - 4.8, cy - 4.0, cx + 4.8, cy + 4.0],
+                    2.0,
+                    WHITE,
+                    alpha,
+                    1.2,
+                )?;
+                for dx in [-1.8_f32, 1.8] {
+                    for dy in [-1.5_f32, 1.5] {
+                        self.circle(cx + dx, cy + dy, 0.9, WHITE, alpha)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn circle_ring(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        hex: u32,
+        alpha: f32,
+        width: f32,
+    ) -> Result<()> {
+        let br = self.brush(hex, alpha)?;
+        let st = self.stroke()?;
+        // SAFETY: cincin tipis geometris di dalam BeginDraw/EndDraw.
+        unsafe {
+            self.dc.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &br,
+                width,
+                &st,
+            );
+        }
+        Ok(())
+    }
+
+    fn hw_monitor_page(
+        &self,
+        model: &Model,
+        hw: &crate::hw_monitor::HwSnapshot,
+        x0: f32,
+        width: f32,
+        body_top: f32,
+    ) -> Result<()> {
+        let x1 = x0 + width;
+        let hdr_y = body_top + 1.0;
+        let title = self.text(
+            crate::i18n::text(model.language, "isl_hw_title"),
+            11.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            150.0,
+            false,
+        )?;
+        self.draw_text(&title, x0 + 16.0, hdr_y, WHITE, 0.90)?;
+
+        let net_txt = if hw.net_label.trim().is_empty() {
+            crate::i18n::text(model.language, "isl_hw_offline").to_string()
+        } else {
+            hw.net_label.clone()
+        };
+        let wifi = self.text(&net_txt, 10.5, DWRITE_FONT_WEIGHT_MEDIUM, 140.0, false)?;
+        let net_rx = x1 - 16.0;
+        self.draw_text(&wifi, net_rx - wifi.w, hdr_y + 0.5, WHITE, 0.62)?;
+        self.circle(
+            net_rx - wifi.w - 7.0,
+            hdr_y + wifi.h / 2.0 + 0.5,
+            2.2,
+            if net_txt == "Offline" {
+                WHITE
+            } else {
+                APPLE_GREEN
+            },
+            if net_txt == "Offline" { 0.35 } else { 0.92 },
+        )?;
+
+        let pad_x = 16.0;
+        let gap_x = 8.0;
+        let tile_w = (width - pad_x * 2.0 - gap_x) / 2.0;
+        let tile_h = 28.0;
+        let row0_y = body_top + 20.0;
+        let row1_y = row0_y + tile_h + 6.0;
+
+        let ram_val = format!(
+            "{}% · {:.1}/{:.0}G",
+            hw.ram_pct, hw.ram_used_gb, hw.ram_total_gb
+        );
+        let gpu_val = hw.gpu_pct.map_or_else(|| "-".into(), |p| format!("{p}%"));
+        self.hw_stat_tile(
+            x0 + pad_x,
+            row0_y,
+            tile_w,
+            tile_h,
+            "CPU",
+            &format!("{}%", hw.cpu_pct),
+            f32::from(hw.cpu_pct) / 100.0,
+        )?;
+        self.hw_stat_tile(
+            x0 + pad_x + tile_w + gap_x,
+            row0_y,
+            tile_w,
+            tile_h,
+            "RAM",
+            &ram_val,
+            f32::from(hw.ram_pct) / 100.0,
+        )?;
+        self.hw_stat_tile(
+            x0 + pad_x,
+            row1_y,
+            tile_w,
+            tile_h,
+            "GPU",
+            &gpu_val,
+            f32::from(hw.gpu_pct.unwrap_or(0)) / 100.0,
+        )?;
+
+        let tx0 = x0 + pad_x + tile_w + gap_x;
+        self.fill_round(
+            [tx0, row1_y, tx0 + tile_w, row1_y + tile_h],
+            7.0,
+            WHITE,
+            0.06,
+        )?;
+        let net_lbl = self.text("NET", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 34.0, false)?;
+        let rate_str = format!(
+            "↓{} ↑{}",
+            crate::hw_monitor::format_rate(hw.net_down_bps),
+            crate::hw_monitor::format_rate(hw.net_up_bps)
+        );
+        let rate_t = self.text(
+            &rate_str,
+            10.0,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            tile_w - 46.0,
+            false,
+        )?;
+        let ty = row1_y + (tile_h - net_lbl.h) / 2.0;
+        self.draw_text(&net_lbl, tx0 + 8.0, ty, WHITE, 0.56)?;
+        self.draw_text(
+            &rate_t,
+            tx0 + tile_w - 8.0 - rate_t.w,
+            row1_y + (tile_h - rate_t.h) / 2.0,
+            WHITE,
+            0.90,
+        )?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
+    fn hw_stat_tile(
+        &self,
+        x0: f32,
+        y0: f32,
+        w: f32,
+        h: f32,
+        label: &str,
+        value: &str,
+        frac: f32,
+    ) -> Result<()> {
+        self.fill_round([x0, y0, x0 + w, y0 + h], 7.0, WHITE, 0.06)?;
+        let lbl = self.text(label, 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 36.0, false)?;
+        let val = self.text(value, 10.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, w - 48.0, false)?;
+        self.draw_text(&lbl, x0 + 8.0, y0 + 4.5, WHITE, 0.56)?;
+        self.draw_text(&val, x0 + w - 8.0 - val.w, y0 + 4.5, WHITE, 0.92)?;
+        let bar_l = x0 + 8.0;
+        let bar_r = x0 + w - 8.0;
+        let bar_y = y0 + h - 7.0;
+        self.fill_round([bar_l, bar_y, bar_r, bar_y + 2.8], 1.4, WHITE, 0.12)?;
+        let fill_w = (bar_r - bar_l) * frac.clamp(0.0, 1.0);
+        if fill_w > 1.0 {
+            self.fill_round(
+                [bar_l, bar_y, bar_l + fill_w, bar_y + 2.8],
+                1.4,
+                WHITE,
+                0.78,
+            )?;
+        }
+        Ok(())
+    }
+
     fn pomodoro_body(
         &self,
         model: &Model,
         x0: f32,
         width: f32,
         body_top: f32,
-        pomo_quote: Option<&str>,
-        hover_btn: Option<HitAction>,
+        frame: SceneFrame,
         hit: &mut PlayerHit,
     ) -> Result<()> {
+        let hover_btn = frame.hover_btn;
+        let pomo_quote = frame.pomo_quote;
         let now = Instant::now();
         let x1 = x0 + width;
         let pomo = &model.pomodoro;
@@ -6909,193 +7196,434 @@ impl Painter<'_> {
         let secs_dur = pomo.remaining_at(now);
         let secs = secs_dur.as_secs() + u64::from(secs_dur.subsec_millis() > 0 && pomo.active);
         let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.04, 1.0);
-        let cy = body_top + 42.0;
 
-        // Kiri: Cincin 1/4 non-interaktif klik (hanya display + scroll +-1m).
-        let ring_cx = x0 + 16.0 + 21.0;
-        self.ring_progress(ring_cx, cy, 17.0, 3.2, frac, accent, 1.0, 0.16)?;
-        let ses_txt = format!("{}/4", pomo.session);
-        let ses_lbl = self.text(&ses_txt, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
-        self.draw_text(
-            &ses_lbl,
-            ring_cx - ses_lbl.w / 2.0,
-            cy - ses_lbl.h / 2.0,
-            WHITE,
-            0.94,
-        )?;
-
-        // Tombol Gogo companion interaktif (bisa disentuh).
-        let gogo_cx = ring_cx + 38.0;
-        let gogo_hov = hover_btn == Some(HitAction::PomodoroGogoPoke);
-        self.circle(gogo_cx, cy, 16.0, WHITE, if gogo_hov { 0.18 } else { 0.07 })?;
-        self.pomo_gogo(
-            gogo_cx,
-            cy + 1.0,
-            if preview {
-                PomodoroPhase::Focus
-            } else {
-                pomo.phase
-            },
-            preview || pomo.paused,
-            pomo_quote.is_some(),
-            false,
-        )?;
-        hit.buttons
-            .push((gogo_cx - 16.0, cy - 16.0, 32.0, HitAction::PomodoroGogoPoke));
-
-        // Tombol kontrol sirkular (Play + Preset saat siap; Pause + Skip + Stop saat berjalan).
-        let mut bx = gogo_cx + 38.0;
-        if preview {
-            let start_hov = hover_btn == Some(HitAction::PomodoroStart);
-            self.circle(bx, cy, 18.0, accent, if start_hov { 0.34 } else { 0.22 })?;
-            self.icon_play_pause(bx, cy, true, 6.2, accent, 1.0)?;
-            hit.buttons
-                .push((bx - 18.0, cy - 18.0, 36.0, HitAction::PomodoroStart));
-
-            let preset_t = self.text(
-                pomo.preset.as_key(),
-                11.5,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                54.0,
-                false,
-            )?;
-            let px0 = bx + 24.0;
-            let pw = preset_t.w + 18.0;
-            let pre_hov = hover_btn == Some(HitAction::PomodoroPresetCycle);
-            self.fill_round(
-                [px0, cy - 15.0, px0 + pw, cy + 15.0],
-                15.0,
-                WHITE,
-                if pre_hov { 0.22 } else { 0.12 },
-            )?;
-            self.draw_text(
-                &preset_t,
-                px0 + (pw - preset_t.w) / 2.0,
-                cy - preset_t.h / 2.0,
-                WHITE,
-                0.92,
-            )?;
-            hit.rects.push((
-                D2D_RECT_F {
-                    left: px0,
-                    top: cy - 15.0,
-                    right: px0 + pw,
-                    bottom: cy + 15.0,
-                },
-                HitAction::PomodoroPresetCycle,
-            ));
-        } else {
-            let toggle_hov = hover_btn == Some(HitAction::PomodoroToggle);
-            self.circle(bx, cy, 18.0, accent, if toggle_hov { 0.34 } else { 0.22 })?;
-            self.icon_play_pause(bx, cy, pomo.paused, 6.0, accent, 1.0)?;
-            hit.buttons
-                .push((bx - 18.0, cy - 18.0, 36.0, HitAction::PomodoroToggle));
-
-            bx += 40.0;
-            let skip_hov = hover_btn == Some(HitAction::PomodoroSkip);
-            self.circle(bx, cy, 16.0, WHITE, if skip_hov { 0.25 } else { 0.14 })?;
-            self.icon_next_track(bx, cy, WHITE, 0.94)?;
-            hit.buttons
-                .push((bx - 16.0, cy - 16.0, 32.0, HitAction::PomodoroSkip));
-
-            bx += 36.0;
-            let stop_hov = hover_btn == Some(HitAction::PomodoroStop);
-            self.circle(bx, cy, 16.0, WHITE, if stop_hov { 0.25 } else { 0.14 })?;
-            self.icon_close_x(bx, cy, 4.0, WHITE, 0.94)?;
-            hit.buttons
-                .push((bx - 16.0, cy - 16.0, 32.0, HitAction::PomodoroStop));
-        }
-
-        // Kanan: sublabel + angka besar + tracker tantangan harian.
-        let sub_str = if let Some(q) = pomo_quote {
-            q
-        } else if preview {
-            crate::i18n::text(model.language, "island_focus_ready")
+        // Baris Header: fase & sesi polos di kiri, pil DND + Chime + tutup di kanan.
+        let hdr_y = body_top + 1.0;
+        let phase_name = if preview {
+            crate::i18n::text(model.language, "island_focus")
         } else {
             match pomo.phase {
                 PomodoroPhase::Focus => crate::i18n::text(model.language, "island_focus"),
-                PomodoroPhase::Break => "Istirahat",
-                PomodoroPhase::LongBreak => "Istirahat Panjang",
+                PomodoroPhase::Break => crate::i18n::text(model.language, "island_break"),
+                PomodoroPhase::LongBreak => crate::i18n::text(model.language, "island_long_break"),
             }
         };
-        let clock_str = format!("{}:{:02}", secs / 60, secs % 60);
-        let target_str = format!("{}/4 target", pomo.done_today);
-        let sub_t = self.text(sub_str, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 150.0, false)?;
-        let big_t = self.text(&clock_str, 24.0, DWRITE_FONT_WEIGHT_LIGHT, 120.0, false)?;
-        let tgt_t = self.text(&target_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 90.0, false)?;
-        let rx = x1 - 16.0;
-        let top_y = body_top + 6.0;
+        let hdr_str = if let Some(q) = pomo_quote {
+            q.to_string()
+        } else {
+            crate::i18n::text(model.language, "isl_pomo_session")
+                .replace("{phase}", phase_name)
+                .replace("{n}", &pomo.session.to_string())
+        };
+        let hdr_t = self.text(&hdr_str, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 185.0, false)?;
         self.draw_text(
-            &sub_t,
-            rx - sub_t.w,
-            top_y,
+            &hdr_t,
+            x0 + 16.0,
+            hdr_y,
             if pomo_quote.is_some() {
                 APPLE_SKY
             } else {
                 WHITE
             },
-            if pomo_quote.is_some() { 0.96 } else { 0.72 },
+            if pomo_quote.is_some() { 0.96 } else { 0.80 },
         )?;
-        self.draw_text(&big_t, rx - big_t.w, top_y + 15.0, accent, 1.0)?;
-        let dot_row_y = top_y + 50.0;
-        let mut dot_x = rx - 28.0;
-        for idx in 1_u8..=4 {
-            let filled = idx < pomo.session || (idx == pomo.session && is_focus);
-            self.circle(
-                dot_x,
-                dot_row_y,
-                2.6,
-                if filled { accent } else { WHITE },
-                if filled { 1.0 } else { 0.22 },
-            )?;
-            dot_x += 8.0;
+
+        let mut btn_rx = x1 - 16.0;
+        let hdr_cy = hdr_y + 8.0;
+        if pomo.active {
+            let stop_hov = hover_btn == Some(HitAction::PomodoroStop);
+            let scx = btn_rx - 9.0;
+            self.circle(scx, hdr_cy, 9.0, WHITE, if stop_hov { 0.24 } else { 0.12 })?;
+            self.icon_close_x(scx, hdr_cy, 3.0, WHITE, 0.92)?;
+            hit.buttons
+                .push((scx - 9.0, hdr_cy - 9.0, 18.0, HitAction::PomodoroStop));
+            btn_rx = scx - 14.0;
         }
-        self.draw_text(
-            &tgt_t,
-            rx - 36.0 - tgt_t.w,
-            dot_row_y - tgt_t.h / 2.0,
-            WHITE,
-            0.46,
-        )?;
-        if pomo.dnd {
-            let dnd_active = model.pomodoro_enabled && pomo.is_dnd_blocking_at(Instant::now());
-            let dnd_t = self.text("DND", 9.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
-            let pw = dnd_t.w + 10.0;
-            let ph = 15.0;
-            let px0 = rx - 36.0 - tgt_t.w - 8.0 - pw;
-            let pt = dot_row_y - ph / 2.0;
-            if dnd_active {
-                self.fill_round([px0, pt, px0 + pw, pt + ph], ph / 2.0, WHITE, 0.96)?;
-                self.draw_text(
-                    &dnd_t,
-                    px0 + (pw - dnd_t.w) / 2.0,
-                    dot_row_y - dnd_t.h / 2.0,
-                    ISL,
-                    0.96,
-                )?;
+        let chm_hov = hover_btn == Some(HitAction::PomodoroToggleSound);
+        let ccx = btn_rx - 9.0;
+        if pomo.sound {
+            self.circle(ccx, hdr_cy, 9.0, WHITE, if chm_hov { 0.88 } else { 0.96 })?;
+            self.icon_bell_mini(ccx, hdr_cy, ISL, false)?;
+        } else {
+            self.stroke_round(
+                [ccx - 8.5, hdr_cy - 8.5, ccx + 8.5, hdr_cy + 8.5],
+                8.5,
+                WHITE,
+                if chm_hov { 0.55 } else { 0.30 },
+                1.0,
+            )?;
+            self.icon_bell_mini(ccx, hdr_cy, WHITE, true)?;
+        }
+        hit.buttons.push((
+            ccx - 9.0,
+            hdr_cy - 9.0,
+            18.0,
+            HitAction::PomodoroToggleSound,
+        ));
+        btn_rx = ccx - 14.0;
+
+        let dnd_active = model.pomodoro_enabled && pomo.is_dnd_blocking_at(now);
+        let dnd_hov = hover_btn == Some(HitAction::PomodoroToggleDnd);
+        let dnd_t = self.text("DND", 9.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
+        let dnd_w = dnd_t.w + 12.0;
+        let dnd_h = 16.0;
+        let dnd_l = btn_rx - dnd_w;
+        let dnd_t_y = hdr_cy - dnd_h / 2.0;
+        if dnd_active {
+            self.fill_round(
+                [dnd_l, dnd_t_y, btn_rx, dnd_t_y + dnd_h],
+                dnd_h / 2.0,
+                WHITE,
+                if dnd_hov { 0.88 } else { 0.96 },
+            )?;
+            self.draw_text(
+                &dnd_t,
+                dnd_l + (dnd_w - dnd_t.w) / 2.0,
+                hdr_cy - dnd_t.h / 2.0,
+                ISL,
+                0.96,
+            )?;
+        } else {
+            let stroke_a = if !pomo.dnd {
+                0.18
+            } else if dnd_hov {
+                0.60
             } else {
-                self.stroke_round(
-                    [px0 + 0.5, pt + 0.5, px0 + pw - 0.5, pt + ph - 0.5],
-                    ph / 2.0,
-                    WHITE,
-                    0.36,
-                    1.0,
-                )?;
+                0.38
+            };
+            self.stroke_round(
+                [
+                    dnd_l + 0.5,
+                    dnd_t_y + 0.5,
+                    btn_rx - 0.5,
+                    dnd_t_y + dnd_h - 0.5,
+                ],
+                dnd_h / 2.0,
+                WHITE,
+                stroke_a,
+                1.0,
+            )?;
+            self.draw_text(
+                &dnd_t,
+                dnd_l + (dnd_w - dnd_t.w) / 2.0,
+                hdr_cy - dnd_t.h / 2.0,
+                WHITE,
+                if pomo.dnd { 0.78 } else { 0.36 },
+            )?;
+        }
+        hit.rects.push((
+            D2D_RECT_F {
+                left: dnd_l,
+                top: dnd_t_y,
+                right: btn_rx,
+                bottom: dnd_t_y + dnd_h,
+            },
+            HitAction::PomodoroToggleDnd,
+        ));
+
+        // Hero section L1: cincin 62px berisi Gogo di kiri, countdown + segmen + info di kanan.
+        let hero_cy = body_top + 56.0;
+        let ring_cx = x0 + 16.0 + 31.0;
+        self.ring_progress(ring_cx, hero_cy, 28.0, 3.2, frac, accent, 1.0, 0.16)?;
+        let gogo_hov = hover_btn == Some(HitAction::PomodoroGogoPoke);
+        if gogo_hov {
+            self.circle(ring_cx, hero_cy, 22.0, WHITE, 0.08)?;
+        }
+        let gogo_phase = if preview {
+            PomodoroPhase::Focus
+        } else {
+            pomo.phase
+        };
+        let anim_t = (!preview && !pomo.paused && !frame.reduce_motion).then_some(frame.time);
+        self.pomo_gogo(
+            ring_cx,
+            hero_cy + 1.0,
+            gogo_phase,
+            preview || pomo.paused,
+            pomo_quote.is_some(),
+            false,
+            anim_t,
+        )?;
+        hit.buttons.push((
+            ring_cx - 24.0,
+            hero_cy - 24.0,
+            48.0,
+            HitAction::PomodoroGogoPoke,
+        ));
+
+        let rx0 = x0 + 90.0;
+        let rx1 = x1 - 16.0;
+        let clock_str = format!("{}:{:02}", secs / 60, secs % 60);
+        let big_t = self.text(&clock_str, 28.0, DWRITE_FONT_WEIGHT_LIGHT, 125.0, false)?;
+        self.draw_text(&big_t, rx0, body_top + 23.0, WHITE, 0.98)?;
+
+        let eta = frame.clock_now + chrono::Duration::seconds(secs as i64);
+        let eta_clock = eta.format("%H:%M").to_string();
+        let eta_str = crate::i18n::fill(model.language, "isl_pomo_ends", "{time}", &eta_clock);
+        let eta_t = self.text(&eta_str, 10.5, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
+        self.draw_text(&eta_t, rx1 - eta_t.w, body_top + 35.0, WHITE, 0.56)?;
+
+        let seg_y = body_top + 61.0;
+        let seg_gap = 4.0;
+        let seg_w = ((rx1 - rx0) - seg_gap * 3.0) / 4.0;
+        for idx in 1_u8..=4 {
+            let sx = rx0 + f32::from(idx - 1) * (seg_w + seg_gap);
+            let filled = idx < pomo.session || (idx == pomo.session && !preview && is_focus);
+            let a = if filled { 0.96 } else { 0.16 };
+            let col = if filled { accent } else { WHITE };
+            self.fill_round([sx, seg_y, sx + seg_w, seg_y + 4.0], 2.0, col, a)?;
+        }
+
+        let info_y = body_top + 70.0;
+        let done_str = crate::i18n::text(model.language, "isl_pomo_done_fmt")
+            .replace("{done}", &pomo.done_today.to_string())
+            .replace("{mins}", &pomo.focus_mins_today.to_string());
+        let done_t = self.text(&done_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 140.0, false)?;
+        self.draw_text(&done_t, rx0, info_y, WHITE, 0.52)?;
+
+        let (_, brk_s, long_s, focus_m) = pomo.preset.durations();
+        let next_m = if is_focus {
+            if pomo.session >= 4 {
+                long_s / 60
+            } else {
+                brk_s / 60
+            }
+        } else {
+            u64::from(focus_m)
+        };
+        let next_str = crate::i18n::fill(
+            model.language,
+            "isl_pomo_next_fmt",
+            "{mins}",
+            &next_m.to_string(),
+        );
+        let next_t = self.text(&next_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
+        self.draw_text(&next_t, rx1 - next_t.w, info_y, WHITE, 0.52)?;
+
+        hit.pomo_adjust_rect = Some(D2D_RECT_F {
+            left: rx0,
+            top: body_top + 22.0,
+            right: rx1,
+            bottom: body_top + 88.0,
+        });
+
+        // Garis pemisah tipis & bar kontrol satu baris di bawah.
+        let line_y = body_top + 91.0;
+        self.fill_round(
+            [x0 + 16.0, line_y, x1 - 16.0, line_y + 0.8],
+            0.4,
+            WHITE,
+            0.10,
+        )?;
+        let ctrl_cy = body_top + 109.0;
+        let btn_h = 22.0;
+        let btn_top = ctrl_cy - btn_h / 2.0;
+        let mut bx = x0 + 16.0;
+        if preview {
+            let start_lbl = crate::i18n::text(model.language, "isl_pomo_start");
+            let st_t = self.text(start_lbl, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 88.0, false)?;
+            let sw = st_t.w + 18.0;
+            let sh = hover_btn == Some(HitAction::PomodoroStart);
+            self.fill_round(
+                [bx, btn_top, bx + sw, btn_top + btn_h],
+                11.0,
+                accent,
+                if sh { 0.86 } else { 0.96 },
+            )?;
+            self.draw_text(&st_t, bx + 9.0, ctrl_cy - st_t.h / 2.0, ISL, 0.96)?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: bx,
+                    top: btn_top,
+                    right: bx + sw,
+                    bottom: btn_top + btn_h,
+                },
+                HitAction::PomodoroStart,
+            ));
+            bx += sw + 8.0;
+
+            let presets = [
+                (0_u8, "15/3", crate::overlay::PomodoroPreset::Short15_3),
+                (1_u8, "25/5", crate::overlay::PomodoroPreset::Classic25_5),
+                (2_u8, "50/10", crate::overlay::PomodoroPreset::Deep50_10),
+            ];
+            for (idx, lbl, p_val) in presets {
+                let pt = self.text(lbl, 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 44.0, false)?;
+                let pw = pt.w + 12.0;
+                let act = HitAction::PomodoroSelectPreset(idx);
+                let active_p = pomo.preset == p_val;
+                let hov = hover_btn == Some(act);
+                let bg_a = if active_p {
+                    0.24
+                } else if hov {
+                    0.16
+                } else {
+                    0.08
+                };
+                self.fill_round([bx, btn_top, bx + pw, btn_top + btn_h], 11.0, WHITE, bg_a)?;
                 self.draw_text(
-                    &dnd_t,
-                    px0 + (pw - dnd_t.w) / 2.0,
-                    dot_row_y - dnd_t.h / 2.0,
+                    &pt,
+                    bx + 6.0,
+                    ctrl_cy - pt.h / 2.0,
                     WHITE,
-                    0.72,
+                    if active_p { 0.98 } else { 0.66 },
                 )?;
+                hit.rects.push((
+                    D2D_RECT_F {
+                        left: bx,
+                        top: btn_top,
+                        right: bx + pw,
+                        bottom: btn_top + btn_h,
+                    },
+                    act,
+                ));
+                bx += pw + 4.0;
+            }
+        } else {
+            let main_key = if pomo.paused {
+                "isl_pomo_resume"
+            } else {
+                "isl_pomo_pause"
+            };
+            let mt = self.text(
+                crate::i18n::text(model.language, main_key),
+                10.5,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                84.0,
+                false,
+            )?;
+            let mw = mt.w + 18.0;
+            let mh = hover_btn == Some(HitAction::PomodoroToggle);
+            self.fill_round(
+                [bx, btn_top, bx + mw, btn_top + btn_h],
+                11.0,
+                accent,
+                if mh { 0.86 } else { 0.96 },
+            )?;
+            self.draw_text(&mt, bx + 9.0, ctrl_cy - mt.h / 2.0, ISL, 0.96)?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: bx,
+                    top: btn_top,
+                    right: bx + mw,
+                    bottom: btn_top + btn_h,
+                },
+                HitAction::PomodoroToggle,
+            ));
+            bx += mw + 6.0;
+
+            let add_t = self.text("+5m", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 44.0, false)?;
+            let aw = add_t.w + 14.0;
+            let ah = hover_btn == Some(HitAction::PomodoroAdd5m);
+            self.fill_round(
+                [bx, btn_top, bx + aw, btn_top + btn_h],
+                11.0,
+                WHITE,
+                if ah { 0.22 } else { 0.12 },
+            )?;
+            self.draw_text(&add_t, bx + 7.0, ctrl_cy - add_t.h / 2.0, WHITE, 0.90)?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: bx,
+                    top: btn_top,
+                    right: bx + aw,
+                    bottom: btn_top + btn_h,
+                },
+                HitAction::PomodoroAdd5m,
+            ));
+        }
+
+        let mut crx = x1 - 16.0;
+        let reset_t = self.text(
+            crate::i18n::text(model.language, "isl_pomo_reset"),
+            10.0,
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            60.0,
+            false,
+        )?;
+        let rw = reset_t.w + 14.0;
+        let rh = hover_btn == Some(HitAction::PomodoroStop);
+        self.fill_round(
+            [crx - rw, btn_top, crx, btn_top + btn_h],
+            11.0,
+            WHITE,
+            if rh { 0.22 } else { 0.10 },
+        )?;
+        self.draw_text(
+            &reset_t,
+            crx - rw + 7.0,
+            ctrl_cy - reset_t.h / 2.0,
+            WHITE,
+            0.80,
+        )?;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: crx - rw,
+                top: btn_top,
+                right: crx,
+                bottom: btn_top + btn_h,
+            },
+            HitAction::PomodoroStop,
+        ));
+        crx -= rw + 5.0;
+
+        let skip_t = self.text(
+            crate::i18n::text(model.language, "isl_pomo_skip"),
+            10.0,
+            DWRITE_FONT_WEIGHT_MEDIUM,
+            60.0,
+            false,
+        )?;
+        let skw = skip_t.w + 14.0;
+        let skh = hover_btn == Some(HitAction::PomodoroSkip);
+        self.fill_round(
+            [crx - skw, btn_top, crx, btn_top + btn_h],
+            11.0,
+            WHITE,
+            if skh { 0.22 } else { 0.10 },
+        )?;
+        self.draw_text(
+            &skip_t,
+            crx - skw + 7.0,
+            ctrl_cy - skip_t.h / 2.0,
+            WHITE,
+            0.84,
+        )?;
+        hit.rects.push((
+            D2D_RECT_F {
+                left: crx - skw,
+                top: btn_top,
+                right: crx,
+                bottom: btn_top + btn_h,
+            },
+            HitAction::PomodoroSkip,
+        ));
+        Ok(())
+    }
+
+    fn icon_bell_mini(&self, cx: f32, cy: f32, hex: u32, muted: bool) -> Result<()> {
+        self.fill_round([cx - 2.4, cy - 3.6, cx + 2.4, cy + 1.8], 2.0, hex, 0.92)?;
+        self.fill_round([cx - 3.6, cy + 1.4, cx + 3.6, cy + 2.6], 0.6, hex, 0.92)?;
+        if muted {
+            let br = self.brush(APPLE_RED, 0.95)?;
+            let st = self.stroke()?;
+            // SAFETY: garis miring saat chime dimatikan.
+            unsafe {
+                self.dc.DrawLine(
+                    Vector2 {
+                        X: cx - 4.0,
+                        Y: cy + 3.5,
+                    },
+                    Vector2 {
+                        X: cx + 4.0,
+                        Y: cy - 3.5,
+                    },
+                    &br,
+                    1.4,
+                    &st,
+                );
             }
         }
-        hit.pomo_adjust_rect = Some(D2D_RECT_F {
-            left: rx - 120.0,
-            top: body_top,
-            right: x1,
-            bottom: body_top + 74.0,
-        });
         Ok(())
     }
 
@@ -7267,12 +7795,14 @@ impl Painter<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn hub(
         &self,
         model: &Model,
         frame: SceneFrame,
         clock_now: DateTime<Local>,
         battery: Option<BatteryInfo>,
+        hw: &crate::hw_monitor::HwSnapshot,
         hit: &mut PlayerHit,
     ) -> Result<()> {
         let x0 = (WIN_W - HUB_WIDTH) / 2.0;
@@ -7443,26 +7973,25 @@ impl Painter<'_> {
                 }
             }
             1 => {
-                self.pomodoro_body(
-                    model,
-                    x0,
-                    HUB_WIDTH,
-                    hdr_bottom + 4.0,
-                    frame.pomo_quote,
-                    frame.hover_btn,
-                    hit,
-                )?;
+                self.pomodoro_body(model, x0, HUB_WIDTH, hdr_bottom + 4.0, frame, hit)?;
             }
             2 => {
                 self.timer_sw_page(model, x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
             }
-            _ => {
+            3 => {
                 self.shelf_page(model, x0, HUB_WIDTH, 70.0, frame.hover_btn, hit)?;
+            }
+            _ => {
+                self.hw_monitor_page(model, hw, x0, HUB_WIDTH, hdr_bottom + 4.0)?;
             }
         }
 
         if has_priv {
-            let line_y = if frame.stack_page == 1 { 120.0 } else { 98.0 };
+            let line_y = match frame.stack_page {
+                1 => 148.0,
+                4 => 106.0,
+                _ => 98.0,
+            };
             let pcy = line_y + 20.0;
             self.fill_round(
                 [x0 + 16.0, line_y, x1 - 16.0, line_y + 0.8],
@@ -7539,15 +8068,24 @@ impl Painter<'_> {
             let x1 = x0 + POMODORO_COMPACT_WIDTH;
             let h = MINI_HEIGHT;
             let cy = h / 2.0;
-            self.pomo_gogo(x0 + 20.0, cy + 1.0, pomo.phase, pomo.paused, false, true)?;
+            let anim_t = (!pomo.paused && !frame.reduce_motion).then_some(frame.time);
+            self.pomo_gogo(
+                x0 + 20.0,
+                cy + 1.0,
+                pomo.phase,
+                pomo.paused,
+                false,
+                true,
+                anim_t,
+            )?;
             let left = pomo.remaining_at(now);
             let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
             let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.05, 1.0);
             self.ring_progress(x0 + 40.0, cy, 6.2, 1.9, frac, accent, 1.0, 0.20)?;
             let phase_lbl = match pomo.phase {
                 PomodoroPhase::Focus => crate::i18n::text(model.language, "island_focus"),
-                PomodoroPhase::Break => "Istirahat",
-                PomodoroPhase::LongBreak => "Rehat",
+                PomodoroPhase::Break => crate::i18n::text(model.language, "island_break"),
+                PomodoroPhase::LongBreak => crate::i18n::text(model.language, "island_long_break"),
             };
             let clock = format!("{}:{:02}", secs / 60, secs % 60);
             let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 68.0, false)?;
@@ -7579,8 +8117,7 @@ impl Painter<'_> {
             x0,
             POMODORO_EXPANDED_WIDTH,
             hdr_bottom + 4.0,
-            frame.pomo_quote,
-            frame.hover_btn,
+            frame,
             hit,
         )
     }
@@ -9088,6 +9625,7 @@ impl Painter<'_> {
         lyric_win: Option<LyricWindow<'_>>,
         prev_lyrics: PrevLyrics<'_>,
         output_devices: &[crate::audio_out::AudioDevice],
+        hw: &crate::hw_monitor::HwSnapshot,
         hit: &mut PlayerHit,
     ) -> Result<()> {
         let x0 = (WIN_W - PLAYER_WIDTH) / 2.0;
@@ -9104,21 +9642,16 @@ impl Painter<'_> {
         )?;
         match frame.stack_page {
             1 => {
-                return self.pomodoro_body(
-                    model,
-                    x0,
-                    PLAYER_WIDTH,
-                    hdr_bottom + 4.0,
-                    frame.pomo_quote,
-                    frame.hover_btn,
-                    hit,
-                );
+                return self.pomodoro_body(model, x0, PLAYER_WIDTH, hdr_bottom + 4.0, frame, hit);
             }
             2 => {
                 return self.timer_sw_page(model, x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
             }
             3 => {
                 return self.shelf_page(model, x0, PLAYER_WIDTH, 70.0, frame.hover_btn, hit);
+            }
+            4 => {
+                return self.hw_monitor_page(model, hw, x0, PLAYER_WIDTH, hdr_bottom + 4.0);
             }
             _ => {}
         }
@@ -9762,7 +10295,22 @@ fn stack_page_id(page: StackPage) -> u8 {
         StackPage::Pomodoro => 1,
         StackPage::Timer => 2,
         StackPage::Shelf => 3,
+        StackPage::HwMonitor => 4,
     }
+}
+
+fn read_reduce_motion() -> bool {
+    let mut enabled = BOOL(1);
+    // SAFETY: pointer `enabled` valid untuk `SPI_GETCLIENTAREAANIMATION`.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&mut enabled as *mut BOOL).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_ok() && !enabled.as_bool()
 }
 
 fn allows_master_volume_scroll(

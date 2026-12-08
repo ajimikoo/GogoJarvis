@@ -74,6 +74,27 @@ impl Smooth {
         }
     }
 
+    pub fn snap(&mut self, target: f32) {
+        self.value = target;
+        self.target = target;
+        self.vel = 0.0;
+    }
+
+    pub fn step_with_motion(
+        &mut self,
+        dt: f32,
+        physics: IslandPhysics,
+        reduce_motion: bool,
+    ) -> bool {
+        if reduce_motion {
+            self.value = self.target;
+            self.vel = 0.0;
+            false
+        } else {
+            self.step_with(dt, physics)
+        }
+    }
+
     pub fn step_to(&mut self, dt: f32, tolerance: f32) -> bool {
         let k = 1.0 - (-dt / 0.075).exp();
         self.value += (self.target - self.value) * k;
@@ -596,6 +617,7 @@ pub enum StackPage {
     Pomodoro,
     Timer,
     Shelf,
+    HwMonitor,
 }
 
 /// Halaman Smart Stack yang sedang aktif, selalu dimulai dari Hub lalu halaman lain yang menyala.
@@ -609,6 +631,9 @@ pub fn stack_pages(m: &Model) -> Vec<StackPage> {
     }
     if m.shelf_enabled {
         pages.push(StackPage::Shelf);
+    }
+    if m.hw_monitor_enabled {
+        pages.push(StackPage::HwMonitor);
     }
     pages
 }
@@ -1391,14 +1416,31 @@ mod tests {
                 StackPage::Hub,
                 StackPage::Pomodoro,
                 StackPage::Timer,
-                StackPage::Shelf
+                StackPage::Shelf,
+                StackPage::HwMonitor
             ]
         );
         m.pomodoro_enabled = false;
         m.shelf_enabled = false;
-        assert_eq!(stack_pages(&m), vec![StackPage::Hub, StackPage::Timer]);
+        assert_eq!(
+            stack_pages(&m),
+            vec![StackPage::Hub, StackPage::Timer, StackPage::HwMonitor]
+        );
         m.timer_enabled = false;
+        m.hw_monitor_enabled = false;
         assert_eq!(stack_pages(&m), vec![StackPage::Hub]);
+    }
+
+    #[test]
+    fn smooth_snaps_immediately_when_reduce_motion_enabled() {
+        let mut s = Smooth {
+            value: 100.0,
+            target: 376.0,
+            vel: 42.0,
+        };
+        assert!(!s.step_with_motion(0.016, IslandPhysics::Spring, true));
+        assert_eq!(s.value, 376.0);
+        assert_eq!(s.vel, 0.0);
     }
 
     #[test]

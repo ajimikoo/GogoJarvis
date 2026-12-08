@@ -446,7 +446,7 @@ function render(s) {
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
   pressed("island_style", s.island_style ?? "notch");
   pressed("ov_island_style", s.island_style ?? "notch");
   $("island_off_banner").hidden = !!s.island_enabled;
@@ -1170,7 +1170,7 @@ $("mdl_retry").addEventListener("click", () => {
   invoke("retry_download").catch((err) => toast(String(err), true));
 });
 
-for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("jarvis_mic_active").addEventListener("click", async () => {

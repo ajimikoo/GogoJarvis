@@ -23,6 +23,7 @@ mod hands;
 mod history;
 mod hotkey;
 mod hud;
+mod hw_monitor;
 mod i18n;
 mod island;
 mod island_anim;
