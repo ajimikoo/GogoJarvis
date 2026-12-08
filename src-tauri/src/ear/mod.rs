@@ -289,31 +289,29 @@ fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings,
     }
     // Hormati opt-out seketika tanpa menambah izin atau provider baru ke proses berjalan.
     let live = app.state::<SettingsStore>().get();
-    let final_text = if s.dictation_cleanup
-        && live.dictation_cleanup
-        && live.ai_provider == s.ai_provider
-    {
-        let mut cleanup_s = s;
-        cleanup_s.stt_glossary_contacts &= live.stt_glossary_contacts;
-        if live.stt_glossary != cleanup_s.stt_glossary {
-            let live_terms: Vec<String> = live
-                .stt_glossary
-                .split([',', ';', '\r', '\n'])
-                .map(|t| t.trim().to_lowercase())
-                .filter(|t| !t.is_empty())
-                .collect();
-            cleanup_s.stt_glossary = cleanup_s
-                .stt_glossary
-                .split([',', ';', '\r', '\n'])
-                .map(str::trim)
-                .filter(|t| !t.is_empty() && live_terms.contains(&t.to_lowercase()))
-                .collect::<Vec<_>>()
-                .join(", ");
-        }
-        crate::brain::clean_dictation(&text, &cleanup_s).unwrap_or(text)
-    } else {
-        text
-    };
+    let final_text =
+        if s.dictation_cleanup && live.dictation_cleanup && live.ai_provider == s.ai_provider {
+            let mut cleanup_s = s;
+            cleanup_s.stt_glossary_contacts &= live.stt_glossary_contacts;
+            if live.stt_glossary != cleanup_s.stt_glossary {
+                let live_terms: Vec<String> = live
+                    .stt_glossary
+                    .split([',', ';', '\r', '\n'])
+                    .map(|t| t.trim().to_lowercase())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                cleanup_s.stt_glossary = cleanup_s
+                    .stt_glossary
+                    .split([',', ';', '\r', '\n'])
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty() && live_terms.contains(&t.to_lowercase()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+            }
+            crate::brain::clean_dictation(&text, &cleanup_s).unwrap_or(text)
+        } else {
+            text
+        };
     if !dictation_current(&app, session) {
         return;
     }
