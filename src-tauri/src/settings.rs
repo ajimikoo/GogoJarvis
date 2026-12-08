@@ -170,6 +170,73 @@ fn default_true() -> bool {
     true
 }
 
+/// Batas kamus kata/nama pengguna untuk pengenalan suara dan rapikan dikte (§3c).
+pub const MAX_GLOSSARY_WORDS: usize = 100;
+pub const MAX_GLOSSARY_CHARS: usize = 500;
+
+/// Rapikan dan batasi daftar istilah/nama pengguna (`<= 100` entri, `<= 500` karakter gabung).
+pub fn normalize_glossary(raw: &str) -> String {
+    append_glossary_terms(Vec::new(), raw.split([',', ';', '\r', '\n'])).join(", ")
+}
+
+fn append_glossary_terms<'a>(
+    mut out: Vec<String>,
+    items: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut chars_used: usize = out.iter().map(|s| s.chars().count()).sum::<usize>()
+        + out.len().saturating_sub(1) * 2;
+    for raw in items {
+        if out.len() >= MAX_GLOSSARY_WORDS {
+            break;
+        }
+        let clean: String = raw
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if clean.is_empty() {
+            continue;
+        }
+        let low = clean.to_lowercase();
+        if out.iter().any(|existing| existing.to_lowercase() == low) {
+            continue;
+        }
+        let sep = if out.is_empty() { 0 } else { 2 };
+        let add_len = sep + clean.chars().count();
+        if chars_used + add_len > MAX_GLOSSARY_CHARS {
+            continue;
+        }
+        chars_used += add_len;
+        out.push(clean);
+    }
+    out
+}
+
+/// Gabungan kamus manual dan nama kontak (jika diaktifkan), tetap tunduk pada batas §3c.
+pub fn effective_glossary_terms(s: &Settings) -> Vec<String> {
+    let terms = append_glossary_terms(Vec::new(), s.stt_glossary.split([',', ';', '\r', '\n']));
+    if !s.stt_glossary_contacts {
+        return terms;
+    }
+    append_glossary_terms(terms, s.contacts.iter().map(|c| c.name.as_str()))
+}
+
+/// Susun prompt STT dua bahasa sesuai §3c: mode `auto` hanya mengirim daftar istilah.
+pub fn format_stt_prompt(s: &Settings) -> Option<String> {
+    let terms = effective_glossary_terms(s);
+    if terms.is_empty() {
+        return None;
+    }
+    let list = terms.join(", ");
+    Some(match s.language.as_str() {
+        "id" => format!("Ejaan khusus: {list}"),
+        "en" => format!("Custom spelling: {list}"),
+        _ => list,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -265,73 +332,6 @@ pub struct Settings {
     pub dictation_enabled: bool,
     /// Tombol yang ditahan untuk dikte cepat (mis. "RightCtrl", "Ctrl+Win", "RightAlt", "Pause", "F8").
     pub dictation_hotkey: String,
-/// Batas kamus kata/nama pengguna untuk pengenalan suara dan rapikan dikte (§3c).
-pub const MAX_GLOSSARY_WORDS: usize = 100;
-pub const MAX_GLOSSARY_CHARS: usize = 500;
-
-/// Rapikan dan batasi daftar istilah/nama pengguna (`<= 100` entri, `<= 500` karakter gabung).
-pub fn normalize_glossary(raw: &str) -> String {
-    append_glossary_terms(Vec::new(), raw.split([',', ';', '\r', '\n'])).join(", ")
-}
-
-fn append_glossary_terms<'a>(
-    mut out: Vec<String>,
-    items: impl IntoIterator<Item = &'a str>,
-) -> Vec<String> {
-    let mut chars_used: usize = out.iter().map(|s| s.chars().count()).sum::<usize>()
-        + out.len().saturating_sub(1) * 2;
-    for raw in items {
-        if out.len() >= MAX_GLOSSARY_WORDS {
-            break;
-        }
-        let clean: String = raw
-            .chars()
-            .filter(|c| !c.is_control())
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if clean.is_empty() {
-            continue;
-        }
-        let low = clean.to_lowercase();
-        if out.iter().any(|existing| existing.to_lowercase() == low) {
-            continue;
-        }
-        let sep = if out.is_empty() { 0 } else { 2 };
-        let add_len = sep + clean.chars().count();
-        if chars_used + add_len > MAX_GLOSSARY_CHARS {
-            continue;
-        }
-        chars_used += add_len;
-        out.push(clean);
-    }
-    out
-}
-
-/// Gabungan kamus manual dan nama kontak (jika diaktifkan), tetap tunduk pada batas §3c.
-pub fn effective_glossary_terms(s: &Settings) -> Vec<String> {
-    let terms = append_glossary_terms(Vec::new(), s.stt_glossary.split([',', ';', '\r', '\n']));
-    if !s.stt_glossary_contacts {
-        return terms;
-    }
-    append_glossary_terms(terms, s.contacts.iter().map(|c| c.name.as_str()))
-}
-
-/// Susun prompt STT dua bahasa sesuai §3c: mode `auto` hanya mengirim daftar istilah.
-pub fn format_stt_prompt(s: &Settings) -> Option<String> {
-    let terms = effective_glossary_terms(s);
-    if terms.is_empty() {
-        return None;
-    }
-    let list = terms.join(", ");
-    Some(match s.language.as_str() {
-        "id" => format!("Ejaan khusus: {list}"),
-        "en" => format!("Custom spelling: {list}"),
-        _ => list,
-    })
-}
-
     /// Rapikan tanda baca & kapitalisasi hasil dikte dengan AI sebelum ditempel.
     pub dictation_cleanup: bool,
     /// Kamus istilah/nama pengguna untuk pengenalan suara dan rapikan dikte (§3c).
