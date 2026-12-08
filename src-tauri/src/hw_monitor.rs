@@ -113,7 +113,7 @@ mod imp {
         if unsafe { GlobalMemoryStatusEx(&mut mem) } == 0 || mem.ullTotalPhys == 0 {
             return (0, 0.0, 0.0);
         }
-        let gib = (1024_f64 * 1024.0 * 1024.0);
+        let gib = 1024_f64 * 1024.0 * 1024.0;
         let total = mem.ullTotalPhys as f64 / gib;
         let used = mem.ullTotalPhys.saturating_sub(mem.ullAvailPhys) as f64 / gib;
         (mem.dwMemoryLoad.min(100) as u8, used as f32, total as f32)
