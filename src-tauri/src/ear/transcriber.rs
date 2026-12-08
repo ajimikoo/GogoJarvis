@@ -42,10 +42,15 @@ impl Transcriber {
 
     /// `language`: kode ISO ("id", "en") atau "auto".
     ///
-    /// Sengaja tanpa initial prompt: dengan prompt berisi contoh perintah, Whisper
-    /// "mendengar" kalimat prompt itu saat yang masuk hanya bising (pernah terjadi:
-    /// "Wok, matikan layar." padahal tidak ada yang bicara).
-    pub fn transcribe(&mut self, audio: &[f32], language: &str) -> Result<String, String> {
+    /// Prompt kamus opsional hanya dikirim bila audio asli cukup panjang (`>= 1` detik) agar
+    /// Whisper tidak berhalusinasi mengulang isi prompt saat menangkap bising singkat.
+    pub fn transcribe(
+        &mut self,
+        audio: &[f32],
+        language: &str,
+        initial_prompt: Option<&str>,
+    ) -> Result<String, String> {
+        let enough_speech = audio.len() >= 16_000;
         // Whisper butuh minimal ~1 detik; tambahkan hening agar ucapan pendek tetap terbaca.
         let mut padded;
         let audio = if audio.len() < 16_000 {
@@ -59,6 +64,14 @@ impl Transcriber {
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(self.threads);
         params.set_language(Some(language));
+        let applied_prompt = if enough_speech {
+            initial_prompt.map(str::trim).filter(|p| !p.is_empty())
+        } else {
+            None
+        };
+        if let Some(prompt) = applied_prompt {
+            params.set_initial_prompt(prompt);
+        }
         // Buang hasil yang kemungkinan besar bukan ucapan (bising, musik, hening).
         params.set_no_speech_thold(NO_SPEECH);
         params.set_logprob_thold(-1.0);
@@ -91,11 +104,13 @@ impl Transcriber {
             }
         }
         let text = clean(&text);
-        Ok(if is_hallucination(&text) {
-            String::new()
-        } else {
-            text
-        })
+        Ok(
+            if is_hallucination(&text) || is_prompt_echo(&text, applied_prompt) {
+                String::new()
+            } else {
+                text
+            },
+        )
     }
 }
 
@@ -130,6 +145,34 @@ pub fn is_hallucination(text: &str) -> bool {
         "subtitle by",
     ];
     t.is_empty() || KNOWN.iter().any(|k| t == *k || t.starts_with("subtitle"))
+}
+
+/// True kalau hasil STT sekadar memantulkan kembali prompt kamus alih-alih ucapan nyata.
+pub fn is_prompt_echo(text: &str, prompt: Option<&str>) -> bool {
+    let Some(prompt) = prompt.map(str::trim).filter(|p| !p.is_empty()) else {
+        return false;
+    };
+    let clean_text = text.trim().trim_end_matches(['.', ',', ':', ' ']);
+    let clean_prompt = prompt.trim_end_matches(['.', ',', ':', ' ']);
+    if clean_text.is_empty() {
+        return false;
+    }
+    let low = clean_text.to_lowercase();
+    let prompt_low = clean_prompt.to_lowercase();
+    for prefix in [
+        "ejaan khusus:",
+        "custom spelling:",
+        "daftar ejaan istilah/nama bila terdengar:",
+    ] {
+        if low == prefix.trim_end_matches(':') || low.starts_with(prefix) {
+            return true;
+        }
+        if let Some(rest) = prompt_low.strip_prefix(prefix) {
+            let body = rest.trim();
+            return body.split(',').count() >= 3 && low == body;
+        }
+    }
+    prompt_low.split(',').count() >= 3 && low == prompt_low
 }
 
 /// Buang penanda non-ucapan Whisper seperti "[BLANK_AUDIO]" atau "(musik)".
@@ -171,5 +214,25 @@ mod tests {
         assert_eq!(clean(" [BLANK_AUDIO] "), "");
         assert_eq!(clean("(musik) Jarvis, buka Chrome"), "Jarvis, buka Chrome");
         assert_eq!(clean("*batuk* halo"), "halo");
+    }
+
+    #[test]
+    fn drops_prompt_echo() {
+        let p = Some("Ejaan khusus: Budi, GogoJarvis, Rust");
+        assert!(super::is_prompt_echo(
+            "Ejaan khusus: Budi, GogoJarvis, Rust.",
+            p
+        ));
+        assert!(super::is_prompt_echo("Budi, GogoJarvis, Rust", p));
+        assert!(!super::is_prompt_echo("Kirim pesan ke Budi", p));
+
+        // Satu istilah asli (mis. dikte "TypeScript.") tidak boleh dibuang sebagai pantulan prompt.
+        let single_en = Some("Custom spelling: TypeScript");
+        assert!(!super::is_prompt_echo("TypeScript.", single_en));
+        assert!(super::is_prompt_echo(
+            "Custom spelling: TypeScript.",
+            single_en
+        ));
+        assert!(!super::is_prompt_echo("TypeScript.", Some("TypeScript")));
     }
 }

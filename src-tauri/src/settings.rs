@@ -170,6 +170,73 @@ fn default_true() -> bool {
     true
 }
 
+/// Batas kamus kata/nama pengguna untuk pengenalan suara dan rapikan dikte (§3c).
+pub const MAX_GLOSSARY_WORDS: usize = 100;
+pub const MAX_GLOSSARY_CHARS: usize = 500;
+
+/// Rapikan dan batasi daftar istilah/nama pengguna (`<= 100` entri, `<= 500` karakter gabung).
+pub fn normalize_glossary(raw: &str) -> String {
+    append_glossary_terms(Vec::new(), raw.split([',', ';', '\r', '\n'])).join(", ")
+}
+
+fn append_glossary_terms<'a>(
+    mut out: Vec<String>,
+    items: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut chars_used: usize =
+        out.iter().map(|s| s.chars().count()).sum::<usize>() + out.len().saturating_sub(1) * 2;
+    for raw in items {
+        if out.len() >= MAX_GLOSSARY_WORDS {
+            break;
+        }
+        let clean: String = raw
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if clean.is_empty() {
+            continue;
+        }
+        let low = clean.to_lowercase();
+        if out.iter().any(|existing| existing.to_lowercase() == low) {
+            continue;
+        }
+        let sep = if out.is_empty() { 0 } else { 2 };
+        let add_len = sep + clean.chars().count();
+        if chars_used + add_len > MAX_GLOSSARY_CHARS {
+            continue;
+        }
+        chars_used += add_len;
+        out.push(clean);
+    }
+    out
+}
+
+/// Gabungan kamus manual dan nama kontak (jika diaktifkan), tetap tunduk pada batas §3c.
+pub fn effective_glossary_terms(s: &Settings) -> Vec<String> {
+    let terms = append_glossary_terms(Vec::new(), s.stt_glossary.split([',', ';', '\r', '\n']));
+    if !s.stt_glossary_contacts {
+        return terms;
+    }
+    append_glossary_terms(terms, s.contacts.iter().map(|c| c.name.as_str()))
+}
+
+/// Susun prompt STT dua bahasa sesuai §3c: mode `auto` hanya mengirim daftar istilah.
+pub fn format_stt_prompt(s: &Settings) -> Option<String> {
+    let terms = effective_glossary_terms(s);
+    if terms.is_empty() {
+        return None;
+    }
+    let list = terms.join(", ");
+    Some(match s.language.as_str() {
+        "id" => format!("Ejaan khusus: {list}"),
+        "en" => format!("Custom spelling: {list}"),
+        _ => list,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -267,6 +334,12 @@ pub struct Settings {
     pub dictation_hotkey: String,
     /// Rapikan tanda baca & kapitalisasi hasil dikte dengan AI sebelum ditempel.
     pub dictation_cleanup: bool,
+    /// Kamus istilah/nama pengguna untuk pengenalan suara dan rapikan dikte (§3c).
+    #[serde(default)]
+    pub stt_glossary: String,
+    /// Otomatis ikutkan nama kontak ke kamus pengenalan suara.
+    #[serde(default)]
+    pub stt_glossary_contacts: bool,
     /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
     /// Dipertahankan untuk kompatibilitas konfigurasi lama; sumber utama kini `island_visibility`.
     pub island_fullscreen_line: bool,
@@ -391,6 +464,8 @@ impl Default for Settings {
             dictation_enabled: true,
             dictation_hotkey: "RightCtrl".into(),
             dictation_cleanup: false,
+            stt_glossary: String::new(),
+            stt_glossary_contacts: false,
             island_fullscreen_line: true,
             island_visibility: IslandVisibility::CollapseOnMaximize,
             glass_opacity: 40,
@@ -547,6 +622,7 @@ impl Settings {
         }
         self.dictation_hotkey = crate::dictate::normalize_spec(&self.dictation_hotkey)
             .unwrap_or_else(|| Settings::default().dictation_hotkey);
+        self.stt_glossary = normalize_glossary(&self.stt_glossary);
         self.music_dir = self.music_dir.trim().to_string();
         self.briefing_city = self.briefing_city.trim().to_string();
         self.briefing_calendar = self.briefing_calendar.trim().to_string();
@@ -823,6 +899,46 @@ mod tests {
         assert!(def.dictation_enabled);
         assert_eq!(def.dictation_hotkey, "RightCtrl");
         assert!(!def.dictation_cleanup);
+        assert!(def.stt_glossary.is_empty());
+        assert!(!def.stt_glossary_contacts);
+    }
+
+    #[test]
+    fn stt_glossary_normalizes_caps_and_bilingual_prompt() {
+        let mut s = Settings::default();
+        s.stt_glossary = "  Budi ,  gogojarvis\nbudi,   Rust   ".into();
+        s.stt_glossary_contacts = true;
+        s.contacts.push(ContactAlias {
+            name: "Alvin".into(),
+            phone: "62812345".into(),
+        });
+        s.language = "id".into();
+        let clean = s.clone().sanitized();
+        assert_eq!(clean.stt_glossary, "Budi, gogojarvis, Rust");
+        assert_eq!(
+            format_stt_prompt(&clean).as_deref(),
+            Some("Ejaan khusus: Budi, gogojarvis, Rust, Alvin")
+        );
+
+        let mut en_s = clean.clone();
+        en_s.language = "en".into();
+        en_s.stt_glossary_contacts = false;
+        assert_eq!(
+            format_stt_prompt(&en_s).as_deref(),
+            Some("Custom spelling: Budi, gogojarvis, Rust")
+        );
+
+        let mut auto_s = en_s.clone();
+        auto_s.language = "auto".into();
+        assert_eq!(
+            format_stt_prompt(&auto_s).as_deref(),
+            Some("Budi, gogojarvis, Rust")
+        );
+
+        let many: Vec<String> = (1..=140).map(|i| format!("w{i}")).collect();
+        let capped = normalize_glossary(&many.join(", "));
+        assert!(capped.chars().count() <= MAX_GLOSSARY_CHARS);
+        assert!(capped.split(", ").count() <= MAX_GLOSSARY_WORDS);
     }
 
     #[test]

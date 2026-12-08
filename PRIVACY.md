@@ -17,8 +17,8 @@ GogoJarvis only talks to a third-party service when you configure it or ask for 
 
 | Service | When | What is sent |
 | --- | --- | --- |
-| **Groq** (`api.groq.com`) | You entered a Groq API key | Speech to text: the audio of your spoken command. AI: the text of your command, recent conversation turns, saved memory facts, and a list of the actions GogoJarvis can perform. |
-| **Google Gemini** (`generativelanguage.googleapis.com`) | You entered a Gemini API key | Same as Groq. |
+| **Groq** (`api.groq.com`) | You entered a Groq API key | Speech to text: the audio of your spoken command or dictation, plus your dictionary terms (and saved WhatsApp contact names when *Include WhatsApp contacts automatically* is enabled, even if not spoken in that clip). AI: the text of your command, recent conversation turns, saved memory facts, and a list of the actions GogoJarvis can perform. |
+| **Google Gemini** (`generativelanguage.googleapis.com`) | You entered a Gemini API key | Same as Groq (also includes dictionary terms and optional contact names when AI dictation cleanup runs). |
 | **Wikipedia** | No AI is configured or the AI fails, and you ask a question | The topic of your question. |
 | **Spotify Web API** | You entered your own Spotify Client ID/Secret and ask to play a song | The song or artist name you asked for. |
 | **YouTube** | You ask to play something on YouTube | The search words, sent as a normal YouTube search. |
@@ -31,7 +31,7 @@ GogoJarvis only talks to a third-party service when you configure it or ask for 
 Notes:
 
 - **Clipboard and active window:** GogoJarvis reads your clipboard (up to 4,000 characters) or the title of the active window only when you explicitly ask about it, for example "summarize what I copied". That text is then sent to the AI provider you configured.
-- **Dictation:** Hold-to-dictate follows the same speech recognition setting (*Lokal* stays offline; optional punctuation cleanup uses your configured cloud AI when turned on).
+- **Dictation:** Hold-to-dictate follows the same speech recognition setting (*Lokal* stays offline; optional punctuation cleanup uses your configured cloud AI when turned on, along with your dictionary terms and optional contact names). *Include WhatsApp contacts automatically* in *Settings -> Speech Recognition* is off by default and can be toggled off at any time; clearing the dictionary field stops sending manual entries.
 - **Memory facts:** when memory is on (Settings), GogoJarvis may ask your AI provider to pick out short facts about you (such as your name or favorite song) from what you said. You can view, delete or turn off memory in Settings.
 - Data sent to Groq or Google is handled under their own privacy policies. GogoJarvis uses your own API key, so the requests are tied to your account with them, not to the GogoJarvis project.
 - If you want nothing to leave your computer, leave the API key fields empty and set speech recognition to *Lokal* (local Whisper).
