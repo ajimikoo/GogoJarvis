@@ -111,7 +111,10 @@ async fn send_gemini(
     let prompt_hint = if audio.len() >= 16_000 {
         let terms = crate::settings::effective_glossary_terms(settings);
         (!terms.is_empty()).then(|| {
-            format!("Daftar ejaan istilah/nama bila terdengar: {}", terms.join(", "))
+            format!(
+                "Daftar ejaan istilah/nama bila terdengar: {}",
+                terms.join(", ")
+            )
         })
     } else {
         None
@@ -381,7 +384,10 @@ mod tests {
             {"text": "TypeScript."}
         ]}}]});
         assert_eq!(
-            gemini_text(&single, Some("Daftar ejaan istilah/nama bila terdengar: TypeScript")),
+            gemini_text(
+                &single,
+                Some("Daftar ejaan istilah/nama bila terdengar: TypeScript")
+            ),
             "TypeScript."
         );
     }

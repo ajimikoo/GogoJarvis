@@ -219,14 +219,20 @@ mod tests {
     #[test]
     fn drops_prompt_echo() {
         let p = Some("Ejaan khusus: Budi, GogoJarvis, Rust");
-        assert!(super::is_prompt_echo("Ejaan khusus: Budi, GogoJarvis, Rust.", p));
+        assert!(super::is_prompt_echo(
+            "Ejaan khusus: Budi, GogoJarvis, Rust.",
+            p
+        ));
         assert!(super::is_prompt_echo("Budi, GogoJarvis, Rust", p));
         assert!(!super::is_prompt_echo("Kirim pesan ke Budi", p));
 
         // Satu istilah asli (mis. dikte "TypeScript.") tidak boleh dibuang sebagai pantulan prompt.
         let single_en = Some("Custom spelling: TypeScript");
         assert!(!super::is_prompt_echo("TypeScript.", single_en));
-        assert!(super::is_prompt_echo("Custom spelling: TypeScript.", single_en));
+        assert!(super::is_prompt_echo(
+            "Custom spelling: TypeScript.",
+            single_en
+        ));
         assert!(!super::is_prompt_echo("TypeScript.", Some("TypeScript")));
     }
 }

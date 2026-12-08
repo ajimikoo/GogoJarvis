@@ -1480,14 +1480,22 @@ mod tests {
 
     #[test]
     fn cleanup_accepts_formatting_and_glossary_but_rejects_rewrites() {
-        assert!(acceptable_cleanup("besok jam 15.30 ya", "Besok, jam 15.30 ya.", &[]));
+        assert!(acceptable_cleanup(
+            "besok jam 15.30 ya",
+            "Besok, jam 15.30 ya.",
+            &[]
+        ));
         assert!(acceptable_cleanup("call me at 5", "Call me at 5.", &[]));
         assert!(acceptable_cleanup(
             "kirim ke budy pakai gogo jarvis",
             "Kirim ke Budi pakai GogoJarvis.",
             &["Budi".into(), "GogoJarvis".into()]
         ));
-        assert!(!acceptable_cleanup("halo teman", "Halo Budi.", &["Budi".into()]));
+        assert!(!acceptable_cleanup(
+            "halo teman",
+            "Halo Budi.",
+            &["Budi".into()]
+        ));
         assert!(!acceptable_cleanup(
             "apa ibu kota Prancis",
             "Ibu kota Prancis adalah Paris.",
