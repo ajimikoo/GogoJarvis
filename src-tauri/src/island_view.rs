@@ -913,6 +913,7 @@ struct View {
     pressed_here: bool,
     transparent: bool,
     applied_hide_from_capture: bool,
+    capture_affinity_warned: bool,
     current_monitor: isize,
     cursor_watch: CursorWatch,
 }
@@ -1237,6 +1238,7 @@ fn run() -> Result<()> {
             pressed_here: false,
             transparent: true,
             applied_hide_from_capture: false,
+            capture_affinity_warned: false,
             current_monitor: initial_mon.0 as isize,
             cursor_watch: CursorWatch::start(hwnd),
         });
@@ -2403,10 +2405,25 @@ impl View {
             WDA_NONE
         };
         // SAFETY: `self.hwnd` jendela tingkat atas milik thread ini.
-        if let Err(e) = unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) } {
-            log::warn!("pulau: SetWindowDisplayAffinity({hide}): {e}");
+        match unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) } {
+            Ok(()) => {
+                self.applied_hide_from_capture = hide;
+                self.capture_affinity_warned = false;
+            }
+            Err(e) => {
+                log::warn!("pulau: SetWindowDisplayAffinity({hide}): {e}");
+                if !self.capture_affinity_warned {
+                    self.capture_affinity_warned = true;
+                    if let Some(app) = APP.get() {
+                        let msg = crate::i18n::text(
+                            self.scene.model.language,
+                            "island_capture_hide_failed",
+                        );
+                        crate::assistant::say(app, msg);
+                    }
+                }
+            }
         }
-        self.applied_hide_from_capture = hide;
     }
 
     fn effective_fps(&self) -> u8 {

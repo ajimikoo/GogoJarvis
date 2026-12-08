@@ -1490,7 +1490,7 @@ listen("settings://changed", (e) => {
   renderSidebarStatus();
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
-  const pendingCmd = await invoke("take_pending_command").catch(() => null);
+  const pendingCmd = (await invoke("take_pending_command").catch(() => null)) || pendingMakeCommand;
   if (pendingCmd) handleMakeCommand(pendingCmd);
   renderStatus(await invoke("ear_status"));
   await loadSetup();
@@ -1740,13 +1740,22 @@ $("memory_clear").addEventListener("click", async () => {
 });
 
 const VIA_LABEL_KEYS = { ai: "js_via_ai", wikipedia: "js_via_wikipedia", lokal: "js_via_local", none: "js_via_none" };
+let pendingMakeCommand = null;
 function handleMakeCommand(phraseText) {
   const phrase = String(phraseText || "").trim();
-  if (!phrase || !settings) return;
+  if (!phrase) return;
+  if (!settings) {
+    pendingMakeCommand = phrase;
+    return;
+  }
+  pendingMakeCommand = null;
   openTab("commands");
   promoteMissToCommand(phrase);
 }
-listen("settings://make-command", (e) => handleMakeCommand(e.payload));
+listen("settings://make-command", (e) => {
+  invoke("take_pending_command").catch(() => null);
+  handleMakeCommand(e.payload);
+});
 function promoteMissToCommand(phraseText) {
   const phrase = phraseText.trim();
   if (!phrase || !settings) return;

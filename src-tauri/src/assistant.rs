@@ -700,7 +700,7 @@ fn decide(
     if local_miss && logging {
         misses::record(command, via, outcome.action.clone());
     }
-    if outcome.unknown {
+    if outcome.unknown || (local_miss && outcome.ai_failed && via != "wikipedia") {
         if let Some(hint) = miss_guess_hint(settings, prediction.as_ref()) {
             if !outcome.reply.trim().is_empty() {
                 outcome.reply.push(' ');

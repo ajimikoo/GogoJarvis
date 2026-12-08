@@ -374,8 +374,13 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     }
     let has_verb = has_any(w, ARRANGE_VERBS);
     let has_win_word = has_any(w, &["jendela", "window", "aplikasi", "app"]);
+    let has_side_word = has_any(
+        w,
+        &["kiri", "left", "kanan", "right", "tengah", "center", "centre"],
+    );
 
-    if has_any(w, &["layar", "monitor", "screen"])
+    if !has_side_word
+        && has_any(w, &["layar", "monitor", "screen"])
         && has_any(
             w,
             &["sebelah", "lain", "berikutnya", "other", "next", "second"],
@@ -2057,9 +2062,6 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(intent) = parse_window(&norm, &w) {
         return intent;
     }
-    if let Some(intent) = parse_arrange_window(&w) {
-        return intent;
-    }
     // Pertanyaan jam/tanggal yang pendek dan tanpa tempat ("jam berapa di Tokyo" → AI,
     // "apa merek jam bagus" → AI).
     let short_question = w.len() <= 4 && !has_any(&w, &["di", "in", "at"]);
@@ -2090,6 +2092,9 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     }
     if let Some(target) = strip_verb(&norm, OPEN_VERBS) {
         return Intent::Open(target.to_string());
+    }
+    if let Some(intent) = parse_arrange_window(&w) {
+        return intent;
     }
     Intent::Unknown
 }
@@ -2310,6 +2315,14 @@ mod tests {
                 slot: WindowSlot::OtherMonitor,
             }
         );
+        assert_eq!(
+            p("geser jendela ini ke sebelah kiri layar"),
+            Intent::ArrangeWindow {
+                target: None,
+                slot: WindowSlot::Left,
+            }
+        );
+        assert_eq!(p("tutup Chrome kiri"), Intent::Close("chrome kiri".into()));
         assert!(!matches!(p("apa arti kiri"), Intent::ArrangeWindow { .. }));
         assert!(!matches!(p("belok kiri"), Intent::ArrangeWindow { .. }));
     }

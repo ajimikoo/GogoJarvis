@@ -21,11 +21,9 @@ pub fn show_settings_make_command(app: &AppHandle, phrase: String) {
         show_settings(app);
         return;
     }
+    *PENDING_MAKE_COMMAND.lock().unwrap() = Some(phrase.clone());
     if let Some(win) = app.get_webview_window(SETTINGS) {
-        *PENDING_MAKE_COMMAND.lock().unwrap() = None;
         let _ = win.emit("settings://make-command", phrase);
-    } else {
-        *PENDING_MAKE_COMMAND.lock().unwrap() = Some(phrase);
     }
     show_settings(app);
 }

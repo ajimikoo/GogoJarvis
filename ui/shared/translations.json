@@ -721,7 +721,8 @@
     "card_btn_try_again": "Try again",
     "card_btn_make_command": "Make command",
     "window_single_monitor": "Only one monitor is connected.",
-    "window_arrange_failed": "Could not move that window."
+    "window_arrange_failed": "Could not move that window.",
+    "island_capture_hide_failed": "Could not hide the Dynamic Island from screen capture on this Windows setup."
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1445,6 +1446,7 @@
     "card_btn_try_again": "Coba lagi",
     "card_btn_make_command": "Jadikan perintah",
     "window_single_monitor": "Hanya satu monitor yang terpasang.",
-    "window_arrange_failed": "Jendela tersebut tidak bisa dipindahkan."
+    "window_arrange_failed": "Jendela tersebut tidak bisa dipindahkan.",
+    "island_capture_hide_failed": "Pulau dinamis tidak bisa disembunyikan dari rekam layar di perangkat Windows ini."
   }
 }

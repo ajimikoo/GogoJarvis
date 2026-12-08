@@ -64,6 +64,14 @@ pub fn slot_rect(work: WorkRect, slot: WindowSlot) -> WorkRect {
     }
 }
 
+pub fn rect_matches_slot(actual: WorkRect, expected: WorkRect) -> bool {
+    const TOL: i32 = 24;
+    (actual.left - expected.left).abs() <= TOL
+        && (actual.top - expected.top).abs() <= TOL
+        && (actual.width() - expected.width()).abs() <= TOL * 2
+        && (actual.height() - expected.height()).abs() <= TOL * 2
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Plan {
     /// Tab aktif di browser: fokuskan jendela lalu Ctrl+W.
@@ -518,16 +526,17 @@ mod imp {
                 return Err(crate::i18n::tr("window_arrange_failed"));
             }
             let mut after = RECT::default();
-            if GetWindowRect(hwnd, &mut after) != 0 {
-                let cx = (after.left + after.right) / 2;
-                let cy = (after.top + after.bottom) / 2;
-                if cx < dst_rect.left
-                    || cx > dst_rect.right
-                    || cy < dst_rect.top
-                    || cy > dst_rect.bottom
-                {
-                    return Err(crate::i18n::tr("window_arrange_failed"));
-                }
+            if GetWindowRect(hwnd, &mut after) == 0 {
+                return Err(crate::i18n::tr("window_arrange_failed"));
+            }
+            let placed = WorkRect {
+                left: after.left,
+                top: after.top,
+                right: after.right,
+                bottom: after.bottom,
+            };
+            if !super::rect_matches_slot(placed, dst_rect) {
+                return Err(crate::i18n::tr("window_arrange_failed"));
             }
         }
         Ok(())
@@ -732,5 +741,25 @@ mod tests {
         assert!(c.left > 0 && c.right < 1920);
         assert!(c.top > 0 && c.bottom < 1032);
         assert_eq!(c.left + c.right, 1920);
+
+        let left_slot = slot_rect(work, WindowSlot::Left);
+        assert!(rect_matches_slot(
+            WorkRect {
+                left: -7,
+                top: 0,
+                right: 967,
+                bottom: 1039,
+            },
+            left_slot,
+        ));
+        assert!(!rect_matches_slot(
+            WorkRect {
+                left: 0,
+                top: 0,
+                right: 1200,
+                bottom: 1032,
+            },
+            left_slot,
+        ));
     }
 }
