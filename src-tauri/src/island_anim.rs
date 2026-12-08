@@ -1420,7 +1420,10 @@ mod tests {
             }),
             ..Model::default()
         };
-        assert_eq!(mode_with_hints(&m, UiHints::default(), WindowMode::Normal), Mode::Meeting);
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Meeting
+        );
         assert_eq!(
             mode_with_hints(
                 &m,
@@ -1437,7 +1440,10 @@ mod tests {
             Some(SplitSecondary::Meeting)
         );
         m.meeting_enabled = false;
-        assert_eq!(mode_with_hints(&m, UiHints::default(), WindowMode::Normal), Mode::Mini);
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Mini
+        );
     }
 
     #[test]
