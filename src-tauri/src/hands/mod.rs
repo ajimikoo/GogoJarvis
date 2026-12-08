@@ -24,7 +24,7 @@ use chrono::{Datelike, Local, Timelike};
 
 use crate::settings::{CommandKind, Settings};
 pub use guess::Prediction;
-use intent::Intent;
+use intent::{Intent, WindowSlot};
 use system::Key;
 
 /// Aksi yang dijalankan setelah Jarvis selesai bicara (layar mati, kunci, daya).
@@ -77,6 +77,8 @@ pub struct Outcome {
     pub skip_remember: bool,
     /// Sisa kalimat dari perintah beruntun campuran yang belum dikenal lokal (diteruskan ke AI).
     pub remainder: Option<String>,
+    /// Frasa perintah yang tidak dikenal (untuk aksi "Jadikan perintah" di kartu pulau).
+    pub miss_phrase: Option<String>,
 }
 
 impl Outcome {
@@ -570,6 +572,36 @@ fn run(intent: Intent, settings: &Settings, alive: &dyn Fn() -> bool) -> Outcome
         Intent::Maximize(target) => match close::resize(target.as_deref(), true) {
             Ok(label) => Outcome::say(format!("{} {label}.", l.t("Membesarkan", "Maximizing")))
                 .with_action(format!("Besarkan · {label}")),
+            Err(e) => Outcome::say(e),
+        },
+        Intent::ArrangeWindow { target, slot } => match close::arrange(target.as_deref(), slot) {
+            Ok(label) => {
+                let (msg, tag) = match slot {
+                    WindowSlot::Left => (
+                        format!("{} {label}.", l.t("Meletakkan di kiri:", "Snapping left:")),
+                        format!("{} · {label}", l.t("Kiri", "Left")),
+                    ),
+                    WindowSlot::Right => (
+                        format!("{} {label}.", l.t("Meletakkan di kanan:", "Snapping right:")),
+                        format!("{} · {label}", l.t("Kanan", "Right")),
+                    ),
+                    WindowSlot::Center => (
+                        format!("{} {label}.", l.t("Memusatkan", "Centering")),
+                        format!("{} · {label}", l.t("Tengah", "Center")),
+                    ),
+                    WindowSlot::OtherMonitor => (
+                        format!(
+                            "{} {label}.",
+                            l.t(
+                                "Memindahkan ke monitor lain:",
+                                "Moving to other monitor:",
+                            )
+                        ),
+                        format!("{} · {label}", l.t("Layar lain", "Other monitor")),
+                    ),
+                };
+                Outcome::say(msg).with_action(tag)
+            }
             Err(e) => Outcome::say(e),
         },
         Intent::Search(q) => {
@@ -1608,5 +1640,23 @@ mod tests {
         let combo = handle("matikan alarmnya dan cek alarm", &s, None, &|| true);
         assert!(!combo.unknown);
         assert!(combo.reply.contains("sedang berbunyi"));
+    }
+
+    #[test]
+    fn compound_arrange_windows_parses_both_halves() {
+        let s = Settings::default();
+        assert_eq!(
+            compound("Chrome kiri, Spotify kanan", &s),
+            Some(CompoundPlan::All(vec![
+                Intent::ArrangeWindow {
+                    target: Some("chrome".into()),
+                    slot: WindowSlot::Left,
+                },
+                Intent::ArrangeWindow {
+                    target: Some("spotify".into()),
+                    slot: WindowSlot::Right,
+                },
+            ]))
+        );
     }
 }

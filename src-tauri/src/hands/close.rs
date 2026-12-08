@@ -4,12 +4,64 @@
 //!
 //! Pencarian jendela yang sama dipakai untuk "minimize Chrome" dan "maximize Word".
 
+use super::intent::WindowSlot;
+
 #[derive(Debug, Clone)]
 pub struct Win {
     pub id: isize,
     pub title: String,
     /// Nama file proses tanpa folder, huruf kecil, mis. "chrome.exe".
     pub exe: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl WorkRect {
+    pub fn width(self) -> i32 {
+        (self.right - self.left).max(0)
+    }
+
+    pub fn height(self) -> i32 {
+        (self.bottom - self.top).max(0)
+    }
+}
+
+pub fn slot_rect(work: WorkRect, slot: WindowSlot) -> WorkRect {
+    let w = work.width();
+    let h = work.height();
+    match slot {
+        WindowSlot::Left => WorkRect {
+            left: work.left,
+            top: work.top,
+            right: work.left + w / 2,
+            bottom: work.bottom,
+        },
+        WindowSlot::Right => WorkRect {
+            left: work.left + w / 2,
+            top: work.top,
+            right: work.right,
+            bottom: work.bottom,
+        },
+        WindowSlot::Center => {
+            let cw = ((w * 7) / 10).max(480.min(w));
+            let ch = ((h * 85) / 100).max(360.min(h));
+            let left = work.left + (w - cw) / 2;
+            let top = work.top + (h - ch) / 2;
+            WorkRect {
+                left,
+                top,
+                right: left + cw,
+                bottom: top + ch,
+            }
+        }
+        WindowSlot::OtherMonitor => work,
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -185,10 +237,8 @@ pub fn close(target: &str) -> Result<String, String> {
     Ok(label)
 }
 
-/// Kecilkan (`maximize = false`) atau besarkan jendela. `None` = jendela yang sedang
-/// aktif. Mengembalikan nama jendela yang diubah.
-pub fn resize(target: Option<&str>, maximize: bool) -> Result<String, String> {
-    let (ids, label) = match target {
+fn resolve_target_windows(target: Option<&str>) -> Result<(Vec<isize>, String), String> {
+    match target {
         None => {
             let id = imp::foreground().ok_or("Tidak ada jendela aplikasi yang aktif.")?;
             let title = imp::top_windows()
@@ -202,7 +252,7 @@ pub fn resize(target: Option<&str>, maximize: bool) -> Result<String, String> {
             } else {
                 label
             };
-            (vec![id], label.to_string())
+            Ok((vec![id], label.to_string()))
         }
         Some(target) => {
             let wins = imp::top_windows();
@@ -213,15 +263,28 @@ pub fn resize(target: Option<&str>, maximize: bool) -> Result<String, String> {
                 Plan::Tab(id) => vec![id],
                 Plan::Windows(ids) => ids,
             };
-            (ids, label)
+            Ok((ids, label))
         }
-    };
+    }
+}
+
+/// Kecilkan (`maximize = false`) atau besarkan jendela. `None` = jendela yang sedang
+/// aktif. Mengembalikan nama jendela yang diubah.
+pub fn resize(target: Option<&str>, maximize: bool) -> Result<String, String> {
+    let (ids, label) = resolve_target_windows(target)?;
     if maximize {
         // Satu jendela saja yang dibawa ke depan dan dibesarkan.
         imp::maximize(ids[0])?;
     } else {
         ids.into_iter().for_each(imp::minimize);
     }
+    Ok(label)
+}
+
+/// Atur posisi jendela ke kiri, kanan, tengah, atau layar lain.
+pub fn arrange(target: Option<&str>, slot: WindowSlot) -> Result<String, String> {
+    let (ids, label) = resolve_target_windows(target)?;
+    imp::arrange(ids[0], slot)?;
     Ok(label)
 }
 
@@ -354,6 +417,122 @@ mod imp {
         Ok(())
     }
 
+    pub fn arrange(id: isize, slot: super::WindowSlot) -> Result<(), String> {
+        use super::{slot_rect, WorkRect};
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{
+            EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+            MONITOR_DEFAULTTONEAREST,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, IsZoomed, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+
+        unsafe extern "system" fn collect_monitors(
+            mon: HMONITOR,
+            _hdc: HDC,
+            _rc: *mut RECT,
+            lparam: LPARAM,
+        ) -> BOOL {
+            let out = &mut *(lparam as *mut Vec<(isize, WorkRect)>);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..std::mem::zeroed()
+            };
+            if GetMonitorInfoW(mon, &mut mi) != 0 {
+                let r = mi.rcWork;
+                out.push((
+                    mon as isize,
+                    WorkRect {
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                    },
+                ));
+            }
+            1
+        }
+
+        let hwnd = id as HWND;
+        // SAFETY: handle jendela valid; koordinat diperoleh dari MonitorFromWindow/EnumDisplayMonitors.
+        unsafe {
+            let cur_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mons: Vec<(isize, WorkRect)> = Vec::new();
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                Some(collect_monitors),
+                &mut mons as *mut Vec<(isize, WorkRect)> as LPARAM,
+            );
+            let cur_work = mons
+                .iter()
+                .find(|(m, _)| *m == cur_mon as isize)
+                .map(|(_, w)| *w)
+                .ok_or_else(|| crate::i18n::tr("window_arrange_failed"))?;
+            let dst_rect = if slot == super::WindowSlot::OtherMonitor {
+                if mons.len() < 2 {
+                    return Err(crate::i18n::tr("window_single_monitor"));
+                }
+                let idx = mons
+                    .iter()
+                    .position(|(m, _)| *m == cur_mon as isize)
+                    .unwrap_or(0);
+                let (_, other_work) = mons[(idx + 1) % mons.len()];
+                let mut cur_win = RECT::default();
+                if GetWindowRect(hwnd, &mut cur_win) != 0 && IsZoomed(hwnd) == 0 {
+                    let cw = (cur_win.right - cur_win.left)
+                        .min(other_work.width())
+                        .max(320.min(other_work.width()));
+                    let ch = (cur_win.bottom - cur_win.top)
+                        .min(other_work.height())
+                        .max(240.min(other_work.height()));
+                    let left = other_work.left + (other_work.width() - cw) / 2;
+                    let top = other_work.top + (other_work.height() - ch) / 2;
+                    WorkRect {
+                        left,
+                        top,
+                        right: left + cw,
+                        bottom: top + ch,
+                    }
+                } else {
+                    other_work
+                }
+            } else {
+                slot_rect(cur_work, slot)
+            };
+
+            if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let ok = SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                dst_rect.left,
+                dst_rect.top,
+                dst_rect.width(),
+                dst_rect.height(),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            if ok == 0 {
+                return Err(crate::i18n::tr("window_arrange_failed"));
+            }
+            let mut after = RECT::default();
+            if GetWindowRect(hwnd, &mut after) != 0 {
+                let cx = (after.left + after.right) / 2;
+                let cy = (after.top + after.bottom) / 2;
+                if cx < dst_rect.left
+                    || cx > dst_rect.right
+                    || cy < dst_rect.top
+                    || cy > dst_rect.bottom
+                {
+                    return Err(crate::i18n::tr("window_arrange_failed"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Jendela utama di depan, kecuali milik Jarvis sendiri.
     pub fn foreground() -> Option<isize> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -471,6 +650,9 @@ mod imp {
     pub fn maximize(_id: isize) -> Result<(), String> {
         Ok(())
     }
+    pub fn arrange(_id: isize, _slot: super::WindowSlot) -> Result<(), String> {
+        Ok(())
+    }
     pub fn foreground() -> Option<isize> {
         None
     }
@@ -518,5 +700,37 @@ mod tests {
         assert!(plan("wa", &short).is_none());
         let wa = vec![w(7, "(3) WhatsApp - Google Chrome", "chrome.exe")];
         assert_eq!(plan("wa", &wa).unwrap().0, Plan::Tab(7));
+    }
+
+    #[test]
+    fn slot_rects_match_work_area() {
+        let work = WorkRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        assert_eq!(
+            slot_rect(work, WindowSlot::Left),
+            WorkRect {
+                left: 0,
+                top: 0,
+                right: 960,
+                bottom: 1032,
+            }
+        );
+        assert_eq!(
+            slot_rect(work, WindowSlot::Right),
+            WorkRect {
+                left: 960,
+                top: 0,
+                right: 1920,
+                bottom: 1032,
+            }
+        );
+        let c = slot_rect(work, WindowSlot::Center);
+        assert!(c.left > 0 && c.right < 1920);
+        assert!(c.top > 0 && c.bottom < 1032);
+        assert_eq!(c.left + c.right, 1920);
     }
 }

@@ -322,6 +322,103 @@ pub fn open_logs() -> Result<(), String> {
     crate::hands::system::shell_open(&dir.to_string_lossy())
 }
 
+#[tauri::command]
+pub fn take_pending_command() -> Option<String> {
+    crate::windows::take_pending_make_command()
+}
+
+/// Buka formulir laporan masalah GitHub dengan versi app, Windows, dan mode STT terisi.
+#[tauri::command]
+pub fn report_issue(app: AppHandle) -> Result<(), String> {
+    let s = app.state::<SettingsStore>().get();
+    let stt = match s.stt.as_str() {
+        "groq" => "Groq",
+        "gemini" => "Gemini",
+        "local" => "Lokal (Whisper)",
+        _ => "Otomatis",
+    };
+    let win = windows_version_label();
+    let url = format!(
+        "https://github.com/ajimikoo/GogoJarvis/issues/new?template=bug_report.yml&versi={}&windows={}&stt={}",
+        crate::hands::url_encode(env!("CARGO_PKG_VERSION")),
+        crate::hands::url_encode(&win),
+        crate::hands::url_encode(stt),
+    );
+    crate::hands::system::shell_open(&url)
+}
+
+#[cfg(windows)]
+fn windows_version_label() -> String {
+    fn reg_sz(name: &str) -> Option<String> {
+        use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+        let sub: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+            .encode_utf16()
+            .collect();
+        let val: Vec<u16> = format!("{name}\0").encode_utf16().collect();
+        let mut size: u32 = 0;
+        // SAFETY: string berakhiran nol; `pvData` null hanya menanyakan ukuran buffer.
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
+        };
+        if rc != 0 || size <= 2 {
+            return None;
+        }
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+        let mut out_size = (buf.len() * 2) as u32;
+        // SAFETY: `buf` cukup besar untuk `out_size` byte dan berakhiran nol.
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                sub.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut out_size,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let text = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    let build_str = reg_sz("CurrentBuildNumber");
+    let build_num = build_str
+        .as_deref()
+        .and_then(|b| b.parse::<u32>().ok())
+        .unwrap_or(0);
+    let major = if build_num >= 22000 {
+        "Windows 11"
+    } else if build_num > 0 {
+        "Windows 10"
+    } else {
+        "Windows"
+    };
+    let display = reg_sz("DisplayVersion");
+    match (display, build_str) {
+        (Some(d), Some(b)) => format!("{major} {d} (build {b})"),
+        (Some(d), None) => format!("{major} {d}"),
+        (None, Some(b)) => format!("{major} (build {b})"),
+        (None, None) => major.into(),
+    }
+}
+
+#[cfg(not(windows))]
+fn windows_version_label() -> String {
+    "Windows".into()
+}
+
 /// Tombol "Cek pembaruan" di tab Umum.
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> crate::updater::Status {

@@ -184,7 +184,7 @@
             <div class="row"><div class="lbl"><b data-i18n="ui_run_when_windows_starts">Run when Windows starts</b><span data-i18n="ui_gogojarvis_goes_straight_to_the_system_tray">GogoJarvis goes straight to the system tray without opening a window.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Run when Windows starts" data-i18n-aria="ui_run_when_windows_starts"></button></div>
             <div class="row"><div class="lbl"><b data-i18n="ui_update_automatically">Update automatically</b><span data-i18n="ui_new_versions_are_downloaded_from_github_and">New versions are downloaded from GitHub and installed on their own while GogoJarvis is idle.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Update automatically" data-i18n-aria="ui_update_automatically"></button></div>
             <div class="row"><div class="lbl"><b id="update_title">Updates</b><span id="update_note">Not checked yet.</span></div><button class="btn" id="update_btn" data-i18n="ui_check_for_updates">Check for updates</button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_logs_and_crash_reports">Logs and crash reports</b><span data-i18n="ui_if_gogojarvis_closes_on_its_own_send_the_cra">If GogoJarvis closes on its own, send the crash.log and jarvis.log files from this folder.</span></div><button class="btn" id="open_logs" data-i18n="ui_open_log_folder">Open log folder</button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_logs_and_crash_reports">Logs and crash reports</b><span data-i18n="ui_if_gogojarvis_closes_on_its_own_send_the_cra">If GogoJarvis closes on its own, send the crash.log and jarvis.log files from this folder.</span></div><div class="btn-row"><button class="btn" id="open_logs" data-i18n="ui_open_log_folder">Open log folder</button><button class="btn" id="report_issue" data-i18n="ui_report_issue">Report an issue</button></div></div>
           </div>
         </section>
 
@@ -215,7 +215,7 @@
       <section class="panel" data-panel="input" data-cat="Jarvis" data-label="Mic &amp; Dictation" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_mic_dictation">
         <div class="p-head"><div><h1 data-i18n="ui_mic_dictation">Mic &amp; Dictation</h1><p class="muted" data-i18n="ui_local_wake_word_microphone_hold_to_dictate_q">Local wake word, microphone, hold-to-dictate quick dictation, and speech recognition (STT). Say the prefix and then the command, e.g. “Hey Jarvis, open Chrome”.</p></div></div>
 
-        <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Getting ready…</span></div>
+        <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Getting ready…</span><button class="btn sm" id="ear_mic_privacy" data-i18n="ui_open_mic_privacy" hidden>Open mic privacy</button></div>
         <p class="muted heard" id="heard">Last heard: nothing yet. Try saying “Hey Jarvis” and see what gets picked up here.</p>
 
         <section class="group-sec" data-group-title="Wake Word &amp; Language" data-i18n-group="ui_wake_word_language">
@@ -613,6 +613,8 @@
               <button class="switch" role="switch" id="meeting_auto_dnd_pause" aria-checked="true" aria-label="Hold notifications and pause music during calls" data-i18n-aria="ui_hold_notifications_and_pause_music_during_c"></button></div>
             <div class="row"><div class="lbl"><b data-i18n="ui_camera_and_microphone_privacy_indicator">Camera and microphone privacy indicator</b><span data-i18n="ui_shows_a_green_camera_icon_or_an_amber_microp">Shows a green camera icon or an amber microphone icon right away when another app uses them.</span></div>
               <button class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Camera and microphone privacy indicator" data-i18n-aria="ui_camera_and_microphone_privacy_indicator_2"></button></div>
+            <div class="row"><div class="lbl"><b data-i18n="ui_hide_from_screen_capture">Hide Dynamic Island from screen capture</b><span data-i18n="ui_hide_from_screen_capture_desc">Excludes the Dynamic Island from Windows screenshots (Win+Shift+S), Game Bar, and OBS screen recordings.</span></div>
+              <button class="switch" role="switch" id="hide_from_capture" aria-checked="false" aria-label="Hide Dynamic Island from screen capture" data-i18n-aria="ui_hide_from_screen_capture"></button></div>
           </div>
         </section>
 

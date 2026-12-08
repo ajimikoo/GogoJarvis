@@ -194,6 +194,8 @@ pub fn run() {
             commands::ai_models,
             commands::open_link,
             commands::open_logs,
+            commands::take_pending_command,
+            commands::report_issue,
             commands::get_history,
             commands::clear_history,
             commands::setup_status,

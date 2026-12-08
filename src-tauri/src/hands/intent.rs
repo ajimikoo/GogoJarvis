@@ -5,6 +5,14 @@ use strsim::jaro_winkler;
 
 use crate::settings::UserCommand;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowSlot {
+    Left,
+    Right,
+    Center,
+    OtherMonitor,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
     /// Baris tabel perintah buatan pengguna (indeks).
@@ -17,6 +25,11 @@ pub enum Intent {
     Minimize(Option<String>),
     /// Besarkan jendela memenuhi layar. Isinya nama aplikasi/judul, `None` = jendela aktif.
     Maximize(Option<String>),
+    /// Atur posisi jendela ke kiri, kanan, tengah, atau monitor lain.
+    ArrangeWindow {
+        target: Option<String>,
+        slot: WindowSlot,
+    },
     Search(String),
     Time,
     Date,
@@ -232,6 +245,191 @@ fn parse_window(norm: &str, w: &[&str]) -> Option<Intent> {
     } else {
         Intent::Minimize(target)
     })
+}
+
+const ARRANGE_VERBS: &[&str] = &[
+    "snap",
+    "tile",
+    "dock",
+    "move",
+    "put",
+    "place",
+    "shift",
+    "geser",
+    "geserin",
+    "pindah",
+    "pindahkan",
+    "pindahin",
+    "taruh",
+    "taro",
+    "letakkan",
+    "tempel",
+    "tempelin",
+    "posisikan",
+    "jajar",
+    "jajarkan",
+    "ratakan",
+];
+
+fn extract_window_target(tokens: &[&str], extra_drop: &[&str]) -> Option<String> {
+    let target: Vec<&str> = tokens
+        .iter()
+        .copied()
+        .filter(|w| {
+            !w.is_empty()
+                && !ARRANGE_VERBS.contains(w)
+                && !extra_drop.contains(w)
+                && !matches!(
+                    *w,
+                    "jendela"
+                        | "jendelanya"
+                        | "window"
+                        | "aplikasi"
+                        | "app"
+                        | "ini"
+                        | "itu"
+                        | "aktif"
+                        | "active"
+                        | "this"
+                        | "current"
+                        | "yang"
+                        | "lagi"
+                        | "ke"
+                        | "di"
+                        | "to"
+                        | "on"
+                        | "the"
+                )
+        })
+        .collect();
+    (!target.is_empty()).then(|| target.join(" "))
+}
+
+fn within_unverbed_slot_budget(has_verb: bool, has_win_word: bool, target: Option<&str>) -> bool {
+    has_verb || has_win_word || target.is_none_or(|t| t.split(' ').count() <= 2)
+}
+
+/// "chrome kiri", "snap word left", "geser ke kanan", "pindahkan ke layar lain".
+fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
+    if w.is_empty() {
+        return None;
+    }
+    if matches!(
+        w[0],
+        "apa"
+            | "apakah"
+            | "kenapa"
+            | "mengapa"
+            | "siapa"
+            | "dimana"
+            | "bagaimana"
+            | "gimana"
+            | "kapan"
+            | "what"
+            | "why"
+            | "how"
+            | "who"
+            | "where"
+            | "when"
+            | "is"
+            | "are"
+            | "does"
+    ) {
+        return None;
+    }
+    if has_any(
+        w,
+        &[
+            "suara",
+            "volume",
+            "audio",
+            "speaker",
+            "headset",
+            "mic",
+            "mikrofon",
+            "otak",
+            "jantung",
+            "tangan",
+            "kaki",
+            "mata",
+            "belok",
+            "turn",
+            "jalan",
+            "arah",
+            "lirik",
+            "lagu",
+            "music",
+            "musik",
+            "font",
+            "teks",
+            "tulisan",
+            "kecerahan",
+            "brightness",
+            "screenshot",
+            "tangkapan",
+            "potong",
+        ],
+    ) {
+        return None;
+    }
+    let has_verb = has_any(w, ARRANGE_VERBS);
+    let has_win_word = has_any(w, &["jendela", "window", "aplikasi", "app"]);
+
+    if has_any(w, &["layar", "monitor", "screen"])
+        && has_any(w, &["sebelah", "lain", "berikutnya", "other", "next", "second"])
+    {
+        let target = extract_window_target(
+            w,
+            &[
+                "layar",
+                "monitor",
+                "screen",
+                "sebelah",
+                "lain",
+                "lainnya",
+                "berikutnya",
+                "other",
+                "next",
+                "second",
+            ],
+        );
+        if within_unverbed_slot_budget(has_verb, has_win_word, target.as_deref()) {
+            return Some(Intent::ArrangeWindow {
+                target,
+                slot: WindowSlot::OtherMonitor,
+            });
+        }
+        return None;
+    }
+
+    let mut trim = w.len();
+    while trim > 1 && matches!(w[trim - 1], "half" | "side" | "screen" | "layar" | "monitor") {
+        trim -= 1;
+    }
+    let last = *w.get(trim.checked_sub(1)?)?;
+    let slot = match last {
+        "kiri" | "left" => WindowSlot::Left,
+        "kanan" | "right" => WindowSlot::Right,
+        "tengah" | "center" | "centre" => WindowSlot::Center,
+        _ => return None,
+    };
+    let head = &w[..trim - 1];
+    let target = extract_window_target(
+        head,
+        &[
+            "sebelah",
+            "sisi",
+            "bagian",
+            "setengah",
+            "separuh",
+            "half",
+            "side",
+            "layar",
+            "screen",
+        ],
+    );
+    within_unverbed_slot_budget(has_verb, has_win_word, target.as_deref())
+        .then_some(Intent::ArrangeWindow { target, slot })
 }
 
 /// Kata kerja "putar" (bukan jeda).
@@ -1859,6 +2057,9 @@ pub fn parse(text: &str, commands: &[UserCommand]) -> Intent {
     if let Some(intent) = parse_window(&norm, &w) {
         return intent;
     }
+    if let Some(intent) = parse_arrange_window(&w) {
+        return intent;
+    }
     // Pertanyaan jam/tanggal yang pendek dan tanpa tempat ("jam berapa di Tokyo" → AI,
     // "apa merek jam bagus" → AI).
     let short_question = w.len() <= 4 && !has_any(&w, &["di", "in", "at"]);
@@ -2058,6 +2259,59 @@ mod tests {
         // Tanpa kata "jendela", kata kerja umum bukan perintah jendela.
         assert!(!matches!(p("perbesar tulisan"), Intent::Maximize(_)));
         assert_eq!(p("kecilkan suara"), Intent::VolumeDown(10));
+
+        // Penataan jendela (§7.4).
+        assert_eq!(
+            p("Chrome kiri"),
+            Intent::ArrangeWindow {
+                target: Some("chrome".into()),
+                slot: WindowSlot::Left,
+            }
+        );
+        assert_eq!(
+            p("Spotify kanan"),
+            Intent::ArrangeWindow {
+                target: Some("spotify".into()),
+                slot: WindowSlot::Right,
+            }
+        );
+        assert_eq!(
+            p("snap Word left"),
+            Intent::ArrangeWindow {
+                target: Some("word".into()),
+                slot: WindowSlot::Left,
+            }
+        );
+        assert_eq!(
+            p("move this window to the center"),
+            Intent::ArrangeWindow {
+                target: None,
+                slot: WindowSlot::Center,
+            }
+        );
+        assert_eq!(
+            p("geser ke tengah"),
+            Intent::ArrangeWindow {
+                target: None,
+                slot: WindowSlot::Center,
+            }
+        );
+        assert_eq!(
+            p("pindahkan Chrome ke layar sebelah"),
+            Intent::ArrangeWindow {
+                target: Some("chrome".into()),
+                slot: WindowSlot::OtherMonitor,
+            }
+        );
+        assert_eq!(
+            p("move to other monitor"),
+            Intent::ArrangeWindow {
+                target: None,
+                slot: WindowSlot::OtherMonitor,
+            }
+        );
+        assert!(!matches!(p("apa arti kiri"), Intent::ArrangeWindow { .. }));
+        assert!(!matches!(p("belok kiri"), Intent::ArrangeWindow { .. }));
     }
 
     #[test]

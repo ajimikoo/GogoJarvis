@@ -446,7 +446,7 @@ function render(s) {
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
   pressed("island_style", s.island_style ?? "notch");
   pressed("ov_island_style", s.island_style ?? "notch");
   $("island_off_banner").hidden = !!s.island_enabled;
@@ -909,6 +909,7 @@ let appVersion = "";
 
 function renderStatus(st) {
   $("ear_status").classList.toggle("bad", !st.ok);
+  $("ear_mic_privacy").hidden = Boolean(st.ok);
   lastEarStatus = st;
   $("ear_message").textContent = st.message || tx("ui_getting_ready");
   $("mic_name").textContent = st.mic ? tx("js_mic_in_use", { name: st.mic }) : tx("js_mic_auto");
@@ -1170,7 +1171,7 @@ $("mdl_retry").addEventListener("click", () => {
   invoke("retry_download").catch((err) => toast(String(err), true));
 });
 
-for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("jarvis_mic_active").addEventListener("click", async () => {
@@ -1286,6 +1287,8 @@ $("update_btn").addEventListener("click", async () => {
 listen("update://status", (e) => renderUpdate(e.payload));
 
 $("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
+$("report_issue").addEventListener("click", () => invoke("report_issue").catch((e) => toast(String(e), true)));
+$("ear_mic_privacy").addEventListener("click", () => invoke("open_mic_privacy").catch((e) => toast(String(e), true)));
 $("voice").addEventListener("change", (e) => save({ voice: e.target.value }).then(loadVoiceStatus));
 // Kembali dari Settings Windows setelah memasang suara: perbarui statusnya bila tab TTS & Persona aktif.
 window.addEventListener("focus", () => settings && (activeTab === "voice" || searchQuery.trim()) && loadVoiceStatus());
@@ -1487,6 +1490,8 @@ listen("settings://changed", (e) => {
   renderSidebarStatus();
   await Promise.all([loadMics(), loadModels()]);
   render(settings);
+  const pendingCmd = await invoke("take_pending_command").catch(() => null);
+  if (pendingCmd) handleMakeCommand(pendingCmd);
   renderStatus(await invoke("ear_status"));
   await loadSetup();
   try {
@@ -1735,6 +1740,13 @@ $("memory_clear").addEventListener("click", async () => {
 });
 
 const VIA_LABEL_KEYS = { ai: "js_via_ai", wikipedia: "js_via_wikipedia", lokal: "js_via_local", none: "js_via_none" };
+function handleMakeCommand(phraseText) {
+  const phrase = String(phraseText || "").trim();
+  if (!phrase || !settings) return;
+  openTab("commands");
+  promoteMissToCommand(phrase);
+}
+listen("settings://make-command", (e) => handleMakeCommand(e.payload));
 function promoteMissToCommand(phraseText) {
   const phrase = phraseText.trim();
   if (!phrase || !settings) return;
