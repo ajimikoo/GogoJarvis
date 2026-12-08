@@ -1130,6 +1130,7 @@ function openTab(tabId) {
   if (tabId === "timer") loadTimers();
   if (tabId === "ai") loadMemory();
   if (tabId === "commands") loadMisses();
+  if (tabId === "island_style_widgets") loadDisplays();
   if (tabId === "changelog") loadChangelog();
 }
 

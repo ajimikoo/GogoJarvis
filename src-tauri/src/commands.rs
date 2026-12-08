@@ -331,29 +331,10 @@ pub fn take_pending_command() -> Option<String> {
 pub fn display_count() -> usize {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
-        use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
-        unsafe extern "system" fn count_mon(
-            _mon: HMONITOR,
-            _hdc: HDC,
-            _rc: *mut RECT,
-            lparam: LPARAM,
-        ) -> BOOL {
-            let count = &mut *(lparam as *mut usize);
-            *count += 1;
-            1
-        }
-        let mut count = 0usize;
-        // SAFETY: `count_mon` hanya menaikkan counter lokal selama EnumDisplayMonitors berjalan.
-        unsafe {
-            EnumDisplayMonitors(
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                Some(count_mon),
-                &mut count as *mut usize as LPARAM,
-            );
-        }
-        count.max(1)
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
+        // SAFETY: `GetSystemMetrics(SM_CMONITORS)` baca-saja dan mengecualikan pseudo-monitor.
+        let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+        count.max(1) as usize
     }
     #[cfg(not(windows))]
     {
