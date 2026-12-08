@@ -157,19 +157,22 @@ pub fn is_prompt_echo(text: &str, prompt: Option<&str>) -> bool {
     if clean_text.is_empty() {
         return false;
     }
-    if clean_text.eq_ignore_ascii_case(clean_prompt) {
-        return true;
-    }
     let low = clean_text.to_lowercase();
     let prompt_low = clean_prompt.to_lowercase();
-    for prefix in ["ejaan khusus:", "custom spelling:"] {
+    for prefix in [
+        "ejaan khusus:",
+        "custom spelling:",
+        "daftar ejaan istilah/nama bila terdengar:",
+    ] {
+        if low == prefix.trim_end_matches(':') || low.starts_with(prefix) {
+            return true;
+        }
         if let Some(rest) = prompt_low.strip_prefix(prefix) {
-            if low == rest.trim() || low.starts_with(prefix) {
-                return true;
-            }
+            let body = rest.trim();
+            return body.split(',').count() >= 3 && low == body;
         }
     }
-    false
+    prompt_low.split(',').count() >= 3 && low == prompt_low
 }
 
 /// Buang penanda non-ucapan Whisper seperti "[BLANK_AUDIO]" atau "(musik)".
@@ -215,9 +218,15 @@ mod tests {
 
     #[test]
     fn drops_prompt_echo() {
-        let p = Some("Ejaan khusus: Budi, GogoJarvis");
-        assert!(super::is_prompt_echo("Ejaan khusus: Budi, GogoJarvis.", p));
-        assert!(super::is_prompt_echo("Budi, GogoJarvis", p));
+        let p = Some("Ejaan khusus: Budi, GogoJarvis, Rust");
+        assert!(super::is_prompt_echo("Ejaan khusus: Budi, GogoJarvis, Rust.", p));
+        assert!(super::is_prompt_echo("Budi, GogoJarvis, Rust", p));
         assert!(!super::is_prompt_echo("Kirim pesan ke Budi", p));
+
+        // Satu istilah asli (mis. dikte "TypeScript.") tidak boleh dibuang sebagai pantulan prompt.
+        let single_en = Some("Custom spelling: TypeScript");
+        assert!(!super::is_prompt_echo("TypeScript.", single_en));
+        assert!(super::is_prompt_echo("Custom spelling: TypeScript.", single_en));
+        assert!(!super::is_prompt_echo("TypeScript.", Some("TypeScript")));
     }
 }

@@ -108,19 +108,18 @@ async fn send_gemini(
         "id" => "Bahasa Indonesia",
         _ => "bahasa yang diucapkan",
     };
-    let glossary_note = if audio.len() >= 16_000 {
+    let prompt_hint = if audio.len() >= 16_000 {
         let terms = crate::settings::effective_glossary_terms(settings);
-        if terms.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " Daftar ejaan istilah/nama bila terdengar: {}.",
-                terms.join(", ")
-            )
-        }
+        (!terms.is_empty()).then(|| {
+            format!("Daftar ejaan istilah/nama bila terdengar: {}", terms.join(", "))
+        })
     } else {
-        String::new()
+        None
     };
+    let glossary_note = prompt_hint
+        .as_deref()
+        .map(|hint| format!(" {hint}."))
+        .unwrap_or_default();
     let make_body = |with_thinking: bool| {
         let mut cfg = serde_json::json!({"temperature": 0, "maxOutputTokens": 1024});
         if with_thinking {
@@ -186,11 +185,11 @@ async fn send_gemini(
         });
     }
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(gemini_text(&v))
+    Ok(gemini_text(&v, prompt_hint.as_deref()))
 }
 
-/// Gabungkan teks jawaban Gemini, lalu buang halusinasi umum.
-fn gemini_text(v: &serde_json::Value) -> String {
+/// Gabungkan teks jawaban Gemini, lalu buang halusinasi umum dan pantulan prompt kamus.
+fn gemini_text(v: &serde_json::Value, prompt_hint: Option<&str>) -> String {
     let raw: String = v
         .pointer("/candidates/0/content/parts")
         .and_then(serde_json::Value::as_array)
@@ -202,7 +201,7 @@ fn gemini_text(v: &serde_json::Value) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let text = clean(raw.trim().trim_matches(['"', '“', '”']));
-    if is_hallucination(&text) {
+    if is_hallucination(&text) || is_prompt_echo(&text, prompt_hint) {
         String::new()
     } else {
         text
@@ -370,7 +369,21 @@ mod tests {
             {"text": "berpikir…", "thought": true},
             {"text": "Hey Jarvis, buka Chrome.\n"}
         ]}}]});
-        assert_eq!(gemini_text(&v), "Hey Jarvis, buka Chrome.");
+        assert_eq!(gemini_text(&v, None), "Hey Jarvis, buka Chrome.");
+
+        let hint = Some("Daftar ejaan istilah/nama bila terdengar: Budi, GogoJarvis, Rust");
+        let echoed = serde_json::json!({"candidates": [{"content": {"parts": [
+            {"text": "Daftar ejaan istilah/nama bila terdengar: Budi, GogoJarvis, Rust."}
+        ]}}]});
+        assert_eq!(gemini_text(&echoed, hint), "");
+
+        let single = serde_json::json!({"candidates": [{"content": {"parts": [
+            {"text": "TypeScript."}
+        ]}}]});
+        assert_eq!(
+            gemini_text(&single, Some("Daftar ejaan istilah/nama bila terdengar: TypeScript")),
+            "TypeScript."
+        );
     }
 
     #[test]

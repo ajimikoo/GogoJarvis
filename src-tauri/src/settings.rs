@@ -338,7 +338,7 @@ pub struct Settings {
     #[serde(default)]
     pub stt_glossary: String,
     /// Otomatis ikutkan nama kontak ke kamus pengenalan suara.
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub stt_glossary_contacts: bool,
     /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
     /// Dipertahankan untuk kompatibilitas konfigurasi lama; sumber utama kini `island_visibility`.
@@ -465,7 +465,7 @@ impl Default for Settings {
             dictation_hotkey: "RightCtrl".into(),
             dictation_cleanup: false,
             stt_glossary: String::new(),
-            stt_glossary_contacts: true,
+            stt_glossary_contacts: false,
             island_fullscreen_line: true,
             island_visibility: IslandVisibility::CollapseOnMaximize,
             glass_opacity: 40,
@@ -900,13 +900,14 @@ mod tests {
         assert_eq!(def.dictation_hotkey, "RightCtrl");
         assert!(!def.dictation_cleanup);
         assert!(def.stt_glossary.is_empty());
-        assert!(def.stt_glossary_contacts);
+        assert!(!def.stt_glossary_contacts);
     }
 
     #[test]
     fn stt_glossary_normalizes_caps_and_bilingual_prompt() {
         let mut s = Settings::default();
         s.stt_glossary = "  Budi ,  gogojarvis\nbudi,   Rust   ".into();
+        s.stt_glossary_contacts = true;
         s.contacts.push(ContactAlias {
             name: "Alvin".into(),
             phone: "62812345".into(),

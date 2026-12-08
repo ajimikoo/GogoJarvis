@@ -479,7 +479,7 @@ function render(s) {
   $("dictation_enabled").setAttribute("aria-checked", String(s.dictation_enabled));
   $("dictation_cleanup").setAttribute("aria-checked", String(s.dictation_cleanup));
   if (document.activeElement !== $("stt_glossary")) $("stt_glossary").value = s.stt_glossary ?? "";
-  $("stt_glossary_contacts").setAttribute("aria-checked", String(s.stt_glossary_contacts ?? true));
+  $("stt_glossary_contacts").setAttribute("aria-checked", String(s.stt_glossary_contacts ?? false));
   const dkSel = $("dictation_hotkey");
   const dkVal = s.dictation_hotkey || "RightCtrl";
   if (![...dkSel.options].some((o) => o.value === dkVal)) dkSel.add(new Option(dkVal, dkVal));

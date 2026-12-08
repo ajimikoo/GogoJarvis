@@ -278,7 +278,7 @@ fn dictation_current(app: &AppHandle, session: u64) -> bool {
         && settings.dictation_enabled
 }
 
-fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings, session: u64) {
+fn deliver_dictation(app: AppHandle, text: String, session: u64) {
     if !dictation_current(&app, session) {
         return;
     }
@@ -287,6 +287,8 @@ fn deliver_dictation(app: AppHandle, text: String, s: crate::settings::Settings,
         assistant::cancel_dictation_session(&app, session);
         return;
     }
+    // Baca ulang setelan terbaru tepat sebelum pemanggilan AI agar opt-out berlaku seketika.
+    let s = app.state::<SettingsStore>().get();
     let final_text = if s.dictation_cleanup {
         crate::brain::clean_dictation(&text, &s).unwrap_or(text)
     } else {
@@ -647,13 +649,11 @@ fn listen(
                 let app_clone = app.clone();
                 if let Some(w) = whisper.as_deref_mut() {
                     let text = run_whisper(w, &normalized, &settings);
-                    std::thread::spawn(move || {
-                        deliver_dictation(app_clone, text, settings, session)
-                    });
+                    std::thread::spawn(move || deliver_dictation(app_clone, text, session));
                 } else {
                     std::thread::spawn(move || {
                         match cloud::transcribe(stt, &normalized, &settings) {
-                            Ok(text) => deliver_dictation(app_clone, text, settings, session),
+                            Ok(text) => deliver_dictation(app_clone, text, session),
                             Err(err) => {
                                 if !dictation_current(&app_clone, session) {
                                     return;

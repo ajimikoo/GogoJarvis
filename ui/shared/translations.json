@@ -727,10 +727,10 @@
     "ui_monitor_single_d": "Display 2 is selected, so the Dynamic Island stays on your primary screen until a second monitor is connected.",
     "ui_use_primary_display": "Use primary display",
     "ui_stt_glossary": "Dictation and voice dictionary",
-    "ui_stt_glossary_desc": "Names, contacts, or technical terms so speech recognition and dictation cleanup spell them right (max 100 entries, 500 characters).",
+    "ui_stt_glossary_desc": "Names, contacts, or technical terms so speech recognition and dictation cleanup spell them right. Also sent to your active cloud speech recognition (Groq/Gemini) or AI cleanup provider when used (max 100 entries, 500 characters).",
     "ui_stt_glossary_ph": "Examples: GogoJarvis, Budi, TypeScript",
     "ui_stt_glossary_contacts": "Include WhatsApp contacts automatically",
-    "ui_stt_glossary_contacts_desc": "Automatically hints saved contact names to speech recognition and dictation cleanup."
+    "ui_stt_glossary_contacts_desc": "Off by default. When enabled, sends saved contact names to your active speech recognition (including Groq/Gemini) and AI cleanup provider."
   },
   "id": {
     "setup_voice_model": "Pengenalan suara ({model})",
@@ -1460,9 +1460,9 @@
     "ui_monitor_single_d": "Layar 2 dipilih, sehingga pulau dinamis tetap tampil di layar utama sampai monitor kedua terhubung.",
     "ui_use_primary_display": "Pakai layar utama",
     "ui_stt_glossary": "Kamus dikte & pengenalan suara",
-    "ui_stt_glossary_desc": "Daftar nama, kontak, atau istilah teknis agar pengenalan suara dan rapikan dikte mengejanya dengan tepat (maks 100 kata, 500 karakter).",
+    "ui_stt_glossary_desc": "Daftar nama, kontak, atau istilah teknis agar pengenalan suara dan rapikan dikte mengejanya dengan tepat. Ikut dikirim ke layanan pengenalan suara cloud (Groq/Gemini) atau AI perapian yang aktif (maks 100 kata, 500 karakter).",
     "ui_stt_glossary_ph": "Contoh: GogoJarvis, Budi, TypeScript",
     "ui_stt_glossary_contacts": "Otomatis ikutkan nama kontak WhatsApp",
-    "ui_stt_glossary_contacts_desc": "Otomatis menyertakan nama kontak tersimpan sebagai petunjuk ejaan ke pengenalan suara dan rapikan dikte."
+    "ui_stt_glossary_contacts_desc": "Mati secara default. Bila dinyalakan, ikut mengirim nama kontak tersimpan ke pengenalan suara aktif (termasuk Groq/Gemini) dan AI perapian dikte saat dipakai."
   }
 }
