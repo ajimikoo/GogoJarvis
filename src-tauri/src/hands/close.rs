@@ -487,7 +487,7 @@ mod imp {
                     .position(|(m, _)| *m == cur_mon as isize)
                     .unwrap_or(0);
                 let (_, other_work) = mons[(idx + 1) % mons.len()];
-                let mut cur_win = RECT::default();
+                let mut cur_win: RECT = std::mem::zeroed();
                 if GetWindowRect(hwnd, &mut cur_win) != 0 && IsZoomed(hwnd) == 0 {
                     let cw = (cur_win.right - cur_win.left)
                         .min(other_work.width())
@@ -525,7 +525,7 @@ mod imp {
             if ok == 0 {
                 return Err(crate::i18n::tr("window_arrange_failed"));
             }
-            let mut after = RECT::default();
+            let mut after: RECT = std::mem::zeroed();
             if GetWindowRect(hwnd, &mut after) == 0 {
                 return Err(crate::i18n::tr("window_arrange_failed"));
             }
