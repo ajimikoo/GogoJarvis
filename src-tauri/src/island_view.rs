@@ -1976,6 +1976,8 @@ impl View {
         let model = overlay::snapshot();
         if model.hide_from_capture != self.applied_hide_from_capture {
             self.set_capture_hidden(model.hide_from_capture);
+        } else {
+            self.capture_affinity_warned = false;
         }
         let was = self.scene.mode;
         let can_reveal = self.window_mode.shows_line(model.effective_visibility());
@@ -2413,18 +2415,27 @@ impl View {
             Err(e) => {
                 log::warn!("pulau: SetWindowDisplayAffinity({hide}): {e}");
                 if !self.capture_affinity_warned {
-                    self.capture_affinity_warned = true;
                     if let Some(app) = APP.get() {
                         let msg = crate::i18n::text(
                             self.scene.model.language,
                             "island_capture_hide_failed",
                         );
+                        let mut delivered = false;
                         if let Some(win) =
                             tauri::Manager::get_webview_window(app, crate::windows::SETTINGS)
                         {
-                            let _ = tauri::Emitter::emit(&win, "settings://toast", msg);
+                            if win.is_visible().unwrap_or(false)
+                                && tauri::Emitter::emit(&win, "settings://toast", msg).is_ok()
+                            {
+                                delivered = true;
+                            }
                         }
-                        let _ = crate::assistant::say_if_completely_idle(app, msg);
+                        if crate::assistant::say_if_completely_idle(app, msg) {
+                            delivered = true;
+                        }
+                        if delivered {
+                            self.capture_affinity_warned = true;
+                        }
                     }
                 }
             }

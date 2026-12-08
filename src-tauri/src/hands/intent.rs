@@ -272,36 +272,42 @@ const ARRANGE_VERBS: &[&str] = &[
 ];
 
 fn extract_window_target(tokens: &[&str], extra_drop: &[&str]) -> Option<String> {
-    let target: Vec<&str> = tokens
-        .iter()
-        .copied()
-        .filter(|w| {
-            !w.is_empty()
-                && !ARRANGE_VERBS.contains(w)
-                && !extra_drop.contains(w)
-                && !matches!(
-                    *w,
-                    "jendela"
-                        | "jendelanya"
-                        | "window"
-                        | "aplikasi"
-                        | "app"
-                        | "ini"
-                        | "itu"
-                        | "aktif"
-                        | "active"
-                        | "this"
-                        | "current"
-                        | "yang"
-                        | "lagi"
-                        | "ke"
-                        | "di"
-                        | "to"
-                        | "on"
-                        | "the"
-                )
-        })
-        .collect();
+    let mut consumed_verb = tokens.first().is_some_and(|w| ARRANGE_VERBS.contains(w));
+    let iter = if consumed_verb { &tokens[1..] } else { tokens };
+    let mut target: Vec<&str> = Vec::new();
+    for &w in iter {
+        if w.is_empty() || extra_drop.contains(&w) {
+            continue;
+        }
+        if !consumed_verb && ARRANGE_VERBS.contains(&w) {
+            consumed_verb = true;
+            continue;
+        }
+        if matches!(
+            w,
+            "jendela"
+                | "jendelanya"
+                | "window"
+                | "aplikasi"
+                | "app"
+                | "ini"
+                | "itu"
+                | "aktif"
+                | "active"
+                | "this"
+                | "current"
+                | "yang"
+                | "lagi"
+                | "ke"
+                | "di"
+                | "to"
+                | "on"
+                | "the"
+        ) {
+            continue;
+        }
+        target.push(w);
+    }
     (!target.is_empty()).then(|| target.join(" "))
 }
 
@@ -433,6 +439,7 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
         head,
         &[
             "sebelah", "sisi", "bagian", "setengah", "separuh", "half", "side", "layar", "screen",
+            "monitor",
         ],
     );
     within_unverbed_slot_budget(has_verb, has_win_word, target.as_deref())
@@ -2329,6 +2336,20 @@ mod tests {
             Intent::ArrangeWindow {
                 target: Some("left notes".into()),
                 slot: WindowSlot::OtherMonitor,
+            }
+        );
+        assert_eq!(
+            p("geser jendela ini ke monitor kiri"),
+            Intent::ArrangeWindow {
+                target: None,
+                slot: WindowSlot::Left,
+            }
+        );
+        assert_eq!(
+            p("snap Move left"),
+            Intent::ArrangeWindow {
+                target: Some("move".into()),
+                slot: WindowSlot::Left,
             }
         );
         assert_eq!(p("tutup Chrome kiri"), Intent::Close("chrome kiri".into()));
