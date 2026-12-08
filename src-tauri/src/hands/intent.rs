@@ -376,7 +376,9 @@ fn parse_arrange_window(w: &[&str]) -> Option<Intent> {
     let has_win_word = has_any(w, &["jendela", "window", "aplikasi", "app"]);
     let has_side_word = has_any(
         w,
-        &["kiri", "left", "kanan", "right", "tengah", "center", "centre"],
+        &[
+            "kiri", "left", "kanan", "right", "tengah", "center", "centre",
+        ],
     );
 
     if !has_side_word
