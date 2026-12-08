@@ -505,6 +505,7 @@ pub struct Model {
     pub battery: bool,
     pub privacy_enabled: bool,
     pub shelf_enabled: bool,
+    pub hw_monitor_enabled: bool,
     pub calendar_enabled: bool,
     pub hardware_hud_enabled: bool,
     pub pomodoro_enabled: bool,
@@ -557,6 +558,7 @@ impl Default for Model {
             battery: false,
             privacy_enabled: true,
             shelf_enabled: true,
+            hw_monitor_enabled: true,
             calendar_enabled: true,
             hardware_hud_enabled: true,
             pomodoro_enabled: true,
@@ -713,6 +715,7 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         m.mascot_expressive = s.mascot_expressive;
         m.privacy_enabled = s.island_privacy;
         m.shelf_enabled = s.island_shelf;
+        m.hw_monitor_enabled = s.island_hw_monitor;
         m.calendar_enabled = s.island_calendar;
         m.hardware_hud_enabled = s.island_hardware_hud;
         m.pomodoro_enabled = s.pomodoro_enabled;
@@ -1227,14 +1230,29 @@ pub fn pomodoro_adjust_minutes(delta_mins: i64) {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn pomodoro_cycle_preset() -> &'static str {
-    let mut key = "25/5";
+pub fn pomodoro_select_preset(preset: PomodoroPreset) -> &'static str {
+    update(|m| m.pomodoro.apply_preset(preset));
+    preset.as_key()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pomodoro_toggle_dnd() -> bool {
+    let mut enabled = true;
     update(|m| {
-        let next = m.pomodoro.preset.next();
-        m.pomodoro.apply_preset(next);
-        key = next.as_key();
+        m.pomodoro.dnd = !m.pomodoro.dnd;
+        enabled = m.pomodoro.dnd;
     });
-    key
+    enabled
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pomodoro_toggle_sound() -> bool {
+    let mut enabled = true;
+    update(|m| {
+        m.pomodoro.sound = !m.pomodoro.sound;
+        enabled = m.pomodoro.sound;
+    });
+    enabled
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

@@ -222,6 +222,9 @@ pub struct Settings {
     pub island_greeting: bool,
     /// Pulau: aktifkan Drop Shelf seret-lepas file bergaya AirDrop.
     pub island_shelf: bool,
+    /// Pulau: tampilkan halaman Hardware Monitor di Smart Stack.
+    #[serde(default = "default_true")]
+    pub island_hw_monitor: bool,
     /// Pulau: tampilkan pengingat jadwal rapat iCal yang akan datang di pulau.
     pub island_calendar: bool,
     /// Pomodoro: preset siklus fokus/istirahat ("15/3", "25/5", "50/10").
@@ -365,6 +368,7 @@ impl Default for Settings {
             island_timer: true,
             island_greeting: true,
             island_shelf: true,
+            island_hw_monitor: true,
             island_calendar: true,
             pomodoro_preset: "25/5".into(),
             pomodoro_dnd: true,
@@ -799,6 +803,7 @@ mod tests {
         assert!(def.island_privacy);
         assert!(def.island_hardware_hud);
         assert!(def.island_shelf);
+        assert!(def.island_hw_monitor);
         assert!(def.island_calendar);
         assert_eq!(def.pomodoro_preset, "25/5");
         assert!(def.pomodoro_dnd);
