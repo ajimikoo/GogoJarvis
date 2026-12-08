@@ -453,6 +453,7 @@ function render(s) {
   $("island_off_banner_2").hidden = !!s.island_enabled;
   pressed("island_physics", s.island_physics ?? "spring");
   pressed("island_monitor", s.island_monitor ?? "primary");
+  renderMonitorBanner();
   pressed("island_content", islandContentKey(s));
   pressed("pomodoro_preset", s.pomodoro_preset ?? "25/5");
   pressed("island_visibility", s.island_visibility ?? (s.island_fullscreen_line ? "collapse_on_maximize" : "always"));
@@ -906,6 +907,16 @@ let lastMicName = null;
 let lastEarStatus = null;
 let lastHeard = null;
 let appVersion = "";
+let displayCount = 1;
+
+function renderMonitorBanner() {
+  $("monitor_banner").hidden = !(settings?.island_monitor === "secondary" && displayCount < 2);
+}
+
+async function loadDisplays() {
+  displayCount = await invoke("display_count").catch(() => 1);
+  renderMonitorBanner();
+}
 
 function renderStatus(st) {
   $("ear_status").classList.toggle("bad", !st.ok);
@@ -1202,6 +1213,7 @@ for (const id of ["ui_language", "theme", "island_style", "island_physics", "isl
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
     await save({ [id]: b.dataset.value });
+    if (id === "island_monitor") loadDisplays();
     if (id === "prefix") {
       const key = wakeKey(b.dataset.value);
       if (PREBUILT_WAKES.has(key) && !models.some((x) => x.key === key && x.installed)) {
@@ -1210,6 +1222,7 @@ for (const id of ["ui_language", "theme", "island_style", "island_physics", "isl
     }
   });
 }
+$("btn_monitor_primary").addEventListener("click", () => save({ island_monitor: "primary" }));
 $("ov_island_style").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
@@ -1291,7 +1304,11 @@ $("report_issue").addEventListener("click", () => invoke("report_issue").catch((
 $("ear_mic_privacy").addEventListener("click", () => invoke("open_mic_privacy").catch((e) => toast(String(e), true)));
 $("voice").addEventListener("change", (e) => save({ voice: e.target.value }).then(loadVoiceStatus));
 // Kembali dari Settings Windows setelah memasang suara: perbarui statusnya bila tab TTS & Persona aktif.
-window.addEventListener("focus", () => settings && (activeTab === "voice" || searchQuery.trim()) && loadVoiceStatus());
+window.addEventListener("focus", () => {
+  if (!settings) return;
+  if (activeTab === "voice" || searchQuery.trim()) loadVoiceStatus();
+  if (activeTab === "island_style_widgets" || searchQuery.trim()) loadDisplays();
+});
 $("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
 $("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));
@@ -1488,7 +1505,7 @@ listen("settings://changed", (e) => {
   i18n.apply(document);
   document.documentElement.classList.add("i18n-ready");
   renderSidebarStatus();
-  await Promise.all([loadMics(), loadModels()]);
+  await Promise.all([loadMics(), loadModels(), loadDisplays()]);
   render(settings);
   const pendingCmd = (await invoke("take_pending_command").catch(() => null)) || pendingMakeCommand;
   if (pendingCmd) handleMakeCommand(pendingCmd);

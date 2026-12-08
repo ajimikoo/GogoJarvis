@@ -129,6 +129,8 @@ jobs:
             node scripts/latest-json.js "${{ github.repository }}" > dist/latest.json
             cat dist/latest.json
           fi
+          (cd dist && sha256sum *.exe > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
           ls -l dist
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

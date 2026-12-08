@@ -71,6 +71,12 @@ assets=(dist/*.exe)
 for asset in "${assets[@]}"; do
   [[ -f "$asset" ]] || { echo "Installer tidak ditemukan: $asset" >&2; exit 1; }
 done
+if [[ -f dist/SHA256SUMS.txt ]]; then
+  (cd dist && sha256sum -c SHA256SUMS.txt)
+fi
+extra_assets=()
+[[ -f dist/latest.json ]] && extra_assets+=(dist/latest.json)
+[[ -f dist/SHA256SUMS.txt ]] && extra_assets+=(dist/SHA256SUMS.txt)
 if [[ -f dist/latest.json && $(jq -r '.version' dist/latest.json) != "$version" ]]; then
   echo "Versi latest.json tidak sama dengan versi installer $version." >&2
   exit 1
@@ -110,8 +116,7 @@ if [[ -n "$release" ]]; then
   # Tahan build lama selama penggantian aset. Update catatan akhir setelah semua upload selesai.
   printf '%s\n\n<!-- jarvis-pending-build: %s -->\n' "$previous_notes" "$GITHUB_SHA" |
     gh release edit "$tag" --notes-file -
-  if ! gh release upload "$tag" "${assets[@]}" --clobber ||
-    { [[ -f dist/latest.json ]] && ! gh release upload "$tag" dist/latest.json --clobber; }; then
+  if ! gh release upload "$tag" "${assets[@]}" ${extra_assets[@]+"${extra_assets[@]}"} --clobber; then
     echo "::error::Upload $tag terhenti. Jalankan ulang job publikasi untuk commit $GITHUB_SHA."
     exit 1
   fi
@@ -123,9 +128,7 @@ if [[ -n "$release" ]]; then
   fi
   gh release edit "$tag" "${publish_options[@]}" --notes-file "$notes_file"
 else
-  if [[ -f dist/latest.json ]]; then
-    assets+=(dist/latest.json)
-  fi
+  assets+=(${extra_assets[@]+"${extra_assets[@]}"})
   gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
     --title "GogoJarvis $tag" --notes-file "$notes_file" --latest="$latest"
 fi
