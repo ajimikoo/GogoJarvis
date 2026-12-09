@@ -208,7 +208,7 @@ pub fn remove_whisper(app: &AppHandle, key: &str) -> Result<(), String> {
         return Err(crate::i18n::tr("model_delete_unsupported"));
     }
     let target = path(app, key);
-    for p in [target.clone(), partial(&target)] {
+    for p in [target.clone(), target.with_extension("part")] {
         if p.exists() {
             std::fs::remove_file(&p).map_err(|e| {
                 crate::i18n::trf("model_delete_failed", &[("detail", &e.to_string())])
