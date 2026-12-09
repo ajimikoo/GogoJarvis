@@ -948,6 +948,9 @@ function mergeIncompleteCommands(savedCommands, currentCommands) {
 async function persistSettings(patch) {
   try {
     const saved = await invoke("save_settings", { patch });
+    if ("jarvis_enabled" in patch) {
+      micMuted = await invoke("get_mic_muted").catch(() => micMuted);
+    }
     // Baca baris belum lengkap dari state terbaru setelah simpan selesai agar edit atau
     // baris dari tombol "+" yang terjadi selama request berlangsung tidak ikut hilang.
     settings =

@@ -42,11 +42,13 @@ pub fn save_settings(
         }
         Ok((old.clone(), result?))
     })?;
-    let mic_muted = app.state::<assistant::Assistant>().is_muted();
     if saved.jarvis_enabled != old.jarvis_enabled {
         if !saved.jarvis_enabled {
             assistant::cancel(&app);
         } else {
+            if !crate::data_dir().join(crate::mic_mute::FILE_NAME).exists() {
+                let _ = crate::tray::set_muted(&app, false);
+            }
             crate::setup::first_run(&app);
             saved = store.get();
         }
@@ -72,6 +74,7 @@ pub fn save_settings(
     {
         crate::tray::reflect_jarvis(&app);
     }
+    let mic_muted = app.state::<assistant::Assistant>().is_muted();
     crate::overlay::apply_settings(&saved, mic_muted);
     crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
     crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);

@@ -7,7 +7,7 @@ let i18n = createI18n({ en: {}, id: {} }, "en");
 const tx = (key, values) => i18n.t(key, values);
 
 let settings = null;
-let micMuted = true;
+let micMuted = false;
 let micDenied = false;
 let models = [];
 let aiProviders = [];
@@ -119,6 +119,9 @@ function renderState() {
 async function savePatch(patch) {
   try {
     settings = await invoke("save_settings", { patch });
+    if ("jarvis_enabled" in patch) {
+      micMuted = await invoke("get_mic_muted").catch(() => micMuted);
+    }
     if (patch.ui_language) {
       i18n.setLanguage(settings.ui_language);
       i18n.apply(document);
