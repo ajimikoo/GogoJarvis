@@ -311,6 +311,10 @@ pub struct Settings {
     /// Saat siaga penuh tetap diam (0 fps) apa pun pilihannya.
     #[serde(alias = "island_fps")]
     pub mascot_fps: u8,
+    /// Kurangi gerakan animasi aplikasi (Dynamic Island dan antarmuka WebView).
+    /// Default mati agar animasi tetap aktif walau efek animasi Windows dimatikan.
+    #[serde(default)]
+    pub reduce_motion: bool,
     /// Maskot ekspresif: kedip acak, melirik kursor, goyang saat diklik, ikut jam, ngantuk.
     pub mascot_expressive: bool,
     /// Nama panggilan untuk sapaan maskot ("Siang, Kak!"); kosong = tanpa nama.
@@ -453,6 +457,7 @@ impl Default for Settings {
             pomodoro_sound: true,
             island_notifications: true,
             mascot_fps: 60,
+            reduce_motion: false,
             mascot_expressive: true,
             nickname: String::new(),
             island_hide_windows_banner: true,
@@ -882,6 +887,7 @@ mod tests {
         assert!(!def.island_battery);
         assert!(def.island_privacy);
         assert!(!def.hide_from_capture);
+        assert!(!def.reduce_motion);
         assert!(def.island_hardware_hud);
         assert!(def.island_shelf);
         assert!(def.island_hw_monitor);

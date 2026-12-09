@@ -20,7 +20,7 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 
 .gogo-stage {
   position: relative;
-  height: 74px;
+  height: 82px;
   width: 100%;
   display: grid;
   place-items: center;
@@ -31,11 +31,47 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .gogo-shadow {
   position: absolute;
   bottom: 8px;
-  width: 64px;
+  width: 68px;
   height: 10px;
   border-radius: 9999px;
   background: var(--shadow);
   filter: blur(5px);
+}
+.gogo-ripple {
+  position: absolute;
+  width: 62px;
+  height: 62px;
+  border-radius: 9999px;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.gogo-ripple.is-pop {
+  animation: gogoRipple 420ms var(--ease) forwards;
+}
+@keyframes gogoRipple {
+  0% { transform: scale(0.7); opacity: 0.72; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+.gogo-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.gogo-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--accent);
+  animation: gogoSpark 520ms var(--ease) forwards;
+}
+@keyframes gogoSpark {
+  0% { transform: translate(-50%, -50%) scale(1); opacity: 0.95; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.2); opacity: 0; }
 }
 .gogo-wrap { pointer-events: auto; }
 .gogo-btn {
@@ -43,11 +79,11 @@ html.i18n-ready .welcome-shell { opacity: 1; }
   padding: 0;
   background: transparent;
   cursor: grab;
-  border-radius: 22px;
+  border-radius: 9999px;
   display: block;
 }
 .gogo-btn:active { cursor: grabbing; }
-.gogo-btn svg { display: block; filter: drop-shadow(0 8px 18px var(--shadow)); }
+.gogo-btn svg { display: block; overflow: visible; filter: drop-shadow(0 10px 18px var(--shadow)); }
 
 .popup-card {
   position: relative;
@@ -255,6 +291,13 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .welcome-shell.is-compact .popup-done-btn { flex: 1; height: 34px; }
 .welcome-shell.is-compact .popup-foot-links { flex: none; }
 
+:root[data-motion="reduce"] .welcome-shell,
+:root[data-motion="reduce"] .switch,
+:root[data-motion="reduce"] .switch::after,
+:root[data-motion="reduce"] .seg button { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .welcome-shell, .switch, .switch::after, .seg button { transition: none !important; }
+  :root[data-motion="system"] .welcome-shell,
+  :root[data-motion="system"] .switch,
+  :root[data-motion="system"] .switch::after,
+  :root[data-motion="system"] .seg button { transition: none !important; animation: none !important; }
 }

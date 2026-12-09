@@ -12,49 +12,56 @@
   <main class="welcome-shell" id="welcome_shell">
     <div class="gogo-stage">
       <div class="gogo-shadow" id="gogo_shadow" aria-hidden="true"></div>
+      <div class="gogo-ripple" id="gogo_ripple" aria-hidden="true"></div>
+      <div class="gogo-fx" id="gogo_fx" aria-hidden="true"></div>
       <div class="gogo-wrap" id="gogo_wrap">
         <button type="button" class="gogo-btn" id="gogo_poke" aria-label="Gogo mascot">
-          <svg id="gogo_svg" width="84" height="84" viewBox="0 0 200 200" aria-hidden="true">
-            <rect x="4" y="4" width="192" height="192" rx="46" fill="var(--ico-cobalt)"/>
-            <g transform="translate(100,104) scale(1.06) translate(-100,-110)">
-              <g id="gogo_leaf" transform="translate(100,72) scale(1,0.52) translate(-100,-72)">
-                <path d="M 98,74 C 90,56 76,45 61,49 C 54,52 58,64 73,66 C 84,68 93,68 96,74 Z" fill="var(--gogo-leaf)"/>
-                <path d="M 99,74 C 95,50 102,31 126,28 C 143,25 153,37 144,50 C 138,59 121,56 112,65 C 108,68 107,71 106,74 Z" fill="var(--gogo-leaf)"/>
+          <svg id="gogo_svg" width="96" height="96" viewBox="16 14 168 168" aria-hidden="true">
+            <g class="gogo-rig" id="gogo_rig">
+              <g class="gogo-ear-l" id="gogo_ear_l">
+                <path d="M 101,78 L 98,70 C 91,56 78,46 65,50 C 59,53 62,63 75,65 C 85,67 93,66 96,76 Z" fill="var(--gogo-ear)" stroke-linejoin="round"/>
               </g>
-              <g transform="translate(100,120) scale(1.08,1) translate(-100,-120)">
-                <path d="M 100,68 C 127,68 142,84 151,106 C 162,134 156,172 100,172 C 44,172 38,134 49,106 C 58,84 73,68 100,68 Z" fill="var(--gogo-body)"/>
+              <g class="gogo-ear-r" id="gogo_ear_r">
+                <path d="M 98,78 L 99,70 C 95,51 101,33 123,29 C 139,26 149,37 141,49 C 135,58 119,55 111,64 C 108,67 107,69 105,78 Z" fill="var(--gogo-ear)" stroke-linejoin="round"/>
+                <path d="M 107,59 Q 117,45 131,40" fill="none" stroke="var(--gogo-leaf)" stroke-width="2.4" stroke-linecap="round"/>
               </g>
+              <path d="M 100,68 C 127,68 142,84 151,106 C 162,134 156,172 100,172 C 44,172 38,134 49,106 C 58,84 73,68 100,68 Z" fill="var(--gogo-body)" stroke-linejoin="round"/>
               <g id="gogo_face">
+                <g id="gogo_blush" opacity="0">
+                  <ellipse cx="64" cy="133" rx="8.5" ry="4.5" fill="var(--gogo-cheek-soft)" opacity="0.78"/>
+                  <ellipse cx="136" cy="133" rx="8.5" ry="4.5" fill="var(--gogo-cheek-soft)" opacity="0.78"/>
+                </g>
                 <g id="eyes_open">
-                  <ellipse id="eye_l" cx="78" cy="121" rx="13" ry="16" fill="var(--gogo-eye)"/>
-                  <ellipse id="eye_r" cx="122" cy="121" rx="12.2" ry="16" fill="var(--gogo-eye)"/>
+                  <ellipse id="eye_l" cx="82" cy="122" rx="9.4" ry="10.2" fill="var(--gogo-eye)"/>
+                  <circle id="eye_l_shine" cx="85.2" cy="118.4" r="3.1" fill="var(--gogo-body)"/>
+                  <ellipse id="eye_r" cx="118" cy="122" rx="8.8" ry="10.2" fill="var(--gogo-eye)"/>
+                  <circle id="eye_r_shine" cx="121" cy="118.4" r="2.9" fill="var(--gogo-body)"/>
                 </g>
                 <g id="eyes_happy" hidden>
-                  <path d="M 66,122 Q 78,108 90,122" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round"/>
-                  <path d="M 110,122 Q 122,108 134,122" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round"/>
+                  <path d="M 71,124 Q 82,111 93,124" fill="none" stroke="var(--gogo-eye)" stroke-width="5.2" stroke-linecap="round"/>
+                  <path d="M 107,124 Q 118,111 129,124" fill="none" stroke="var(--gogo-eye)" stroke-width="5.2" stroke-linecap="round"/>
                 </g>
                 <g id="eyes_wink" hidden>
-                  <ellipse cx="78" cy="121" rx="13" ry="16" fill="var(--gogo-eye)"/>
-                  <path d="M 110,122 Q 122,108 134,122" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round"/>
+                  <ellipse cx="82" cy="122" rx="9.4" ry="10.2" fill="var(--gogo-eye)"/>
+                  <circle cx="85.2" cy="118.4" r="3.1" fill="var(--gogo-body)"/>
+                  <path d="M 107,124 Q 118,112 129,124" fill="none" stroke="var(--gogo-eye)" stroke-width="5.2" stroke-linecap="round"/>
                 </g>
                 <g id="eyes_shy" hidden>
-                  <path d="M 68,113 L 86,121 L 68,129" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M 132,113 L 114,121 L 132,129" fill="none" stroke="var(--gogo-eye)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M 73,116 L 87,122 L 73,128" fill="none" stroke="var(--gogo-eye)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M 127,116 L 113,122 L 127,128" fill="none" stroke="var(--gogo-eye)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
                 </g>
                 <g id="eyes_wide" hidden>
-                  <circle cx="78" cy="120" r="15" fill="var(--gogo-eye)"/>
-                  <circle cx="82" cy="115" r="4.5" fill="var(--gogo-body)"/>
-                  <circle cx="122" cy="120" r="15" fill="var(--gogo-eye)"/>
-                  <circle cx="126" cy="115" r="4.5" fill="var(--gogo-body)"/>
+                  <ellipse cx="81" cy="121" rx="11" ry="12.2" fill="var(--gogo-eye)"/>
+                  <circle cx="85" cy="116.5" r="3.8" fill="var(--gogo-body)"/>
+                  <ellipse cx="119" cy="121" rx="10.5" ry="12.2" fill="var(--gogo-eye)"/>
+                  <circle cx="122.8" cy="116.5" r="3.6" fill="var(--gogo-body)"/>
                 </g>
-                <g id="gogo_blush" opacity="0">
-                  <ellipse cx="62" cy="136" rx="9" ry="5" fill="var(--gogo-cheek)"/>
-                  <ellipse cx="138" cy="136" rx="9" ry="5" fill="var(--gogo-cheek)"/>
-                </g>
-                <ellipse id="mouth_o" hidden cx="100" cy="142" rx="5.5" ry="6.5" fill="var(--ico-cobalt)"/>
+                <path id="mouth_smile" d="M 91,139 Q 100,148 109,139" fill="none" stroke="var(--gogo-mouth)" stroke-width="4.4" stroke-linecap="round"/>
+                <path id="mouth_grin" hidden d="M 88,137 Q 100,152 112,137 Z" fill="var(--gogo-mouth)" stroke="var(--gogo-mouth)" stroke-width="2" stroke-linejoin="round"/>
+                <ellipse id="mouth_o" hidden cx="100" cy="142" rx="5.5" ry="6.5" fill="var(--gogo-mouth)"/>
                 <g id="mouth_muted" hidden>
                   <rect x="86" y="135" width="28" height="13" rx="6.5" fill="var(--gogo-leaf)" stroke="var(--accent)" stroke-width="1.8"/>
-                  <path d="M 96,138.8 L 104,144.2 M 104,138.8 L 96,144.2" fill="none" stroke="var(--ico-cobalt)" stroke-width="2.4" stroke-linecap="round"/>
+                  <path d="M 96,138.8 L 104,144.2 M 104,138.8 L 96,144.2" fill="none" stroke="var(--gogo-mouth)" stroke-width="2.4" stroke-linecap="round"/>
                 </g>
               </g>
             </g>
