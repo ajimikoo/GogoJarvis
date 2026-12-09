@@ -1,0 +1,44 @@
+name: Dev Test Build (Cepat)
+
+# Workflow sementara pra-v1 untuk tes .exe debug di PR tanpa compile release/NSIS.
+# Hapus file ini sebelum v1.0.0 (#87).
+on:
+  workflow_dispatch:
+
+env:
+  # bindgen (whisper-rs-sys) butuh libclang dari LLVM bawaan runner.
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+jobs:
+  dev-exe:
+    name: Build .exe dev (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          key: cek-debug-avx2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Build gogojarvis.exe (debug, tanpa installer)
+        run: npm run build -- --debug --no-bundle
+      - name: Kumpulkan artifact dev
+        shell: bash
+        run: |
+          mkdir dist-dev
+          cp src-tauri/target/debug/gogojarvis.exe dist-dev/
+          (cd dist-dev && sha256sum gogojarvis.exe > SHA256SUMS.txt)
+          ls -lh dist-dev
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jarvis-dev-exe-${{ github.sha }}
+          path: dist-dev/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

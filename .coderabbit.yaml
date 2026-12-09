@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Review otomatis CodeRabbit dimatikan sementara pra-v1; aktifkan lagi sebelum v1.0.0 (#87).
+reviews:
+  auto_review:
+    enabled: false
