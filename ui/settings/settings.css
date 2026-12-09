@@ -69,6 +69,7 @@ button, input, select { font: inherit; color: inherit; }
 .lbl b, .lbl label { font-weight: 500; }
 .lbl label[for] { cursor: pointer; }
 .lbl span { color: var(--text-2); font-size: 12px; line-height: 1.67; }
+.lbl span.ov-warn-txt { color: var(--error); font-weight: 500; }
 .loc-tag { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 9999px; background: var(--bg-muted); border: 1px solid var(--border); color: var(--text-2); font-size: 11px; font-weight: 500; vertical-align: middle; }
 
 .switch { width: 40px; height: 24px; border-radius: 9999px; border: 0; background: var(--border-strong); position: relative; cursor: pointer; flex: none; transition: background var(--fast) var(--ease); }

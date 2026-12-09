@@ -153,6 +153,7 @@ pub async fn download_model(app: AppHandle, key: String) -> Result<(), String> {
     models::set_download_source(crate::overlay::DownloadSource::Settings);
     models::download(app.clone(), key).await?;
     app.state::<Ear>().restart();
+    let _ = app.emit("models://updated", models::status(&app));
     Ok(())
 }
 
@@ -160,7 +161,9 @@ pub async fn download_model(app: AppHandle, key: String) -> Result<(), String> {
 pub fn delete_model(app: AppHandle, key: String) -> Result<Vec<models::ModelStatus>, String> {
     models::remove_whisper(&app, &key)?;
     app.state::<Ear>().restart();
-    Ok(models::status(&app))
+    let list = models::status(&app);
+    let _ = app.emit("models://updated", &list);
+    Ok(list)
 }
 
 #[tauri::command]
@@ -473,11 +476,14 @@ pub fn set_api_key(
         return Err("Penyedia tidak dikenal".into());
     }
     crate::brain::set_api_key(&provider, &key)?;
-    // Pengenalan suara "Otomatis" bergantung pada key mana yang ada.
-    if app.state::<SettingsStore>().get().stt == "auto" {
+    // Pengenalan suara perlu dibangun ulang jika pakai Otomatis atau penyedia ini.
+    let cur_stt = app.state::<SettingsStore>().get().stt;
+    if cur_stt == "auto" || cur_stt == provider {
         app.state::<Ear>().restart();
     }
-    Ok(crate::brain::providers_info())
+    let list = crate::brain::providers_info();
+    let _ = app.emit("providers://updated", &list);
+    Ok(list)
 }
 
 /// Tombol "Tes koneksi" di tab Model AI.

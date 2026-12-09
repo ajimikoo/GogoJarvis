@@ -15,7 +15,15 @@ let ttsMode = "windows";
 let activeSttDrawer = null;
 let selectedCloud = "groq";
 let downloadingModel = null;
+let locError = null;
 const lastBytes = {};
+
+function isSttReady() {
+  if (!settings?.jarvis_enabled) return true;
+  const hasCloud = aiProviders.some((p) => (p.id === "groq" || p.id === "gemini") && p.has_key);
+  const hasLocal = models.some((m) => (m.key === "id" || m.key === "turbo") && m.installed);
+  return hasCloud || hasLocal;
+}
 
 let lastWinH = 0;
 
@@ -81,7 +89,13 @@ function renderState() {
   const hasCloudKey = Boolean(cloudProvider?.has_key);
   $("pop_api_badge").hidden = !hasCloudKey;
   $("pop_api_key").placeholder = hasCloudKey ? tx("js_ai_key_placeholder_saved") : tx("ui_paste_api_key");
-  $("pop_api_save").disabled = !$("pop_api_key").value.trim();
+  const apiDraft = $("pop_api_key").value.trim();
+  const apiDeleteMode = hasCloudKey && !apiDraft;
+  const apiBtn = $("pop_api_save");
+  apiBtn.textContent = apiDeleteMode ? tx("pop_stt_remove") : tx("ui_save");
+  apiBtn.classList.toggle("danger", apiDeleteMode);
+  apiBtn.classList.toggle("primary", !apiDeleteMode);
+  apiBtn.disabled = !hasCloudKey && !apiDraft;
 
   const locKey = settings.whisper_model === "turbo" ? "turbo" : "id";
   document.querySelectorAll("#pop_loc_model button").forEach((b) => {
@@ -92,16 +106,37 @@ function renderState() {
   const locBusy = downloadingModel === locKey;
   $("pop_loc_badge").hidden = !locInstalled || locBusy;
   $("pop_loc_prog").hidden = !locBusy;
-  $("pop_loc_btn").disabled = Boolean(downloadingModel);
-  $("pop_loc_btn").textContent = locBusy
+  const locBtn = $("pop_loc_btn");
+  locBtn.disabled = Boolean(downloadingModel);
+  locBtn.classList.toggle("danger", locInstalled && !locBusy);
+  locBtn.classList.toggle("primary", !locInstalled || locBusy);
+  locBtn.textContent = locBusy
     ? tx("js_downloading")
     : locInstalled
       ? tx("pop_stt_remove")
       : tx("pop_stt_download");
   if (!locBusy) {
-    $("pop_loc_note").textContent = tx("pop_stt_local_hint");
+    $("pop_loc_note").textContent = locError || tx("pop_stt_local_hint");
+    $("pop_loc_note").classList.toggle("is-err", Boolean(locError));
+  } else {
+    $("pop_loc_note").classList.remove("is-err");
   }
   $("pop_piper_pick").textContent = piperInstalled ? "Piper" : tx("pop_piper_85");
+
+  const ready = isSttReady();
+  const blocked = Boolean(downloadingModel) || !ready;
+  $("pop_done").disabled = blocked;
+  const hint = $("pop_done_hint");
+  if (downloadingModel) {
+    hint.hidden = false;
+    hint.textContent = tx("pop_done_wait_dl");
+  } else if (settings.jarvis_enabled && !ready) {
+    hint.hidden = false;
+    hint.textContent = tx("pop_done_need_stt");
+  } else {
+    hint.hidden = true;
+    hint.textContent = "";
+  }
 
   ttsMode = !settings.voice_enabled
     ? "off"
@@ -344,11 +379,13 @@ $("pop_stt_provider").addEventListener("click", (e) => {
   renderState();
 });
 $("pop_api_key").addEventListener("input", () => {
-  $("pop_api_save").disabled = !$("pop_api_key").value.trim();
+  renderState();
 });
 $("pop_api_save").addEventListener("click", async () => {
+  const cloudProvider = aiProviders.find((p) => p.id === selectedCloud);
+  const hasCloudKey = Boolean(cloudProvider?.has_key);
   const draft = $("pop_api_key").value.trim();
-  if (!draft) return;
+  if (!hasCloudKey && !draft) return;
   $("pop_api_save").disabled = true;
   try {
     aiProviders = await invoke("set_api_key", { provider: selectedCloud, key: draft });
@@ -356,7 +393,7 @@ $("pop_api_save").addEventListener("click", async () => {
     renderState();
   } catch (err) {
     console.error("set_api_key", err);
-    $("pop_api_save").disabled = false;
+    renderState();
   }
 });
 $("pop_api_get").addEventListener("click", () => {
@@ -369,19 +406,21 @@ $("pop_api_get").addEventListener("click", () => {
 $("pop_loc_model").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-model]");
   if (!b || downloadingModel) return;
+  locError = null;
   savePatch({ whisper_model: b.dataset.model });
 });
 $("pop_loc_btn").addEventListener("click", async () => {
   if (!settings || downloadingModel) return;
   const key = settings.whisper_model === "turbo" ? "turbo" : "id";
   const installed = models.some((m) => m.key === key && m.installed);
+  locError = null;
   if (installed) {
     try {
-      await invoke("delete_model", { key });
-      models = await invoke("model_status");
+      models = await invoke("delete_model", { key });
       renderState();
     } catch (err) {
-      $("pop_loc_note").textContent = String(err);
+      locError = String(err);
+      renderState();
     }
     return;
   }
@@ -392,7 +431,7 @@ $("pop_loc_btn").addEventListener("click", async () => {
     await invoke("download_model", { key });
     models = await invoke("model_status");
   } catch (err) {
-    $("pop_loc_note").textContent = String(err);
+    locError = String(err);
   } finally {
     downloadingModel = null;
     renderState();
@@ -402,7 +441,9 @@ listen("models://progress", (e) => {
   const p = e.payload;
   if (p.done) {
     delete lastBytes[p.key];
-    if (p.error && p.key === downloadingModel) $("pop_loc_note").textContent = p.error;
+    if (p.error && p.key === downloadingModel) {
+      locError = p.error;
+    }
     return;
   }
   if (!p.total || p.key !== downloadingModel) return;
@@ -414,6 +455,32 @@ listen("models://progress", (e) => {
     done: Math.round(p.downloaded / 1048576),
     total: Math.round(p.total / 1048576),
   });
+});
+listen("providers://updated", (e) => {
+  if (Array.isArray(e.payload)) {
+    aiProviders = e.payload;
+    renderState();
+  }
+});
+listen("models://updated", (e) => {
+  if (Array.isArray(e.payload)) {
+    models = e.payload;
+    renderState();
+  }
+});
+listen("assistant://mute", (e) => {
+  micMuted = Boolean(e.payload);
+  renderState();
+});
+listen("settings://changed", (e) => {
+  if (e.payload && typeof e.payload === "object") {
+    settings = e.payload;
+    if (settings.ui_language) {
+      i18n.setLanguage(settings.ui_language);
+      i18n.apply(document);
+    }
+    renderState();
+  }
 });
 $("pop_mic_active").addEventListener("click", async () => {
   try {
@@ -451,15 +518,35 @@ $("pop_island_style").addEventListener("click", (e) => {
   savePatch({ island_style: b.dataset.value });
 });
 
-$("pop_done").addEventListener("click", () => invoke("finish_welcome", { openSettings: false }));
+$("pop_done").addEventListener("click", () => {
+  if (downloadingModel || !isSttReady()) return;
+  invoke("finish_welcome", { openSettings: false });
+});
 $("pop_open_settings").addEventListener("click", () => invoke("finish_welcome", { openSettings: true }));
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
+    if (downloadingModel || !isSttReady()) {
+      $("pop_stt_chips")?.querySelector("button")?.focus();
+      return;
+    }
     invoke("finish_welcome", { openSettings: false });
   }
 });
-window.addEventListener("focus", refreshMicPermission);
+window.addEventListener("focus", async () => {
+  refreshMicPermission();
+  try {
+    const [mList, providers, muted] = await Promise.all([
+      invoke("model_status"),
+      invoke("ai_providers"),
+      invoke("get_mic_muted"),
+    ]);
+    models = mList;
+    aiProviders = providers;
+    micMuted = muted;
+    renderState();
+  } catch {}
+});
 
 (async () => {
   const card = document.querySelector(".popup-card");
@@ -482,6 +569,9 @@ window.addEventListener("focus", refreshMicPermission);
   models = mList;
   aiProviders = providers;
   micDenied = !micOk;
+  if (!aiProviders.some((p) => p.id === "groq" && p.has_key) && aiProviders.some((p) => p.id === "gemini" && p.has_key)) {
+    selectedCloud = "gemini";
+  }
   i18n.setLanguage(settings.ui_language);
   i18n.apply(document);
   document.documentElement.classList.add("i18n-ready");

@@ -272,6 +272,7 @@ html.i18n-ready .welcome-shell { opacity: 1; }
   color: var(--text-2);
 }
 .stt-hint { flex: 1; min-width: 0; line-height: 1.35; }
+.stt-hint.is-err { color: var(--error); }
 .stt-meta-right { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .pop-badge {
   display: inline-flex;
@@ -328,8 +329,11 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .btn.sm { height: 26px; padding: 0 10px; font-size: 11.5px; }
 .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.btn.danger { color: var(--error); border-color: var(--warn-border); }
+.btn.danger:hover:not(:disabled) { background: var(--warn-bg); }
 
 .popup-foot-col { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-top: 2px; }
+.pop-done-hint { margin: 0; font-size: 11.5px; color: var(--error); text-align: center; line-height: 1.35; }
 .popup-done-btn { height: 38px; border-radius: var(--r-el); font-size: 13.5px; }
 .popup-foot-links { display: flex; justify-content: center; }
 .link-btn {

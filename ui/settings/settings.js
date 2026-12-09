@@ -875,6 +875,11 @@ function renderModel() {
   } else {
     $("stt_note").textContent = tx("js_stt_need_setup");
   }
+  const sttReady =
+    (engine === "groq" && hasKey("groq")) ||
+    (engine === "gemini" && hasKey("gemini")) ||
+    (engine === "local" && Boolean(activeLocal));
+  $("ov_stt_warn").hidden = !settings.jarvis_enabled || sttReady;
 
   $("stt_cloud_row").hidden = settings.stt === "local";
   $("stt_local_row").hidden = settings.stt === "groq" || settings.stt === "gemini";
@@ -1639,6 +1644,19 @@ listen("settings://changed", (e) => {
         ? { ...e.payload, commands: mergeIncompleteCommands(e.payload.commands ?? [], settings.commands) }
         : e.payload;
     render(settings);
+  }
+});
+listen("providers://updated", (e) => {
+  if (Array.isArray(e.payload)) {
+    aiProviders = e.payload;
+    renderAi();
+  }
+});
+listen("models://updated", (e) => {
+  if (Array.isArray(e.payload)) {
+    models = e.payload;
+    renderModel();
+    renderVoice();
   }
 });
 
