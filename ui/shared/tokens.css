@@ -33,9 +33,9 @@
    Isi kedua blok harus sama; scripts/contrast.test.js menjaganya. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg-body: #111317; --bg-surface: #1b1e23; --bg-muted: #111317; --bg-card: #15171b;
-    --text-1: #f4f5f6; --text-2: #9aa0a8; --text-3: #868c94;
-    --border: #f4f5f61a; --border-strong: #3a3f46;
+    --bg-body: #121418; --bg-surface: #20242c; --bg-muted: #0d0f12; --bg-card: #191c22;
+    --text-1: #f4f5f6; --text-2: #a0a6b0; --text-3: #8a909a;
+    --border: #ffffff12; --border-strong: #2d323c;
     --accent: #60a5fa; --on-accent: #181b22;
     --hover: #ffffff0d; --shadow: #0000004d;
     --success: #64af4c; --error: #ff705d; --info: #6d9cfe;
@@ -56,9 +56,9 @@
   }
 }
 :root[data-theme="dark"] {
-  --bg-body: #111317; --bg-surface: #1b1e23; --bg-muted: #111317; --bg-card: #15171b;
-  --text-1: #f4f5f6; --text-2: #9aa0a8; --text-3: #868c94;
-  --border: #f4f5f61a; --border-strong: #3a3f46;
+  --bg-body: #121418; --bg-surface: #20242c; --bg-muted: #0d0f12; --bg-card: #191c22;
+  --text-1: #f4f5f6; --text-2: #a0a6b0; --text-3: #8a909a;
+  --border: #ffffff12; --border-strong: #2d323c;
   --accent: #60a5fa; --on-accent: #181b22;
   --hover: #ffffff0d; --shadow: #0000004d;
   --success: #64af4c; --error: #ff705d; --info: #6d9cfe;
