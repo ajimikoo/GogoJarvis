@@ -65,23 +65,32 @@ pub fn transcribe(
         Engine::Gemini => {
             let Some(key) = crate::brain::api_key("gemini") else {
                 return Err(
-                    "Isi API key Gemini di Pengaturan > Model AI dulu, untuk pengenalan suara cloud."
-                        .into(),
+                    crate::i18n::text(&settings.ui_language, "ear_need_cloud_or_local").into(),
                 );
             };
             tauri::async_runtime::block_on(send_gemini(audio, settings, &key))
         }
-        _ => {
+        Engine::Groq => {
             let Some(key) = crate::brain::api_key("groq") else {
                 return Err(
-                    "Isi API key Groq di Pengaturan > Model AI dulu, untuk pengenalan suara cloud."
-                        .into(),
+                    crate::i18n::text(&settings.ui_language, "ear_need_cloud_or_local").into(),
                 );
             };
             let prompt = (audio.len() >= 16_000)
                 .then(|| crate::settings::format_stt_prompt(settings))
                 .flatten();
-            tauri::async_runtime::block_on(send(audio, language, prompt.as_deref(), &key))
+            let res =
+                tauri::async_runtime::block_on(send(audio, language, prompt.as_deref(), &key));
+            if res.is_err() && settings.stt == "auto" {
+                if let Some(gem_key) = crate::brain::api_key("gemini") {
+                    log::warn!("STT Groq error; falling back to Gemini");
+                    return tauri::async_runtime::block_on(send_gemini(audio, settings, &gem_key));
+                }
+            }
+            res
+        }
+        Engine::Local => {
+            Err(crate::i18n::text(&settings.ui_language, "ear_need_cloud_or_local").into())
         }
     }
 }

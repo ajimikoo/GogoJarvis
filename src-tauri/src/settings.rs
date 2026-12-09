@@ -371,7 +371,7 @@ pub struct Settings {
     /// Pengenalan suara: "auto" (Groq kalau ada key-nya, lalu Gemini, lalu Whisper lokal),
     /// "groq", "gemini", atau "local" (Whisper offline).
     pub stt: String,
-    /// "base" atau "small" (hanya untuk mode lokal).
+    /// Model pengenalan suara lokal: "id" (khusus Indonesia, ~264 MB) atau "turbo" (Multibahasa, ~574 MB).
     pub whisper_model: String,
     pub acceleration: Acceleration,
     /// 1..=10, makin tinggi makin mudah mendeteksi suara.
@@ -426,7 +426,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            jarvis_enabled: true,
+            jarvis_enabled: false,
             onboarding_done: false,
             island_enabled: true,
             launch_at_startup: true,
@@ -482,7 +482,7 @@ impl Default for Settings {
             theme: "system".into(),
             language: "en".into(),
             stt: "auto".into(),
-            whisper_model: "base".into(),
+            whisper_model: "id".into(),
             acceleration: Acceleration::Auto,
             sensitivity: 6,
             voice_enabled: true,
@@ -562,6 +562,9 @@ impl Settings {
         if !has("voice") && parsed.language == "id" {
             parsed.voice = "voice-id".into();
         }
+        if !has("jarvis_enabled") {
+            parsed.jarvis_enabled = true;
+        }
         if !has("ui_language") {
             parsed.ui_language = (if parsed.language == "id" { "id" } else { "en" }).into();
         }
@@ -604,8 +607,10 @@ impl Settings {
         if !matches!(self.stt.as_str(), "auto" | "groq" | "gemini" | "local") {
             self.stt = "auto".into();
         }
-        if !matches!(self.whisper_model.as_str(), "base" | "small") {
-            self.whisper_model = "base".into();
+        match self.whisper_model.as_str() {
+            "id" | "turbo" => {}
+            "small" => self.whisper_model = "turbo".into(),
+            _ => self.whisper_model = "id".into(),
         }
         if self.prefix.trim().is_empty() {
             self.prefix = "Hey Jarvis".into();
@@ -883,7 +888,7 @@ mod tests {
         );
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
-        assert!(def.jarvis_enabled);
+        assert!(!def.jarvis_enabled);
         assert!(def.island_enabled);
         assert!(def.island_clock);
         assert!(!def.island_battery);
@@ -1275,6 +1280,13 @@ mod tests {
     #[test]
     fn onboarding_done_defaults_false_for_fresh_and_true_for_legacy_toml() {
         assert!(!Settings::default().onboarding_done);
+        assert!(!Settings::default().jarvis_enabled);
+        assert_eq!(Settings::default().whisper_model, "id");
+        let legacy = Settings::from_toml("whisper_model = \"small\"").unwrap();
+        assert!(legacy.jarvis_enabled);
+        assert_eq!(legacy.whisper_model, "turbo");
+        let legacy_base = Settings::from_toml("whisper_model = \"base\"").unwrap();
+        assert_eq!(legacy_base.whisper_model, "id");
         let parsed = Settings::from_toml("jarvis_enabled = true").unwrap();
         assert!(parsed.onboarding_done);
         assert!(parsed.pomodoro_enabled);

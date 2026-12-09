@@ -421,6 +421,7 @@ fn run(app: AppHandle) {
         } else {
             match load_whisper(&app, &s) {
                 Ok((t, gpu)) => (Some(t), gpu),
+                Err(_) if s.stt == "auto" => (None, false),
                 Err(e) => {
                     set_status(&app, false, e, None, false);
                     wait_restart(&app, gen, Duration::from_secs(3600));
@@ -576,7 +577,8 @@ fn listen(
                 crate::i18n::tr("ear_mode_gemini")
             }
             cloud::Engine::Gemini => crate::i18n::tr("ear_mode_need_gemini"),
-            _ => crate::i18n::tr("ear_mode_need_groq"),
+            cloud::Engine::Groq => crate::i18n::tr("ear_mode_need_groq"),
+            cloud::Engine::Local => crate::i18n::tr("ear_mode_need_setup"),
         };
         crate::i18n::trf("ear_listening", &[("prefix", &s.prefix), ("mode", &mode)])
     } else {
@@ -1046,10 +1048,24 @@ fn load_whisper(
     app: &AppHandle,
     s: &crate::settings::Settings,
 ) -> Result<(Transcriber, bool), String> {
-    let model = models::whisper_path(app, &s.whisper_model);
-    if !model.exists() {
+    let primary = models::whisper_path(app, &s.whisper_model);
+    let model = if primary.exists() {
+        primary
+    } else if s.stt == "auto" {
+        let alt = if s.whisper_model == "turbo" {
+            "id"
+        } else {
+            "turbo"
+        };
+        let alt_path = models::whisper_path(app, alt);
+        if alt_path.exists() {
+            alt_path
+        } else {
+            return Err(crate::i18n::tr("ear_local_missing"));
+        }
+    } else {
         return Err(crate::i18n::tr("ear_local_missing"));
-    }
+    };
     let want_gpu = s.acceleration != Acceleration::Cpu && cfg!(feature = "gpu-vulkan");
     Transcriber::load(&model, want_gpu)
         .map(|t| (t, want_gpu))

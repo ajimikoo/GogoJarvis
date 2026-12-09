@@ -54,16 +54,16 @@ pub struct ModelSpec {
 
 pub const WHISPER_MODELS: [ModelSpec; 2] = [
     ModelSpec {
-        key: "base",
-        file: "ggml-base-q5_1.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
-        approx_mb: 60,
+        key: "id",
+        file: "ggml-small-id-q8_0.bin",
+        url: "https://huggingface.co/maleo-ai/whisper-small-id/resolve/37a5b9a0fa5739e8e59984dabca44337a45fa55/ggml-small-id-q8_0.bin",
+        approx_mb: 264,
     },
     ModelSpec {
-        key: "small",
-        file: "ggml-small-q5_1.bin",
-        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
-        approx_mb: 190,
+        key: "turbo",
+        file: "ggml-large-v3-turbo-q5_0.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+        approx_mb: 574,
     },
 ];
 
@@ -198,34 +198,24 @@ pub fn path(app: &AppHandle, key: &str) -> PathBuf {
     dir(app).join(spec(key).file)
 }
 
-/// Versi lama memakai model Whisper penuh (f16). Model terkuantisasi q5_1 hampir sama
-/// akuratnya, tetapi RAM-nya kurang dari separuh.
-fn legacy_whisper(key: &str) -> Option<&'static str> {
-    match key {
-        "base" => Some("ggml-base.bin"),
-        "small" => Some("ggml-small.bin"),
-        _ => None,
-    }
+pub fn whisper_path(app: &AppHandle, key: &str) -> PathBuf {
+    path(app, key)
 }
 
-/// File Whisper yang dipakai: model q5_1 kalau sudah ada (file lama lalu dihapus),
-/// kalau belum, model lama selama model baru diunduh.
-pub fn whisper_path(app: &AppHandle, key: &str) -> PathBuf {
-    let new = path(app, key);
-    let old = legacy_whisper(key).map(|f| dir(app).join(f));
-    match old {
-        Some(old) if new.exists() => {
-            if old.exists() {
-                match std::fs::remove_file(&old) {
-                    Ok(()) => log::info!("model lama {} dihapus", old.display()),
-                    Err(e) => log::warn!("hapus model lama: {e}"),
-                }
-            }
-            new
-        }
-        Some(old) if old.exists() => old,
-        _ => new,
+/// Hapus file model Whisper lokal (termasuk sisa unduhan `.part`) untuk membebaskan ruang disk.
+pub fn remove_whisper(app: &AppHandle, key: &str) -> Result<(), String> {
+    if !matches!(key, "id" | "turbo") {
+        return Err(crate::i18n::tr("model_delete_unsupported"));
     }
+    let target = path(app, key);
+    for p in [target.clone(), partial(&target)] {
+        if p.exists() {
+            std::fs::remove_file(&p).map_err(|e| {
+                crate::i18n::trf("model_delete_failed", &[("detail", &e.to_string())])
+            })?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -264,13 +254,13 @@ pub fn is_installed(app: &AppHandle, key: &str) -> bool {
 /// Ukuran persis dan SHA-256 hex untuk semua aset model & konfigurasi yang dipin.
 fn expected_asset(key: &str, is_json: bool) -> Option<(u64, &'static str)> {
     match (key, is_json) {
-        ("base", false) => Some((
-            59_707_625,
-            "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+        ("id", false) => Some((
+            264_464_624,
+            "4f976a9aeae18e30d2043887302fe35ba45e8f8cb0a9f9f727d56d32cdef33c9",
         )),
-        ("small", false) => Some((
-            190_085_487,
-            "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        ("turbo", false) => Some((
+            574_041_195,
+            "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         )),
         ("piper", false) => Some((
             22_477_236,

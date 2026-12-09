@@ -154,6 +154,13 @@ pub async fn download_model(app: AppHandle, key: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn delete_model(app: AppHandle, key: String) -> Result<Vec<models::ModelStatus>, String> {
+    models::remove_whisper(&app, &key)?;
+    app.state::<Ear>().restart();
+    Ok(models::status(&app))
+}
+
+#[tauri::command]
 pub fn download_state() -> Option<crate::overlay::DownloadNotice> {
     crate::overlay::current_download()
 }

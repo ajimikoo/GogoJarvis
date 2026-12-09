@@ -113,7 +113,7 @@
             </div>
             <div class="row ov-indent" id="ov_model_row" hidden>
               <div class="lbl">
-                <b data-i18n="mdl_t">Voice model (~65 MB)</b>
+                <b data-i18n="mdl_t">Wake word &amp; voice detection (~5 MB)</b>
                 <span id="mdl_desc"></span>
                 <div class="progress" id="mdl_prog" hidden><i id="mdl_bar"></i></div>
               </div>
@@ -269,12 +269,54 @@
           <h2 class="group-title" data-i18n="ui_speech_recognition_stt">Speech Recognition (STT)</h2>
           <div class="group">
             <div class="row"><div class="lbl"><b data-i18n="ui_speech_recognition">Speech recognition</b><span id="stt_note"></span></div>
-              <div class="seg" id="stt" role="group" aria-label="Speech recognition" data-i18n-aria="ui_speech_recognition"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="groq" data-i18n="ui_groq">Groq</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button><button data-value="local" data-i18n="ui_local">Local</button></div></div>
-            <div class="row" id="whisper_row"><div class="lbl"><b data-i18n="ui_speech_recognition_model">Speech recognition model</b><span data-i18n="ui_base_is_fast_on_any_pc_small_is_more_accurat">Base is fast on any PC. Small is more accurate for Indonesian but heavier.</span></div>
-              <div class="seg" id="whisper_model" role="group" aria-label="Model" data-i18n-aria="ui_model"><button data-value="base" data-i18n="ui_base">Base</button><button data-value="small" data-i18n="ui_small">Small</button></div></div>
-            <div class="row" id="model_row"><div class="lbl"><b id="model_title">Base model</b><span id="model_note"></span>
-                <div class="progress" id="progress" hidden><i id="progress_bar"></i></div></div>
-              <button class="btn primary" id="download">Download</button></div>
+              <div class="seg" id="stt" role="group" aria-label="Speech recognition" data-i18n-aria="ui_speech_recognition"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="groq" data-i18n="ui_groq">Groq</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button><button data-value="local" data-i18n="ui_local">Offline</button></div></div>
+            <div class="row stack" id="stt_cloud_row">
+              <div class="stt-head-row">
+                <div class="lbl"><b data-i18n="ui_stt_cloud_box_t">Cloud API Key (0 MB)</b><span data-i18n="ui_stt_cloud_box_d">Lightest on CPU and fastest. Add Groq or Gemini; Automatic tries Groq first then Gemini.</span></div>
+                <div class="seg" id="stt_cloud_provider" role="group" aria-label="Cloud speech recognition provider" data-i18n-aria="ui_stt_cloud_box_t"><button data-value="groq" data-i18n="ui_groq">Groq</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button></div>
+              </div>
+              <div class="stt-key-bar">
+                <label class="sr-only" for="stt_api_key" data-i18n="ui_paste_api_key">Paste API key</label>
+                <input class="input mono stt-key-input" id="stt_api_key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key" data-i18n-placeholder="ui_paste_api_key">
+                <button class="btn primary" id="stt_api_save" disabled data-i18n="ui_save">Save</button>
+              </div>
+              <span class="stt-subnote" id="stt_api_note"></span>
+            </div>
+            <div class="row stack" id="stt_local_row">
+              <div class="lbl"><b data-i18n="ui_stt_local_box_t">Offline Models</b><span data-i18n="ui_stt_local_box_d">Runs on this PC without internet. Optional, zero automatic downloads.</span></div>
+              <div class="stt-models" id="stt_model_cards" role="group" aria-label="Offline speech recognition models" data-i18n-aria="ui_stt_local_box_t">
+                <div class="stt-model-card" data-model="id">
+                  <button type="button" class="stt-model-pick" data-pick="id" aria-pressed="true">
+                    <span class="stt-model-radio" aria-hidden="true"></span>
+                    <span class="stt-model-info">
+                      <b data-i18n="ui_stt_model_id_t">Indonesian (~264 MB)</b>
+                      <span data-i18n="ui_stt_model_id_d">Accurate for Indonesian and everyday speech</span>
+                    </span>
+                    <span class="stt-badge" id="loc_id_badge" hidden data-i18n="ui_installed_badge">Installed</span>
+                  </button>
+                  <div class="stt-model-act">
+                    <button type="button" class="btn sm primary" id="loc_id_btn" data-model-btn="id" data-i18n="js_download_action">Download</button>
+                  </div>
+                  <div class="progress stt-model-prog" id="loc_id_prog" hidden><i id="loc_id_bar"></i></div>
+                  <span class="stt-model-note" id="loc_id_note" hidden></span>
+                </div>
+                <div class="stt-model-card" data-model="turbo">
+                  <button type="button" class="stt-model-pick" data-pick="turbo" aria-pressed="false">
+                    <span class="stt-model-radio" aria-hidden="true"></span>
+                    <span class="stt-model-info">
+                      <b data-i18n="ui_stt_model_turbo_t">Multilingual Turbo (~574 MB)</b>
+                      <span data-i18n="ui_stt_model_turbo_d">Best for mixed English and Indonesian</span>
+                    </span>
+                    <span class="stt-badge" id="loc_turbo_badge" hidden data-i18n="ui_installed_badge">Installed</span>
+                  </button>
+                  <div class="stt-model-act">
+                    <button type="button" class="btn sm primary" id="loc_turbo_btn" data-model-btn="turbo" data-i18n="js_download_action">Download</button>
+                  </div>
+                  <div class="progress stt-model-prog" id="loc_turbo_prog" hidden><i id="loc_turbo_bar"></i></div>
+                  <span class="stt-model-note" id="loc_turbo_note" hidden></span>
+                </div>
+              </div>
+            </div>
             <!-- Akselerasi GPU disembunyikan dulu: installer dibangun tanpa Vulkan, Whisper selalu di CPU. -->
             <div class="row" data-permanent-hidden="true" hidden><div class="lbl"><b data-i18n="ui_acceleration">Acceleration</b><span id="accel_note">Automatically uses the GPU when available and falls back to the CPU if the GPU fails.</span></div>
               <div class="seg" id="acceleration" role="group" aria-label="Acceleration" data-i18n-aria="ui_acceleration"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="cpu" data-i18n="ui_cpu">CPU</button><button data-value="gpu" data-i18n="ui_gpu">GPU</button></div></div>

@@ -81,51 +81,6 @@
       </div>
 
       <div class="feature-stack">
-        <div class="feat-card" id="card_jarvis">
-          <div class="feat-top">
-            <div class="feat-icon cobalt" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="9" y="2" width="6" height="12" rx="3"/>
-                <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
-                <line x1="12" y1="19" x2="12" y2="22"/>
-              </svg>
-            </div>
-            <div class="feat-copy">
-              <b data-i18n="ui_jarvis_pillar_t">Jarvis Voice Assistant</b>
-              <span id="pop_jarvis_desc" data-i18n="pop_dl_need">Needs a ~65 MB download after Done</span>
-            </div>
-            <button type="button" class="switch" role="switch" id="pop_jarvis" aria-checked="true" aria-label="Turn on Jarvis" data-i18n-aria="ui_turn_on_jarvis"></button>
-          </div>
-          <div class="feat-sub" id="pop_mic_row">
-            <span class="sub-title" data-i18n="pop_mic_title">Jarvis microphone (starts muted)</span>
-            <button type="button" class="switch" role="switch" id="pop_mic_active" aria-checked="false" aria-label="Jarvis microphone on" data-i18n-aria="ui_jarvis_microphone_on"></button>
-          </div>
-          <div class="pop-status-strip" id="pop_nomic_strip" hidden>
-            <b data-i18n="mic_perm_t">Microphone access is off in Windows</b>
-            <button type="button" class="btn sm" id="pop_open_mic_priv" data-i18n="mic_perm_btn">Open Mic Privacy</button>
-          </div>
-          <div class="vo-row" id="pop_voice_row">
-            <span class="vo-head" data-i18n="ui_voice_replies">Voice replies</span>
-            <div class="vo-opts" id="pop_vo" role="radiogroup" aria-label="Voice replies" data-i18n-aria="ui_voice_replies">
-              <span class="vo-opt" data-vo="off">
-                <button type="button" class="vo-pick" role="radio" aria-checked="false" data-i18n="ui_tts_off">Text only</button>
-              </span>
-              <span class="vo-opt is-sel" data-vo="windows">
-                <button type="button" class="vo-pick" role="radio" aria-checked="true" data-i18n="ui_windows">Windows</button>
-                <button type="button" class="vo-play" data-vo-play="windows" aria-label="Play sample" data-i18n-aria="pop_play_sample">
-                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 9 5 2 9Z" fill="currentColor"/></svg>
-                </button>
-              </span>
-              <span class="vo-opt" data-vo="piper">
-                <button type="button" class="vo-pick" role="radio" aria-checked="false" id="pop_piper_pick" data-i18n="pop_piper_85">Piper 85 MB</button>
-                <button type="button" class="vo-play" data-vo-play="piper" aria-label="Play sample" data-i18n-aria="pop_play_sample">
-                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 9 5 2 9Z" fill="currentColor"/></svg>
-                </button>
-              </span>
-            </div>
-          </div>
-        </div>
-
         <div class="feat-card" id="card_island">
           <div class="feat-top">
             <div class="feat-icon" aria-hidden="true">
@@ -146,6 +101,91 @@
             <div class="seg" id="pop_island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape">
               <button type="button" data-value="notch" aria-pressed="true" data-i18n="ui_notch">Notch</button>
               <button type="button" data-value="capsule" aria-pressed="false" data-i18n="ui_capsule">Capsule</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="feat-card" id="card_jarvis">
+          <div class="feat-top">
+            <div class="feat-icon cobalt" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3"/>
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="22"/>
+              </svg>
+            </div>
+            <div class="feat-copy">
+              <b data-i18n="ui_jarvis_pillar_t">Jarvis Voice Assistant</b>
+              <span id="pop_jarvis_desc" data-i18n="pop_jarvis_desc">Wake word, voice commands, and dictation.</span>
+            </div>
+            <button type="button" class="switch" role="switch" id="pop_jarvis" aria-checked="false" aria-label="Turn on Jarvis" data-i18n-aria="ui_turn_on_jarvis"></button>
+          </div>
+          <div class="feat-sub" id="pop_mic_row" hidden>
+            <span class="sub-title" data-i18n="pop_mic_title">Jarvis microphone (starts muted)</span>
+            <button type="button" class="switch" role="switch" id="pop_mic_active" aria-checked="false" aria-label="Jarvis microphone on" data-i18n-aria="ui_jarvis_microphone_on"></button>
+          </div>
+          <div class="pop-status-strip" id="pop_nomic_strip" hidden>
+            <b data-i18n="mic_perm_t">Microphone access is off in Windows</b>
+            <button type="button" class="btn sm" id="pop_open_mic_priv" data-i18n="mic_perm_btn">Open Mic Privacy</button>
+          </div>
+          <div class="stt-sub" id="pop_stt_row" hidden>
+            <div class="stt-sub-top">
+              <span class="sub-label" data-i18n="pop_stt_label">Speech recognition</span>
+              <div class="seg seg-mini" id="pop_stt_chips" role="group" aria-label="Speech recognition" data-i18n-aria="pop_stt_label">
+                <button type="button" data-stt-tab="cloud" aria-pressed="false" data-i18n="pop_stt_chip_cloud">API Key (0 MB)</button>
+                <button type="button" data-stt-tab="local" aria-pressed="false" data-i18n="pop_stt_chip_local">Offline Model</button>
+              </div>
+            </div>
+            <div class="stt-drawer" id="pop_stt_cloud_panel" hidden>
+              <div class="stt-drawer-row">
+                <div class="seg seg-mini" id="pop_stt_provider" role="group" aria-label="Speech recognition provider" data-i18n-aria="pop_stt_label">
+                  <button type="button" data-provider="groq" aria-pressed="true" data-i18n="ui_groq">Groq</button>
+                  <button type="button" data-provider="gemini" aria-pressed="false" data-i18n="ui_gemini">Gemini</button>
+                </div>
+                <input type="password" class="pop-input mono" id="pop_api_key" autocomplete="off" spellcheck="false" placeholder="Paste API key" data-i18n-placeholder="ui_paste_api_key" aria-label="API key" data-i18n-aria="ui_paste_api_key">
+                <button type="button" class="btn sm primary" id="pop_api_save" disabled data-i18n="ui_save">Save</button>
+              </div>
+              <div class="stt-drawer-meta">
+                <span class="stt-hint" data-i18n="pop_stt_cloud_hint">Fast &amp; light on CPU. Only your voice command is sent.</span>
+                <span class="stt-meta-right">
+                  <span class="pop-badge" id="pop_api_badge" hidden data-i18n="pop_stt_key_saved">Key saved</span>
+                  <button type="button" class="link-btn sm-link" id="pop_api_get" data-i18n="pop_stt_get_key">Get key</button>
+                </span>
+              </div>
+            </div>
+            <div class="stt-drawer" id="pop_stt_local_panel" hidden>
+              <div class="stt-drawer-row">
+                <div class="seg seg-mini" id="pop_loc_model" role="group" aria-label="Offline model" data-i18n-aria="pop_stt_chip_local">
+                  <button type="button" data-model="id" aria-pressed="true" data-i18n="pop_stt_model_id">Indonesian (264 MB)</button>
+                  <button type="button" data-model="turbo" aria-pressed="false" data-i18n="pop_stt_model_turbo">Turbo (574 MB)</button>
+                </div>
+                <span class="pop-badge" id="pop_loc_badge" hidden data-i18n="pop_stt_installed">Installed</span>
+                <button type="button" class="btn sm primary" id="pop_loc_btn" data-i18n="pop_stt_download">Download</button>
+              </div>
+              <div class="progress" id="pop_loc_prog" hidden><i id="pop_loc_bar"></i></div>
+              <div class="stt-drawer-meta">
+                <span class="stt-hint" id="pop_loc_note" data-i18n="pop_stt_local_hint">Runs on this PC without internet. Downloaded once.</span>
+              </div>
+            </div>
+          </div>
+          <div class="vo-row" id="pop_voice_row" hidden>
+            <span class="vo-head" data-i18n="ui_voice_replies">Voice replies</span>
+            <div class="vo-opts" id="pop_vo" role="radiogroup" aria-label="Voice replies" data-i18n-aria="ui_voice_replies">
+              <span class="vo-opt" data-vo="off">
+                <button type="button" class="vo-pick" role="radio" aria-checked="false" data-i18n="ui_tts_off">Text only</button>
+              </span>
+              <span class="vo-opt is-sel" data-vo="windows">
+                <button type="button" class="vo-pick" role="radio" aria-checked="true" data-i18n="ui_windows">Windows</button>
+                <button type="button" class="vo-play" data-vo-play="windows" aria-label="Play sample" data-i18n-aria="pop_play_sample">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 9 5 2 9Z" fill="currentColor"/></svg>
+                </button>
+              </span>
+              <span class="vo-opt" data-vo="piper">
+                <button type="button" class="vo-pick" role="radio" aria-checked="false" id="pop_piper_pick" data-i18n="pop_piper_85">Piper 85 MB</button>
+                <button type="button" class="vo-play" data-vo-play="piper" aria-label="Play sample" data-i18n-aria="pop_play_sample">
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 9 5 2 9Z" fill="currentColor"/></svg>
+                </button>
+              </span>
             </div>
           </div>
         </div>

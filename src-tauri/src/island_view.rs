@@ -3428,6 +3428,11 @@ impl View {
                     if let Some(app) = APP.get() {
                         let _ = crate::tray::set_muted(app, next);
                     }
+                } else if let Some(app) = APP.get() {
+                    crate::windows::show_settings(app);
+                    self.hub_pinned = false;
+                    self.idle_hover = false;
+                    self.on_model();
                 }
             }
             HitAction::HubTalk => {
