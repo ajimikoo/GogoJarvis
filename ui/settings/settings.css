@@ -90,15 +90,15 @@ button:disabled, .switch:disabled, .seg button:disabled { opacity: .5; cursor: n
 .nav[aria-selected="true"] .nav-ico { opacity: 1; color: var(--accent); }
 .nav-pill {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 1px 7px;
   border-radius: 9999px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
-  color: var(--text-2);
+  color: var(--warn);
   flex: none;
 }
-.nav-pill.info { background: var(--bg-surface); border-color: var(--border-strong); color: var(--text-1); }
+.nav-pill.info { background: var(--bg-surface); border-color: var(--border-strong); color: var(--accent); }
 
 /* Drawer responsif untuk jendela sempit (minWidth 720) */
 .compact-bar {
