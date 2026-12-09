@@ -7,8 +7,8 @@ button { font: inherit; color: inherit; }
 
 .welcome-shell {
   width: 100%;
-  height: 100%;
-  padding: 12px 18px 18px;
+  height: auto;
+  padding: 12px 18px 28px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -88,7 +88,6 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .popup-card {
   position: relative;
   width: 100%;
-  max-height: calc(100vh - 58px);
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-box);
@@ -133,7 +132,10 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .popup-head h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
 .popup-sub { margin: 0; font-size: 12.5px; color: var(--text-2); }
 
-.feature-stack { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.feature-stack { display: flex; flex-direction: column; gap: 10px; }
+.welcome-shell.is-overflow { height: 100%; }
+.welcome-shell.is-overflow .popup-card { max-height: calc(100vh - 64px); }
+.welcome-shell.is-overflow .feature-stack { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .feat-card { flex: none;
   border: 1px solid var(--border);
   border-radius: var(--r-el);
@@ -270,6 +272,7 @@ html.i18n-ready .welcome-shell { opacity: 1; }
   color: var(--text-2);
 }
 .stt-hint { flex: 1; min-width: 0; line-height: 1.35; }
+.stt-hint.is-err { color: var(--error); }
 .stt-meta-right { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .pop-badge {
   display: inline-flex;
@@ -326,8 +329,11 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .btn.sm { height: 26px; padding: 0 10px; font-size: 11.5px; }
 .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.btn.danger { color: var(--error); border-color: var(--warn-border); }
+.btn.danger:hover:not(:disabled) { background: var(--warn-bg); }
 
 .popup-foot-col { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-top: 2px; }
+.pop-done-hint { margin: 0; font-size: 11.5px; color: var(--error); text-align: center; line-height: 1.35; }
 .popup-done-btn { height: 38px; border-radius: var(--r-el); font-size: 13.5px; }
 .popup-foot-links { display: flex; justify-content: center; }
 .link-btn {

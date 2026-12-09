@@ -57,6 +57,35 @@ pub fn finish_welcome(app: &AppHandle, open_settings_after: bool) {
     }
 }
 
+#[cfg(windows)]
+fn strip_transparent_window_border(w: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+    let _ = w.set_shadow(false);
+    let Ok(hwnd) = w.hwnd() else {
+        return;
+    };
+    let border = DWMWA_COLOR_NONE;
+    let corners = DWMWCP_DONOTROUND as u32;
+    // SAFETY: `border` dan `corners` adalah u32 lokal 4 byte yang valid untuk handle HWND.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd.0 as _,
+            DWMWA_BORDER_COLOR as u32,
+            std::ptr::addr_of!(border).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd.0 as _,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            std::ptr::addr_of!(corners).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
 fn open_welcome(app: &AppHandle) {
     static OPENING: Mutex<()> = Mutex::new(());
     let Ok(_guard) = OPENING.try_lock() else {
@@ -70,6 +99,8 @@ fn open_welcome(app: &AppHandle) {
             };
             match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
                 Ok(w) => {
+                    #[cfg(windows)]
+                    strip_transparent_window_border(&w);
                     let app_close = app.clone();
                     w.on_window_event(move |event| {
                         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
