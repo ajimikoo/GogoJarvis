@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Weekday};
 use windows::core::{w, Error, IUnknown, Interface, Ref, Result, BOOL, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
@@ -41,9 +41,9 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, EnumDisplayMonitors,
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, ScreenToClient, SetWindowRgn, HDC,
-    HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
+    CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+    MonitorFromPoint, MonitorFromWindow, ScreenToClient, SetWindowRgn, HDC, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
 use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -67,16 +67,15 @@ use crate::island_anim::{
     backdrop_alpha, collapsed_line_watch_px, drop_drag_zone_px, effective_island_fps,
     frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
     lyric_curve, mini_max_text_width, mini_max_text_width_for, mini_right_layout, mini_width,
-    mini_width_for, mode_with_hints, ms_until_next_minute, notch_top_inset, player_reveal,
-    shape_corner_radius, shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect,
-    split_left, split_secondary, stack_pages, target_y, update_line_width, wave,
-    window_region_bounds_px, MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, SplitSide,
-    StackPage, UiHints, WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT,
-    COLLAPSED_LINE_WIDTH, DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH,
-    LYRIC_TRANSITION_SECS, MAC_TOP_STRIP_HEIGHT, MEETING_WIDTH, MINI_LEFT_PAD,
-    MINI_LYRIC_MAX_WIDTH, MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH, NOTIFY_WIDTH, PLAYER_WIDTH,
-    POMODORO_COMPACT_WIDTH, POMODORO_EXPANDED_WIDTH, SHELF_WIDTH, TIMER_COMPACT_WIDTH,
-    TIMER_EXPANDED_WIDTH,
+    mini_width_for, mode_with_hints, ms_until_next_minute, player_reveal, shape_corner_radius,
+    shelf_target_height, split_bubble_bounds_px, split_bubble_dip_rect, split_left,
+    split_secondary, stack_pages, target_y, update_line_width, wave, window_region_bounds_px,
+    MiniRightLayout, Mode, PxRect, Smooth, SplitSecondary, SplitSide, StackPage, UiHints,
+    WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
+    DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS,
+    MEETING_WIDTH, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH, MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH,
+    NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH, POMODORO_EXPANDED_WIDTH, SHELF_WIDTH,
+    TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{
@@ -679,7 +678,6 @@ fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
 }
 
 const ISL: u32 = 0x03050a;
-const ISL_COLORREF: COLORREF = COLORREF(0x000A0503);
 const WHITE: u32 = 0xffffff;
 /// Aksen Cobalt merek & maskot Gogo-Sprout.
 const COBALT: u32 = mascot::COBALT;
@@ -834,10 +832,6 @@ enum StackOrigin {
 
 struct View {
     hwnd: HWND,
-    strip_hwnd: HWND,
-    strip_shown: bool,
-    strip_rect: Option<(i32, i32, i32, i32)>,
-    strip_alpha: u8,
     gfx: Option<Gfx>,
     scene: Scene,
     opacity: Smooth,
@@ -1132,32 +1126,6 @@ fn run() -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        let strip_brush = CreateSolidBrush(ISL_COLORREF);
-        let strip_class = w!("GogoJarvisIslandStrip");
-        let strip_wc = WNDCLASSW {
-            lpfnWndProc: Some(strip_wndproc),
-            hInstance: instance.into(),
-            lpszClassName: strip_class,
-            hbrBackground: strip_brush,
-            ..Default::default()
-        };
-        RegisterClassW(&strip_wc);
-        let strip_hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
-            strip_class,
-            w!("GogoJarvisStrip"),
-            WS_POPUP,
-            0,
-            0,
-            100,
-            10,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )?;
-        let _ = SetLayeredWindowAttributes(strip_hwnd, Default::default(), 255, LWA_ALPHA);
-
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW
                 | WS_EX_TOPMOST
@@ -1187,10 +1155,6 @@ fn run() -> Result<()> {
         let initial_mon = resolve_monitor(IslandMonitor::Primary);
         let view = Box::new(View {
             hwnd,
-            strip_hwnd,
-            strip_shown: false,
-            strip_rect: None,
-            strip_alpha: 255,
             gfx: None,
             scene: Scene {
                 model: Model::default(),
@@ -1354,10 +1318,6 @@ fn run() -> Result<()> {
         let raw = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         if raw != 0 {
             drop(Box::from_raw(raw as *mut View));
-        }
-        let _ = DestroyWindow(strip_hwnd);
-        if !strip_brush.is_invalid() {
-            let _ = DeleteObject(strip_brush.into());
         }
         for hook in hooks.into_iter().filter(|hook| !hook.is_invalid()) {
             let _ = UnhookWinEvent(hook);
@@ -1566,14 +1526,6 @@ fn target_window_rect(
     let (pw, ph) = ((WIN_W * scale) as i32, (WIN_H * scale) as i32);
     let x = monitor_left + ((monitor_right - monitor_left) - pw) / 2;
     (x, monitor_top, pw, ph)
-}
-
-unsafe extern "system" fn strip_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match msg {
-        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
-    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1890,7 +1842,7 @@ impl View {
         let (w, _, _) = idle_dimensions_with_privacy(self.scene.model.clock, show_batt, cam, mic);
         let (mx, my) = (
             (WIN_W - w) / 2.0 + self.place_now.dx,
-            self.y.value + self.notch_inset() + self.place_now.cy,
+            self.y.value + self.place_now.cy,
         );
         let dx = x - mx;
         let dy = y - my;
@@ -1982,9 +1934,7 @@ impl View {
             }
             Mode::Idle if self.mascot.target_mood() != Mood::Sleep => {
                 let cx = WIN_W / 2.0;
-                let inset = notch_top_inset(self.scene.model.style, self.h.target);
                 let cy = target_y(self.scene.model.style, Mode::Idle, self.h.target)
-                    + inset
                     + self.h.target / 2.0;
                 self.cursor_watch.set(WatchMode::IdleGaze {
                     center_x_px: wr.left + (cx * s).round() as i32,
@@ -2288,83 +2238,6 @@ impl View {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
-            if self.strip_shown {
-                let _ = SetWindowPos(
-                    self.strip_hwnd,
-                    Some(self.hwnd),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-
-    fn sync_strip(&mut self) {
-        let style = self.scene.model.style;
-        let mode = self.scene.mode;
-        let show = self.shown
-            && style == IslandStyle::Notch
-            && mode != Mode::None
-            && mode != Mode::CollapsedLine
-            && self.y.value > -MAC_TOP_STRIP_HEIGHT + 1.0;
-        if !show {
-            if self.strip_shown {
-                // SAFETY: `self.strip_hwnd` milik thread ini.
-                unsafe {
-                    let _ = ShowWindow(self.strip_hwnd, SW_HIDE);
-                }
-                self.strip_shown = false;
-            }
-            return;
-        }
-        let mon = resolve_monitor(self.scene.model.monitor);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info` valid untuk `GetMonitorInfoW`.
-        if !unsafe { GetMonitorInfoW(mon, &mut info).as_bool() } {
-            return;
-        }
-        let rc = info.rcMonitor;
-        let scale = self.scale();
-        let strip_h_px = (MAC_TOP_STRIP_HEIGHT * scale).round().max(1.0) as i32;
-        let rect = (rc.left, rc.top, (rc.right - rc.left).max(1), strip_h_px);
-        let slide = (1.0 + self.y.value / (self.h.value + MAC_TOP_STRIP_HEIGHT)).clamp(0.0, 1.0);
-        let alpha = (backdrop_alpha(self.h.value) * slide * 255.0).round() as u8;
-        // SAFETY: `self.strip_hwnd` dan `self.hwnd` milik thread ini.
-        unsafe {
-            if alpha != self.strip_alpha {
-                let _ = SetLayeredWindowAttributes(
-                    self.strip_hwnd,
-                    Default::default(),
-                    alpha,
-                    LWA_ALPHA,
-                );
-                self.strip_alpha = alpha;
-            }
-            if self.strip_rect != Some(rect) || !self.strip_shown {
-                let flags = SWP_NOACTIVATE
-                    | if self.strip_shown {
-                        SET_WINDOW_POS_FLAGS(0)
-                    } else {
-                        SWP_SHOWWINDOW
-                    };
-                let _ = SetWindowPos(
-                    self.strip_hwnd,
-                    Some(self.hwnd),
-                    rect.0,
-                    rect.1,
-                    rect.2,
-                    rect.3,
-                    flags,
-                );
-                self.strip_rect = Some(rect);
-                self.strip_shown = true;
-            }
         }
     }
 
@@ -2535,11 +2408,7 @@ impl View {
         } else {
             WDA_NONE
         };
-        // SAFETY: `self.hwnd` dan `self.strip_hwnd` jendela tingkat atas milik thread ini.
-        let strip_res = unsafe { SetWindowDisplayAffinity(self.strip_hwnd, affinity) };
-        if let Err(e) = strip_res {
-            log::warn!("pulau: SetWindowDisplayAffinity strip({hide}): {e}");
-        }
+        // SAFETY: `self.hwnd` jendela tingkat atas milik thread ini.
         match unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) } {
             Ok(()) => {
                 self.applied_hide_from_capture = hide;
@@ -2886,7 +2755,6 @@ impl View {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.shown = false;
-            self.sync_strip();
             self.hw_sampler.reset();
             self.hw_sampled_at = None;
             self.sync_cursor_watch();
@@ -2954,7 +2822,6 @@ impl View {
             Ok(None) => {}
             Err(e) => {
                 log::warn!("pulau: gagal menggambar: {e}");
-                self.sync_strip();
                 overlay::set_update_visible(false);
                 self.drop_graphics();
                 self.hit = PlayerHit::default();
@@ -2962,7 +2829,6 @@ impl View {
                 return;
             }
         }
-        self.sync_strip();
         overlay::set_update_visible(
             self.shown && matches!(self.scene.mode, Mode::UpdateCard | Mode::UpdateLine),
         );
@@ -3370,14 +3236,9 @@ impl View {
         }
     }
 
-    fn notch_inset(&self) -> f32 {
-        notch_top_inset(self.scene.model.style, self.h.value)
-    }
-
     fn is_inside_main(&self, x: f32, ly: f32) -> bool {
         let x0 = (WIN_W - self.w.value) / 2.0;
-        (0.0..=self.h.value + self.notch_inset()).contains(&ly)
-            && (x0..=x0 + self.w.value).contains(&x)
+        (0.0..=self.h.value).contains(&ly) && (x0..=x0 + self.w.value).contains(&x)
     }
 
     fn point_in_rect(x: f32, y: f32, r: D2D_RECT_F) -> bool {
@@ -3385,17 +3246,16 @@ impl View {
     }
 
     fn hit_test(&self, x: f32, local_y: f32) -> Option<HitAction> {
-        let scene_y = local_y - self.notch_inset();
         for &(bx, by, s, action) in &self.hit.buttons {
             let rad = s / 2.0;
             let dx = x - (bx + rad);
-            let dy = scene_y - (by + rad);
+            let dy = local_y - (by + rad);
             if dx * dx + dy * dy <= rad * rad {
                 return Some(action);
             }
         }
         for &(r, action) in &self.hit.rects {
-            if Self::point_in_rect(x, scene_y, r) {
+            if Self::point_in_rect(x, local_y, r) {
                 return Some(action);
             }
         }
@@ -3523,8 +3383,7 @@ impl View {
         }
         if self.scene.mode == Mode::Player {
             if let Some((r, duration)) = self.hit.seek_area {
-                let scene_y = ly - self.notch_inset();
-                if Self::point_in_rect(x, scene_y, r) {
+                if Self::point_in_rect(x, ly, r) {
                     let fraction = (x - r.left) / (r.right - r.left).max(1.0);
                     let position = (duration as f64 * f64::from(fraction)) as u64;
                     tauri::async_runtime::spawn_blocking(move || {
@@ -3965,7 +3824,7 @@ impl View {
     }
 
     fn mouse_wheel(&mut self, x: f32, y: f32, delta: i32) {
-        let ly = y - self.y.value - self.notch_inset();
+        let ly = y - self.y.value;
         if self
             .hit
             .pomo_adjust_rect
@@ -4250,7 +4109,6 @@ impl View {
         let (pose, place) = (self.pose, self.place_now);
         let x0 = (WIN_W - w) / 2.0;
         let x1 = x0 + w;
-        let inset = notch_top_inset(style, h);
         let size = (style, w, h, r, split_left_active, split_right_active);
         let (shape, rim) = match g.shape.as_ref().filter(|shape| shape.size == size) {
             Some(shape) => (shape.geometry.clone(), shape.rim.clone()),
@@ -4289,7 +4147,6 @@ impl View {
         // SAFETY: menggambar ke target milik swap chain jendela ini.
         unsafe {
             dc.FillGeometry(&shape, &backdrop, None);
-            dc.SetTransform(&Matrix3x2::translation(0.0, self.y.value + inset));
             dc.PushAxisAlignedClip(
                 &D2D_RECT_F {
                     left: x0,
@@ -5454,10 +5311,8 @@ impl Painter<'_> {
                 unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
             });
         }
-        let total_h = h + notch_top_inset(IslandStyle::Notch, h);
-        let r = r.min(total_h / 2.0).max(0.0);
-        let strip_top = MAC_TOP_STRIP_HEIGHT.min((total_h - r - 2.0).max(0.0));
-        let ear = EAR.min((total_h - strip_top - r).max(0.0));
+        let r = r.min(h / 2.0).max(0.0);
+        let ear = EAR.min(h - r);
         self.path(|s| {
             use D2D1_SWEEP_DIRECTION_CLOCKWISE as CW;
             use D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE as CCW;
@@ -5475,19 +5330,17 @@ impl Painter<'_> {
                 Self::line(s, x1, 0.0);
             } else {
                 Self::line(s, x1 + ear, 0.0);
-                Self::line(s, x1 + ear, strip_top);
-                Self::arc(s, x1, strip_top + ear, ear, CCW);
+                Self::arc(s, x1, ear, ear, CCW);
             }
-            Self::line(s, x1, total_h - r);
-            Self::arc(s, x1 - r, total_h, r, CW);
-            Self::line(s, x0 + r, total_h);
-            Self::arc(s, x0, total_h - r, r, CW);
+            Self::line(s, x1, h - r);
+            Self::arc(s, x1 - r, h, r, CW);
+            Self::line(s, x0 + r, h);
+            Self::arc(s, x0, h - r, r, CW);
             if split_left_active {
                 Self::line(s, x0, 0.0);
             } else {
-                Self::line(s, x0, strip_top + ear);
-                Self::arc(s, x0 - ear, strip_top, ear, CCW);
-                Self::line(s, x0 - ear, 0.0);
+                Self::line(s, x0, ear);
+                Self::arc(s, x0 - ear, 0.0, ear, CCW);
             }
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_CLOSED) };
@@ -5509,10 +5362,8 @@ impl Painter<'_> {
             return Ok(None);
         }
         let r = shape_corner_radius(style, h, r);
-        let total_h = h + notch_top_inset(IslandStyle::Notch, h);
-        let r = r.min(total_h / 2.0).max(0.0);
-        let strip_top = MAC_TOP_STRIP_HEIGHT.min((total_h - r - 2.0).max(0.0));
-        let ear = EAR.min((total_h - strip_top - r).max(0.0));
+        let r = r.min(h / 2.0).max(0.0);
+        let ear = EAR.min(h - r);
         self.path(|s| {
             use D2D1_SWEEP_DIRECTION_CLOCKWISE as CW;
             use D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE as CCW;
@@ -5521,23 +5372,23 @@ impl Painter<'_> {
                 s.BeginFigure(
                     Vector2 {
                         X: if split_right_active { x1 } else { x1 + ear },
-                        Y: strip_top,
+                        Y: 0.0,
                     },
                     D2D1_FIGURE_BEGIN_HOLLOW,
                 );
             }
             if !split_right_active {
-                Self::arc(s, x1, strip_top + ear, ear, CCW);
+                Self::arc(s, x1, ear, ear, CCW);
             }
-            Self::line(s, x1, total_h - r);
-            Self::arc(s, x1 - r, total_h, r, CW);
-            Self::line(s, x0 + r, total_h);
-            Self::arc(s, x0, total_h - r, r, CW);
+            Self::line(s, x1, h - r);
+            Self::arc(s, x1 - r, h, r, CW);
+            Self::line(s, x0 + r, h);
+            Self::arc(s, x0, h - r, r, CW);
             if !split_left_active {
-                Self::line(s, x0, strip_top + ear);
-                Self::arc(s, x0 - ear, strip_top, ear, CCW);
+                Self::line(s, x0, ear);
+                Self::arc(s, x0 - ear, 0.0, ear, CCW);
             } else {
-                Self::line(s, x0, strip_top);
+                Self::line(s, x0, 0.0);
             }
             // SAFETY: sink terbuka.
             unsafe { s.EndFigure(D2D1_FIGURE_END_OPEN) };
@@ -10643,7 +10494,6 @@ mod timeline_tests {
         scene.model.media.as_mut().unwrap().position_ms = 0;
         assert_eq!(scene.timeline_interval(0, frame_interval_ms(60)), 16);
         assert_eq!(scene.timeline_interval(0, frame_interval_ms(30)), 33);
-        assert_eq!(scene.timeline_interval(0, frame_interval_ms(15)), 67);
 
         scene.model.media.as_mut().unwrap().duration_ms = 0;
         assert_eq!(scene.timeline_interval(scene.position_at(now), 16), 0);

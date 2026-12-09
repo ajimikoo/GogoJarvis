@@ -307,7 +307,7 @@ pub struct Settings {
     pub pomodoro_sound: bool,
     /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
     pub island_notifications: bool,
-    /// Kehalusan animasi seluruh UI Dynamic Island (transisi, hover, kartu, maskot): 60, 30, atau 15 fps.
+    /// Kehalusan animasi seluruh UI Dynamic Island (transisi, hover, kartu, maskot): 60 atau 30 fps.
     /// Saat siaga penuh tetap diam (0 fps) apa pun pilihannya.
     #[serde(alias = "island_fps")]
     pub mascot_fps: u8,
@@ -581,8 +581,10 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.glass_opacity = self.glass_opacity.clamp(20, 90);
         self.hide_after_secs = self.hide_after_secs.clamp(1, 30);
-        if !matches!(self.mascot_fps, 15 | 30 | 60) {
-            self.mascot_fps = 60;
+        match self.mascot_fps {
+            30 | 60 => {}
+            15 => self.mascot_fps = 30,
+            _ => self.mascot_fps = 60,
         }
         self.nickname = self.nickname.trim().chars().take(24).collect();
         if !matches!(self.pomodoro_preset.as_str(), "15/3" | "25/5" | "50/10") {

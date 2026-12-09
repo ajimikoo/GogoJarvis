@@ -8,15 +8,16 @@ use crate::settings::{IslandPhysics, IslandStyle, IslandVisibility};
 
 pub const ANIMATION_MS: u32 = 16;
 
-/// Normalisasi setelan FPS UI Dynamic Island (`15`, `30`, atau `60`; default `60`).
+/// Normalisasi setelan FPS UI Dynamic Island (`30` atau `60`; default `60`).
 pub fn effective_island_fps(fps: u8) -> u8 {
     match fps {
-        15 | 30 | 60 => fps,
+        30 | 60 => fps,
+        15 => 30,
         _ => 60,
     }
 }
 
-/// Selang frame dalam mikrodetik agar pace 60 / 30 / 15 fps tepat tanpa kuantisasi kasar.
+/// Selang frame dalam mikrodetik agar pace 60 / 30 fps tepat tanpa kuantisasi kasar.
 pub fn frame_interval_us(fps: u8) -> u32 {
     1_000_000 / u32::from(effective_island_fps(fps))
 }
@@ -24,7 +25,6 @@ pub fn frame_interval_us(fps: u8) -> u32 {
 /// Selang frame dalam milidetik (untuk batas minimal interval konten seperti timeline/lirik).
 pub fn frame_interval_ms(fps: u8) -> u32 {
     match effective_island_fps(fps) {
-        15 => 67,
         30 => 33,
         _ => ANIMATION_MS,
     }
@@ -189,8 +189,6 @@ pub const CAPSULE_TOP_GAP: f32 = 8.0;
 pub const CAPSULE_LINE_GAP: f32 = 6.0;
 pub const ISLAND_WIN_WIDTH: f32 = 720.0;
 pub const ISLAND_EAR: f32 = 14.0;
-pub const MAC_TOP_STRIP_HEIGHT: f32 = 10.0;
-pub const NOTCH_TOP_PAD: f32 = 8.0;
 pub const COLLAPSED_LINE_WIDTH: f32 = 84.0;
 pub const COLLAPSED_LINE_HEIGHT: f32 = 4.0;
 pub const COLLAPSED_LINE_HOVER_PAD_X: f32 = 10.0;
@@ -285,8 +283,7 @@ pub fn window_region_bounds_px(
     } else {
         w_value / 2.0 + base_pad_x
     };
-    let inset = notch_top_inset(style, h_value);
-    let mut bottom = (h_value + inset + y_value + 10.0).max(1.0);
+    let mut bottom = (h_value + y_value + 10.0).max(1.0);
     if line_active {
         bottom = bottom.max(strip.bottom + COLLAPSED_LINE_REGION_MARGIN);
     }
@@ -371,15 +368,6 @@ pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
 /// (`CollapsedLine`), jadi garis tipis tampil sendiri tanpa balok hitam di belakangnya.
 pub fn backdrop_alpha(h: f32) -> f32 {
     ((h - COLLAPSED_LINE_HEIGHT) / 12.0).clamp(0.0, 1.0)
-}
-
-/// Tambahan tinggi di atas konten pada mode Notch agar konten berada bersih di bawah strip hitam atas.
-pub fn notch_top_inset(style: IslandStyle, h: f32) -> f32 {
-    if style == IslandStyle::Notch {
-        NOTCH_TOP_PAD * backdrop_alpha(h)
-    } else {
-        0.0
-    }
 }
 
 /// Radius sudut bentuk pulau; pada `Capsule` kartu tinggi dibatasi 22 px agar sudut atas tidak
@@ -497,7 +485,7 @@ pub fn split_bubble_dip_rect(
     };
     let by0 = match style {
         IslandStyle::Capsule => y_value,
-        IslandStyle::Notch => MAC_TOP_STRIP_HEIGHT + 3.0,
+        IslandStyle::Notch => 3.0,
     };
     DipRect {
         left: bx0,
@@ -1508,18 +1496,16 @@ mod tests {
     #[test]
     fn island_fps_helpers_normalize_and_pace_cleanly() {
         assert_eq!(effective_island_fps(0), 60);
-        assert_eq!(effective_island_fps(15), 15);
+        assert_eq!(effective_island_fps(15), 30);
         assert_eq!(effective_island_fps(30), 30);
         assert_eq!(effective_island_fps(60), 60);
         assert_eq!(effective_island_fps(99), 60);
 
         assert_eq!(frame_interval_us(60), 16_666);
         assert_eq!(frame_interval_us(30), 33_333);
-        assert_eq!(frame_interval_us(15), 66_666);
 
         assert_eq!(frame_interval_ms(60), 16);
         assert_eq!(frame_interval_ms(30), 33);
-        assert_eq!(frame_interval_ms(15), 67);
     }
 
     #[test]
