@@ -529,6 +529,7 @@ pub struct Model {
     pub voice_invite: Option<VoiceInvite>,
     /// Setelan Dynamic Island: fps, ekspresivitas, bentuk, fisika, dan monitor target.
     pub mascot_fps: u8,
+    pub reduce_motion: bool,
     pub mascot_expressive: bool,
     pub style: IslandStyle,
     pub physics: IslandPhysics,
@@ -577,6 +578,7 @@ impl Default for Model {
             greeting: None,
             voice_invite: None,
             mascot_fps: 60,
+            reduce_motion: false,
             mascot_expressive: false,
             style: IslandStyle::default(),
             physics: IslandPhysics::default(),
@@ -715,6 +717,7 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         m.physics = s.island_physics;
         m.monitor = s.island_monitor;
         m.mascot_fps = s.mascot_fps;
+        m.reduce_motion = s.reduce_motion;
         m.mascot_expressive = s.mascot_expressive;
         m.privacy_enabled = s.island_privacy;
         m.shelf_enabled = s.island_shelf;

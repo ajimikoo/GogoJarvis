@@ -443,10 +443,11 @@ function relocalize() {
 
 function render(s) {
   GogoTheme.apply(s.theme);
+  GogoTheme.applyMotion?.(s.reduce_motion);
   if (s.ui_language !== i18n.language) setUiLanguage(s.ui_language);
   pressed("ui_language", s.ui_language);
   pressed("theme", s.theme ?? "system");
-  for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update"]) $(id).setAttribute("aria-checked", String(s[id]));
+  for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "reduce_motion"]) $(id).setAttribute("aria-checked", String(!!s[id]));
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
@@ -1191,7 +1192,7 @@ $("mdl_retry").addEventListener("click", () => {
   invoke("retry_download").catch((err) => toast(String(err), true));
 });
 
-for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "stt_glossary_contacts", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "reduce_motion", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "stt_glossary_contacts", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("jarvis_mic_active").addEventListener("click", async () => {

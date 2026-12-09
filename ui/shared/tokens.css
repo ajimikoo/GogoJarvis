@@ -21,7 +21,7 @@
   --nav-active-bg: #2563eb; --nav-active-fg: #ffffff; --nav-active-ico: #ffffff38;
   --ico-cobalt: #2563eb; --ico-gray: #636366; --ico-red: #ff453a; --ico-amber: #ff9f0a;
   --ico-purple: #af52de; --ico-indigo: #5856d6; --ico-green: #30d158; --ico-sky: #32ade6; --ico-fg: #ffffff;
-  --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-eye: #181b22; --gogo-cheek: #fca5a5;
+  --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-ear: #3b82f6; --gogo-mouth: #2563eb; --gogo-eye: #181b22; --gogo-cheek: #fca5a5; --gogo-cheek-soft: #93c5fd;
   --warn-bg: #c9303a14; --warn-border: #c9303a40;
   color-scheme: light;
 
@@ -48,7 +48,7 @@
     --nav-active-bg: #2563eb; --nav-active-fg: #ffffff; --nav-active-ico: #ffffff38;
     --ico-cobalt: #2563eb; --ico-gray: #636366; --ico-red: #ff453a; --ico-amber: #ff9f0a;
     --ico-purple: #af52de; --ico-indigo: #5856d6; --ico-green: #30d158; --ico-sky: #32ade6; --ico-fg: #ffffff;
-    --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-eye: #181b22; --gogo-cheek: #fca5a5;
+    --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-ear: #3b82f6; --gogo-mouth: #2563eb; --gogo-eye: #181b22; --gogo-cheek: #fca5a5; --gogo-cheek-soft: #93c5fd;
     --warn-bg: #ff705d1a; --warn-border: #ff705d40;
     color-scheme: dark;
   }
@@ -70,10 +70,15 @@
   --nav-active-bg: #2563eb; --nav-active-fg: #ffffff; --nav-active-ico: #ffffff38;
   --ico-cobalt: #2563eb; --ico-gray: #636366; --ico-red: #ff453a; --ico-amber: #ff9f0a;
   --ico-purple: #af52de; --ico-indigo: #5856d6; --ico-green: #30d158; --ico-sky: #32ade6; --ico-fg: #ffffff;
-  --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-eye: #181b22; --gogo-cheek: #fca5a5;
+  --gogo-body: #f6f8fc; --gogo-leaf: #dbeafe; --gogo-ear: #3b82f6; --gogo-mouth: #2563eb; --gogo-eye: #181b22; --gogo-cheek: #fca5a5; --gogo-cheek-soft: #93c5fd;
   --warn-bg: #ff705d1a; --warn-border: #ff705d40;
   color-scheme: dark;
 }
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after {
+  animation: none !important; transition: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  :root[data-motion="system"] *, :root[data-motion="system"] *::before, :root[data-motion="system"] *::after {
+    animation: none !important; transition: none !important;
+  }
 }
