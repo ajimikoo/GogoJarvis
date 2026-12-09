@@ -60,16 +60,9 @@ fn plan_models(
         return Vec::new();
     }
     let mut items = Vec::new();
-    let whisper = models::spec(&s.whisper_model);
-    // Mode cloud tidak butuh model Whisper sama sekali.
-    if crate::ear::cloud::engine(&s.stt) == crate::ear::cloud::Engine::Local && !have(whisper.key) {
-        items.push(Item {
-            key: whisper.key.into(),
-            label: crate::i18n::fill(&s.ui_language, "setup_voice_model", "{model}", whisper.key),
-            approx_mb: whisper.approx_mb,
-            optional: false,
-        });
-    }
+    // Model Whisper STT lokal ("id" / "turbo") bersifat opsional dan tidak pernah diunduh
+    // otomatis saat instalasi awal maupun saat menyalakan Jarvis; pengguna mengisi API key
+    // Groq/Gemini atau mengunduhnya manual jika ingin mode offline.
     let wake = models::wake_key(&s.prefix);
     if !have(&wake) {
         items.push(Item {
@@ -249,5 +242,22 @@ mod tests {
             || panic!("disabled setup queried Windows speech")
         )
         .is_empty());
+    }
+
+    #[test]
+    fn enabled_jarvis_queues_only_wake_word_and_vad_never_whisper() {
+        let settings = Settings {
+            jarvis_enabled: true,
+            voice_enabled: false,
+            ..Settings::default()
+        };
+        let keys: Vec<String> = plan_models(&settings, |_| false, || true)
+            .into_iter()
+            .map(|i| i.key)
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["wake-hey-jarvis".to_string(), "silero-vad".to_string()]
+        );
     }
 }

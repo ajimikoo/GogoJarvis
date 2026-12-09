@@ -174,6 +174,7 @@ pub fn run() {
             commands::list_microphones,
             commands::model_status,
             commands::download_model,
+            commands::delete_model,
             commands::download_state,
             commands::cancel_download,
             commands::retry_download,

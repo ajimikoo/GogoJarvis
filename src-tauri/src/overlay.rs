@@ -540,7 +540,7 @@ impl Default for Model {
     fn default() -> Self {
         Self {
             enabled: true,
-            jarvis_enabled: true,
+            jarvis_enabled: false,
             language: "en",
             jarvis_mic_muted: true,
             active: false,

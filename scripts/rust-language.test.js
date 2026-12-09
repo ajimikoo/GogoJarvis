@@ -24,7 +24,6 @@ const BASELINE = {
   "brain.rs": 1,
   "briefing.rs": 4,
   "ear/capture.rs": 1,
-  "ear/cloud.rs": 2,
   "hands/calc.rs": 2,
   "hands/chat_ui.rs": 13,
   "hands/close.rs": 3,

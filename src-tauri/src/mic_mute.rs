@@ -11,7 +11,7 @@ pub const FILE_NAME: &str = "mic-muted";
 pub fn load(path: &Path) -> io::Result<bool> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text.trim() != "unmuted"),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -43,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_muted_and_remembers_toggle_state() {
+    fn defaults_to_unmuted_and_remembers_toggle_state() {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let dir = std::env::temp_dir().join(format!(
             "jarvis-mic-mute-test-{}-{}",
@@ -53,11 +53,11 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let dir = TestDir(dir);
         let path = dir.0.join(FILE_NAME);
-        assert!(load(&path).unwrap());
-        save(&path, false).unwrap();
         assert!(!load(&path).unwrap());
         save(&path, true).unwrap();
         assert!(load(&path).unwrap());
+        save(&path, false).unwrap();
+        assert!(!load(&path).unwrap());
         // Kompatibel dengan file penanda 0-byte dari versi lama.
         fs::write(&path, "").unwrap();
         assert!(load(&path).unwrap());

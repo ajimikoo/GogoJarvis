@@ -465,8 +465,8 @@ function render(s) {
   pressed("prefix", s.prefix);
   pressed("wake_engine", s.wake_v2 ? "v2" : "std");
   renderWakeV2();
-  pressed("whisper_model", s.whisper_model);
   pressed("stt", s.stt);
+  if (s.stt === "groq" || s.stt === "gemini") sttCloudTab = s.stt;
   pressed("tts_mode", ttsModeOf(s));
   pressed("acceleration", s.acceleration);
   $("hide_after_secs").value = String(s.hide_after_secs);
@@ -832,6 +832,8 @@ function renderWakeV2() {
       : tx("js_wake_v2_note");
 }
 
+let sttCloudTab = "groq";
+
 // Sama dengan ear::cloud::engine: Otomatis = Groq kalau ada key-nya, lalu Gemini, lalu lokal.
 function sttEngine() {
   if (!settings) return "local";
@@ -840,37 +842,88 @@ function sttEngine() {
   return has("groq") ? "groq" : has("gemini") ? "gemini" : "local";
 }
 
+function syncSttKeyButton(cp = aiProviders.find((x) => x.id === sttCloudTab) ?? null) {
+  const btn = $("stt_api_save");
+  if (!btn) return;
+  const hasDraft = $("stt_api_key").value.trim().length > 0;
+  const removeMode = Boolean(cp?.has_key) && !hasDraft;
+  btn.textContent = removeMode ? tx("js_delete") : tx("js_save");
+  btn.classList.toggle("primary", !removeMode);
+  btn.classList.toggle("danger", removeMode);
+  btn.disabled = !cp || (!cp.has_key && !hasDraft);
+}
+
 function renderModel() {
   if (!settings) return;
   renderWake();
   renderVoice();
-  // Mode cloud: tidak ada model Whisper di PC, jadi barisnya disembunyikan.
   const engine = sttEngine();
-  const local = engine === "local";
-  $("whisper_row").hidden = !local;
-  $("model_row").hidden = !local;
-  const sttName = { groq: "Groq", gemini: "Gemini" }[engine];
   const hasKey = (id) => aiProviders.some((p) => p.id === id && p.has_key);
-  $("stt_note").textContent = local
-    ? settings.stt === "auto"
-      ? tx("js_stt_auto_local")
-      : tx("js_stt_local")
-    : tx(settings.stt === "auto" ? "js_stt_cloud_auto" : "js_stt_cloud", { name: sttName }) +
-      " " +
-      (hasKey(engine) ? tx("js_stt_key_present") : tx("js_stt_key_missing", { name: sttName }));
-  const m = models.find((x) => x.key === settings.whisper_model);
-  const name = settings.whisper_model === "small" ? "Small" : "Base";
-  $("model_title").textContent = tx("js_model_title", { name });
-  const busy = downloading === settings.whisper_model;
-  $("download").hidden = !m || m.installed;
-  $("download").disabled = busy;
-  $("download").textContent = busy ? tx("js_downloading") : tx("js_download_mb", { mb: m ? m.approx_mb : "" });
-  $("progress").hidden = !busy;
-  $("model_note").textContent = !m
-    ? ""
-    : m.installed
-      ? tx("js_installed_here")
-      : tx("js_model_not_downloaded");
+  const localKey = settings.whisper_model === "turbo" ? "turbo" : "id";
+  const hasLocal = (k) => models.some((x) => x.key === k && x.installed);
+  const activeLocal = settings.stt === "auto"
+    ? (hasLocal(localKey) ? localKey : hasLocal("id") ? "id" : hasLocal("turbo") ? "turbo" : null)
+    : (hasLocal(localKey) ? localKey : null);
+
+  if (engine === "groq" && hasKey("groq")) {
+    $("stt_note").textContent = tx("js_stt_ready_groq");
+  } else if (engine === "gemini" && hasKey("gemini")) {
+    $("stt_note").textContent = tx("js_stt_ready_gemini");
+  } else if (engine === "local" && activeLocal) {
+    const name = tx(activeLocal === "turbo" ? "js_stt_model_turbo_name" : "js_stt_model_id_name");
+    $("stt_note").textContent = tx("js_stt_ready_local", { name });
+  } else {
+    $("stt_note").textContent = tx("js_stt_need_setup");
+  }
+
+  $("stt_cloud_row").hidden = settings.stt === "local";
+  $("stt_local_row").hidden = settings.stt === "groq" || settings.stt === "gemini";
+
+  pressed("stt_cloud_provider", sttCloudTab);
+  const cp = aiProviders.find((p) => p.id === sttCloudTab) ?? null;
+  const sttNote = $("stt_api_note");
+  if (cp) {
+    sttNote.textContent = (cp.has_key ? tx("js_ai_key_stored") : tx("js_ai_key_empty")) + " ";
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "link";
+    link.textContent = tx("js_ai_key_get");
+    link.addEventListener("click", () => invoke("open_link", { url: cp.key_url }).catch((e) => toast(String(e), true)));
+    sttNote.append(link);
+    $("stt_api_key").placeholder = cp.has_key ? tx("js_ai_key_placeholder_saved") : tx("ui_paste_api_key");
+  } else {
+    sttNote.textContent = "";
+  }
+  syncSttKeyButton(cp);
+
+  for (const key of ["id", "turbo"]) {
+    const card = document.querySelector(`.stt-model-card[data-model="${key}"]`);
+    const pick = card?.querySelector("[data-pick]");
+    const m = models.find((x) => x.key === key);
+    const installed = Boolean(m?.installed);
+    const busy = downloading === key;
+    if (card) card.classList.toggle("is-selected", localKey === key);
+    if (pick) pick.setAttribute("aria-pressed", String(localKey === key));
+    $(`loc_${key}_badge`).hidden = !installed || busy;
+    $(`loc_${key}_prog`).hidden = !busy;
+    const note = $(`loc_${key}_note`);
+    if (!busy && !note.dataset.err) note.hidden = true;
+    const btn = $(`loc_${key}_btn`);
+    btn.disabled = Boolean(downloading);
+    if (busy) {
+      btn.textContent = tx("js_downloading");
+      btn.classList.add("primary");
+      btn.classList.remove("danger");
+    } else if (installed) {
+      btn.textContent = tx("js_remove");
+      btn.classList.remove("primary");
+      btn.classList.add("danger");
+    } else {
+      btn.textContent = tx("js_download_mb", { mb: m ? m.approx_mb : (key === "id" ? 264 : 574) });
+      btn.classList.add("primary");
+      btn.classList.remove("danger");
+    }
+  }
   $("accel_note").textContent = gpuBuild
     ? tx("ui_automatically_uses_the_gpu_when_available_an")
     : tx("js_no_gpu_build");
@@ -895,6 +948,9 @@ function mergeIncompleteCommands(savedCommands, currentCommands) {
 async function persistSettings(patch) {
   try {
     const saved = await invoke("save_settings", { patch });
+    if ("jarvis_enabled" in patch) {
+      micMuted = await invoke("get_mic_muted").catch(() => micMuted);
+    }
     // Baca baris belum lengkap dari state terbaru setelah simpan selesai agar edit atau
     // baris dari tombol "+" yang terjadi selama request berlangsung tidak ikut hilang.
     settings =
@@ -1218,10 +1274,13 @@ $("island_content").addEventListener("click", (e) => {
     island_battery: v === "battery" || v === "all",
   });
 });
-for (const id of ["ui_language", "theme", "island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "whisper_model", "acceleration"]) {
+for (const id of ["ui_language", "theme", "island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
+    if (id === "stt" && (b.dataset.value === "groq" || b.dataset.value === "gemini")) {
+      sttCloudTab = b.dataset.value;
+    }
     await save({ [id]: b.dataset.value });
     if (id === "island_monitor") loadDisplays();
     if (id === "prefix") {
@@ -1434,13 +1493,63 @@ $("cmd_add").addEventListener("click", () => {
   inputs[0]?.focus();
 });
 
-$("download").addEventListener("click", async () => {
-  const key = settings.whisper_model;
+$("stt_cloud_provider").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-value]");
+  if (!b) return;
+  sttCloudTab = b.dataset.value;
+  $("stt_api_key").value = "";
+  renderModel();
+});
+$("stt_api_key").addEventListener("input", () => syncSttKeyButton());
+$("stt_api_save").addEventListener("click", async () => {
+  const cp = aiProviders.find((p) => p.id === sttCloudTab);
+  const draft = $("stt_api_key").value.trim();
+  const deleting = Boolean(cp?.has_key) && !draft;
+  if (!cp || (!cp.has_key && !draft)) return;
+  $("stt_api_save").disabled = true;
+  try {
+    aiProviders = await invoke("set_api_key", { provider: sttCloudTab, key: draft });
+    $("stt_api_key").value = "";
+    delete modelLists[sttCloudTab];
+    renderAi();
+    toast(deleting ? tx("js_ai_key_deleted") : tx("js_ai_key_saved"));
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    syncSttKeyButton();
+  }
+});
+
+$("stt_model_cards").addEventListener("click", async (e) => {
+  const pickBtn = e.target.closest("[data-pick]");
+  if (pickBtn) {
+    const key = pickBtn.dataset.pick;
+    await save({ whisper_model: key });
+    return;
+  }
+  const actBtn = e.target.closest("[data-model-btn]");
+  if (!actBtn || downloading) return;
+  const key = actBtn.dataset.modelBtn;
+  const installed = models.some((m) => m.key === key && m.installed);
+  const note = $(`loc_${key}_note`);
+  delete note.dataset.err;
+  note.hidden = true;
+  if (installed) {
+    try {
+      await invoke("delete_model", { key });
+      toast(tx("js_model_removed"));
+      await loadModels();
+    } catch (err) {
+      toast(String(err), true);
+    }
+    return;
+  }
   downloading = key;
-  $("progress_bar").style.width = "0%";
+  $(`loc_${key}_bar`).style.width = "0%";
   renderModel();
   try {
     await invoke("download_model", { key });
+    await save({ whisper_model: key });
     toast(tx("js_model_installed"));
   } catch (err) {
     toast(String(err), true);
@@ -1458,7 +1567,14 @@ listen("models://progress", (e) => {
   const p = e.payload;
   if (p.done) {
     delete lastBytes[p.key];
-    if (p.error && p.key === settings?.whisper_model) $("model_note").textContent = p.error;
+    if (p.error && (p.key === "id" || p.key === "turbo")) {
+      const note = $(`loc_${p.key}_note`);
+      if (note) {
+        note.dataset.err = "1";
+        note.hidden = false;
+        note.textContent = p.error;
+      }
+    }
     return;
   }
   if (!p.total) return;
@@ -1471,9 +1587,14 @@ listen("models://progress", (e) => {
     setSetupBar(frac);
     $("setup_note").textContent = `${tx("js_setup_downloading", { label: setupStep.label })} ${mb}`;
   }
-  if (p.key === settings?.whisper_model) {
-    $("progress_bar").style.width = pct;
-    $("model_note").textContent = mb;
+  if (p.key === "id" || p.key === "turbo") {
+    const bar = $(`loc_${p.key}_bar`);
+    const note = $(`loc_${p.key}_note`);
+    if (bar) bar.style.width = pct;
+    if (note) {
+      note.hidden = false;
+      note.textContent = mb;
+    }
   }
   if (downloading === settings?.voice && (p.key === "piper" || p.key === settings.voice)) {
     $("voice_progress_bar").style.width = pct;
