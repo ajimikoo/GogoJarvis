@@ -133,9 +133,9 @@ html.i18n-ready .welcome-shell { opacity: 1; }
 .popup-sub { margin: 0; font-size: 12.5px; color: var(--text-2); }
 
 .feature-stack { display: flex; flex-direction: column; gap: 10px; }
-.welcome-shell.is-overflow { height: 100%; }
-.welcome-shell.is-overflow .popup-card { max-height: calc(100vh - 64px); }
-.welcome-shell.is-overflow .feature-stack { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.welcome-shell.is-overflow { height: 100vh; }
+.welcome-shell.is-overflow .popup-card { flex: 1 1 auto; min-height: 0; max-height: 100%; }
+.welcome-shell.is-overflow .feature-stack { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .feat-card { flex: none;
   border: 1px solid var(--border);
   border-radius: var(--r-el);
