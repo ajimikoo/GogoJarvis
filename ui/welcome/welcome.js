@@ -17,12 +17,21 @@ let selectedCloud = "groq";
 let downloadingModel = null;
 const lastBytes = {};
 
-function applyCompactMode() {
-  const avail = window.screen?.availHeight ?? 800;
+let lastWinH = 0;
+
+function syncWindowSize() {
+  const avail = window.screen?.availHeight ?? 900;
   const compact = avail <= 700;
-  $("welcome_shell").classList.toggle("is-compact", compact);
-  if (compact) {
-    const targetH = Math.max(460, Math.min(526, avail - 40));
+  const shell = $("welcome_shell");
+  shell.classList.toggle("is-compact", compact);
+  shell.classList.remove("is-overflow");
+  const naturalH = Math.ceil(shell.getBoundingClientRect().height);
+  const maxH = Math.max(460, avail - 24);
+  const overflow = naturalH > maxH;
+  shell.classList.toggle("is-overflow", overflow);
+  const targetH = overflow ? maxH : Math.max(380, naturalH);
+  if (targetH > 0 && targetH !== lastWinH) {
+    lastWinH = targetH;
     getCurrentWindow().setSize(new LogicalSize(520, targetH)).catch(() => {});
   }
 }
@@ -114,6 +123,7 @@ function renderState() {
 
   $("mouth_muted").hidden = settings.jarvis_enabled;
   window.gogoSyncMood?.();
+  requestAnimationFrame(syncWindowSize);
 }
 
 async function savePatch(patch) {
@@ -452,7 +462,10 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("focus", refreshMicPermission);
 
 (async () => {
-  applyCompactMode();
+  const card = document.querySelector(".popup-card");
+  if (card && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => syncWindowSize()).observe(card);
+  }
   try {
     const catalog = await (await fetch("../shared/translations.json")).json();
     i18n = createI18n(catalog, "en");
