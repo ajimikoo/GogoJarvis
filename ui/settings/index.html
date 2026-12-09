@@ -1,457 +1,679 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <link rel="icon" href="data:,">
-  <meta charset="utf-8">
-  <title>GogoJarvis</title>
-  <link rel="stylesheet" href="../shared/tokens.css">
-  <script src="../shared/theme.js"></script>
-  <link rel="stylesheet" href="settings.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GogoJarvis Settings</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="settings.css">
+<script src="../shared/theme.js"></script>
 </head>
 <body>
-  <div class="app">
-    <aside class="side">
-      <div class="brand">
-        <img class="logo" src="../shared/logo.svg" alt="" width="30" height="30">
-        <div class="brand-name">
-          <b data-i18n="ui_gogojarvis">GogoJarvis</b>
-          <div class="brand-status"><span class="status-dot" id="side_dot"></span><span id="side_status">...</span></div>
-        </div>
+<div class="app" id="app_shell">
+  <button type="button" class="drawer-backdrop" id="drawer_backdrop" aria-label="Close navigation menu" data-i18n-aria="ui_close_nav"></button>
+
+  <aside class="side" aria-label="Settings navigation" data-i18n-aria="ui_settings_navigation">
+    <div class="brand">
+      <img class="logo" src="../shared/logo.svg" alt="" width="32" height="32">
+      <div class="brand-name">
+        <b data-i18n="ui_gogojarvis">GogoJarvis</b>
+        <span class="brand-status"><span class="status-dot" id="side_dot" aria-hidden="true"></span><span id="side_status" data-i18n="js_listening">...</span></span>
       </div>
-      <div class="search-wrap">
-        <svg class="search-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
-        <input class="input search-input" id="settings_search" type="search" placeholder="Search settings (battery, dictation, alarm)..." aria-label="Search settings" spellcheck="false" data-i18n-placeholder="ui_search_settings_battery_dictation_alarm" data-i18n-aria="ui_search_settings">
-      </div>
-      <nav class="side-nav" id="tablist" role="tablist" aria-orientation="vertical" aria-label="Settings sections" data-i18n-aria="ui_settings_sections">
-        <button class="nav" role="tab" aria-selected="true" data-tab="overview">
-          <span class="nav-ico cobalt" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>
+    </div>
+
+    <div class="search-wrap">
+      <svg class="search-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/>
+      </svg>
+      <label for="settings_search" class="sr-only" data-i18n="ui_search_settings">Search settings</label>
+      <input class="input search-input" id="settings_search" type="search" autocomplete="off" spellcheck="false" placeholder="Search settings…" data-i18n-placeholder="ui_search_settings_placeholder">
+    </div>
+
+    <nav class="side-nav" id="tablist" role="tablist" aria-orientation="vertical" aria-label="Settings sections" data-i18n-aria="ui_settings_sections">
+      <div class="nav-group-label" data-i18n="ui_grp_main">Main</div>
+      <button type="button" class="nav" role="tab" aria-selected="true" data-tab="overview">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
           <span data-i18n="ui_overview">Overview</span>
-        </button>
+        </span>
+      </button>
 
-        <div class="nav-gap" aria-hidden="true"></div>
-        <button class="nav" role="tab" aria-selected="false" data-tab="general">
-          <span class="nav-ico gray" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
-          <span data-i18n="ui_general">General</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="input">
-          <span class="nav-ico red" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/></svg></span>
-          <span data-i18n="ui_mic_dictation">Mic &amp; Dictation</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="voice">
-          <span class="nav-ico amber" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></span>
-          <span data-i18n="ui_tts_persona">TTS &amp; Persona</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="ai">
-          <span class="nav-ico purple" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-          <span data-i18n="ui_ai_chat">AI &amp; Chat</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="commands">
-          <span class="nav-ico gray" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
-          <span data-i18n="ui_commands_contacts">Commands &amp; Contacts</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="timer">
-          <span class="nav-ico amber" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg></span>
-          <span data-i18n="ui_timer_alarm">Timer &amp; Alarm</span>
-        </button>
+      <div class="nav-group-label" data-i18n="ui_grp_jarvis">Jarvis Assistant</div>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="general">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span data-i18n="ui_general">App &amp; General</span>
+        </span>
+        <span class="nav-pill info" id="nav_upd_badge" hidden>1</span>
+      </button>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="input">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/></svg>
+          <span data-i18n="ui_nav_input">Mic, Dictation &amp; STT</span>
+        </span>
+        <span class="nav-pill" id="nav_stt_badge" hidden>!</span>
+      </button>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="voice">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+          <span data-i18n="ui_voice">Voice &amp; Persona</span>
+        </span>
+      </button>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="ai">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span data-i18n="ui_nav_ai">AI, Memory &amp; Briefing</span>
+        </span>
+      </button>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="commands">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span data-i18n="ui_nav_commands">Commands &amp; Contacts</span>
+        </span>
+      </button>
 
-        <div class="nav-gap" aria-hidden="true"></div>
-        <button class="nav" role="tab" aria-selected="false" data-tab="island_style_widgets">
-          <span class="nav-ico indigo" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
-          <span data-i18n="ui_island_look">Island Look</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="island_gogo_notif">
-          <span class="nav-ico red" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
-          <span data-i18n="ui_island_features">Island Features</span>
-        </button>
+      <div class="nav-group-label" data-i18n="ui_grp_island">Island &amp; Tools</div>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="island">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span data-i18n="ui_dynamic_island">Dynamic Island</span>
+        </span>
+      </button>
+      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="tools">
+        <span class="nav-main">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
+          <span data-i18n="ui_nav_tools">Timers &amp; History</span>
+        </span>
+      </button>
+    </nav>
+  </aside>
 
-        <div class="nav-gap" aria-hidden="true"></div>
-        <button class="nav" role="tab" aria-selected="false" data-tab="history">
-          <span class="nav-ico green" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></span>
-          <span data-i18n="ui_history">History</span>
-        </button>
-        <button class="nav" role="tab" aria-selected="false" data-tab="changelog">
-          <span class="nav-ico sky" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
-          <span data-i18n="ui_changelog">Changelog</span>
-        </button>
-      </nav>
-    </aside>
+  <div class="main-shell">
+    <div class="compact-bar">
+      <button type="button" class="btn sm" id="drawer_btn" aria-expanded="false" data-i18n="ui_menu_btn">Menu</button>
+      <b class="compact-title" id="compact_title" data-i18n="ui_overview">Overview</b>
+      <span aria-hidden="true"></span>
+    </div>
 
     <main class="main" id="main_content">
       <div class="p-head" id="search_head" hidden>
         <div>
-          <h1 data-i18n="ui_search_results">Search results</h1>
-          <p class="muted" data-i18n="ui_showing_matching_settings_from_jarvis_dynami">Showing matching settings from Jarvis, Dynamic Island, and Info &amp; Log.</p>
+          <h1 data-i18n="ui_search_results">Search Results</h1>
+          <p data-i18n="ui_search_results_sub">Showing settings matching your query.</p>
         </div>
-      </div>
-      <div class="search-banner" id="search_banner" hidden>
-        <span id="search_summary"></span>
-        <button class="btn" id="search_clear" type="button" data-i18n="ui_clear_search">Clear search</button>
       </div>
 
-      <!-- Utama (tanpa kategori) -->
-      <section class="panel" data-panel="overview" data-cat="" data-label="Overview" data-i18n-label="ui_overview">
+      <div class="search-banner" id="search_banner" hidden>
+        <span id="search_summary"></span>
+        <button type="button" class="btn sm" id="search_clear" data-i18n="ui_reset_search">Clear search</button>
+      </div>
+
+      <!-- 1. OVERVIEW -->
+      <section class="panel" data-panel="overview" data-cat="Overview" data-i18n-cat="ui_overview">
         <div class="p-head">
-          <div><h1 data-i18n="ui_overview">Overview</h1></div>
-          <button type="button" class="btn sm" id="btn_try_voice" data-i18n="ui_test_talk">Test talk</button>
+          <div>
+            <h1 data-i18n="ui_overview">Overview</h1>
+            <p data-i18n="ui_ov_sub">Control GogoJarvis's two main features and check their status at a glance.</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn sm" id="open_welcome_ov" data-i18n="ui_gogo_welcome">Gogo Welcome</button>
+            <button type="button" class="btn sm primary" id="btn_try_voice" data-i18n="ui_try_talking">Try Talking</button>
+          </div>
         </div>
-        <div class="ov-hero">
-          <img src="../shared/logo.svg" width="62" height="62" alt="" aria-hidden="true">
-          <h2 data-i18n="ui_gogojarvis">GogoJarvis</h2>
-          <p data-i18n="ui_ov_hero_sub">Two main parts. Turn them on or off anytime.</p>
-        </div>
-        <section class="group-sec" data-group-title="Feature controls" data-i18n-group="ui_feature_controls">
-          <h2 class="group-title" data-i18n="ui_feature_controls">Feature controls</h2>
-          <div class="group">
-            <div class="ov-row-head row">
-              <div class="feat-icon cobalt" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></div>
-              <div class="lbl"><b data-i18n="ui_jarvis_pillar_t">Jarvis Voice Assistant</b><span id="ov_jarvis_desc" data-i18n="ui_turns_on_the_wake_word_talk_shortcut_quick_d">Turns on the wake word, talk shortcut, quick dictation, and AI answers. When off, the microphone stops completely.</span></div>
-              <button class="switch" role="switch" id="jarvis_enabled" aria-checked="true" aria-label="Turn on Jarvis" data-i18n-aria="ui_turn_on_jarvis"></button>
-            </div>
-            <div class="row ov-indent" data-parent="jarvis_enabled">
-              <div class="lbl"><b data-i18n="ui_jarvis_microphone_on">Jarvis microphone on</b><span data-i18n="ui_listens_for_the_wake_word_in_the_background">Listens for the wake word in the background. Synced with the tray menu and the Dynamic Island Hub.</span></div>
-              <button class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Jarvis microphone on" data-i18n-aria="ui_jarvis_microphone_on"></button>
-            </div>
-            <div class="row ov-indent" id="ov_model_row" hidden>
-              <div class="lbl">
-                <b data-i18n="mdl_t">Wake word &amp; voice detection (~5 MB)</b>
-                <span id="mdl_desc"></span>
-                <div class="progress" id="mdl_prog" hidden><i id="mdl_bar"></i></div>
-              </div>
-              <div class="btn-row">
-                <button type="button" class="btn sm" id="mdl_cancel" hidden data-i18n="dl_cancel">Cancel</button>
-                <button type="button" class="btn sm primary" id="mdl_retry" hidden data-i18n="dl_retry">Retry</button>
-              </div>
-            </div>
-            <div class="row ov-indent" data-parent="jarvis_enabled">
-              <div class="lbl">
-                <b data-i18n="ui_ov_try_t">Try saying</b>
-                <div class="try-chips">
-                  <button type="button" class="try-chip" data-try-chip data-i18n="ui_try_chip_1">“What time is it?”</button>
-                  <button type="button" class="try-chip" data-try-chip data-i18n="ui_try_chip_2">“Timer 5 minutes”</button>
-                  <button type="button" class="try-chip" data-try-chip data-i18n="ui_try_chip_3">“Open Chrome”</button>
-                </div>
-              </div>
-            </div>
-            <div class="row ov-indent" id="ov_stt_warn" hidden>
-              <div class="lbl"><span class="ov-warn-txt" data-i18n="ui_ov_stt_need">Speech recognition is not set up yet. Add Groq/Gemini key or an offline model.</span></div>
-              <button type="button" class="btn sm primary" data-jump="input" data-i18n="ui_ov_configure">Configure</button>
-            </div>
-            <div class="row ov-indent">
-              <div class="lbl"><b data-i18n="ui_ov_mic_row">Mic and dictation</b></div>
-              <button type="button" class="btn sm" data-jump="input" data-i18n="ui_ov_configure">Configure</button>
+
+        <div class="notice warn" id="ov_stt_alert" hidden>
+          <div class="notice-body">
+            <span class="dot" aria-hidden="true"></span>
+            <div>
+              <b data-i18n="ui_ov_stt_alert_t">Jarvis is on, but speech recognition is not configured yet</b>
+              <span data-i18n="ui_ov_stt_alert_d">Add a Groq/Gemini API key (0 MB) or download an offline model so Jarvis can understand speech.</span>
             </div>
           </div>
+          <button type="button" class="btn sm primary" data-jump="input" data-sub="stt" data-i18n="ui_ov_fix_btn">Set Up Now</button>
+        </div>
+
+        <div class="notice info" id="ov_upd_alert" hidden>
+          <div class="notice-body">
+            <span class="dot" aria-hidden="true"></span>
+            <div>
+              <b id="ov_upd_t" data-i18n="ui_upd_ready_t_default">Update ready to install</b>
+              <span id="ov_upd_d" data-i18n="ui_upd_ready_d">Get the latest improvements and fixes in this release. Click Install to update now.</span>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn sm primary" id="ov_upd_install" data-i18n="ui_install_update">Install Update</button>
+          </div>
+        </div>
+
+        <div class="pillar-grid">
+          <article class="pillar" data-label="Dynamic Island" data-i18n-label="ui_dynamic_island">
+            <div class="pillar-top">
+              <div>
+                <h2 data-i18n="ui_dynamic_island">Dynamic Island</h2>
+                <p data-i18n="ui_ov_di_d">Clock, music, notifications, HUD, and Drop Shelf at the top edge of your screen.</p>
+              </div>
+              <button type="button" class="switch" role="switch" id="island_enabled" aria-checked="false" aria-label="Enable Dynamic Island" data-i18n-aria="ui_dynamic_island_2"></button>
+            </div>
+            <div class="pillar-foot">
+              <div class="seg" id="ov_island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape">
+                <button type="button" data-value="notch" data-i18n="ui_notch">Notch</button>
+                <button type="button" data-value="capsule" data-i18n="ui_capsule">Capsule</button>
+              </div>
+              <button type="button" class="btn sm" data-jump="island" data-i18n="ui_ov_cfg">Configure</button>
+            </div>
+          </article>
+
+          <article class="pillar" data-label="Jarvis Voice Assistant" data-i18n-label="ui_jarvis_voice">
+            <div class="pillar-top">
+              <div>
+                <h2 data-i18n="ui_jarvis_voice">Jarvis Voice Assistant</h2>
+                <p id="ov_jarvis_desc" data-i18n="ui_ov_jv_off_d">Off by default. Saves CPU and leaves your microphone untouched.</p>
+              </div>
+              <button type="button" class="switch" role="switch" id="jarvis_enabled" aria-checked="false" aria-label="Enable Jarvis voice assistant" data-i18n-aria="ui_jarvis_voice"></button>
+            </div>
+            <div class="pillar-sub-box" id="ov_model_row" hidden>
+              <span class="muted small" id="mdl_desc"></span>
+              <div class="progress" id="mdl_prog" hidden><i id="mdl_bar"></i></div>
+              <div class="actions">
+                <button type="button" class="btn sm" id="mdl_cancel" hidden data-i18n="ui_cancel">Cancel</button>
+                <button type="button" class="btn sm primary" id="mdl_retry" hidden data-i18n="ui_download">Download</button>
+              </div>
+            </div>
+            <div class="pillar-foot">
+              <div class="pillar-mic" id="ov_mic_row">
+                <button type="button" class="switch" role="switch" id="jarvis_mic_active" aria-checked="false" aria-label="Jarvis Microphone" data-i18n-aria="ui_jarvis_mic_row"></button>
+                <span data-i18n="ui_jarvis_mic_row">Jarvis Microphone</span>
+              </div>
+              <button type="button" class="btn sm" data-jump="input" data-i18n="ui_ov_cfg">Configure</button>
+            </div>
+          </article>
+        </div>
+
+        <section class="group-sec" data-group-title="Quick Preferences" data-i18n-group="ui_ov_quick">
+          <h2 class="group-title" data-i18n="ui_ov_quick">Quick Preferences</h2>
           <div class="group">
-            <div class="ov-row-head row">
-              <div class="feat-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="9.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.3" fill="currentColor" stroke="none"/></svg></div>
-              <div class="lbl"><b data-i18n="ui_dynamic_island">Dynamic Island</b><span data-i18n="ui_shows_the_native_dynamic_island_at_the_top_e">Shows the native Dynamic Island at the top edge of the screen (clock, battery, music, notifications, HUD, and Drop Shelf).</span></div>
-              <button class="switch" role="switch" id="island_enabled" aria-checked="true" aria-label="Turn on Dynamic Island" data-i18n-aria="ui_turn_on_dynamic_island"></button>
+            <div class="row" data-label="Language" data-i18n-label="ui_interface_language">
+              <div class="lbl"><b data-i18n="ui_interface_language">Language</b><span data-i18n="ui_lang_short_d">Changes menu language and default voice language.</span></div>
+              <div class="seg" id="ov_lang_seg" role="group" aria-label="Interface language" data-i18n-aria="ui_interface_language_aria">
+                <button type="button" data-value="id">Bahasa Indonesia</button>
+                <button type="button" data-value="en">English</button>
+              </div>
             </div>
-            <div class="row ov-indent" data-parent="island_enabled">
-              <div class="lbl"><b data-i18n="ui_ov_shape_t">Shape</b><span data-i18n="ui_ov_shape_d">Notch flush with top edge, Capsule floating pill.</span></div>
-              <div class="seg" id="ov_island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape"><button data-value="notch" data-i18n="ui_notch">Notch</button><button data-value="capsule" data-i18n="ui_capsule">Capsule</button></div>
-            </div>
-            <div class="row ov-indent">
-              <div class="lbl"><b data-i18n="ui_ov_isl_row">Look and features</b></div>
-              <button type="button" class="btn sm" data-jump="island_style_widgets" data-i18n="ui_ov_configure">Configure</button>
+            <div class="row" data-label="Theme" data-i18n-label="ui_theme">
+              <div class="lbl"><b data-i18n="ui_theme">Theme</b><span data-i18n="ui_theme_short_d">Follow Windows automatically switches light and dark.</span></div>
+              <div class="seg" id="ov_theme_seg" role="group" aria-label="Theme" data-i18n-aria="ui_theme_aria">
+                <button type="button" data-value="system" data-i18n="ui_theme_system">Follow Windows</button>
+                <button type="button" data-value="light" data-i18n="ui_theme_light">Light</button>
+                <button type="button" data-value="dark" data-i18n="ui_theme_dark">Dark</button>
+              </div>
             </div>
           </div>
         </section>
       </section>
 
-      <!-- Jarvis > General -->
-      <section class="panel" data-panel="general" data-cat="Jarvis" data-label="General" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_general">
+      <!-- 2. APP & GENERAL -->
+      <section class="panel" data-panel="general" data-cat="App &amp; General" data-i18n-cat="ui_general" hidden>
         <div class="p-head">
-          <div><h1 data-i18n="ui_general">General</h1><p class="muted" data-i18n="ui_windows_startup_app_updates_talk_shortcut_an">Windows startup, app updates, talk shortcut, and the daily briefing. Close Settings to go back to the tray.</p></div>
-          <button class="btn primary" id="try" data-i18n="ui_try_talking">Try talking</button>
+          <div>
+            <h1 data-i18n="ui_general">App &amp; General</h1>
+            <p data-i18n="ui_gen_sub">Window appearance, voice shortcut, Windows startup, and updates.</p>
+          </div>
         </div>
+
         <div class="setup" id="setup" hidden>
-          <div class="lbl"><b id="setup_title">Set up GogoJarvis</b><span id="setup_note"></span>
-            <div class="progress" id="setup_progress" hidden><i id="setup_bar"></i></div></div>
-          <button class="btn primary" id="setup_start">Download all</button>
+          <div class="lbl">
+            <b id="setup_title" data-i18n="ui_set_up_gogojarvis">Set up GogoJarvis</b>
+            <span id="setup_note"></span>
+            <div class="progress" id="setup_progress" hidden><i id="setup_bar"></i></div>
+          </div>
+          <button type="button" class="btn primary" id="setup_start" data-i18n="ui_download_all">Download all</button>
         </div>
-        <section class="group-sec" data-group-title="Language &amp; appearance" data-i18n-group="ui_language_appearance">
-          <h2 class="group-title" data-i18n="ui_language_appearance">Language &amp; appearance</h2>
+
+        <section class="group-sec" data-group-title="Appearance &amp; Shortcut" data-i18n-group="ui_gen_appearance">
+          <h2 class="group-title" data-i18n="ui_gen_appearance">Appearance &amp; Shortcut</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_interface_language">Language</b><span data-i18n="ui_interface_language_note">Changes the whole app at once, and also sets the speech, voice, and AI language. “Auto-detect” in Mic &amp; Dictation stays as you chose it.</span></div>
-              <div class="seg" id="ui_language" role="group" aria-label="Interface language" data-i18n-aria="ui_interface_language_aria"><button data-value="en">English</button><button data-value="id">Bahasa Indonesia</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_theme">Theme</b><span data-i18n="ui_theme_note">Follow Windows switches between light and dark on its own.</span></div>
-              <div class="seg" id="theme" role="group" aria-label="Theme" data-i18n-aria="ui_theme_aria"><button data-value="system" data-i18n="ui_theme_system">Follow Windows</button><button data-value="light" data-i18n="ui_theme_light">Light</button><button data-value="dark" data-i18n="ui_theme_dark">Dark</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_reduce_motion">Reduce motion</b><span data-i18n="ui_reduce_motion_note">Disables spring and transition animations in Dynamic Island and Settings.</span></div>
-              <button class="switch" role="switch" id="reduce_motion" aria-checked="false" aria-label="Reduce motion" data-i18n-aria="ui_reduce_motion"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_gogo_welcome">Gogo Welcome</b><span data-i18n="ui_gogo_welcome_note">Show the first-run setup window again.</span></div>
-              <button class="btn" id="open_welcome" data-i18n="ui_show_again">Show again</button></div>
+            <div class="row" data-label="Interface language Bahasa" data-i18n-label="ui_interface_language">
+              <div class="lbl"><b data-i18n="ui_interface_language">Language</b><span data-i18n="ui_lang_short_d">Changes menu language and default voice language.</span></div>
+              <div class="seg" id="ui_language" role="group" aria-label="Interface language" data-i18n-aria="ui_interface_language_aria">
+                <button type="button" data-value="id">Bahasa Indonesia</button>
+                <button type="button" data-value="en">English</button>
+              </div>
+            </div>
+            <div class="row" data-label="Theme Light Dark Windows" data-i18n-label="ui_theme">
+              <div class="lbl"><b data-i18n="ui_theme">Theme</b><span data-i18n="ui_theme_short_d">Follow Windows automatically switches light and dark.</span></div>
+              <div class="seg" id="theme" role="group" aria-label="Theme" data-i18n-aria="ui_theme_aria">
+                <button type="button" data-value="system" data-i18n="ui_theme_system">Follow Windows</button>
+                <button type="button" data-value="light" data-i18n="ui_theme_light">Light</button>
+                <button type="button" data-value="dark" data-i18n="ui_theme_dark">Dark</button>
+              </div>
+            </div>
+            <div class="row" data-label="Reduce motion animations" data-i18n-label="ui_reduce_motion">
+              <div class="lbl"><b data-i18n="ui_reduce_motion">Reduce motion</b><span data-i18n="ui_motion_short_d">Turns off spring animations in Dynamic Island and settings.</span></div>
+              <button type="button" class="switch" role="switch" id="reduce_motion" aria-checked="false" aria-label="Reduce motion" data-i18n-aria="ui_reduce_motion"></button>
+            </div>
+            <div class="row" data-label="Talk hotkey shortcut" data-i18n-label="ui_talk_hotkey">
+              <div class="lbl"><label for="hotkey" data-i18n="ui_talk_hotkey">Talk shortcut</label><span data-i18n="ui_hotkey_short_d">Press this shortcut anytime to send a voice command.</span></div>
+              <input class="input mono" id="hotkey" placeholder="Ctrl+Space" data-i18n-placeholder="ui_ctrl_space">
+            </div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="App &amp; Update" data-i18n-group="ui_app_update">
-          <h2 class="group-title" data-i18n="ui_app_update">App &amp; Update</h2>
+        <section class="group-sec" data-group-title="Startup, Updates &amp; Logs" data-i18n-group="ui_gen_system">
+          <h2 class="group-title" data-i18n="ui_gen_system">Startup, Updates &amp; Logs</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_run_when_windows_starts">Run when Windows starts</b><span data-i18n="ui_gogojarvis_goes_straight_to_the_system_tray">GogoJarvis goes straight to the system tray without opening a window.</span></div><button class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Run when Windows starts" data-i18n-aria="ui_run_when_windows_starts"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_update_automatically">Update automatically</b><span data-i18n="ui_new_versions_are_downloaded_from_github_and">New versions are downloaded from GitHub and installed on their own while GogoJarvis is idle.</span></div><button class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Update automatically" data-i18n-aria="ui_update_automatically"></button></div>
-            <div class="row"><div class="lbl"><b id="update_title">Updates</b><span id="update_note">Not checked yet.</span></div><button class="btn" id="update_btn" data-i18n="ui_check_for_updates">Check for updates</button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_logs_and_crash_reports">Logs and crash reports</b><span data-i18n="ui_if_gogojarvis_closes_on_its_own_send_the_cra">If GogoJarvis closes on its own, send the crash.log and jarvis.log files from this folder.</span></div><div class="btn-row"><button class="btn" id="open_logs" data-i18n="ui_open_log_folder">Open log folder</button><button class="btn" id="report_issue" data-i18n="ui_report_issue">Report an issue</button></div></div>
+            <div class="row" data-label="Start with Windows tray" data-i18n-label="ui_start_with_windows">
+              <div class="lbl"><b data-i18n="ui_start_with_windows">Start with Windows</b><span data-i18n="ui_startup_short_d">Starts quietly in the system tray when Windows boots.</span></div>
+              <button type="button" class="switch" role="switch" id="launch_at_startup" aria-checked="false" aria-label="Start with Windows" data-i18n-aria="ui_start_with_windows"></button>
+            </div>
+            <div class="row" data-label="Automatic updates auto update" data-i18n-label="ui_automatic_updates">
+              <div class="lbl"><b data-i18n="ui_automatic_updates">Automatic updates</b><span data-i18n="ui_autoupd_short_d">Off by default so the app never restarts unexpectedly while in use.</span></div>
+              <button type="button" class="switch" role="switch" id="auto_update" aria-checked="false" aria-label="Automatic updates" data-i18n-aria="ui_automatic_updates"></button>
+            </div>
+            <div class="row" data-label="Check for updates app version" data-i18n-label="ui_app_version">
+              <div class="lbl"><b id="update_title" data-i18n="ui_app_version">App version</b><span id="update_note" data-i18n="ui_checking_for_updates">Checking...</span></div>
+              <button type="button" class="btn sm" id="update_btn" data-i18n="ui_check_now">Check now</button>
+            </div>
+            <div class="row" data-label="Logs welcome issue diagnostics" data-i18n-label="ui_diag_row">
+              <div class="lbl"><b data-i18n="ui_diag_row">Logs &amp; Welcome Guide</b><span data-i18n="ui_diag_row_d">Open error logs, report a bug, or reopen the setup guide.</span></div>
+              <div class="actions">
+                <button type="button" class="btn sm" id="open_logs" data-i18n="ui_open_logs_folder">Log Folder</button>
+                <button type="button" class="btn sm" id="report_issue" data-i18n="ui_report_a_problem">Report Bug</button>
+                <button type="button" class="btn sm" id="open_welcome" data-i18n="ui_open_welcome">Open Welcome</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- 3. MIC, DICTATION & STT (3 focused sub-tabs) -->
+      <section class="panel" data-panel="input" data-cat="Mic, Dictation &amp; STT" data-i18n-cat="ui_nav_input" hidden>
+        <div class="p-head">
+          <div>
+            <h1 data-i18n="ui_nav_input">Mic, Dictation &amp; STT</h1>
+            <p data-i18n="ui_in_sub">Configure how Jarvis hears speech, microphone input, and hold-to-dictate.</p>
+          </div>
+        </div>
+
+        <div class="status-line" id="ear_status">
+          <span class="dot" aria-hidden="true"></span>
+          <div>
+            <span id="ear_message" data-i18n="ui_checking">Checking...</span>
+            <span class="muted small" id="ear_mic_privacy" hidden data-i18n="ui_mic_privacy_note">Audio stays local when using an offline model.</span>
+          </div>
+          <button type="button" class="btn sm" id="try" data-i18n="ui_test_the_microphone">Test mic</button>
+        </div>
+        <p class="heard muted" id="heard" hidden></p>
+
+        <div class="sub-tabs" id="in_subtabs" role="tablist" aria-label="Input settings sections" data-i18n-aria="ui_in_subtabs_aria">
+          <button type="button" class="sub-tab" role="tab" data-sub="stt" aria-selected="true" data-i18n="ui_sub_stt">Speech Recognition (STT)</button>
+          <button type="button" class="sub-tab" role="tab" data-sub="mic" aria-selected="false" data-i18n="ui_sub_mic">Microphone &amp; Wake Word</button>
+          <button type="button" class="sub-tab" role="tab" data-sub="dictate" aria-selected="false" data-i18n="ui_sub_dictate">Dictation &amp; Glossary</button>
+        </div>
+
+        <!-- 3A. STT -->
+        <div class="sub-pane" data-subpane="stt">
+          <section class="group-sec" data-group-title="Speech Recognition" data-i18n-group="ui_speech_recognition">
+            <div class="group">
+              <div class="row" data-label="Speech recognition STT engine" data-i18n-label="ui_speech_recognition">
+                <div class="lbl"><b data-i18n="ui_speech_recognition">Speech engine</b><span id="stt_note" data-i18n="ui_stt_auto_d">Automatically tries Groq, then Gemini, then an offline model if installed.</span></div>
+                <div class="seg" id="stt" role="group" aria-label="Speech recognition" data-i18n-aria="ui_speech_recognition">
+                  <button type="button" data-value="auto" data-i18n="ui_automatic">Automatic</button>
+                  <button type="button" data-value="groq" data-i18n="ui_groq">Groq</button>
+                  <button type="button" data-value="gemini" data-i18n="ui_gemini">Gemini</button>
+                  <button type="button" data-value="local" data-i18n="ui_local">Offline</button>
+                </div>
+              </div>
+
+              <div class="row stack" id="stt_cloud_row" data-label="Cloud API Key Groq Gemini" data-i18n-label="ui_stt_cloud_box_t">
+                <div class="stt-head-row">
+                  <div class="lbl">
+                    <b data-i18n="ui_stt_cloud_box_t">Cloud API Key (0 MB)</b>
+                    <span data-i18n="ui_stt_cloud_box_d">Fast and light on CPU. Save either or both keys.</span>
+                  </div>
+                  <div class="seg" id="stt_cloud_provider" role="group" aria-label="Cloud speech recognition provider" data-i18n-aria="ui_stt_cloud_box_t">
+                    <button type="button" data-value="groq" data-i18n="ui_groq">Groq</button>
+                    <button type="button" data-value="gemini" data-i18n="ui_gemini">Gemini</button>
+                  </div>
+                </div>
+                <div class="stt-key-bar">
+                  <label for="stt_api_key" class="sr-only" data-i18n="ui_paste_your_api_key">API key</label>
+                  <input type="password" class="input mono stt-key-input" id="stt_api_key" placeholder="Paste API key" data-i18n-placeholder="ui_paste_your_api_key" autocomplete="off" spellcheck="false">
+                  <button type="button" class="btn sm primary" id="stt_api_save" disabled data-i18n="ui_save">Save</button>
+                </div>
+                <span class="stt-subnote" id="stt_api_note"></span>
+              </div>
+
+              <div class="row stack" id="stt_local_row" data-label="Offline models Whisper Indonesian Turbo" data-i18n-label="ui_stt_local_box_t">
+                <div class="lbl">
+                  <b data-i18n="ui_stt_local_box_t">Offline Models</b>
+                  <span data-i18n="ui_stt_local_box_d">Runs locally without internet. Choose one if needed.</span>
+                </div>
+                <div class="stt-models" id="stt_model_cards">
+                  <div class="stt-model-card" data-model="id">
+                    <button type="button" class="stt-model-pick" data-pick="id" aria-pressed="false">
+                      <span class="stt-model-radio" aria-hidden="true"></span>
+                      <span class="stt-model-info">
+                        <b data-i18n="ui_model_id_t">Indonesian (~264 MB)</b>
+                        <span data-i18n="ui_model_id_d">Accurate for daily Indonesian speech.</span>
+                      </span>
+                    </button>
+                    <div class="progress" id="loc_id_prog" hidden><i id="loc_id_bar"></i></div>
+                    <div class="stt-model-act">
+                      <span class="stt-badge" id="loc_id_badge" hidden data-i18n="ui_installed">Installed</span>
+                      <button type="button" class="btn sm" data-model-btn="id" id="loc_id_btn" data-i18n="ui_download">Download</button>
+                    </div>
+                    <span class="stt-model-note" id="loc_id_note" hidden></span>
+                  </div>
+
+                  <div class="stt-model-card" data-model="turbo">
+                    <button type="button" class="stt-model-pick" data-pick="turbo" aria-pressed="false">
+                      <span class="stt-model-radio" aria-hidden="true"></span>
+                      <span class="stt-model-info">
+                        <b data-i18n="ui_model_turbo_t">Multilingual Turbo (~574 MB)</b>
+                        <span data-i18n="ui_model_turbo_d">Best for mixed English and Indonesian speech.</span>
+                      </span>
+                    </button>
+                    <div class="progress" id="loc_turbo_prog" hidden><i id="loc_turbo_bar"></i></div>
+                    <div class="stt-model-act">
+                      <span class="stt-badge" id="loc_turbo_badge" hidden data-i18n="ui_installed">Installed</span>
+                      <button type="button" class="btn sm" data-model-btn="turbo" id="loc_turbo_btn" data-i18n="ui_download">Download</button>
+                    </div>
+                    <span class="stt-model-note" id="loc_turbo_note" hidden></span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row" data-permanent-hidden="true" hidden>
+                <div class="lbl"><b data-i18n="ui_acceleration">Acceleration</b><span id="accel_note"></span></div>
+                <div class="seg" id="acceleration" role="group" aria-label="Acceleration" data-i18n-aria="ui_acceleration">
+                  <button type="button" data-value="auto" data-i18n="ui_automatic">Automatic</button>
+                  <button type="button" data-value="cpu" data-i18n="ui_cpu">CPU</button>
+                  <button type="button" data-value="gpu" data-i18n="ui_gpu">GPU</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 3B. MIC & WAKE WORD -->
+        <div class="sub-pane" data-subpane="mic" hidden>
+          <section class="group-sec" data-group-title="Microphone" data-i18n-group="ui_microphone">
+            <h2 class="group-title" data-i18n="ui_microphone">Microphone</h2>
+            <div class="group">
+              <div class="row" data-label="Microphone device input" data-i18n-label="ui_microphone">
+                <div class="lbl"><label for="mic_device" data-i18n="ui_microphone">Microphone</label><span id="mic_name" data-i18n="ui_mic_default_d">Choose your active voice input device.</span></div>
+                <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                <select class="select" id="mic_device"></select>
+              </div>
+              <div class="row" data-label="Detection sensitivity" data-i18n-label="ui_detection_sensitivity">
+                <div class="lbl"><label for="sensitivity" data-i18n="ui_detection_sensitivity">Detection sensitivity</label><span data-i18n="ui_sens_short_d">Higher values pick up quieter speech.</span></div>
+                <div class="range"><input type="range" id="sensitivity" min="1" max="10" step="1"><output id="sensitivity_out">5</output></div>
+              </div>
+              <div class="row" data-label="Voice barge-in interrupt" data-i18n-label="ui_interrupt_with_your_voice">
+                <div class="lbl"><b data-i18n="ui_interrupt_with_your_voice">Interrupt with voice (Barge-in)</b><span data-i18n="ui_barge_short_d">Say the wake word while Jarvis is speaking to interrupt immediately.</span></div>
+                <button type="button" class="switch" role="switch" id="voice_barge_in" aria-checked="true" aria-label="Interrupt with your voice" data-i18n-aria="ui_interrupt_with_your_voice"></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="group-sec" data-group-title="Wake Word &amp; Command Language" data-i18n-group="ui_mic_wake_grp">
+            <h2 class="group-title" data-i18n="ui_mic_wake_grp">Wake Word &amp; Language</h2>
+            <div class="group">
+              <div class="row" data-label="Wake phrase Hey Jarvis" data-i18n-label="ui_wake_phrase">
+                <div class="lbl"><b data-i18n="ui_wake_phrase">Wake word</b><span data-i18n="ui_wake_short_d">Call Jarvis hands-free without pressing a shortcut.</span></div>
+                <div class="chips" id="prefix">
+                  <button type="button" data-value="Hey Jarvis" data-i18n="ui_hey_jarvis_recommended">Hey Jarvis (recommended)</button>
+                  <button type="button" data-value="Hey Luna" data-i18n="ui_hey_luna">Hey Luna</button>
+                  <button type="button" data-value="Alexa" data-i18n="ui_alexa">Alexa</button>
+                </div>
+              </div>
+              <div class="row" data-label="Wake word model download" data-i18n-label="ui_wake_word_detection">
+                <div class="lbl"><b id="wake_title" data-i18n="ui_wake_word_detection">Wake word model</b><span id="wake_note"></span></div>
+                <button type="button" class="btn sm" id="wake_download" data-i18n="ui_download">Download</button>
+              </div>
+              <div class="row child-row" id="wake_v2_row" hidden data-label="Wake word engine v2" data-i18n-label="ui_wake_engine_version">
+                <div class="lbl"><b data-i18n="ui_wake_engine_version">Wake engine</b><span id="wake_v2_note"></span></div>
+                <div class="chips" id="wake_engine">
+                  <button type="button" data-value="std" data-i18n="ui_standard">Standard</button>
+                  <button type="button" data-value="v2" data-i18n="ui_v2_beta">v2 (BETA)</button>
+                </div>
+              </div>
+              <div class="row" data-label="Spoken language command" data-i18n-label="ui_speech_language">
+                <div class="lbl"><label for="language" data-i18n="ui_speech_language">Command language</label><span data-i18n="ui_spoken_lang_short_d">Language you speak when talking to Jarvis.</span></div>
+                <select class="select" id="language">
+                  <option value="id" data-i18n="ui_bahasa_indonesia">Bahasa Indonesia</option>
+                  <option value="en" data-i18n="ui_english">English</option>
+                  <option value="auto" data-i18n="ui_auto_detect">Auto-detect</option>
+                </select>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 3C. DICTATION & GLOSSARY -->
+        <div class="sub-pane" data-subpane="dictate" hidden>
+          <section class="group-sec" data-group-title="Dictation &amp; Glossary" data-i18n-group="ui_sub_dictate">
+            <div class="group">
+              <div class="row" data-label="Hold key to dictate" data-i18n-label="ui_hold_to_dictate">
+                <div class="lbl"><b data-i18n="ui_hold_to_dictate">Quick dictation (hold key)</b><span data-i18n="ui_dict_short_d">Hold the key while speaking to type text into any active app.</span></div>
+                <button type="button" class="switch" role="switch" id="dictation_enabled" aria-checked="false" aria-label="Hold a key to dictate" data-i18n-aria="ui_hold_a_key_to_dictate"></button>
+              </div>
+              <div class="row child-row" id="dictation_hotkey_row" data-parent="dictation_enabled" data-label="Hold key" data-i18n-label="ui_hold_key">
+                <div class="lbl"><label for="dictation_hotkey" data-i18n="ui_hold_key">Dictation key</label><span data-i18n="ui_dict_key_short_d">Release the key when you finish speaking.</span></div>
+                <select class="select" id="dictation_hotkey">
+                  <option value="RightCtrl" data-i18n="ui_right_ctrl">Right Ctrl</option>
+                  <option value="Ctrl+Win" data-i18n="ui_ctrl_win">Ctrl + Win</option>
+                  <option value="RightAlt" data-i18n="ui_right_alt">Right Alt</option>
+                  <option value="Pause" data-i18n="ui_pause_key">Pause</option>
+                  <option value="F8" data-i18n="ui_f8">F8</option>
+                </select>
+              </div>
+              <div class="row child-row" id="dictation_cleanup_row" data-parent="dictation_enabled" data-label="Clean up dictation punctuation AI" data-i18n-label="ui_clean_up_dictation_with_ai">
+                <div class="lbl"><b data-i18n="ui_clean_up_dictation_with_ai">Polish punctuation with AI</b><span data-i18n="ui_dict_clean_short_d">Automatically fixes capitalization, commas, and spacing.</span></div>
+                <button type="button" class="switch" role="switch" id="dictation_cleanup" aria-checked="false" aria-label="Clean up dictation with AI" data-i18n-aria="ui_clean_up_dictation_with_ai"></button>
+              </div>
+              <details class="builtin-accordion row" data-label="Dictation glossary names contacts" data-i18n-label="ui_stt_glossary">
+                <summary>
+                  <b data-i18n="ui_dict_glossary_fold">Glossary &amp; contact names (optional)</b>
+                  <svg class="accordion-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </summary>
+                <div class="accordion-body">
+                  <div class="lbl" style="margin-bottom:8px;">
+                    <label for="stt_glossary" class="sr-only" data-i18n="ui_stt_glossary">Glossary</label>
+                    <span data-i18n="ui_stt_glossary_d">Names or technical terms so speech recognition spells them accurately (max 500 chars).</span>
+                  </div>
+                  <textarea class="input" id="stt_glossary" rows="2" maxlength="500" spellcheck="false" placeholder="Examples: GogoJarvis, TypeScript, Budi" data-i18n-placeholder="ui_stt_glossary_placeholder"></textarea>
+                  <div class="row" style="padding:10px 0 0;border-top:0;">
+                    <div class="lbl"><b data-i18n="ui_stt_glossary_contacts">Include WhatsApp contacts</b><span data-i18n="ui_stt_glossary_contacts_d">Improves name accuracy when dictating messages.</span></div>
+                    <button type="button" class="switch" role="switch" id="stt_glossary_contacts" aria-checked="false" aria-label="Include WhatsApp contact names in dictation glossary" data-i18n-aria="ui_stt_glossary_contacts"></button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 4. VOICE & PERSONA -->
+      <section class="panel" data-panel="voice" data-cat="Voice &amp; Persona" data-i18n-cat="ui_voice" hidden>
+        <div class="p-head">
+          <div>
+            <h1 data-i18n="ui_voice">Voice &amp; Persona</h1>
+            <p data-i18n="ui_voice_sub">Choose how Jarvis replies: text only, Windows built-in voice, or Piper.</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn sm primary" id="test_voice" data-i18n="ui_test_voice">Test voice</button>
+          </div>
+        </div>
+
+        <div class="calm-banner" id="voice_text_only_banner" hidden>
+          <span data-i18n="ui_replies_are_text_only_switch_voice_to_windows_o">Replies are text only. Choose Windows or Piper below to hear spoken responses.</span>
+        </div>
+
+        <section class="group-sec" data-group-title="Reply Voice" data-i18n-group="ui_voice_grp">
+          <h2 class="group-title" data-i18n="ui_voice_grp">Reply Voice</h2>
+          <div class="group">
+            <div class="row" data-label="Voice mode TTS Windows Piper" data-i18n-label="ui_voice_replies">
+              <div class="lbl"><b data-i18n="ui_voice_replies">Voice replies</b><span id="tts_note"></span></div>
+              <div class="seg" id="tts_mode" role="group" aria-label="Voice replies" data-i18n-aria="ui_voice_replies">
+                <button type="button" data-value="off" data-i18n="ui_tts_off">Text only</button>
+                <button type="button" data-value="windows" data-i18n="ui_windows">Windows (0 MB)</button>
+                <button type="button" data-value="piper" data-i18n="ui_piper">Piper (~85 MB)</button>
+              </div>
+            </div>
+            <div class="row" id="winvoice_row" hidden data-label="Windows voice" data-i18n-label="ui_windows_voice">
+              <div class="lbl"><b data-i18n="ui_windows_voice">Windows voice</b><span id="winvoice_note"></span></div>
+              <button type="button" class="btn sm" id="open_speech" data-i18n="ui_windows_speech_settings">Speech Settings</button>
+            </div>
+            <div class="row" id="voice_choice_row" data-label="Piper voice selection" data-i18n-label="ui_voice_2">
+              <div class="lbl"><label for="voice" data-i18n="ui_voice_2">Voice</label><span data-i18n="ui_the_voice_jarvis_replies_in">The voice Jarvis uses for spoken replies.</span></div>
+              <select class="select" id="voice">
+                <option value="voice-id" data-i18n="ui_indonesian_news_tts">Indonesian (news_tts)</option>
+                <option value="voice-en-gb" data-i18n="ui_english_british_alan">English, British (Alan)</option>
+                <option value="voice-en-us" data-i18n="ui_english_american_lessac">English, American (Lessac)</option>
+              </select>
+            </div>
+            <div class="row" id="voice_dl_row" hidden data-label="Voice file download" data-i18n-label="ui_voice_file">
+              <div class="lbl">
+                <b id="voice_title" data-i18n="ui_voice_file">Voice file</b>
+                <span id="voice_note"></span>
+                <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div>
+              </div>
+              <button type="button" class="btn sm primary" id="voice_download" data-i18n="ui_download">Download</button>
+            </div>
+            <div class="row" id="voice_chime_row" data-label="Wake chime beep sound" data-i18n-label="ui_wake_chime">
+              <div class="lbl"><b data-i18n="ui_wake_chime">Wake chime</b><span data-i18n="ui_chime_short_d">Plays a short tone when the wake word is detected.</span></div>
+              <button type="button" class="switch" role="switch" id="chime_enabled" aria-checked="true" aria-label="Wake chime" data-i18n-aria="ui_wake_chime"></button>
+            </div>
+            <div class="row stack" id="voice_speed_row" data-label="Speaking speed voice volume" data-i18n-label="ui_speaking_speed">
+              <div class="two-col">
+                <div>
+                  <label for="voice_speed" class="range-lbl" data-i18n="ui_speaking_speed">Speaking speed</label>
+                  <div class="range"><input type="range" id="voice_speed" min="0.5" max="2" step="0.05"><output id="voice_speed_out">1.0x</output></div>
+                </div>
+                <div id="voice_vol_row">
+                  <label for="voice_volume" class="range-lbl" data-i18n="ui_voice_volume">Voice volume</label>
+                  <div class="range"><input type="range" id="voice_volume" min="0.2" max="1" step="0.05"><output id="voice_volume_out">100%</output></div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Shortcut" data-i18n-group="ui_shortcut">
-          <h2 class="group-title" data-i18n="ui_shortcut">Shortcut</h2>
+        <section class="group-sec" data-group-title="Persona per wake word" data-i18n-group="ui_persona">
+          <h2 class="group-title" data-i18n="ui_persona">Persona per wake word</h2>
           <div class="group">
-            <div class="row"><div class="lbl"><label for="hotkey" data-i18n="ui_talk_shortcut">Talk shortcut</label><span data-i18n="ui_examples_ctrl_space_alt_j_saved_automaticall">Examples: Ctrl+Space, Alt+J. Saved automatically when you finish typing.</span></div><input class="input mono" id="hotkey" spellcheck="false"></div>
+            <div class="row" data-label="Persona per wake word" data-i18n-label="ui_persona_per_wake_word">
+              <div class="lbl"><b data-i18n="ui_persona_per_wake_word">Persona per wake word</b><span data-i18n="ui_persona_short_d">Give Hey Jarvis, Hey Luna, and Alexa distinct voices and styles.</span></div>
+              <div class="actions">
+                <button type="button" class="btn sm" id="persona_reset" data-i18n="ui_reset">Reset</button>
+                <button type="button" class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word" data-i18n-aria="ui_persona_per_wake_word"></button>
+              </div>
+            </div>
+            <div id="persona_list" data-parent="persona_enabled"></div>
+            <p class="group-note" id="persona_note" hidden style="padding:0 16px 12px;" data-i18n="ui_to_make_each_wake_word_sound_and_behave_diffe"></p>
+          </div>
+        </section>
+      </section>
+
+      <!-- 5. AI, MEMORY & BRIEFING -->
+      <section class="panel" data-panel="ai" data-cat="AI, Memory &amp; Briefing" data-i18n-cat="ui_nav_ai" hidden>
+        <div class="p-head">
+          <div>
+            <h1 data-i18n="ui_nav_ai">AI, Memory &amp; Briefing</h1>
+            <p data-i18n="ui_ai_sub">Free-form AI chat, local memory facts, Wikipedia fallback, and morning briefing.</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn sm primary" id="ai_test" data-i18n="ui_test_connection">Test connection</button>
+          </div>
+        </div>
+
+        <div class="calm-banner" id="ai_none_banner" hidden>
+          <span data-i18n="ui_open_ended_ai_chat_is_off_built_in_commands_ap">Free-form AI chat is off. Built-in commands, reminders, and Wikipedia fallback still work.</span>
+        </div>
+
+        <section class="group-sec" data-group-title="AI Chat &amp; Memory" data-i18n-group="ui_ai_grp">
+          <h2 class="group-title" data-i18n="ui_ai_grp">AI Chat &amp; Memory</h2>
+          <div class="group">
+            <div class="row" data-label="AI provider Gemini Groq" data-i18n-label="ui_ai_provider_2">
+              <div class="lbl"><b data-i18n="ui_ai_provider_2">AI provider</b><span data-i18n="ui_ai_prov_short_d">Built-in commands and Wikipedia stay active even without AI.</span></div>
+              <div class="seg" id="ai_provider" role="group" aria-label="AI provider" data-i18n-aria="ui_ai_provider_2">
+                <button type="button" data-value="none" data-i18n="ui_not_used">Not used</button>
+                <button type="button" data-value="gemini" data-i18n="ui_gemini">Gemini</button>
+                <button type="button" data-value="groq" data-i18n="ui_groq">Groq</button>
+              </div>
+            </div>
+            <div id="ai_details">
+              <div class="row" id="ai_key_row" data-label="AI API key" data-i18n-label="ui_api_key">
+                <div class="lbl"><label for="ai_key" id="ai_key_title" data-i18n="ui_api_key">API key</label><span id="ai_key_note"></span></div>
+                <div class="actions">
+                  <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key" data-i18n-placeholder="ui_paste_your_api_key">
+                  <button type="button" class="btn sm primary" id="ai_key_save" disabled data-i18n="ui_save">Save</button>
+                </div>
+              </div>
+              <div class="row" data-label="AI model" data-i18n-label="ui_model">
+                <div class="lbl"><label for="ai_model" data-i18n="ui_model">Model</label><span id="ai_model_note"></span></div>
+                <select class="select" id="ai_model"></select>
+              </div>
+            </div>
+            <div class="row" id="ai_result" hidden><div class="lbl"><span id="ai_result_text"></span></div></div>
+            <div class="row" data-label="Offline Wikipedia fallback" data-i18n-label="ui_wikipedia_fallback">
+              <div class="lbl"><b data-i18n="ui_wikipedia_fallback">Wikipedia fallback</b><span data-i18n="ui_wiki_short_d">Answers general questions from Wikipedia when AI is off or offline.</span></div>
+              <button type="button" class="switch" role="switch" id="offline_fallback" aria-checked="true" aria-label="Wikipedia fallback" data-i18n-aria="ui_wikipedia_fallback"></button>
+            </div>
+            <div class="row" data-label="Personal facts memory" data-i18n-label="ui_remember_personal_facts">
+              <div class="lbl"><b data-i18n="ui_remember_personal_facts">Remember personal facts</b><span id="memory_note" data-i18n="ui_mem_short_d">Stores personal details (like name or city) locally on this PC.</span></div>
+              <div class="actions">
+                <button type="button" class="btn sm" id="memory_clear" data-i18n="ui_forget_all">Clear</button>
+                <button type="button" class="switch" role="switch" id="memory_enabled" aria-checked="true" aria-label="Remember personal facts" data-i18n-aria="ui_remember_personal_facts"></button>
+              </div>
+            </div>
+            <div id="memory_list"></div>
+            <div class="row" data-label="Read incoming chat messages" data-i18n-label="ui_read_incoming_messages">
+              <div class="lbl"><b data-i18n="ui_read_incoming_messages">Read incoming messages</b><span data-i18n="ui_read_msg_short_d">Reads new WhatsApp/Discord messages aloud with sender name.</span></div>
+              <button type="button" class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Read incoming messages aloud" data-i18n-aria="ui_read_incoming_messages_aria"></button>
+            </div>
           </div>
         </section>
 
         <section class="group-sec" data-group-title="Morning Briefing" data-i18n-group="ui_morning_briefing">
-          <h2 class="group-title" data-i18n="ui_morning_briefing">Morning Briefing</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_automatic_morning_briefing">Automatic morning briefing</b><span data-i18n="ui_once_a_day_between_5_and_11_am_gogojarvis_re">Once a day between 5 and 11 AM, GogoJarvis reads out the weather, your schedule, and the news. You can also ask any time: “Hey Jarvis, briefing”.</span></div>
-              <button class="btn" id="briefing_now" data-i18n="ui_try_briefing">Try briefing</button>
-              <button class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Automatic morning briefing" data-i18n-aria="ui_automatic_morning_briefing"></button></div>
-            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><label for="briefing_city" data-i18n="ui_city_for_the_weather">City for the weather</label><span data-i18n="ui_example_bandung_leave_empty_if_you_do_not_wa">Example: Bandung. Leave empty if you do not want the weather.</span></div>
-              <input class="input" id="briefing_city" spellcheck="false" placeholder="City name" data-i18n-placeholder="ui_city_name"></div>
-            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><label for="briefing_calendar" data-i18n="ui_calendar_ical_address">Calendar (iCal address)</label><span data-i18n="ui_google_calendar_calendar_settings_secret_add">Google Calendar: Calendar settings › “Secret address in iCal format”. Outlook works too (.ics).</span></div>
-              <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/basic.ics" data-i18n-placeholder="ui_https_basic_ics"></div>
-            <div class="row child-row" data-parent="briefing_auto"><div class="lbl"><b data-i18n="ui_include_top_news">Include top news</b><span data-i18n="ui_the_top_three_headlines_from_google_news">The top three headlines from Google News.</span></div>
-              <button class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Include news" data-i18n-aria="ui_include_news"></button></div>
+          <div class="stt-head-row">
+            <h2 class="group-title" data-i18n="ui_morning_briefing">Morning Briefing</h2>
+            <button type="button" class="btn sm" id="briefing_now" data-i18n="ui_try_briefing">Try briefing</button>
           </div>
-        </section>
-      </section>
-
-      <!-- Jarvis > Mic & Dictation -->
-      <section class="panel" data-panel="input" data-cat="Jarvis" data-label="Mic &amp; Dictation" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_mic_dictation">
-        <div class="p-head"><div><h1 data-i18n="ui_mic_dictation">Mic &amp; Dictation</h1><p class="muted" data-i18n="ui_local_wake_word_microphone_hold_to_dictate_q">Local wake word, microphone, hold-to-dictate quick dictation, and speech recognition (STT). Say the prefix and then the command, e.g. “Hey Jarvis, open Chrome”.</p></div></div>
-
-        <div class="status-line" id="ear_status"><span class="dot"></span><span id="ear_message">Getting ready…</span><button class="btn sm" id="ear_mic_privacy" data-i18n="ui_open_mic_privacy" hidden>Open mic privacy</button></div>
-        <p class="muted heard" id="heard">Last heard: nothing yet. Try saying “Hey Jarvis” and see what gets picked up here.</p>
-
-        <section class="group-sec" data-group-title="Wake Word &amp; Language" data-i18n-group="ui_wake_word_language">
-          <h2 class="group-title" data-i18n="ui_wake_word_language">Wake Word &amp; Language</h2>
           <div class="group">
-            <div class="row stack"><div class="lbl"><b data-i18n="ui_choose_a_prefix">Choose a prefix</b><span data-i18n="ui_each_prefix_has_a_ready_made_wake_word_model">Each prefix has a ready-made wake word model, downloaded once from here. “Hey Jarvis” is the default and the most tested.</span></div>
-              <div class="chips" id="prefix"><button data-value="Hey Jarvis" data-i18n="ui_hey_jarvis_recommended">Hey Jarvis (recommended)</button><button data-value="Hey Luna" data-i18n="ui_hey_luna">Hey Luna</button><button data-value="Alexa" data-i18n="ui_alexa">Alexa</button></div></div>
-            <div class="row"><div class="lbl"><b id="wake_title">Wake word model</b><span id="wake_note"></span></div>
-              <button class="btn primary" id="wake_download">Download</button></div>
-            <div class="row stack" id="wake_v2_row" hidden><div class="lbl"><b data-i18n="ui_hey_jarvis_model_beta">Hey Jarvis model (BETA)</b><span id="wake_v2_note"></span></div>
-              <div class="chips" id="wake_engine"><button data-value="std" data-i18n="ui_standard">Standard</button><button data-value="v2" data-i18n="ui_v2_beta">v2 (BETA)</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_language">Language</b><span data-i18n="ui_the_language_you_use_when_giving_commands">The language you use when giving commands.</span></div>
-              <select class="select" id="language" aria-label="Language" data-i18n-aria="ui_language"><option value="id" data-i18n="ui_bahasa_indonesia">Bahasa Indonesia</option><option value="en" data-i18n="ui_english">English</option><option value="auto" data-i18n="ui_auto_detect">Auto-detect</option></select></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Quick Dictation (Hold-to-Dictate)" data-i18n-group="ui_quick_dictation_hold_to_dictate">
-          <h2 class="group-title" data-i18n="ui_quick_dictation_hold_to_dictate">Quick Dictation (Hold-to-Dictate)</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_quick_dictation_hold_a_key">Quick dictation (hold a key)</b><span data-i18n="ui_hold_the_trigger_key_in_any_app_to_dictate_t">Hold the trigger key in any app to dictate, then release so the text is pasted at the cursor without changing your old clipboard.</span></div>
-              <button class="switch" role="switch" id="dictation_enabled" aria-checked="false" aria-label="Quick dictation while the key is held" data-i18n-aria="ui_quick_dictation_while_the_key_is_held"></button></div>
-            <div class="row child-row" id="dictation_hotkey_row" data-parent="dictation_enabled"><div class="lbl"><b data-i18n="ui_dictation_hold_key">Dictation hold key</b><span data-i18n="ui_use_a_key_that_does_not_get_in_the_way_of_no">Use a key that does not get in the way of normal typing, and release it when you finish speaking.</span></div>
-              <select class="select" id="dictation_hotkey" aria-label="Dictation hold key" data-i18n-aria="ui_dictation_hold_key">
-                <option value="RightCtrl" data-i18n="ui_right_ctrl">Right Ctrl</option>
-                <option value="Ctrl+Win" data-i18n="ui_ctrl_win">Ctrl + Win</option>
-                <option value="RightAlt" data-i18n="ui_right_alt">Right Alt</option>
-                <option value="Pause" data-i18n="ui_pause">Pause</option>
-                <option value="F8" data-i18n="ui_f8">F8</option>
-              </select></div>
-            <div class="row child-row" id="dictation_cleanup_row" data-parent="dictation_enabled"><div class="lbl"><b data-i18n="ui_tidy_up_dictation_punctuation">Tidy up dictation punctuation</b><span data-i18n="ui_uses_the_active_ai_gemini_or_groq_to_fix_cap">Uses the active AI (Gemini or Groq) to fix capitalization and punctuation before the text is pasted.</span></div>
-              <button class="switch" role="switch" id="dictation_cleanup" aria-checked="false" aria-label="Tidy up dictation punctuation" data-i18n-aria="ui_tidy_up_dictation_punctuation"></button></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Microphone &amp; Barge-in" data-i18n-group="ui_microphone_barge_in">
-          <h2 class="group-title" data-i18n="ui_microphone_barge_in">Microphone &amp; Barge-in</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_microphone">Microphone</b><span id="mic_name">Windows default microphone</span></div>
-              <div class="meter" id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-              <select class="select" id="mic_device" aria-label="Microphone" data-i18n-aria="ui_microphone"></select></div>
-            <div class="row stack"><div class="lbl"><label for="sensitivity" data-i18n="ui_sensitivity">Sensitivity</label><span data-i18n="ui_higher_picks_up_quiet_voices_more_easily_but">Higher picks up quiet voices more easily, but triggers more often from other sounds.</span></div>
-              <div class="range"><input type="range" id="sensitivity" min="1" max="10" aria-label="Sensitivity" data-i18n-aria="ui_sensitivity"><output id="sensitivity_out" for="sensitivity"></output></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_interrupt_gogojarvis_with_your_voice">Interrupt GogoJarvis with your voice</b><span data-i18n="ui_say_the_wake_word_while_gogojarvis_is_talkin">Say the wake word while GogoJarvis is talking to interrupt it, without pressing the shortcut. Echo cancellation removes GogoJarvis's own voice from the microphone and only runs while GogoJarvis is talking (about 0.1% CPU).</span></div>
-              <button class="switch" role="switch" id="voice_barge_in" aria-checked="false" aria-label="Interrupt GogoJarvis with your voice" data-i18n-aria="ui_interrupt_gogojarvis_with_your_voice"></button></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Speech Recognition (STT)" data-i18n-group="ui_speech_recognition_stt">
-          <h2 class="group-title" data-i18n="ui_speech_recognition_stt">Speech Recognition (STT)</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_speech_recognition">Speech recognition</b><span id="stt_note"></span></div>
-              <div class="seg" id="stt" role="group" aria-label="Speech recognition" data-i18n-aria="ui_speech_recognition"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="groq" data-i18n="ui_groq">Groq</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button><button data-value="local" data-i18n="ui_local">Offline</button></div></div>
-            <div class="row stack" id="stt_cloud_row">
-              <div class="stt-head-row">
-                <div class="lbl"><b data-i18n="ui_stt_cloud_box_t">Cloud API Key (0 MB)</b><span data-i18n="ui_stt_cloud_box_d">Lightest on CPU and fastest. Add Groq or Gemini; Automatic tries Groq first then Gemini.</span></div>
-                <div class="seg" id="stt_cloud_provider" role="group" aria-label="Cloud speech recognition provider" data-i18n-aria="ui_stt_cloud_box_t"><button data-value="groq" data-i18n="ui_groq">Groq</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button></div>
-              </div>
-              <div class="stt-key-bar">
-                <label class="sr-only" for="stt_api_key" data-i18n="ui_paste_api_key">Paste API key</label>
-                <input class="input mono stt-key-input" id="stt_api_key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key" data-i18n-placeholder="ui_paste_api_key">
-                <button class="btn primary" id="stt_api_save" disabled data-i18n="ui_save">Save</button>
-              </div>
-              <span class="stt-subnote" id="stt_api_note"></span>
+            <div class="row" data-label="Morning briefing automatic" data-i18n-label="ui_automatic_morning_briefing">
+              <div class="lbl"><b data-i18n="ui_automatic_morning_briefing">Daily briefing (05:00 - 11:00)</b><span data-i18n="ui_brief_short_d">Reads weather, calendar agenda, and top 3 news headlines once per morning.</span></div>
+              <button type="button" class="switch" role="switch" id="briefing_auto" aria-checked="false" aria-label="Automatic morning briefing" data-i18n-aria="ui_automatic_morning_briefing"></button>
             </div>
-            <div class="row stack" id="stt_local_row">
-              <div class="lbl"><b data-i18n="ui_stt_local_box_t">Offline Models</b><span data-i18n="ui_stt_local_box_d">Runs on this PC without internet. Optional, zero automatic downloads.</span></div>
-              <div class="stt-models" id="stt_model_cards" role="group" aria-label="Offline speech recognition models" data-i18n-aria="ui_stt_local_box_t">
-                <div class="stt-model-card" data-model="id">
-                  <button type="button" class="stt-model-pick" data-pick="id" aria-pressed="true">
-                    <span class="stt-model-radio" aria-hidden="true"></span>
-                    <span class="stt-model-info">
-                      <b data-i18n="ui_stt_model_id_t">Indonesian (~264 MB)</b>
-                      <span data-i18n="ui_stt_model_id_d">Accurate for Indonesian and everyday speech</span>
-                    </span>
-                    <span class="stt-badge" id="loc_id_badge" hidden data-i18n="ui_installed_badge">Installed</span>
-                  </button>
-                  <div class="stt-model-act">
-                    <button type="button" class="btn sm primary" id="loc_id_btn" data-model-btn="id" data-i18n="js_download_action">Download</button>
-                  </div>
-                  <div class="progress stt-model-prog" id="loc_id_prog" hidden><i id="loc_id_bar"></i></div>
-                  <span class="stt-model-note" id="loc_id_note" hidden></span>
-                </div>
-                <div class="stt-model-card" data-model="turbo">
-                  <button type="button" class="stt-model-pick" data-pick="turbo" aria-pressed="false">
-                    <span class="stt-model-radio" aria-hidden="true"></span>
-                    <span class="stt-model-info">
-                      <b data-i18n="ui_stt_model_turbo_t">Multilingual Turbo (~574 MB)</b>
-                      <span data-i18n="ui_stt_model_turbo_d">Best for mixed English and Indonesian</span>
-                    </span>
-                    <span class="stt-badge" id="loc_turbo_badge" hidden data-i18n="ui_installed_badge">Installed</span>
-                  </button>
-                  <div class="stt-model-act">
-                    <button type="button" class="btn sm primary" id="loc_turbo_btn" data-model-btn="turbo" data-i18n="js_download_action">Download</button>
-                  </div>
-                  <div class="progress stt-model-prog" id="loc_turbo_prog" hidden><i id="loc_turbo_bar"></i></div>
-                  <span class="stt-model-note" id="loc_turbo_note" hidden></span>
-                </div>
-              </div>
+            <div class="row child-row" data-parent="briefing_auto" data-label="Weather city" data-i18n-label="ui_city_for_the_weather">
+              <div class="lbl"><label for="briefing_city" data-i18n="ui_city_for_the_weather">Weather city</label><span data-i18n="ui_brief_city_short_d">Leave empty to skip weather forecasts.</span></div>
+              <input class="input" id="briefing_city" spellcheck="false" placeholder="City name" data-i18n-placeholder="ui_city_name">
             </div>
-            <!-- Akselerasi GPU disembunyikan dulu: installer dibangun tanpa Vulkan, Whisper selalu di CPU. -->
-            <div class="row" data-permanent-hidden="true" hidden><div class="lbl"><b data-i18n="ui_acceleration">Acceleration</b><span id="accel_note">Automatically uses the GPU when available and falls back to the CPU if the GPU fails.</span></div>
-              <div class="seg" id="acceleration" role="group" aria-label="Acceleration" data-i18n-aria="ui_acceleration"><button data-value="auto" data-i18n="ui_automatic">Automatic</button><button data-value="cpu" data-i18n="ui_cpu">CPU</button><button data-value="gpu" data-i18n="ui_gpu">GPU</button></div></div>
-            <div class="row stack"><div class="lbl"><label for="stt_glossary" data-i18n="ui_stt_glossary">Dictation and voice dictionary</label><span data-i18n="ui_stt_glossary_desc">Names, contacts, or technical terms so speech recognition and dictation cleanup spell them right. Also sent to your active cloud speech recognition (Groq/Gemini) or AI cleanup provider when used (max 100 entries, 500 characters).</span></div>
-              <textarea class="input" id="stt_glossary" rows="2" maxlength="500" spellcheck="false" placeholder="Examples: GogoJarvis, Budi, TypeScript" data-i18n-placeholder="ui_stt_glossary_ph" aria-label="Dictation and voice dictionary" data-i18n-aria="ui_stt_glossary"></textarea></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_stt_glossary_contacts">Include WhatsApp contacts automatically</b><span data-i18n="ui_stt_glossary_contacts_desc">Off by default. When enabled, sends saved contact names to your active speech recognition (including Groq/Gemini) and AI cleanup provider.</span></div>
-              <button class="switch" role="switch" id="stt_glossary_contacts" aria-checked="false" aria-label="Include WhatsApp contacts automatically" data-i18n-aria="ui_stt_glossary_contacts"></button></div>
+            <div class="row child-row" data-parent="briefing_auto" data-label="Calendar iCal URL" data-i18n-label="ui_calendar_ical_address">
+              <div class="lbl"><label for="briefing_calendar" data-i18n="ui_calendar_ical_address">Calendar link (iCal)</label><span data-i18n="ui_brief_cal_short_d">Secret .ics link from Google Calendar or Outlook.</span></div>
+              <input class="input mono" id="briefing_calendar" type="password" autocomplete="off" spellcheck="false" placeholder="https://.../basic.ics" data-i18n-placeholder="ui_https_basic_ics">
+            </div>
+            <div class="row child-row" data-parent="briefing_auto" data-label="Include top news" data-i18n-label="ui_include_top_news">
+              <div class="lbl"><b data-i18n="ui_include_top_news">Include top news</b><span data-i18n="ui_the_top_three_headlines_from_google_news">Top three headlines from Google News.</span></div>
+              <button type="button" class="switch" role="switch" id="briefing_news" aria-checked="false" aria-label="Include news" data-i18n-aria="ui_include_news"></button>
+            </div>
           </div>
         </section>
       </section>
 
-      <!-- Jarvis > TTS & Persona -->
-      <section class="panel" data-panel="voice" data-cat="Jarvis" data-label="TTS &amp; Persona" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_tts_persona">
+      <!-- 6. COMMANDS & CONTACTS -->
+      <section class="panel" data-panel="commands" data-cat="Commands &amp; Contacts" data-i18n-cat="ui_nav_commands" hidden>
         <div class="p-head">
-          <div><h1 data-i18n="ui_tts_persona">TTS &amp; Persona</h1><p class="muted" data-i18n="ui_tts_sub">Choose how Jarvis replies: text only, built-in Windows voice (0 MB), or natural offline Piper (~85 MB).</p></div>
-          <button class="btn primary" id="test_voice" data-i18n="ui_test_voice">Test voice</button>
-        </div>
-
-        <section class="group-sec" data-group-title="Voice Output (TTS)" data-i18n-group="ui_voice_output_tts">
-          <h2 class="group-title" data-i18n="ui_voice_output_tts">Voice Output (TTS)</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_voice_replies">Voice replies</b><span id="tts_note"></span></div>
-              <div class="seg" id="tts_mode" role="group" aria-label="Voice replies" data-i18n-aria="ui_voice_replies">
-                <button data-value="off" data-i18n="ui_tts_off">Text only</button>
-                <button data-value="windows" data-i18n="ui_windows">Windows</button>
-                <button data-value="piper" data-i18n="ui_piper">Piper</button>
-              </div></div>
-            <div class="row child-row" id="winvoice_row" hidden><div class="lbl"><b data-i18n="ui_windows_voice_not_installed">Windows voice not installed</b><span id="winvoice_note"></span></div>
-              <button class="btn" id="open_speech" data-i18n="ui_open_windows_settings">Open Windows Settings</button></div>
-            <div class="row child-row" id="voice_choice_row" hidden><div class="lbl"><b data-i18n="ui_voice_choice">Voice choice</b><span data-i18n="ui_pick_a_voice_that_matches_the_language_of_yo">Pick a voice that matches the language of your commands.</span></div>
-              <select class="select" id="voice" aria-label="Voice choice" data-i18n-aria="ui_voice_choice">
-                <option value="voice-id" data-i18n="ui_indonesian_news_tts">Indonesian (news_tts)</option>
-                <option value="voice-en-gb" data-i18n="ui_english_british_alan">English, British (Alan)</option>
-                <option value="voice-en-us" data-i18n="ui_english_american_lessac">English, American (Lessac)</option>
-              </select></div>
-            <div class="row child-row" id="voice_dl_row" hidden><div class="lbl"><b id="voice_title">Voice</b><span id="voice_note"></span>
-                <div class="progress" id="voice_progress" hidden><i id="voice_progress_bar"></i></div></div>
-              <button class="btn primary" id="voice_download">Download</button></div>
-            <div class="row" id="voice_chime_row"><div class="lbl"><b data-i18n="ui_ready_chime">Ready chime</b><span data-i18n="ui_a_short_ding_when_the_wake_word_is_heard_or">A short “ding” when the wake word is heard or the shortcut is pressed. Press the shortcut while GogoJarvis is talking to interrupt it.</span></div><button class="switch" role="switch" id="chime_enabled" aria-checked="false" aria-label="Ready chime" data-i18n-aria="ui_ready_chime"></button></div>
-            <div class="row stack" id="voice_speed_row"><div class="lbl"><label for="voice_speed" data-i18n="ui_speaking_speed">Speaking speed</label></div>
-              <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="10" aria-label="Speaking speed" data-i18n-aria="ui_speaking_speed"><output id="voice_speed_out" for="voice_speed"></output></div></div>
-            <div class="row stack" id="voice_vol_row"><div class="lbl"><label for="voice_volume" data-i18n="ui_volume">Volume</label></div>
-              <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="5" aria-label="Volume" data-i18n-aria="ui_volume"><output id="voice_volume_out" for="voice_volume"></output></div></div>
-          </div>
-        </section>
-
-        <div class="calm-banner" id="voice_text_only_banner" hidden>
           <div>
-            <b data-i18n="ui_tts_banner_t">Text-only replies active (0 MB)</b>
-            <span data-i18n="ui_tts_banner_d">Jarvis responds cleanly as text cards in Dynamic Island without playing speech audio or downloading voice models.</span>
+            <h1 data-i18n="ui_nav_commands">Commands &amp; Contacts</h1>
+            <p data-i18n="ui_cmd_sub">Custom voice shortcuts, WhatsApp contact aliases, music folder, and built-in commands.</p>
           </div>
-        </div>
-
-        <section class="group-sec" data-group-title="Persona per wake word" data-i18n-group="ui_persona_per_wake_word">
-          <h2 class="group-title" data-i18n="ui_persona_per_wake_word">Persona per wake word</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_persona_per_wake_word_2">Persona per wake word</b><span id="persona_note" data-i18n="ui_each_active_wake_word_hey_jarvis_hey_luna_al">Each active wake word (Hey Jarvis, Hey Luna, Alexa) has its own speaking style, voice, and speed. The one used follows the prefix chosen in the Mic &amp; Dictation tab.</span></div>
-              <button class="btn" id="persona_reset" type="button" data-parent="persona_enabled" data-i18n="ui_reset_to_defaults">Reset to defaults</button>
-              <button class="switch" role="switch" id="persona_enabled" aria-checked="false" aria-label="Persona per wake word" data-i18n-aria="ui_persona_per_wake_word_2"></button></div>
-            <div id="persona_list" data-parent="persona_enabled"></div>
-          </div>
-        </section>
-      </section>
-
-      <!-- Jarvis > AI & Chat -->
-      <section class="panel" data-panel="ai" data-cat="Jarvis" data-label="AI &amp; Chat" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_ai_chat">
-        <div class="p-head">
-          <div><h1 data-i18n="ui_ai_chat">AI &amp; Chat</h1><p class="muted" data-i18n="ui_for_free_form_questions_fact_memory_the_offl">For free-form questions, fact memory, the offline Wikipedia fallback, and the incoming chat reader. Built-in commands keep working without internet.</p></div>
-          <button class="btn primary" id="ai_test" data-i18n="ui_test_connection">Test connection</button>
-        </div>
-
-        <section class="group-sec" data-group-title="AI Provider" data-i18n-group="ui_ai_provider">
-          <h2 class="group-title" data-i18n="ui_ai_provider">AI Provider</h2>
-          <div class="group">
-            <div class="row stack"><div class="lbl"><b data-i18n="ui_provider">Provider</b><span data-i18n="ui_groq_for_fast_responses_gemini_for_indonesia">Groq for fast responses, Gemini for Indonesian. The Groq or Gemini API key is also used for cloud speech recognition.</span></div>
-              <div class="seg" id="ai_provider" role="group" aria-label="AI provider" data-i18n-aria="ui_ai_provider_2">
-                <button data-value="none" data-i18n="ui_not_used">Not used</button><button data-value="gemini" data-i18n="ui_gemini">Gemini</button><button data-value="groq" data-i18n="ui_groq">Groq</button>
-              </div></div>
-          </div>
-        </section>
-
-        <div class="calm-banner" id="ai_none_banner">
-          <div>
-            <b data-i18n="ui_ai_ready_t">GogoJarvis already works without an API key</b>
-            <span data-i18n="ui_ai_ready_d">App launching, volume control, music playback, timers, quick dictation, and Wikipedia answers all run locally without any account. Add Gemini or Groq anytime for open chat.</span>
-          </div>
-        </div>
-
-        <section class="group-sec" id="ai_details" data-group-title="API Key &amp; Model" data-i18n-group="ui_api_key_model">
-          <h2 class="group-title" data-i18n="ui_api_key_model">API Key &amp; Model</h2>
-          <div class="group">
-            <div class="row" id="ai_key_row"><div class="lbl"><label for="ai_key" id="ai_key_title">API key</label><span id="ai_key_note"></span></div>
-              <input class="input mono" id="ai_key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key" data-i18n-placeholder="ui_paste_api_key">
-              <button class="btn primary" id="ai_key_save" disabled data-i18n="ui_save">Save</button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_model">Model</b><span id="ai_model_note">Automatically picks a default model that is still available.</span></div>
-              <select class="select" id="ai_model" aria-label="AI model" data-i18n-aria="ui_ai_model"></select></div>
-          </div>
-        </section>
-
-        <div class="status-line" id="ai_result" hidden><span class="dot"></span><span id="ai_result_text"></span></div>
-
-        <section class="group-sec" data-group-title="Fallback &amp; Memory" data-i18n-group="ui_fallback_memory">
-          <h2 class="group-title" data-i18n="ui_fallback_memory">Fallback &amp; Memory</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_wikipedia_fallback">Wikipedia fallback</b><span data-i18n="ui_when_ai_is_not_set_up_its_quota_is_used_up_o">When AI is not set up, its quota is used up, or it is failing, questions like “what is a black hole” are answered from Wikipedia.</span></div>
-              <button class="switch" role="switch" id="offline_fallback" aria-checked="false" aria-label="Wikipedia fallback" data-i18n-aria="ui_wikipedia_fallback"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_memory">Memory</b><span id="memory_note" data-i18n="ui_gogojarvis_remembers_small_facts_about_you_n">GogoJarvis remembers small facts about you (name, favorite song) and uses them when answering. Stored only on this PC.</span></div>
-              <button class="btn" id="memory_clear" data-i18n="ui_delete_all">Delete all</button>
-              <button class="switch" role="switch" id="memory_enabled" aria-checked="false" aria-label="Memory" data-i18n-aria="ui_memory"></button></div>
-            <div id="memory_list"></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Chat Reader" data-i18n-group="ui_chat_reader">
-          <h2 class="group-title" data-i18n="ui_chat_reader">Chat Reader</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_read_incoming_chat_messages">Read incoming chat messages</b><span data-i18n="ui_reads_new_messages_from_whatsapp_discord_tel">Reads new messages from WhatsApp, Discord, Telegram, and other chat apps aloud, along with the sender's name.</span></div>
-              <button class="switch" role="switch" id="read_incoming_messages" aria-checked="false" aria-label="Read incoming chat messages" data-i18n-aria="ui_read_incoming_chat_messages"></button></div>
-          </div>
-        </section>
-      </section>
-
-      <!-- Jarvis > Commands & Kontak -->
-      <section class="panel" data-panel="commands" data-cat="Jarvis" data-label="Commands &amp; Contacts" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_commands_contacts">
-        <div class="p-head">
-          <div><h1 data-i18n="ui_commands_contacts">Commands &amp; Contacts</h1><p class="muted" data-i18n="ui_phrases_that_run_right_away_without_waiting">Phrases that run right away without waiting for AI, WhatsApp contact aliases, the music folder, and the list of built-in commands.</p></div>
           <div class="actions">
-            <button class="btn" id="cmd_export" title="Save your own commands to a JSON file" data-i18n="ui_export" data-i18n-title="ui_save_your_own_commands_to_a_json_file">Export</button>
-            <button class="btn" id="cmd_import" title="Merge commands from a JSON file" data-i18n="ui_import" data-i18n-title="ui_merge_commands_from_a_json_file">Import</button>
-            <button class="btn primary" id="cmd_add" data-i18n="ui_add_command">Add command</button>
-            <input type="file" id="cmd_import_file" accept=".json,application/json" aria-label="Import" data-i18n-aria="ui_import" hidden>
+            <button type="button" class="btn sm" id="cmd_export" data-i18n="ui_export">Export</button>
+            <button type="button" class="btn sm" id="cmd_import" data-i18n="ui_import">Import</button>
+            <button type="button" class="btn sm primary" id="cmd_add" data-i18n="ui_add">Add Command</button>
+            <input type="file" id="cmd_import_file" accept=".toml,.json,text/plain" hidden aria-label="Import custom commands file" data-i18n-aria="ui_import">
           </div>
         </div>
 
@@ -459,284 +681,349 @@
           <h2 class="group-title" data-i18n="ui_custom_commands">Custom Commands</h2>
           <div class="group">
             <div id="cmd_list"></div>
-            <p class="muted small empty-note" id="cmd_empty"><span data-i18n="ui_no_custom_commands">No custom commands yet. Example: the phrase “work mode”, type Command, content</span> <span class="mono">start slack &amp; start chrome</span>.</p>
+            <p class="empty-note muted small" id="cmd_empty" hidden data-i18n="ui_no_custom_commands_yet_click_add_to_bind_a_phr">No custom commands yet. Click Add to bind a spoken phrase to an app or URL.</p>
           </div>
         </section>
 
         <section class="group-sec" data-group-title="WhatsApp Contacts" data-i18n-group="ui_whatsapp_contacts">
-          <h2 class="group-title" data-i18n="ui_whatsapp_contacts">WhatsApp Contacts</h2>
+          <div class="stt-head-row">
+            <h2 class="group-title" data-i18n="ui_whatsapp_contacts">WhatsApp Contacts</h2>
+            <button type="button" class="btn sm" id="contact_add" data-i18n="ui_add_contact">Add Contact</button>
+          </div>
           <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_whatsapp_contacts_2">WhatsApp contacts</b><span data-i18n="ui_save_nicknames_and_whatsapp_numbers_e_g_0812">Save nicknames and WhatsApp numbers (e.g. 0812…) so the command “send a message … to Budi on WhatsApp” is 100% accurate. Contacts you have not saved are still searched for in WhatsApp automatically.</span></div>
-              <button class="btn primary" id="contact_add" data-i18n="ui_add_contact">Add contact</button></div>
             <div id="contact_list"></div>
-            <p class="muted small empty-note" id="contact_empty" data-i18n="ui_no_contact_aliases_saved_yet">No contact aliases saved yet.</p>
+            <p class="empty-note muted small" id="contact_empty" data-i18n="ui_no_contacts_yet_add_a_nickname_so_chat_commands">No contacts yet. Add a nickname so WhatsApp voice commands match quickly.</p>
           </div>
         </section>
 
-        <section class="group-sec" data-group-title="Local Music" data-i18n-group="ui_local_music">
-          <h2 class="group-title" data-i18n="ui_local_music">Local Music</h2>
+        <section class="group-sec" data-group-title="Music &amp; Built-in Commands" data-i18n-group="ui_cmd_extra_grp">
           <div class="group">
-            <div class="row"><div class="lbl"><label for="music_dir" data-i18n="ui_local_music_folder">Local music folder</label><span data-i18n="ui_for_play_local_music_or_play_hindia_from_the">For “play local music” or “play Hindia from the music folder”. Leave empty to use your Music folder.</span></div>
-              <input class="input mono" id="music_dir" spellcheck="false" placeholder="C:\Users\…\Music" data-i18n-placeholder="ui_c_users_music"></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Frequent Misses" data-i18n-group="ui_frequent_misses">
-          <h2 class="group-title" data-i18n="ui_frequent_misses">Frequent Misses</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_often_not_recognized">Often not recognized</b><span id="miss_note" data-i18n="ui_phrases_that_did_not_match_a_built_in_comman">Phrases that did not match a built-in command. The ones that show up often can be turned into commands above so AI is not needed.</span></div>
-              <button class="btn" id="miss_clear" data-i18n="ui_clear">Clear</button></div>
-            <div id="miss_list"></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Built-in Commands" data-i18n-group="ui_built_in_commands">
-          <h2 class="group-title" data-i18n="ui_built_in_commands">Built-in Commands</h2>
-          <div class="group">
-            <details class="builtin-accordion">
-              <summary class="row accordion-summary">
-                <div class="lbl"><b data-i18n="ui_built_in_commands_2">Built-in commands</b><span data-i18n="ui_say_these_after_the_prefix_for_example_hey_j">Say these after the prefix, for example “Hey Jarvis, buka YouTube”. Click to open the full list.</span></div>
-                <svg class="accordion-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+            <div class="row" data-label="Local music folder" data-i18n-label="ui_music_folder">
+              <div class="lbl"><label for="music_dir" data-i18n="ui_music_folder">Local music folder</label><span data-i18n="ui_music_short_d">Leave empty to use Windows default Music folder.</span></div>
+              <input class="input mono" id="music_dir" placeholder="C:\Users\...\Music" data-i18n-placeholder="ui_default_windows_music">
+            </div>
+            <details class="builtin-accordion row" data-label="Built-in commands list" data-i18n-label="ui_built_in_commands">
+              <summary>
+                <b data-i18n="ui_built_in_commands">Built-in commands</b>
+                <svg class="accordion-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
               </summary>
               <div class="accordion-body">
                 <ul class="builtin">
-                  <li><b>buka …</b> aplikasi di menu Start, folder (unduhan, dokumen), atau situs (YouTube, Gmail, WhatsApp, kompas.com)</li>
-                  <li><b>tutup …</b> aplikasi (misalnya Spotify, Chrome) atau tab dan jendela yang judulnya cocok (misalnya YouTube)</li>
-                  <li><b>cari …</b> mencari di Google</li>
-                  <li><b>naikkan / kecilkan volume</b>, <b>bisukan</b></li>
-                  <li><b>naikkan / turunkan kecerahan</b>, <b>atur kecerahan 60 persen</b>, <b>redupkan layar</b></li>
-                  <li><b>berapa 125 kali 18</b>, <b>20 persen dari 450 ribu</b>, <b>50 km berapa meter</b> (hitung &amp; konversi offline)</li>
-                  <li><b>kirim pesan …</b> (ke chat aktif WhatsApp/Discord) atau <b>kirim pesan … ke Budi di WhatsApp</b> (konfirmasi “ya” dulu)</li>
-                  <li><b>putar / jeda musik</b>, <b>lagu berikutnya</b>, <b>lagu sebelumnya</b></li>
-                  <li><b>putar musik di Spotify</b>, <b>putar Hindia di Spotify</b>, <b>putar lofi di YouTube</b></li>
-                  <li><b>putar musik lokal</b>, <b>putar Hindia dari folder musik</b></li>
-                  <li><b>briefing</b> cuaca, jadwal, dan berita hari ini</li>
-                  <li><b>ingat bahwa …</b>, <b>apa yang kamu ingat tentang aku</b>, <b>lupakan semua ingatan</b></li>
-                  <li><b>apa itu …</b>, <b>siapa …</b> dijawab AI, atau Wikipedia kalau AI tidak tersedia</li>
-                  <li><b>jam berapa</b>, <b>hari apa ini</b></li>
-                  <li><b>setel timer 10 menit</b>, <b>pasang alarm jam 7 pagi</b>, <b>cek alarm</b>, <b>batalkan semua alarm</b></li>
-                  <li><b>tampilkan desktop</b>, <b>screenshot</b>, <b>kunci komputer</b></li>
-                  <li><b>matikan layar</b>, <b>tidurkan / restart / matikan komputer</b> (GogoJarvis minta konfirmasi “ya” dulu)</li>
+                  <li><b data-i18n="ui_builtin_apps">Apps &amp; web:</b> <span data-i18n="ui_builtin_apps_ex">open YouTube, open Chrome, close Spotify</span></li>
+                  <li><b data-i18n="ui_builtin_media">Media:</b> <span data-i18n="ui_builtin_media_ex">play/pause music, play lofi on YouTube, play local music</span></li>
+                  <li><b data-i18n="ui_builtin_tools">Tools &amp; PC:</b> <span data-i18n="ui_builtin_tools_ex">set timer 10 minutes, alarm 7 am, screenshot, lock PC</span></li>
                 </ul>
               </div>
             </details>
+            <div class="row" data-label="Unrecognized speech log" data-i18n-label="ui_unrecognized_speech">
+              <div class="lbl"><b data-i18n="ui_unrecognized_speech">Unrecognized speech</b><span id="miss_note" data-i18n="ui_miss_short_d">Recent phrases Jarvis did not match, useful for creating shortcuts.</span></div>
+              <button type="button" class="btn sm" id="miss_clear" data-i18n="ui_clear">Clear</button>
+            </div>
+            <div id="miss_list"></div>
           </div>
         </section>
       </section>
 
-      <!-- Jarvis > Timer & Alarm -->
-      <section class="panel" data-panel="timer" data-cat="Jarvis" data-label="Timer &amp; Alarm" hidden data-i18n-cat="ui_jarvis" data-i18n-label="ui_timer_alarm">
+      <!-- 7. DYNAMIC ISLAND (Unified with 3 focused sub-tabs) -->
+      <section class="panel" data-panel="island" data-cat="Dynamic Island" data-i18n-cat="ui_dynamic_island" hidden>
         <div class="p-head">
-          <div><h1 data-i18n="ui_timer_alarm">Timer &amp; Alarm</h1><p class="muted" data-i18n="ui_works_without_internet_stays_saved_after_the">Works without internet, stays saved after the PC restarts, and sets the ringtone in one place. You can also use your voice: “Hey Jarvis, setel timer 10 menit”.</p></div>
-        </div>
-
-        <section class="group-sec" data-group-title="Create Timer or Alarm" data-i18n-group="ui_create_timer_or_alarm">
-          <h2 class="group-title" data-i18n="ui_create_timer_or_alarm">Create Timer or Alarm</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><label for="timer_minutes" data-i18n="ui_new_timer">New timer</label><span data-i18n="ui_length_in_minutes_in_the_last_hour_before_it">Length in minutes. In the last hour before it rings, the countdown shows in the island while GogoJarvis is idle.</span></div>
-              <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10" aria-label="Minutes" data-i18n-aria="ui_minutes">
-              <button class="btn primary" id="timer_add" data-i18n="ui_start">Start</button></div>
-            <div class="row"><div class="lbl"><label for="alarm_time" data-i18n="ui_new_alarm">New alarm</label><span data-i18n="ui_if_the_time_has_already_passed_today_the_ala">If the time has already passed today, the alarm rings tomorrow.</span></div>
-              <input class="input num" id="alarm_time" type="time" value="06:00" aria-label="Alarm time" data-i18n-aria="ui_alarm_time">
-              <button class="btn primary" id="alarm_add" data-i18n="ui_set">Set</button></div>
+          <div>
+            <h1 data-i18n="ui_dynamic_island">Dynamic Island</h1>
+            <p data-i18n="ui_isl_sub">Customize island shape, fullscreen behavior, music player, Smart Stack, and notifications.</p>
           </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Active Timers &amp; Alarms" data-i18n-group="ui_active_timers_alarms">
-          <h2 class="group-title" data-i18n="ui_active_timers_alarms">Active Timers &amp; Alarms</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_active">Active</b><span id="timer_note">No timers or alarms yet.</span></div></div>
-            <div id="timer_list"></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Alarm Ringtone" data-i18n-group="ui_alarm_ringtone">
-          <h2 class="group-title" data-i18n="ui_alarm_ringtone">Alarm Ringtone</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_alarm_ringtone_2">Alarm ringtone</b><span data-i18n="ui_pick_a_built_in_ringtone_or_add_your_own_aud">Pick a built-in ringtone or add your own audio file (WAV, MP3, M4A, WMA).</span></div>
-              <select class="select" id="alarm_ringtone" aria-label="Alarm ringtone" data-i18n-aria="ui_alarm_ringtone_2"></select>
-              <button class="btn" id="alarm_preview" data-i18n="ui_test">Test</button>
-              <button class="btn primary" id="alarm_add_audio" data-i18n="ui_add_audio">Add audio…</button></div>
-            <div id="alarm_custom_list"></div>
-          </div>
-        </section>
-      </section>
-
-      <!-- Dynamic Island > Tampilan Pulau -->
-      <section class="panel" data-panel="island_style_widgets" data-cat="Dynamic Island" data-label="Island Look" hidden data-i18n-cat="ui_dynamic_island" data-i18n-label="ui_island_look">
-        <div class="p-head">
-          <div><h1 data-i18n="ui_island_look">Island Look</h1><p class="muted" data-i18n="ui_isl_look_sub">Shape, position, idle content, and Gogo.</p></div>
+          <button type="button" class="switch" role="switch" id="island_enabled_2" aria-checked="false" aria-label="Enable Dynamic Island" data-i18n-aria="ui_dynamic_island_2"></button>
         </div>
 
         <div class="calm-banner" id="island_off_banner" hidden>
-          <div>
-            <b data-i18n="ui_isl_off_t">Dynamic Island is currently off</b>
-            <span data-i18n="ui_isl_off_d">Turn it back on to customize shape, visibility, widgets, Smart Call, and Pomodoro. Native Windows notifications work normally.</span>
-          </div>
-          <button type="button" class="btn primary sm" id="btn_enable_island_1" data-i18n="ui_enable">Enable</button>
+          <span data-i18n="ui_island_is_off_turn_it_on_above_if_you_d_like_t">Dynamic Island is off. Turn it on above to configure appearance and widgets.</span>
+          <button type="button" class="btn sm primary" id="btn_enable_island_1" data-i18n="ui_turn_on">Turn on</button>
         </div>
 
-        <section class="group-sec" data-group-title="Shape and position" data-i18n-group="ui_sec_shape_pos">
-          <h2 class="group-title" data-i18n="ui_sec_shape_pos">Shape and position</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_dynamic_island_shape">Dynamic Island shape</b><span data-i18n="ui_choose_between_attached_to_the_top_edge_of_t">Choose between attached to the top edge of the screen (Notch) or a separate floating pill (Capsule).</span></div>
-              <div class="seg" id="island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape"><button data-value="notch" data-i18n="ui_notch">Notch</button><button data-value="capsule" data-i18n="ui_capsule">Capsule</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_animation_physics">Animation physics</b><span data-i18n="ui_apple_spring_gives_a_gentle_bounce_when_the">Apple spring gives a gentle bounce when the island changes size.</span></div>
-              <div class="seg" id="island_physics" role="group" aria-label="Animation physics" data-i18n-aria="ui_animation_physics"><button data-value="spring" data-i18n="ui_apple_spring">Apple spring</button><button data-value="smooth" data-i18n="ui_smooth">Smooth</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_dynamic_island_display">Dynamic Island display</b><span data-i18n="ui_choose_the_monitor_where_the_dynamic_island">Choose the monitor where the Dynamic Island appears, or follow the screen the cursor is on.</span></div>
-              <div class="seg" id="island_monitor" role="group" aria-label="Dynamic Island display" data-i18n-aria="ui_dynamic_island_display"><button data-value="primary" data-i18n="ui_primary_display">Primary</button><button data-value="secondary" data-i18n="ui_display_2">Display 2</button><button data-value="follow_cursor" data-i18n="ui_follow_cursor">Follow cursor</button></div></div>
-            <div class="row stack"><div class="lbl"><b data-i18n="ui_visibility_when_apps_are_open">Visibility when apps are open</b><span data-i18n="ui_choose_whether_the_dynamic_island_is_always">Choose whether the Dynamic Island is always shown, shrinks to a line when a window is maximized, or hides while an app is open (it still appears when called or on a notification).</span></div>
-              <div class="seg" id="island_visibility" role="group" aria-label="Visibility when apps are open" data-i18n-aria="ui_visibility_when_apps_are_open"><button data-value="always" data-i18n="ui_always_visible">Always visible</button><button data-value="collapse_on_maximize" data-i18n="ui_shrink_to_a_line">Shrink to a line</button><button data-value="hide_on_app" data-i18n="ui_hide_when_an_app_is_open">Hide when an app is open</button></div></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_hide_the_overlay_after">Hide the overlay after</b><span data-i18n="ui_how_long_the_answer_card_stays_in_the_dynami">How long the answer card stays in the Dynamic Island when voice replies are off.</span></div>
-              <select class="select" id="hide_after_secs" aria-label="Hide the overlay after" data-i18n-aria="ui_hide_the_overlay_after"><option value="2" data-i18n="ui_2_seconds">2 seconds</option><option value="4" data-i18n="ui_4_seconds">4 seconds</option><option value="8" data-i18n="ui_8_seconds">8 seconds</option></select></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_dynamic_island_animation_smoothness">Dynamic Island animation smoothness</b><span data-i18n="ui_sets_the_frame_rate_of_the_whole_dynamic_isl">Sets the frame rate of the whole Dynamic Island and its animations (size transitions, hover, music player, assistant card, and mascot). Fully idle it stays still to save power.</span></div>
-              <select class="select" id="mascot_fps" aria-label="Dynamic Island animation smoothness" data-i18n-aria="ui_dynamic_island_animation_smoothness"><option value="60" data-i18n="ui_smooth_60_fps">Smooth (60 fps)</option><option value="30" data-i18n="ui_balanced_30_fps">Balanced (30 fps)</option></select></div>
-            <div class="row stack"><div class="lbl"><b data-i18n="ui_dynamic_island_content">Dynamic Island content</b><span data-i18n="ui_choose_what_appears_next_to_the_mascot_when">Choose what appears next to the mascot when idle and in the mini player (clock and/or battery icon).</span></div>
-              <div class="seg" id="island_content" role="group" aria-label="Dynamic Island content" data-i18n-aria="ui_dynamic_island_content"><button data-value="mascot" data-i18n="ui_mascot_only">Mascot only</button><button data-value="clock" data-i18n="ui_mascot_clock">Mascot + Clock</button><button data-value="battery" data-i18n="ui_mascot_battery">Mascot + Battery</button><button data-value="all" data-i18n="ui_everything">Everything</button></div></div>
-          </div>
-          <div class="calm-banner" id="monitor_banner" hidden>
-            <div>
-              <b data-i18n="ui_monitor_single_t">Only one display detected</b>
-              <span data-i18n="ui_monitor_single_d">Display 2 is selected, so the Dynamic Island stays on your primary screen until a second monitor is connected.</span>
+        <div class="calm-banner" id="monitor_banner" hidden>
+          <span data-i18n="ui_only_one_display_is_connected_right_now_you_c">Only one display is connected right now. Connect a second monitor or keep Primary selected.</span>
+          <button type="button" class="btn sm" id="btn_monitor_primary" data-i18n="ui_switch_to_primary">Switch to Primary</button>
+        </div>
+
+        <div class="sub-tabs" id="isl_subtabs" role="tablist" aria-label="Dynamic Island sections" data-i18n-aria="ui_isl_subtabs_aria">
+          <button type="button" class="sub-tab" role="tab" data-sub="look" aria-selected="true" data-i18n="ui_sub_look">Appearance &amp; Position</button>
+          <button type="button" class="sub-tab" role="tab" data-sub="widgets" aria-selected="false" data-i18n="ui_sub_widgets">Music &amp; Smart Stack</button>
+          <button type="button" class="sub-tab" role="tab" data-sub="notif" aria-selected="false" data-i18n="ui_sub_notif">Notifications &amp; Privacy</button>
+        </div>
+
+        <!-- 7A. LOOK -->
+        <div class="sub-pane" data-subpane="look">
+          <section class="group-sec" data-group-title="Appearance &amp; Position" data-i18n-group="ui_sub_look">
+            <div class="group">
+              <div class="row" data-label="Island shape Notch Capsule" data-i18n-label="ui_shape">
+                <div class="lbl"><b data-i18n="ui_shape">Shape</b><span data-i18n="ui_shape_short_d">Notch hugs the top screen edge; Capsule floats slightly below.</span></div>
+                <div class="seg" id="island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape">
+                  <button type="button" data-value="notch" data-i18n="ui_notch">Notch</button>
+                  <button type="button" data-value="capsule" data-i18n="ui_capsule">Capsule</button>
+                </div>
+              </div>
+              <div class="row" data-label="Visibility when apps are maximized fullscreen" data-i18n-label="ui_when_an_app_is_open">
+                <div class="lbl"><b data-i18n="ui_when_an_app_is_open">When an app is open</b><span data-i18n="ui_vis_short_d">Behavior when a window is maximized or fullscreen.</span></div>
+                <div class="seg" id="island_visibility" role="group" aria-label="Visibility when apps are open" data-i18n-aria="ui_visibility_when_apps_are_open">
+                  <button type="button" data-value="always" data-i18n="ui_always_visible">Always visible</button>
+                  <button type="button" data-value="collapse_on_maximize" data-i18n="ui_shrink_to_a_line">Shrink to a line</button>
+                  <button type="button" data-value="hide_on_app" data-i18n="ui_hide_when_an_app_is_open">Hide in fullscreen</button>
+                </div>
+              </div>
+              <div class="row" data-label="Idle content Mascot Clock Battery" data-i18n-label="ui_idle_content">
+                <div class="lbl"><b data-i18n="ui_idle_content">Idle content</b><span data-i18n="ui_idle_short_d">Compact info shown next to Gogo.</span></div>
+                <div class="seg" id="island_content" role="group" aria-label="Dynamic Island content" data-i18n-aria="ui_dynamic_island_content">
+                  <button type="button" data-value="mascot" data-i18n="ui_mascot_only">Mascot only</button>
+                  <button type="button" data-value="clock" data-i18n="ui_mascot_clock">Mascot + Clock</button>
+                  <button type="button" data-value="battery" data-i18n="ui_mascot_battery">Mascot + Battery</button>
+                  <button type="button" data-value="all" data-i18n="ui_everything">Everything</button>
+                </div>
+              </div>
+              <div class="row" data-label="Auto hide reply seconds" data-i18n-label="ui_hide_reply_after">
+                <div class="lbl"><label for="hide_after_secs" data-i18n="ui_hide_reply_after">Hide reply after</label><span data-i18n="ui_hide_secs_short_d">Seconds before the expanded card returns to idle.</span></div>
+                <select class="select" id="hide_after_secs">
+                  <option value="2" data-i18n="ui_2_seconds">2 seconds</option>
+                  <option value="4" data-i18n="ui_4_seconds">4 seconds</option>
+                  <option value="8" data-i18n="ui_8_seconds">8 seconds</option>
+                </select>
+              </div>
+              <div class="row" data-label="Animation smoothness FPS" data-i18n-label="ui_animation_smoothness">
+                <div class="lbl"><label for="mascot_fps" data-i18n="ui_animation_smoothness">Animation smoothness</label><span data-i18n="ui_fps_short_d">Stops automatically while idle to save battery.</span></div>
+                <select class="select" id="mascot_fps">
+                  <option value="60" data-i18n="ui_smooth_60_fps">Smooth (60 fps)</option>
+                  <option value="30" data-i18n="ui_balanced_30_fps">Balanced (30 fps)</option>
+                </select>
+              </div>
+              <div class="row" data-label="Animation physics spring smooth" data-i18n-label="ui_animation_physics">
+                <div class="lbl"><b data-i18n="ui_animation_physics">Animation style</b><span data-i18n="ui_phys_short_d">Spring adds soft bounce; Smooth eases cleanly.</span></div>
+                <div class="seg" id="island_physics" role="group" aria-label="Animation physics" data-i18n-aria="ui_animation_physics">
+                  <button type="button" data-value="spring" data-i18n="ui_apple_spring">Apple spring</button>
+                  <button type="button" data-value="smooth" data-i18n="ui_smooth">Smooth</button>
+                </div>
+              </div>
+              <div class="row" data-label="Display monitor" data-i18n-label="ui_display">
+                <div class="lbl"><b data-i18n="ui_display">Display</b><span data-i18n="ui_mon_short_d">Choose which screen shows Dynamic Island.</span></div>
+                <div class="seg" id="island_monitor" role="group" aria-label="Dynamic Island display" data-i18n-aria="ui_dynamic_island_display">
+                  <button type="button" data-value="primary" data-i18n="ui_primary_display">Primary</button>
+                  <button type="button" data-value="secondary" data-i18n="ui_display_2">Display 2</button>
+                  <button type="button" data-value="follow_cursor" data-i18n="ui_follow_cursor">Follow cursor</button>
+                </div>
+              </div>
+              <div class="row" data-label="Expressive Gogo mascot" data-i18n-label="ui_expressive_mascot">
+                <div class="lbl"><b data-i18n="ui_expressive_mascot">Expressive mascot</b><span data-i18n="ui_expr_short_d">Reacts to weather, music, and time of day.</span></div>
+                <button type="button" class="switch" role="switch" id="mascot_expressive" aria-checked="true" aria-label="Expressive mascot" data-i18n-aria="ui_expressive_mascot"></button>
+              </div>
+              <div class="row" data-label="Your name nickname" data-i18n-label="ui_your_name">
+                <div class="lbl"><label for="nickname" data-i18n="ui_your_name">Your nickname</label><span data-i18n="ui_nick_short_d">Used in greetings when you say hello.</span></div>
+                <input class="input" id="nickname" placeholder="Optional" data-i18n-placeholder="ui_optional">
+              </div>
+              <div class="row" data-label="Greeting at startup" data-i18n-label="ui_greeting_at_startup">
+                <div class="lbl"><b data-i18n="ui_greeting_at_startup">Startup greeting</b><span data-i18n="ui_greet_short_d">Shows a brief greeting bubble once after Windows starts.</span></div>
+                <button type="button" class="switch" role="switch" id="island_greeting" aria-checked="true" aria-label="Greeting at startup" data-i18n-aria="ui_greeting_at_startup"></button>
+              </div>
             </div>
-            <button type="button" class="btn sm" id="btn_monitor_primary" data-i18n="ui_use_primary_display">Use primary display</button>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Gogo" data-i18n-group="ui_sec_gogo">
-          <h2 class="group-title" data-i18n="ui_sec_gogo">Gogo</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_expressive_mascot">Expressive mascot</b><span data-i18n="ui_the_mascot_blinks_at_random_glances_at_the_c">The mascot blinks at random, glances at the cursor, wiggles when the island is clicked, looks sleepy late at night, and dozes off when unused for a while. Completely still when idle, and quiet in full screen.</span></div>
-              <button class="switch" role="switch" id="mascot_expressive" aria-checked="false" aria-label="Expressive mascot" data-i18n-aria="ui_expressive_mascot"></button></div>
-            <div class="row"><div class="lbl"><label for="nickname" data-i18n="ui_nickname">Nickname</label><span data-i18n="ui_used_by_the_mascot_to_greet_you_when_gogojar">Used by the mascot to greet you when GogoJarvis opens, e.g. “Good afternoon, Kak!”. Leave empty if you do not need it.</span></div>
-              <input class="input" id="nickname" aria-label="Nickname" spellcheck="false" maxlength="24" placeholder="Nickname" data-i18n-aria="ui_nickname" data-i18n-placeholder="ui_nickname"></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_greeting_on_launch">Greeting on launch</b><span data-i18n="ui_shows_a_brief_greeting_in_the_island_when_g">Shows a brief greeting in the Dynamic Island when GogoJarvis opens.</span></div>
-              <button class="switch" role="switch" id="island_greeting" aria-checked="true" aria-label="Greeting on launch" data-i18n-aria="ui_greeting_on_launch"></button></div>
-          </div>
-        </section>
-      </section>
-
-      <!-- Dynamic Island > Fitur Pulau -->
-      <section class="panel" data-panel="island_gogo_notif" data-cat="Dynamic Island" data-label="Island Features" hidden data-i18n-cat="ui_dynamic_island" data-i18n-label="ui_island_features">
-        <div class="p-head">
-          <div><h1 data-i18n="ui_island_features">Island Features</h1><p class="muted" data-i18n="ui_isl_feat_sub">Turn off what you don't use. Features that are off never appear in the island and don't run in the background.</p></div>
+          </section>
         </div>
 
-        <div class="calm-banner" id="island_off_banner_2" hidden>
+        <!-- 7B. WIDGETS & SMART STACK -->
+        <div class="sub-pane" data-subpane="widgets" hidden>
+          <section class="group-sec" data-group-title="Music &amp; Focus" data-i18n-group="ui_isl_media_grp">
+            <h2 class="group-title" data-i18n="ui_isl_media_grp">Music &amp; Focus</h2>
+            <div class="group">
+              <div class="row" data-label="Mini music player Spotify YouTube" data-i18n-label="ui_music_player_widget">
+                <div class="lbl"><b data-i18n="ui_music_player_widget">Mini music player</b><span data-i18n="ui_media_short_d">Shows active Spotify or YouTube tracks in the Island.</span></div>
+                <button type="button" class="switch" role="switch" id="island_media" aria-checked="true" aria-label="Music player widget" data-i18n-aria="ui_music_player_widget"></button>
+              </div>
+              <div class="row child-row" data-parent="island_media" data-label="Synced music lyrics LRCLIB" data-i18n-label="ui_island_lyrics_t">
+                <div class="lbl"><b data-i18n="ui_island_lyrics_t">Synced lyrics (LRCLIB)</b><span data-i18n="ui_lyrics_short_d">Stays visible above the track even when shrunken.</span></div>
+                <button type="button" class="switch" role="switch" id="island_lyrics" aria-checked="true" aria-label="Show synced lyrics in Dynamic Island" data-i18n-aria="ui_island_lyrics_t"></button>
+              </div>
+              <div class="row" data-label="Pomodoro focus timer" data-i18n-label="ui_pomodoro_focus_timer">
+                <div class="lbl"><b data-i18n="ui_pomodoro_focus_timer">Pomodoro focus timer</b><span data-i18n="ui_pomo_short_d">Focus and break timer inside the Smart Stack.</span></div>
+                <button type="button" class="switch" role="switch" id="pomodoro_enabled" aria-checked="true" aria-label="Pomodoro focus timer" data-i18n-aria="ui_pomodoro_focus_timer"></button>
+              </div>
+              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro interval preset" data-i18n-label="ui_pomodoro_length">
+                <div class="lbl"><b data-i18n="ui_pomodoro_length">Focus / break length</b><span data-i18n="ui_pomo_len_short_d">Duration of each focus and rest session.</span></div>
+                <div class="seg" id="pomodoro_preset" role="group" aria-label="Pomodoro length preset" data-i18n-aria="ui_pomodoro_length_preset">
+                  <button type="button" data-value="15/3" data-i18n="ui_15_3_min">15 / 3 min</button>
+                  <button type="button" data-value="25/5" data-i18n="ui_25_5_min">25 / 5 min</button>
+                  <button type="button" data-value="50/10" data-i18n="ui_50_10_min">50 / 10 min</button>
+                </div>
+              </div>
+              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro Do Not Disturb" data-i18n-label="ui_mute_notifications_while_focusing">
+                <div class="lbl"><b data-i18n="ui_mute_notifications_while_focusing">Mute notifications while focusing</b><span data-i18n="ui_pomo_dnd_short_d">Pauses Windows notification banners until focus ends.</span></div>
+                <button type="button" class="switch" role="switch" id="pomodoro_dnd" aria-checked="false" aria-label="Mute notifications while focusing" data-i18n-aria="ui_mute_notifications_while_focusing"></button>
+              </div>
+              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro auto start next session" data-i18n-label="ui_auto_start_next_session">
+                <div class="lbl"><b data-i18n="ui_auto_start_next_session">Auto-start next session</b><span data-i18n="ui_pomo_auto_short_d">Automatically transitions from focus to break and back.</span></div>
+                <button type="button" class="switch" role="switch" id="pomodoro_auto_next" aria-checked="false" aria-label="Auto-start next session" data-i18n-aria="ui_auto_start_next_session"></button>
+              </div>
+              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro completion sound" data-i18n-label="ui_play_sound_when_a_session_ends">
+                <div class="lbl"><b data-i18n="ui_play_sound_when_a_session_ends">Session end chime</b><span data-i18n="ui_pomo_snd_short_d">Plays a gentle tone when a focus or break timer ends.</span></div>
+                <button type="button" class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Play sound when a session ends" data-i18n-aria="ui_play_sound_when_a_session_ends"></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="group-sec" data-group-title="Smart Stack &amp; HUD" data-i18n-group="ui_isl_stack_grp">
+            <h2 class="group-title" data-i18n="ui_isl_stack_grp">Smart Stack &amp; HUD</h2>
+            <div class="group">
+              <div class="row" data-label="Timer countdown in Island" data-i18n-label="ui_timer_countdown">
+                <div class="lbl"><b data-i18n="ui_timer_countdown">Timer countdown</b><span data-i18n="ui_tmr_short_d">Shows active timers right inside Dynamic Island.</span></div>
+                <button type="button" class="switch" role="switch" id="island_timer" aria-checked="true" aria-label="Timer countdown" data-i18n-aria="ui_timer_countdown"></button>
+              </div>
+              <div class="row" data-label="Drop shelf drag files" data-i18n-label="ui_drop_shelf">
+                <div class="lbl"><b data-i18n="ui_drop_shelf">Drop Shelf</b><span data-i18n="ui_shelf_short_d">Drag files toward the Island to stash and share temporarily.</span></div>
+                <button type="button" class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drop shelf" data-i18n-aria="ui_drop_shelf"></button>
+              </div>
+              <div class="row" data-label="Hardware Monitor CPU RAM GPU" data-i18n-label="ui_island_hw_monitor_t">
+                <div class="lbl"><b data-i18n="ui_island_hw_monitor_t">Hardware Monitor (CPU/RAM/GPU)</b><span data-i18n="ui_hwm_short_d">Reads system sensors only while that Smart Stack card is open.</span></div>
+                <button type="button" class="switch" role="switch" id="island_hw_monitor" aria-checked="true" aria-label="Hardware monitor widget" data-i18n-aria="ui_island_hw_monitor_t"></button>
+              </div>
+              <div class="row" data-label="Hardware HUD toggle capslock numlock" data-i18n-label="ui_hardware_hud">
+                <div class="lbl"><b data-i18n="ui_hardware_hud">Caps Lock / Hardware HUD</b><span data-i18n="ui_hwhud_short_d">Shows a brief toast in the Island when Caps Lock or Num Lock toggles.</span></div>
+                <button type="button" class="switch" role="switch" id="island_hardware_hud" aria-checked="true" aria-label="Hardware HUD" data-i18n-aria="ui_hardware_hud"></button>
+              </div>
+              <div class="row" data-label="Volume HUD banner" data-i18n-label="ui_volume_hud">
+                <div class="lbl"><b data-i18n="ui_volume_hud">Volume HUD</b><span data-i18n="ui_volhud_short_d">Shows a volume slider pill in the Island on media key press.</span></div>
+                <button type="button" class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="Volume HUD in the Dynamic Island" data-i18n-aria="ui_volume_hud_in_the_dynamic_island"></button>
+              </div>
+              <div class="row" data-label="Calendar event reminder" data-i18n-label="ui_calendar_reminder">
+                <div class="lbl"><b data-i18n="ui_calendar_reminder">Calendar reminder</b><span data-i18n="ui_cal_short_d">Displays upcoming event alerts from your linked iCal feed.</span></div>
+                <button type="button" class="switch" role="switch" id="island_calendar" aria-checked="true" aria-label="Calendar event reminder" data-i18n-aria="ui_calendar_event_reminder"></button>
+              </div>
+            </div>
+            <p class="group-note" data-i18n="ui_all_cards_scroll_together_inside_the_island_o">Scroll inside the Dynamic Island or click the arrows to flip through Smart Stack cards.</p>
+          </section>
+        </div>
+
+        <!-- 7C. NOTIFICATIONS & PRIVACY -->
+        <div class="sub-pane" data-subpane="notif" hidden>
+          <section class="group-sec" data-group-title="Notifications &amp; Privacy" data-i18n-group="ui_sub_notif">
+            <div class="group">
+              <div class="row" data-label="Windows notifications in Island" data-i18n-label="ui_windows_notifications">
+                <div class="lbl"><b data-i18n="ui_windows_notifications">Windows notifications</b><span data-i18n="ui_notif_short_d">Mirrors app notifications directly from the top of your screen.</span></div>
+                <div class="actions">
+                  <button type="button" class="btn sm" id="open_notifications" data-i18n="ui_windows_settings">Windows settings</button>
+                  <button type="button" class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Windows notifications in the Dynamic Island" data-i18n-aria="ui_windows_notifications_in_the_dynamic_island"></button>
+                </div>
+              </div>
+              <div class="row child-row" id="island_hide_banner_row" data-parent="island_notifications" data-label="Hide Windows toast banners" data-i18n-label="ui_hide_windows_banners">
+                <div class="lbl"><b data-i18n="ui_hide_windows_banners">Hide Windows banners</b><span data-i18n="ui_hideban_short_d">Avoids duplicate bottom-right Windows toasts when Island shows them.</span></div>
+                <button type="button" class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Hide Windows banners" data-i18n-aria="ui_hide_windows_banners"></button>
+              </div>
+              <div class="row" data-label="Update notifications in Island" data-i18n-label="ui_update_notifications">
+                <div class="lbl"><b data-i18n="ui_update_notifications">Update alert in Island</b><span data-i18n="ui_updn_short_d">Shows a subtle notice in the Island when a new version arrives.</span></div>
+                <button type="button" class="switch" role="switch" id="island_update_notif" aria-checked="true" aria-label="Update notifications" data-i18n-aria="ui_update_notifications"></button>
+              </div>
+              <div class="row" data-label="Smart Call meeting detection Zoom Meet Teams" data-i18n-label="ui_meeting_mode_enabled">
+                <div class="lbl"><b data-i18n="ui_meeting_mode_enabled">Smart Call (Zoom / Meet / Teams)</b><span data-i18n="ui_meet_short_d">Shows a 1-click microphone mute button during active calls.</span></div>
+                <button type="button" class="switch" role="switch" id="meeting_mode_enabled" aria-checked="true" aria-label="Detect active calls automatically" data-i18n-aria="ui_meeting_mode_enabled"></button>
+              </div>
+              <div class="row child-row" data-parent="meeting_mode_enabled" data-label="Auto DND and pause media in call" data-i18n-label="ui_meeting_auto_dnd_pause">
+                <div class="lbl"><b data-i18n="ui_meeting_auto_dnd_pause">Auto-mute alerts &amp; pause music</b><span data-i18n="ui_meet_dnd_short_d">Silences notification popups and pauses music while in a call.</span></div>
+                <button type="button" class="switch" role="switch" id="meeting_auto_dnd_pause" aria-checked="false" aria-label="Silence alerts and pause media during calls" data-i18n-aria="ui_meeting_auto_dnd_pause"></button>
+              </div>
+              <div class="row" data-label="Camera microphone privacy indicator" data-i18n-label="ui_privacy_indicator">
+                <div class="lbl"><b data-i18n="ui_privacy_indicator">Camera &amp; mic indicator</b><span data-i18n="ui_priv_short_d">Shows a live indicator dot whenever an app accesses cam or mic.</span></div>
+                <button type="button" class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Privacy indicator" data-i18n-aria="ui_privacy_indicator"></button>
+              </div>
+              <div class="row" data-label="Hide Island from screen recording capture OBS" data-i18n-label="ui_hide_from_screen_capture">
+                <div class="lbl"><b data-i18n="ui_hide_from_screen_capture">Hide from screen capture</b><span data-i18n="ui_cap_short_d">Keeps the Island invisible in OBS recordings and Windows screenshots.</span></div>
+                <button type="button" class="switch" role="switch" id="hide_from_capture" aria-checked="false" aria-label="Hide from screen capture" data-i18n-aria="ui_hide_from_screen_capture"></button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 8. TIMERS, HISTORY & RELEASE NOTES -->
+      <section class="panel" data-panel="tools" data-cat="Timers &amp; History" data-i18n-cat="ui_nav_tools" hidden>
+        <div class="p-head">
           <div>
-            <b data-i18n="ui_isl_off_t">Dynamic Island is currently off</b>
-            <span data-i18n="ui_isl_off_d">Turn it back on to customize shape, visibility, widgets, Smart Call, and Pomodoro. Native Windows notifications work normally.</span>
+            <h1 data-i18n="ui_nav_tools">Timers &amp; History</h1>
+            <p data-i18n="ui_tl_sub">Manage timers, daily alarms, local conversation logs, and release notes.</p>
           </div>
-          <button type="button" class="btn primary sm" id="btn_enable_island_2" data-i18n="ui_enable">Enable</button>
         </div>
 
-        <section class="group-sec" data-group-title="Media" data-i18n-group="ui_sec_media">
-          <h2 class="group-title" data-i18n="ui_sec_media">Media</h2>
-          <div class="group">
-            <div class="row" id="island_media_row"><div class="lbl"><b data-i18n="ui_show_the_song_that_is_playing">Show the song that is playing</b><span data-i18n="ui_while_gogojarvis_is_idle_the_island_at_the_t">While GogoJarvis is idle, the island at the top edge of the screen becomes a mini player for Spotify, YouTube, and other players. Hover over the island for play/pause, an audio output picker, or to set the song position.</span></div>
-              <button class="switch" role="switch" id="island_media" aria-checked="false" aria-label="Show the song that is playing" data-i18n-aria="ui_show_the_song_that_is_playing"></button></div>
-            <div class="row child-row" data-parent="island_media"><div class="lbl"><b data-i18n="ui_show_song_lyrics_lrclib">Show song lyrics (LRCLIB)</b><span data-i18n="ui_optional_fetches_synced_lyrics_from_lrclib_n">Optional: fetches synced lyrics from lrclib.net while a song plays and keeps them in a local cache.</span></div>
-              <button class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Show song lyrics" data-i18n-aria="ui_show_song_lyrics"></button></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Smart Stack pages" data-i18n-group="ui_sec_stack">
-          <h2 class="group-title" data-i18n="ui_sec_stack">Smart Stack pages</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_focus_pomodoro">Focus Pomodoro</b><span data-i18n="ui_focus_timer_and_daily_goal_tracker_in_the_d">Focus timer and daily goal tracker in the Dynamic Island Smart Stack.</span></div>
-              <button class="switch" role="switch" id="pomodoro_enabled" aria-checked="true" aria-label="Focus Pomodoro" data-i18n-aria="ui_focus_pomodoro"></button></div>
-            <div class="row stack child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_focus_break_length_preset">Focus / break length preset</b><span data-i18n="ui_used_when_you_start_a_pomodoro_session_from">Used when you start a Pomodoro session from the Dynamic Island Smart Stack page.</span></div>
-              <div class="seg" id="pomodoro_preset" role="group" aria-label="Pomodoro length preset" data-i18n-aria="ui_pomodoro_length_preset"><button data-value="15/3" data-i18n="ui_15_3_min">15 / 3 min</button><button data-value="25/5" data-i18n="ui_25_5_min">25 / 5 min</button><button data-value="50/10" data-i18n="ui_50_10_min">50 / 10 min</button></div></div>
-            <div class="row child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_do_not_disturb_during_focus_sessions">Do Not Disturb during Focus sessions</b><span data-i18n="ui_holds_notification_banners_in_the_dynamic_is">Holds notification banners in the Dynamic Island while the Focus phase is active so your concentration is not broken.</span></div>
-              <button class="switch" role="switch" id="pomodoro_dnd" aria-checked="true" aria-label="Do Not Disturb during Focus" data-i18n-aria="ui_do_not_disturb_during_focus"></button></div>
-            <div class="row child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_continue_to_the_next_phase_automatically">Continue to the next phase automatically</b><span data-i18n="ui_starts_the_next_break_or_focus_countdown_rig">Starts the next Break or Focus countdown right after the chime finishes.</span></div>
-              <button class="switch" role="switch" id="pomodoro_auto_next" aria-checked="true" aria-label="Continue to the next phase automatically" data-i18n-aria="ui_continue_to_the_next_phase_automatically"></button></div>
-            <div class="row child-row" data-parent="pomodoro_enabled"><div class="lbl"><b data-i18n="ui_pomodoro_chime_sound">Pomodoro chime sound</b><span data-i18n="ui_plays_a_soft_bell_tone_when_a_session_starts">Plays a soft bell tone when a session starts, pauses, or a focus block ends, or when the 4/4 cycle is completed.</span></div>
-              <button class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Pomodoro chime sound" data-i18n-aria="ui_pomodoro_chime_sound"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_timer_and_stopwatch">Timer and Stopwatch</b><span data-i18n="ui_quick_timer_and_stopwatch_controls_in_smart">Quick Timer and Stopwatch controls in Smart Stack. Running timers and alarms continue even when this page is off.</span></div>
-              <button class="switch" role="switch" id="island_timer" aria-checked="true" aria-label="Timer and Stopwatch" data-i18n-aria="ui_timer_and_stopwatch"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_drag_and_drop_file_drop_shelf">Drag-and-drop file Drop Shelf</b><span data-i18n="ui_drag_a_file_from_explorer_onto_the_dynamic_i">Drag a file from Explorer onto the Dynamic Island to keep it temporarily and ask Jarvis about it.</span></div>
-              <button class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drag-and-drop file Drop Shelf" data-i18n-aria="ui_drag_and_drop_file_drop_shelf"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_hardware_monitor">Hardware Monitor</b><span data-i18n="ui_shows_live_cpu_ram_gpu_and_network_usage">Shows live CPU, RAM, GPU, and network usage in Smart Stack only while that page is open.</span></div>
-              <button class="switch" role="switch" id="island_hw_monitor" aria-checked="true" aria-label="Hardware Monitor" data-i18n-aria="ui_hardware_monitor"></button></div>
-          </div>
-          <p class="group-note" data-i18n="ui_stack_note">The Hub page always stays because it holds the mic and Settings buttons.</p>
-        </section>
-
-        <section class="group-sec" data-group-title="Calls and privacy" data-i18n-group="ui_sec_call">
-          <h2 class="group-title" data-i18n="ui_sec_call">Calls and privacy</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_automatic_smart_call">Automatic Smart Call</b><span data-i18n="ui_shows_a_call_card_during_zoom_teams_or_goog">Shows a compact call card with a 1-click microphone mute button during Zoom, Microsoft Teams, or Google Meet calls.</span></div>
-              <button class="switch" role="switch" id="meeting_mode_enabled" aria-checked="true" aria-label="Automatic Smart Call" data-i18n-aria="ui_automatic_smart_call"></button></div>
-            <div class="row child-row" data-parent="meeting_mode_enabled"><div class="lbl"><b data-i18n="ui_hold_notifications_and_pause_music_during_c">Hold notifications and pause music during calls</b><span data-i18n="ui_holds_island_notification_banners_and_pause">Holds Dynamic Island notification banners and pauses playing media once when a call starts.</span></div>
-              <button class="switch" role="switch" id="meeting_auto_dnd_pause" aria-checked="true" aria-label="Hold notifications and pause music during calls" data-i18n-aria="ui_hold_notifications_and_pause_music_during_c"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_camera_and_microphone_privacy_indicator">Camera and microphone privacy indicator</b><span data-i18n="ui_shows_a_green_camera_icon_or_an_amber_microp">Shows a green camera icon or an amber microphone icon right away when another app uses them.</span></div>
-              <button class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Camera and microphone privacy indicator" data-i18n-aria="ui_camera_and_microphone_privacy_indicator_2"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_hide_from_screen_capture">Hide Dynamic Island from screen capture</b><span data-i18n="ui_hide_from_screen_capture_desc">Excludes the Dynamic Island from Windows screenshots (Win+Shift+S), Game Bar, and OBS screen recordings.</span></div>
-              <button class="switch" role="switch" id="hide_from_capture" aria-checked="false" aria-label="Hide Dynamic Island from screen capture" data-i18n-aria="ui_hide_from_screen_capture"></button></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="HUD and reminders" data-i18n-group="ui_sec_hud">
-          <h2 class="group-title" data-i18n="ui_sec_hud">HUD and reminders</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_volume_hud_in_the_dynamic_island">Volume HUD in the Dynamic Island</b><span data-i18n="ui_shows_a_brief_indicator_when_the_windows_vol">Shows a brief indicator when the Windows volume or mute state changes. Scroll the mouse wheel over the island to change the volume.</span></div>
-              <button class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="Volume HUD in the Dynamic Island" data-i18n-aria="ui_volume_hud_in_the_dynamic_island"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_hardware_hud">Hardware HUD</b><span data-i18n="ui_shows_a_brief_status_when_brightness_the_cha">Shows a brief status when brightness, the charger, a low battery, Bluetooth TWS, or Caps Lock changes.</span></div>
-              <button class="switch" role="switch" id="island_hardware_hud" aria-checked="true" aria-label="Hardware HUD" data-i18n-aria="ui_hardware_hud"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_calendar_event_reminder">Calendar event reminder</b><span data-i18n="ui_shows_a_countdown_to_the_nearest_ical_event">Shows a countdown to the nearest iCal event (15 minutes before it starts) when a calendar URL is set.</span></div>
-              <button class="switch" role="switch" id="island_calendar" aria-checked="true" aria-label="Calendar event reminder" data-i18n-aria="ui_calendar_event_reminder"></button></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Notifications" data-i18n-group="ui_sec_notif">
-          <h2 class="group-title" data-i18n="ui_sec_notif">Notifications</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_windows_notifications_in_the_dynamic_island">Windows notifications in the Dynamic Island</b><span data-i18n="ui_shows_windows_notification_banners_right_in">Shows Windows notification banners right in the Dynamic Island (click to dismiss) and plays a soft tone for notifications that have no sound of their own.</span></div>
-              <button class="btn" id="open_notifications" data-i18n="ui_windows_notifications">Windows notifications</button>
-              <button class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Windows notifications in the Dynamic Island" data-i18n-aria="ui_windows_notifications_in_the_dynamic_island"></button></div>
-            <div class="row child-row" id="island_hide_banner_row" data-parent="island_notifications"><div class="lbl"><b data-i18n="ui_hide_the_built_in_windows_banner">Hide the built-in Windows banner</b><span data-i18n="ui_blocks_the_built_in_windows_notification_pop">Blocks the built-in Windows notification popup through Do Not Disturb mode while GogoJarvis is running, so it only appears in the Dynamic Island. The Windows setting is restored automatically when this is turned off or GogoJarvis exits.</span></div>
-              <button class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Hide the built-in Windows banner" data-i18n-aria="ui_hide_the_built_in_windows_banner"></button></div>
-            <div class="row"><div class="lbl"><b data-i18n="ui_update_notices_in_the_dynamic_island">Update notices in the Dynamic Island</b><span data-i18n="ui_tells_you_in_the_island_when_a_new_version_i">Tells you in the island when a new version is available (with Install and Later buttons), while it is installing, and when it is done.</span></div>
-              <button class="switch" role="switch" id="island_update_notif" aria-checked="false" aria-label="Update notices in the Dynamic Island" data-i18n-aria="ui_update_notices_in_the_dynamic_island"></button></div>
-          </div>
-        </section>
-      </section>
-
-      <!-- Info & Log > History -->
-      <section class="panel" data-panel="history" data-cat="Info &amp; Log" data-label="History" hidden data-i18n-cat="ui_info_log" data-i18n-label="ui_history">
-        <div class="p-head">
-          <div><h1 data-i18n="ui_history">History</h1><p class="muted" data-i18n="ui_your_latest_conversations_with_gogojarvis_st">Your latest conversations with GogoJarvis, stored only on this PC.</p></div>
-          <button class="btn" id="history_clear" data-i18n="ui_clear_history">Clear history</button>
+        <div class="sub-tabs" id="tl_subtabs" role="tablist" aria-label="Tools sections" data-i18n-aria="ui_tl_subtabs_aria">
+          <button type="button" class="sub-tab" role="tab" data-sub="timer" aria-selected="true" data-i18n="ui_sub_timer">Timers &amp; Alarms</button>
+          <button type="button" class="sub-tab" role="tab" data-sub="history" aria-selected="false" data-i18n="ui_history">Conversation Log</button>
+          <button type="button" class="sub-tab" role="tab" data-sub="changelog" aria-selected="false" data-i18n="ui_changelog">Release Notes</button>
         </div>
 
-        <section class="group-sec" data-group-title="History Settings &amp; Filter" data-i18n-group="ui_history_settings_filter">
-          <h2 class="group-title" data-i18n="ui_history_settings_filter">History Settings &amp; Filter</h2>
-          <div class="group">
-            <div class="row"><div class="lbl"><b data-i18n="ui_save_history">Save history</b><span data-i18n="ui_at_most_the_last_300_conversations">At most the last 300 conversations.</span></div><button class="switch" role="switch" id="history_enabled" aria-checked="false" aria-label="Save history" data-i18n-aria="ui_save_history"></button></div>
-            <div class="row"><input class="input hist-search" id="history_search" type="search" placeholder="Search phrases, replies, or actions…" aria-label="Search history" data-i18n-placeholder="ui_search_phrases_replies_or_actions" data-i18n-aria="ui_search_history"></div>
-          </div>
-        </section>
-
-        <section class="group-sec" data-group-title="Conversation Log" data-search-skip="true" data-i18n-group="ui_conversation_log">
-          <h2 class="group-title" data-i18n="ui_conversation_log">Conversation Log</h2>
-          <div class="group" id="history_list"></div>
-          <div class="hist-more-wrap" id="history_more_wrap" hidden><button class="btn" id="history_more">Load more</button></div>
-          <p class="muted small" id="history_empty">No conversations yet.</p>
-        </section>
-      </section>
-
-      <!-- Info & Log > Changelog -->
-      <section class="panel" data-panel="changelog" data-cat="Info &amp; Log" data-label="Changelog" hidden data-i18n-cat="ui_info_log" data-i18n-label="ui_changelog">
-        <div class="p-head">
-          <div><h1 data-i18n="ui_changelog">Changelog</h1><p class="muted" id="changelog_current" data-i18n="ui_changes_in_every_gogojarvis_version_newest_f">Changes in every GogoJarvis version, newest first.</p></div>
+        <!-- 8A. TIMERS & ALARMS -->
+        <div class="sub-pane" data-subpane="timer">
+          <section class="group-sec" data-group-title="Timers &amp; Alarms" data-i18n-group="ui_sub_timer">
+            <div class="group">
+              <div class="row" data-label="New timer countdown" data-i18n-label="ui_new_timer">
+                <div class="lbl"><label for="timer_minutes" data-i18n="ui_new_timer">New timer (minutes)</label><span data-i18n="ui_tmr_add_short_d">Runs offline in the background.</span></div>
+                <div class="actions">
+                  <input class="input num" id="timer_minutes" type="number" min="1" max="1440" value="10">
+                  <button type="button" class="btn sm primary" id="timer_add" data-i18n="ui_start">Start</button>
+                </div>
+              </div>
+              <div class="row" data-label="New alarm clock" data-i18n-label="ui_new_alarm">
+                <div class="lbl"><label for="alarm_time" data-i18n="ui_new_alarm">New alarm</label><span data-i18n="ui_alm_add_short_d">Rings automatically at the scheduled time.</span></div>
+                <div class="actions">
+                  <input class="input num" id="alarm_time" type="time" value="06:00">
+                  <button type="button" class="btn sm primary" id="alarm_add" data-i18n="ui_set">Set</button>
+                </div>
+              </div>
+              <div class="row" id="timer_note_row">
+                <div class="lbl"><span class="muted small" id="timer_note" data-i18n="ui_no_timers_or_alarms_set">No timers or alarms set.</span></div>
+              </div>
+              <div id="timer_list"></div>
+              <div class="row" data-label="Alarm ringtone sound" data-i18n-label="ui_alarm_ringtone">
+                <div class="lbl"><label for="alarm_ringtone" data-i18n="ui_alarm_ringtone">Alarm ringtone</label><span data-i18n="ui_ringtone_short_d">Built-in chime or custom MP3/WAV file.</span></div>
+                <div class="actions">
+                  <select class="select" id="alarm_ringtone"></select>
+                  <button type="button" class="btn sm" id="alarm_preview" data-i18n="ui_preview">Preview</button>
+                  <button type="button" class="btn sm" id="alarm_add_audio" data-i18n="ui_add_audio">Add file…</button>
+                </div>
+              </div>
+              <div id="alarm_custom_list"></div>
+            </div>
+          </section>
         </div>
-        <div id="changelog"></div>
+
+        <!-- 8B. HISTORY -->
+        <div class="sub-pane" data-subpane="history" hidden>
+          <section class="group-sec" data-group-title="Conversation Log" data-search-skip="true" data-i18n-group="ui_conversation_log">
+            <div class="group">
+              <div class="row">
+                <div class="lbl"><b data-i18n="ui_save_conversation_log">Save conversation log</b><span data-i18n="ui_last_300_exchanges_kept_only_on_this_pc">Last 300 exchanges, stored only on this PC.</span></div>
+                <div class="actions">
+                  <button type="button" class="btn sm" id="history_clear" data-i18n="ui_clear_all">Clear all</button>
+                  <button type="button" class="switch" role="switch" id="history_enabled" aria-checked="true" aria-label="Save conversation log" data-i18n-aria="ui_save_conversation_log"></button>
+                </div>
+              </div>
+              <div class="row">
+                <label for="history_search" class="sr-only" data-i18n="ui_filter_conversation_log">Filter conversation log</label>
+                <input class="input hist-search" id="history_search" type="search" autocomplete="off" spellcheck="false" placeholder="Filter by keyword or command…" data-i18n-placeholder="ui_filter_by_what_you_said_or_what_jarvis_repli">
+              </div>
+              <div id="history_list"></div>
+              <div class="hist-more-wrap" id="history_more_wrap" hidden>
+                <button type="button" class="btn sm" id="history_more" data-i18n="ui_show_more">Show more</button>
+              </div>
+              <p class="empty-note muted small" id="history_empty" data-i18n="ui_no_conversations_recorded_yet">No conversations recorded yet.</p>
+            </div>
+          </section>
+        </div>
+
+        <!-- 8C. CHANGELOG -->
+        <div class="sub-pane" data-subpane="changelog" hidden>
+          <section class="group-sec" data-group-title="Release Notes" data-i18n-group="ui_changelog">
+            <p class="muted small" id="changelog_current" style="margin-bottom:4px;"></p>
+            <div id="changelog"></div>
+          </section>
+        </div>
       </section>
     </main>
   </div>
-  <div class="toast" id="toast" role="status" hidden></div>
-  <script src="../shared/i18n.js"></script>
-  <script src="settings.js"></script>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="../shared/i18n.js"></script>
+<script src="settings.js"></script>
 </body>
 </html>

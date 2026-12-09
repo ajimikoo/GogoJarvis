@@ -17,6 +17,14 @@ let toastTimer;
 let aiProviders = [];
 let voiceStatus = { windows_voice: null, engine: null };
 let activeTab = "overview";
+const subTabs = { input: "stt", island: "look", tools: "timer" };
+const TAB_ALIASES = {
+  island_style_widgets: ["island", "look"],
+  island_gogo_notif: ["island", "widgets"],
+  timer: ["tools", "timer"],
+  history: ["tools", "history"],
+  changelog: ["tools", "changelog"],
+};
 let searchQuery = "";
 let micMuted = true;
 let downloadState = null;
@@ -279,7 +287,19 @@ function applyLayout() {
     nav.setAttribute("aria-selected", String(!searching && nav.dataset.tab === activeTab));
   }
 
-  const auxSelectors = [".status-line:not(#ai_result)", ".heard", "#setup", "#changelog", "#history_more_wrap", "#history_empty", ".calm-banner:not(#monitor_banner)", ".group-note"];
+  const auxSelectors = [
+    ".status-line:not(#ai_result)",
+    ".heard",
+    "#setup",
+    "#changelog",
+    "#history_more_wrap",
+    "#history_empty",
+    ".calm-banner:not(#monitor_banner)",
+    ".group-note",
+    ".sub-tabs",
+    ".pillar-grid",
+    ".notice",
+  ];
   for (const sel of auxSelectors) {
     for (const el of document.querySelectorAll(sel)) {
       el.classList.toggle("search-aux-hidden", searching);
@@ -292,8 +312,13 @@ function applyLayout() {
     const pHead = panel.querySelector(":scope > .p-head");
     if (pHead) pHead.hidden = searching;
 
+    const panelName = panel.dataset.panel;
+    for (const pane of panel.querySelectorAll(":scope > .sub-pane")) {
+      pane.hidden = searching ? false : pane.dataset.subpane !== subTabs[panelName];
+    }
+
     if (!searching) {
-      panel.hidden = panel.dataset.panel !== activeTab;
+      panel.hidden = panelName !== activeTab;
       for (const sec of panel.querySelectorAll(".group-sec")) {
         sec.classList.remove("search-hidden");
         const titleEl = sec.querySelector(":scope > .group-title");
@@ -308,7 +333,6 @@ function applyLayout() {
     }
 
     const catName = panel.dataset.cat || "";
-    const tabLabel = panel.dataset.label || "";
     const panelAlt = i18n.alternateText(panel, false);
     let panelHasMatch = false;
 
@@ -318,8 +342,10 @@ function applyLayout() {
         continue;
       }
       const grpTitle = sec.dataset.groupTitle || "";
-      // Judul kategori, tab, dan grup dalam bahasa lain ikut dicari.
-      const contextAlt = `${panelAlt} ${i18n.alternateText(sec, false)}`;
+      const subPane = sec.closest(".sub-pane");
+      const subBtn = subPane ? panel.querySelector(`.sub-tab[data-sub="${subPane.dataset.subpane}"]`) : null;
+      const subTitle = subBtn ? subBtn.textContent.trim() : "";
+      const contextAlt = `${panelAlt} ${i18n.alternateText(sec, false)} ${subBtn ? i18n.alternateText(subBtn, false) : ""}`;
       const titleEl = sec.querySelector(":scope > .group-title");
       const rows = [...sec.querySelectorAll(".row")];
       let secMatches = 0;
@@ -330,7 +356,7 @@ function applyLayout() {
             row.classList.add("search-hidden");
             continue;
           }
-          const matched = rowMatchesQuery(row, q, `${catName} ${tabLabel} ${grpTitle} ${contextAlt}`);
+          const matched = rowMatchesQuery(row, q, `${catName} ${subTitle} ${grpTitle} ${contextAlt}`);
           row.classList.toggle("search-hidden", !matched);
           if (matched) {
             secMatches++;
@@ -339,7 +365,7 @@ function applyLayout() {
             if (titleBold) {
               const tag = document.createElement("span");
               tag.className = "loc-tag";
-              tag.textContent = catName ? `${catName} > ${tabLabel}` : tabLabel;
+              tag.textContent = [catName, subTitle].filter(Boolean).join(" › ");
               titleBold.prepend(tag);
             }
             const acc = row.closest(".builtin-accordion");
@@ -347,8 +373,7 @@ function applyLayout() {
           }
         }
       } else {
-        // Kartu tanpa .row statis (seperti daftar Custom Commands atau Conversation Log)
-        const secText = `${catName} ${tabLabel} ${grpTitle} ${contextAlt} ${sec.textContent} ${i18n.alternateText(sec)}`.toLowerCase();
+        const secText = `${catName} ${subTitle} ${grpTitle} ${contextAlt} ${sec.textContent} ${i18n.alternateText(sec)}`.toLowerCase();
         const matched = secText.includes(q);
         if (matched) {
           secMatches = 1;
@@ -359,7 +384,7 @@ function applyLayout() {
       sec.classList.toggle("search-hidden", secMatches === 0);
       if (secMatches > 0) {
         panelHasMatch = true;
-        if (titleEl) titleEl.textContent = `${catName ? `${catName} › ` : ""}${tabLabel} › ${grpTitle}`;
+        if (titleEl) titleEl.textContent = [catName, subTitle, grpTitle].filter(Boolean).join(" › ");
       }
     }
 
@@ -421,6 +446,8 @@ function renderSidebarStatus() {
 
 function relocalize() {
   renderSidebarStatus();
+  const navText = document.querySelector(`.nav[data-tab="${activeTab}"] .nav-main > span:last-child`)?.textContent;
+  if (navText && $("compact_title")) $("compact_title").textContent = navText;
   $("ai_model_note").textContent = tx("ui_automatically_picks_a_default_model_that_is");
   if (update) {
     renderUpdate(update);
@@ -436,7 +463,7 @@ function relocalize() {
   loadSetup().catch(() => {});
   loadMics().catch(() => {});
   loadMisses();
-  if (activeTab === "changelog") loadChangelog();
+  if (activeTab === "tools" && subTabs.tools === "changelog") loadChangelog();
 }
 
 // ---------- Render pengaturan ----------
@@ -446,8 +473,14 @@ function render(s) {
   GogoTheme.applyMotion?.(s.reduce_motion);
   if (s.ui_language !== i18n.language) setUiLanguage(s.ui_language);
   pressed("ui_language", s.ui_language);
+  pressed("ov_lang_seg", s.ui_language);
   pressed("theme", s.theme ?? "system");
+  pressed("ov_theme_seg", s.theme ?? "system");
   for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "reduce_motion"]) $(id).setAttribute("aria-checked", String(!!s[id]));
+  $("island_enabled_2")?.setAttribute("aria-checked", String(!!s.island_enabled));
+  if ($("ov_jarvis_desc")) {
+    $("ov_jarvis_desc").textContent = tx(s.jarvis_enabled ? "ui_ov_jv_on_d" : "ui_ov_jv_off_d");
+  }
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
@@ -455,7 +488,6 @@ function render(s) {
   pressed("island_style", s.island_style ?? "notch");
   pressed("ov_island_style", s.island_style ?? "notch");
   $("island_off_banner").hidden = !!s.island_enabled;
-  $("island_off_banner_2").hidden = !!s.island_enabled;
   pressed("island_physics", s.island_physics ?? "spring");
   pressed("island_monitor", s.island_monitor ?? "primary");
   renderMonitorBanner();
@@ -879,7 +911,9 @@ function renderModel() {
     (engine === "groq" && hasKey("groq")) ||
     (engine === "gemini" && hasKey("gemini")) ||
     (engine === "local" && Boolean(activeLocal));
-  $("ov_stt_warn").hidden = !settings.jarvis_enabled || sttReady;
+  const needsStt = settings.jarvis_enabled && !sttReady;
+  if ($("ov_stt_alert")) $("ov_stt_alert").hidden = !needsStt;
+  if ($("nav_stt_badge")) $("nav_stt_badge").hidden = !needsStt;
 
   $("stt_cloud_row").hidden = settings.stt === "local";
   $("stt_local_row").hidden = settings.stt === "groq" || settings.stt === "gemini";
@@ -1128,7 +1162,7 @@ $("history_clear").addEventListener("click", async () => {
 });
 listen("history://added", (e) => {
   historyEntries = [e.payload, ...historyEntries].slice(0, 300);
-  if (activeTab === "history" || searchQuery.trim()) renderHistory();
+  if ((activeTab === "tools" && subTabs.tools === "history") || searchQuery.trim()) renderHistory();
 });
 
 // ---------- Persiapan pertama ----------
@@ -1186,22 +1220,98 @@ function setSetupBar(frac) {
   $("setup_bar").style.width = `${pct.toFixed(1)}%`;
 }
 
+function setDrawerOpen(open) {
+  const shell = $("app_shell");
+  if (!shell) return;
+  shell.classList.toggle("drawer-open", open);
+  $("drawer_btn")?.setAttribute("aria-expanded", String(open));
+}
+
+function setSubTab(panelName, subName, loadData = true) {
+  if (!(panelName in subTabs)) return;
+  subTabs[panelName] = subName;
+  const panel = document.querySelector(`.panel[data-panel="${panelName}"]`);
+  if (!panel) return;
+  for (const btn of panel.querySelectorAll('.sub-tabs [role="tab"]')) {
+    btn.setAttribute("aria-selected", String(btn.dataset.sub === subName));
+  }
+  for (const pane of panel.querySelectorAll(":scope > .sub-pane")) {
+    pane.hidden = pane.dataset.subpane !== subName;
+  }
+  if (!loadData) return;
+  if (panelName === "tools") {
+    if (subName === "timer") loadTimers();
+    else if (subName === "history") loadHistory();
+    else if (subName === "changelog") loadChangelog();
+  }
+}
+
+for (const list of document.querySelectorAll('.sub-tabs[role="tablist"]')) {
+  const panelName = list.closest(".panel")?.dataset.panel;
+  if (!panelName) continue;
+  list.addEventListener("click", (e) => {
+    const btn = e.target.closest('[role="tab"]');
+    if (!btn) return;
+    setSubTab(panelName, btn.dataset.sub);
+    $("main_content").scrollTop = 0;
+  });
+  list.addEventListener("keydown", (e) => {
+    const btns = [...list.querySelectorAll('[role="tab"]')];
+    const idx = btns.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let next = -1;
+    if (e.key === "ArrowRight") next = (idx + 1) % btns.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + btns.length) % btns.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = btns.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      btns[next].focus();
+      setSubTab(panelName, btns[next].dataset.sub);
+    }
+  });
+}
+
+$("drawer_btn")?.addEventListener("click", () => {
+  const isOpen = $("app_shell")?.classList.contains("drawer-open");
+  setDrawerOpen(!isOpen);
+});
+$("drawer_backdrop")?.addEventListener("click", () => setDrawerOpen(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("app_shell")?.classList.contains("drawer-open")) {
+    setDrawerOpen(false);
+    $("drawer_btn")?.focus();
+  }
+});
+
 // Navigasi tab
-function openTab(tabId) {
+function openTab(tabId, subTab) {
+  const alias = TAB_ALIASES[tabId];
+  if (alias) {
+    tabId = alias[0];
+    if (!subTab) subTab = alias[1];
+  }
   activeTab = tabId;
+  if (subTab && tabId in subTabs) subTabs[tabId] = subTab;
   searchQuery = "";
   $("settings_search").value = "";
   closeAllSelects();
+  setDrawerOpen(false);
+  if (tabId in subTabs) setSubTab(tabId, subTabs[tabId], false);
   applyLayout();
+  const navText = document.querySelector(`.nav[data-tab="${tabId}"] .nav-main > span:last-child`)?.textContent;
+  if (navText && $("compact_title")) $("compact_title").textContent = navText;
   $("main_content").scrollTop = 0;
   if (tabId === "input") loadMics();
   if (tabId === "voice") loadVoiceStatus();
-  if (tabId === "history") loadHistory();
-  if (tabId === "timer") loadTimers();
   if (tabId === "ai") loadMemory();
   if (tabId === "commands") loadMisses();
-  if (tabId === "island_style_widgets") loadDisplays();
-  if (tabId === "changelog") loadChangelog();
+  if (tabId === "island") loadDisplays();
+  if (tabId === "tools") {
+    if (subTabs.tools === "timer") loadTimers();
+    else if (subTabs.tools === "history") loadHistory();
+    else if (subTabs.tools === "changelog") loadChangelog();
+  }
 }
 
 document.querySelectorAll(".nav").forEach((n) =>
@@ -1225,7 +1335,7 @@ $("tablist").addEventListener("keydown", (e) => {
 });
 
 document.querySelectorAll("[data-jump]").forEach((btn) =>
-  btn.addEventListener("click", () => openTab(btn.dataset.jump)),
+  btn.addEventListener("click", () => openTab(btn.dataset.jump, btn.dataset.sub)),
 );
 document.querySelectorAll("[data-try-chip]").forEach((btn) =>
   btn.addEventListener("click", () => {
@@ -1236,9 +1346,8 @@ document.querySelectorAll("[data-try-chip]").forEach((btn) =>
     invoke("talk_now").catch((err) => toast(String(err), true));
   }),
 );
-for (const id of ["btn_enable_island_1", "btn_enable_island_2"]) {
-  $(id).addEventListener("click", () => save({ island_enabled: true }));
-}
+$("btn_enable_island_1")?.addEventListener("click", () => save({ island_enabled: true }));
+$("island_enabled_2")?.addEventListener("click", () => save({ island_enabled: !settings.island_enabled }));
 $("btn_try_voice").addEventListener("click", () => {
   if (!settings?.jarvis_enabled) {
     toast(tx("js_turn_on_jarvis_first"), true);
@@ -1267,7 +1376,17 @@ $("jarvis_mic_active").addEventListener("click", async () => {
   }
 });
 $("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
-$("open_welcome").addEventListener("click", () => invoke("open_welcome").catch((e) => toast(String(e), true)));
+for (const id of ["open_welcome", "open_welcome_ov"]) {
+  $(id)?.addEventListener("click", () => invoke("open_welcome").catch((e) => toast(String(e), true)));
+}
+$("ov_lang_seg")?.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b && !b.disabled) save({ ui_language: b.dataset.value });
+});
+$("ov_theme_seg")?.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b && !b.disabled) save({ theme: b.dataset.value });
+});
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
 $("dictation_hotkey").addEventListener("change", (e) => save({ dictation_hotkey: e.target.value }));
 $("island_content").addEventListener("click", (e) => {
@@ -1355,22 +1474,45 @@ let update = null;
 function renderUpdate(u) {
   update = u;
   const btn = $("update_btn");
+  const ovAlert = $("ov_upd_alert");
+  const ovInstall = $("ov_upd_install");
+  const navBadge = $("nav_upd_badge");
   btn.disabled = false;
+  btn.classList.remove("primary");
   if (!u.enabled) {
     $("update_title").textContent = tx("ui_updates");
     $("update_note").textContent = tx("js_update_custom_build");
     btn.hidden = true;
+    if (ovAlert) ovAlert.hidden = true;
+    if (navBadge) navBadge.hidden = true;
     return;
   }
   btn.hidden = false;
+  const hasAvail = Boolean(u.available);
+  if (navBadge) navBadge.hidden = !hasAvail;
+  if (ovAlert) {
+    ovAlert.hidden = !hasAvail;
+    if (hasAvail && ovInstall) {
+      if (u.installing) {
+        $("ov_upd_t").textContent = tx("js_update_installing", { version: u.available });
+        $("ov_upd_d").textContent = u.percent == null ? tx("js_downloading") : tx("js_update_downloading", { percent: u.percent });
+        ovInstall.disabled = true;
+      } else {
+        $("ov_upd_t").textContent = tx("ui_upd_ready_t", { version: u.available });
+        $("ov_upd_d").textContent = tx("ui_upd_ready_d");
+        ovInstall.disabled = false;
+      }
+    }
+  }
   if (u.installing) {
     $("update_title").textContent = tx("js_update_installing", { version: u.available });
     $("update_note").textContent = u.percent == null ? tx("js_downloading") : tx("js_update_downloading", { percent: u.percent });
     btn.disabled = true;
   } else if (u.available) {
     $("update_title").textContent = tx("js_update_available", { version: u.available });
-    $("update_note").textContent = tx("js_update_available_note", { current: u.current });
+    $("update_note").textContent = tx("ui_upd_ready_d");
     btn.textContent = tx("js_update_install", { version: u.available });
+    btn.classList.add("primary");
   } else if (u.error) {
     $("update_title").textContent = tx("js_update_check_failed");
     $("update_note").textContent = u.error;
@@ -1381,8 +1523,11 @@ function renderUpdate(u) {
     btn.textContent = tx("ui_check_for_updates");
   }
 }
-$("update_btn").addEventListener("click", async () => {
-  $("update_btn").disabled = true;
+async function triggerUpdateInstallOrCheck() {
+  const btn = $("update_btn");
+  const ovInstall = $("ov_upd_install");
+  btn.disabled = true;
+  if (ovInstall) ovInstall.disabled = true;
   try {
     if (update?.available) {
       await invoke("install_update");
@@ -1395,9 +1540,13 @@ $("update_btn").addEventListener("click", async () => {
     $("update_note").textContent = String(e);
     toast(String(e), true);
   } finally {
-    $("update_btn").disabled = Boolean(update?.installing);
+    const lock = Boolean(update?.installing);
+    btn.disabled = lock;
+    if (ovInstall) ovInstall.disabled = lock;
   }
-});
+}
+$("update_btn").addEventListener("click", triggerUpdateInstallOrCheck);
+$("ov_upd_install")?.addEventListener("click", triggerUpdateInstallOrCheck);
 listen("update://status", (e) => renderUpdate(e.payload));
 
 $("open_logs").addEventListener("click", () => invoke("open_logs").catch((e) => toast(String(e), true)));
@@ -1408,7 +1557,7 @@ $("voice").addEventListener("change", (e) => save({ voice: e.target.value }).the
 window.addEventListener("focus", () => {
   if (!settings) return;
   if (activeTab === "voice" || searchQuery.trim()) loadVoiceStatus();
-  if (activeTab === "island_style_widgets" || searchQuery.trim()) loadDisplays();
+  if (activeTab === "island" || searchQuery.trim()) loadDisplays();
 });
 $("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
 $("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
