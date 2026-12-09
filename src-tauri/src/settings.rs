@@ -496,7 +496,7 @@ impl Default for Settings {
             ai_provider: "none".into(),
             ai_model: String::new(),
             history_enabled: true,
-            auto_update: true,
+            auto_update: false,
             memory_enabled: true,
             offline_fallback: true,
             music_dir: String::new(),
@@ -1281,6 +1281,7 @@ mod tests {
     fn onboarding_done_defaults_false_for_fresh_and_true_for_legacy_toml() {
         assert!(!Settings::default().onboarding_done);
         assert!(!Settings::default().jarvis_enabled);
+        assert!(!Settings::default().auto_update);
         assert_eq!(Settings::default().whisper_model, "id");
         let legacy = Settings::from_toml("whisper_model = \"small\"").unwrap();
         assert!(legacy.jarvis_enabled);
