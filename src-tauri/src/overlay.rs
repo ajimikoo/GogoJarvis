@@ -536,6 +536,37 @@ pub struct Model {
     pub monitor: IslandMonitor,
 }
 
+impl Model {
+    /// Ringkasan teks status pulau untuk pembaca layar. Pulau digambar sendiri,
+    /// jadi nama jendela dipakai sebagai satu-satunya teks yang bisa dibaca Narrator.
+    pub fn accessible_summary(&self) -> String {
+        let id = self.language == "id";
+        let clip = |s: &str| s.trim().chars().take(100).collect::<String>();
+        let text = if let Some(a) = &self.alarm_ringing {
+            format!("Alarm: {}", clip(&a.title))
+        } else if let Some(n) = &self.notification {
+            format!("{}: {} {}", clip(&n.app), clip(&n.title), clip(&n.body))
+        } else if let Some(m) = &self.meeting {
+            let head = if id { "Rapat" } else { "Meeting" };
+            format!("{head}: {}", clip(&m.app))
+        } else if let Some(c) = &self.calendar {
+            let head = if id { "Jadwal" } else { "Event" };
+            format!("{head}: {}", clip(&c.title))
+        } else if let Some(m) = &self.media {
+            format!("{} - {}", clip(&m.title), clip(&m.artist))
+        } else if let Some(action) = self.assistant.action.as_deref() {
+            clip(action)
+        } else {
+            String::new()
+        };
+        let text = text.trim();
+        if text.is_empty() || text == ":" {
+            "Jarvis Dynamic Island".to_string()
+        } else {
+            format!("Jarvis, {text}")
+        }
+    }
+}
 impl Default for Model {
     fn default() -> Self {
         Self {
@@ -1378,5 +1409,20 @@ mod pomodoro_tests {
         assert_eq!(snap.pomodoro.remaining_at(now), Duration::from_secs(1800));
         assert!(!snap.pomodoro.dnd);
         assert_eq!(snap.pomodoro.preset, PomodoroPreset::Classic25_5);
+    }
+
+    #[test]
+    fn ringkasan_aksesibel_mengikuti_prioritas() {
+        let mut m = Model::default();
+        assert_eq!(m.accessible_summary(), "Jarvis Dynamic Island");
+        m.calendar = Some(CalendarEvent {
+            title: "Standup".into(),
+            starts_at_epoch: 0,
+        });
+        assert_eq!(m.accessible_summary(), "Jarvis, Event: Standup");
+        m.language = "id";
+        assert_eq!(m.accessible_summary(), "Jarvis, Jadwal: Standup");
+        m.meeting = Some(MeetingState { app: "Zoom".into() });
+        assert_eq!(m.accessible_summary(), "Jarvis, Rapat: Zoom");
     }
 }
