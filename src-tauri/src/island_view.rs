@@ -62,7 +62,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::assistant::AssistantState;
-use crate::island::{self, Artwork, NowPlaying};
+use crate::island::{self, Artwork, NowPlaying, Wake};
 use crate::island_anim::{
     backdrop_alpha, collapsed_line_watch_px, drop_drag_zone_px, effective_island_fps,
     frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
@@ -1972,6 +1972,15 @@ impl View {
 
     fn on_model(&mut self) {
         let now = Instant::now();
+        // Sinkronkan lyrics_enabled dari Settings agar tidak lacu saat start,
+        // resize, atau hover keluar/masuk kembali pulau. Settings adalah sumber
+        // kebenaran; tombol Player hanya menimpa nilai ini dan langsung menyimpan.
+        if let Some(app) = APP.get().cloned() {
+            let s = app.state::<crate::settings::SettingsStore>().snapshot();
+            if s.island_lyrics != self.lyrics_enabled {
+                self.lyrics_enabled = s.island_lyrics;
+            }
+        }
         let model = overlay::snapshot();
         if model.reduce_motion != self.reduce_motion {
             self.reduce_motion = model.reduce_motion;
@@ -3739,6 +3748,15 @@ impl View {
                     .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
                 if !is_yt {
                     self.lyrics_enabled = !self.lyrics_enabled;
+                    let enabled = self.lyrics_enabled;
+                    if let Some(app) = APP.get().cloned() {
+                        tauri::async_runtime::spawn_blocking(move || {
+                            use tauri::Manager;
+                            let store = app.state::<crate::settings::SettingsStore>();
+                            let _ = store.update(|s| s.island_lyrics = enabled);
+                        });
+                        island::wake(Wake::Settings);
+                    }
                     self.on_model();
                 }
             }
