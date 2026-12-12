@@ -1550,7 +1550,7 @@ fn announce_status(hwnd: HWND, summary: &str) {
         NotifyWinEvent(
             EVENT_OBJECT_NAMECHANGE,
             hwnd,
-            OBJID_WINDOW,
+            OBJID_WINDOW.0,
             CHILDID_SELF as i32,
         );
     }
