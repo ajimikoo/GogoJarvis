@@ -237,9 +237,15 @@ pub fn format_stt_prompt(s: &Settings) -> Option<String> {
     })
 }
 
+/// Versi skema config yang ditulis aplikasi ini. Naikkan saat migrasi field
+/// butuh penanda eksplisit; `from_toml` selalu menstempel nilai terbaru.
+pub const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Versi skema config saat dibaca. 0 berarti config lama sebelum field ini ada.
+    pub schema_version: u32,
     /// Aktifkan asisten suara Jarvis (wake word, shortcut bicara, dikte, suara).
     pub jarvis_enabled: bool,
     /// Sudah melewati jendela sambutan pertama kali (config lama dianggap sudah).
@@ -426,6 +432,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema_version: SCHEMA_VERSION,
             jarvis_enabled: false,
             onboarding_done: false,
             island_enabled: true,
@@ -578,6 +585,10 @@ impl Settings {
             parsed.island_fullscreen_line =
                 parsed.island_visibility == IslandVisibility::CollapseOnMaximize;
         }
+        // Config tanpa field ini terbaca sebagai 0. Migrasi heuristik di atas idempoten,
+        // jadi aman menstempel versi terbaru. Nilai dari aplikasi yang lebih baru dibiarkan
+        // supaya penanda skema tidak turun saat config dibuka versi lama.
+        parsed.schema_version = parsed.schema_version.max(SCHEMA_VERSION);
         Some(parsed.sanitized())
     }
 
@@ -994,6 +1005,21 @@ mod tests {
             .unwrap();
         assert_eq!(patched.island_visibility, IslandVisibility::HideOnApp);
         assert!(!patched.island_fullscreen_line);
+    }
+
+    #[test]
+    fn schema_version_is_stamped_and_preserved() {
+        // Config lama tanpa field ini terbaca sebagai 0, lalu ditulis sebagai versi terbaru.
+        let legacy = Settings::from_toml("language = \"id\"").unwrap();
+        assert_eq!(legacy.schema_version, SCHEMA_VERSION);
+
+        // Penanda dari aplikasi yang lebih baru tidak diturunkan.
+        let newer = Settings::from_toml("schema_version = 9").unwrap();
+        assert_eq!(newer.schema_version, 9);
+
+        // Config baru langsung membawa versi terbaru saat disimpan.
+        let saved = toml::to_string_pretty(&Settings::default()).unwrap();
+        assert!(saved.contains(&format!("schema_version = {SCHEMA_VERSION}")));
     }
 
     #[test]
