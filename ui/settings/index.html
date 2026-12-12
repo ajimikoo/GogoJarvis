@@ -31,7 +31,7 @@
 
     <nav class="side-nav" id="tablist" role="tablist" aria-orientation="vertical" aria-label="Settings sections" data-i18n-aria="ui_settings_sections">
       <div class="nav-group-label" data-i18n="ui_grp_main">Main</div>
-      <button type="button" class="nav" role="tab" aria-selected="true" data-tab="overview">
+      <button type="button" class="nav" role="tab" id="nav_overview" aria-controls="panel_overview" aria-selected="true" tabindex="0" data-tab="overview">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
           <span data-i18n="ui_overview">Overview</span>
@@ -39,33 +39,33 @@
       </button>
 
       <div class="nav-group-label" data-i18n="ui_grp_jarvis">Jarvis Assistant</div>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="general">
+      <button type="button" class="nav" role="tab" id="nav_general" aria-controls="panel_general" aria-selected="false" tabindex="-1" data-tab="general">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span data-i18n="ui_general">App &amp; General</span>
         </span>
         <span class="nav-pill info" id="nav_upd_badge" hidden>1</span>
       </button>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="input">
+      <button type="button" class="nav" role="tab" id="nav_input" aria-controls="panel_input" aria-selected="false" tabindex="-1" data-tab="input">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/></svg>
           <span data-i18n="ui_nav_input">Mic, Dictation &amp; STT</span>
         </span>
         <span class="nav-pill" id="nav_stt_badge" hidden>!</span>
       </button>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="voice">
+      <button type="button" class="nav" role="tab" id="nav_voice" aria-controls="panel_voice" aria-selected="false" tabindex="-1" data-tab="voice">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
           <span data-i18n="ui_voice">Voice &amp; Persona</span>
         </span>
       </button>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="ai">
+      <button type="button" class="nav" role="tab" id="nav_ai" aria-controls="panel_ai" aria-selected="false" tabindex="-1" data-tab="ai">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span data-i18n="ui_nav_ai">AI, Memory &amp; Briefing</span>
         </span>
       </button>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="commands">
+      <button type="button" class="nav" role="tab" id="nav_commands" aria-controls="panel_commands" aria-selected="false" tabindex="-1" data-tab="commands">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
           <span data-i18n="ui_nav_commands">Commands &amp; Contacts</span>
@@ -73,13 +73,13 @@
       </button>
 
       <div class="nav-group-label" data-i18n="ui_grp_island">Island &amp; Tools</div>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="island">
+      <button type="button" class="nav" role="tab" id="nav_island" aria-controls="panel_island" aria-selected="false" tabindex="-1" data-tab="island">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
           <span data-i18n="ui_dynamic_island">Dynamic Island</span>
         </span>
       </button>
-      <button type="button" class="nav" role="tab" aria-selected="false" data-tab="tools">
+      <button type="button" class="nav" role="tab" id="nav_tools" aria-controls="panel_tools" aria-selected="false" tabindex="-1" data-tab="tools">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
           <span data-i18n="ui_nav_tools">Timers &amp; History</span>
@@ -109,7 +109,7 @@
       </div>
 
       <!-- 1. OVERVIEW -->
-      <section class="panel" data-panel="overview" data-cat="Overview" data-i18n-cat="ui_overview">
+      <section class="panel" id="panel_overview" role="tabpanel" aria-labelledby="nav_overview" data-panel="overview" data-cat="Overview" data-i18n-cat="ui_overview">
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_overview">Overview</h1>
@@ -212,7 +212,7 @@
       </section>
 
       <!-- 2. APP & GENERAL -->
-      <section class="panel" data-panel="general" data-cat="App &amp; General" data-i18n-cat="ui_general" hidden>
+      <section class="panel" id="panel_general" role="tabpanel" aria-labelledby="nav_general" data-panel="general" data-cat="App &amp; General" data-i18n-cat="ui_general" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_general">App &amp; General</h1>
@@ -286,7 +286,7 @@
       </section>
 
       <!-- 3. MIC, DICTATION & STT (3 focused sub-tabs) -->
-      <section class="panel" data-panel="input" data-cat="Mic, Dictation &amp; STT" data-i18n-cat="ui_nav_input" hidden>
+      <section class="panel" id="panel_input" role="tabpanel" aria-labelledby="nav_input" data-panel="input" data-cat="Mic, Dictation &amp; STT" data-i18n-cat="ui_nav_input" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_nav_input">Mic, Dictation &amp; STT</h1>
@@ -407,7 +407,7 @@
               </div>
               <div class="row" data-label="Detection sensitivity" data-i18n-label="ui_detection_sensitivity">
                 <div class="lbl"><label for="sensitivity" data-i18n="ui_detection_sensitivity">Detection sensitivity</label><span data-i18n="ui_sens_short_d">Higher values pick up quieter speech.</span></div>
-                <div class="range"><input type="range" id="sensitivity" min="1" max="10" step="1"><output id="sensitivity_out">5</output></div>
+                <div class="range"><input type="range" id="sensitivity" min="1" max="10" step="1"><output id="sensitivity_out" for="sensitivity" aria-live="polite">5</output></div>
               </div>
               <div class="row" data-label="Voice barge-in interrupt" data-i18n-label="ui_interrupt_with_your_voice">
                 <div class="lbl"><b data-i18n="ui_interrupt_with_your_voice">Interrupt with voice (Barge-in)</b><span data-i18n="ui_barge_short_d">Say the wake word while Jarvis is speaking to interrupt immediately.</span></div>
@@ -495,7 +495,7 @@
       </section>
 
       <!-- 4. VOICE & PERSONA -->
-      <section class="panel" data-panel="voice" data-cat="Voice &amp; Persona" data-i18n-cat="ui_voice" hidden>
+      <section class="panel" id="panel_voice" role="tabpanel" aria-labelledby="nav_voice" data-panel="voice" data-cat="Voice &amp; Persona" data-i18n-cat="ui_voice" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_voice">Voice &amp; Persona</h1>
@@ -549,11 +549,11 @@
               <div class="two-col">
                 <div>
                   <label for="voice_speed" class="range-lbl" data-i18n="ui_speaking_speed">Speaking speed</label>
-                  <div class="range"><input type="range" id="voice_speed" min="0.5" max="2" step="0.05"><output id="voice_speed_out">1.0x</output></div>
+                  <div class="range"><input type="range" id="voice_speed" min="50" max="200" step="1"><output id="voice_speed_out" for="voice_speed" aria-live="polite">1.0x</output></div>
                 </div>
                 <div id="voice_vol_row">
                   <label for="voice_volume" class="range-lbl" data-i18n="ui_voice_volume">Voice volume</label>
-                  <div class="range"><input type="range" id="voice_volume" min="0.2" max="1" step="0.05"><output id="voice_volume_out">100%</output></div>
+                  <div class="range"><input type="range" id="voice_volume" min="0" max="100" step="1"><output id="voice_volume_out" for="voice_volume" aria-live="polite">100%</output></div>
                 </div>
               </div>
             </div>
@@ -577,7 +577,7 @@
       </section>
 
       <!-- 5. AI, MEMORY & BRIEFING -->
-      <section class="panel" data-panel="ai" data-cat="AI, Memory &amp; Briefing" data-i18n-cat="ui_nav_ai" hidden>
+      <section class="panel" id="panel_ai" role="tabpanel" aria-labelledby="nav_ai" data-panel="ai" data-cat="AI, Memory &amp; Briefing" data-i18n-cat="ui_nav_ai" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_nav_ai">AI, Memory &amp; Briefing</h1>
@@ -663,7 +663,7 @@
       </section>
 
       <!-- 6. COMMANDS & CONTACTS -->
-      <section class="panel" data-panel="commands" data-cat="Commands &amp; Contacts" data-i18n-cat="ui_nav_commands" hidden>
+      <section class="panel" id="panel_commands" role="tabpanel" aria-labelledby="nav_commands" data-panel="commands" data-cat="Commands &amp; Contacts" data-i18n-cat="ui_nav_commands" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_nav_commands">Commands &amp; Contacts</h1>
@@ -725,7 +725,7 @@
       </section>
 
       <!-- 7. DYNAMIC ISLAND (Unified with 3 focused sub-tabs) -->
-      <section class="panel" data-panel="island" data-cat="Dynamic Island" data-i18n-cat="ui_dynamic_island" hidden>
+      <section class="panel" id="panel_island" role="tabpanel" aria-labelledby="nav_island" data-panel="island" data-cat="Dynamic Island" data-i18n-cat="ui_dynamic_island" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_dynamic_island">Dynamic Island</h1>
@@ -835,7 +835,7 @@
               </div>
               <div class="row child-row" data-parent="island_media" data-label="Synced music lyrics LRCLIB" data-i18n-label="ui_island_lyrics_t">
                 <div class="lbl"><b data-i18n="ui_island_lyrics_t">Synced lyrics (LRCLIB)</b><span data-i18n="ui_lyrics_short_d">Stays visible above the track even when shrunken.</span></div>
-                <button type="button" class="switch" role="switch" id="island_lyrics" aria-checked="true" aria-label="Show synced lyrics in Dynamic Island" data-i18n-aria="ui_island_lyrics_t"></button>
+                <button type="button" class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Show synced lyrics in Dynamic Island" data-i18n-aria="ui_island_lyrics_t"></button>
               </div>
               <div class="row" data-label="Pomodoro focus timer" data-i18n-label="ui_pomodoro_focus_timer">
                 <div class="lbl"><b data-i18n="ui_pomodoro_focus_timer">Pomodoro focus timer</b><span data-i18n="ui_pomo_short_d">Focus and break timer inside the Smart Stack.</span></div>
@@ -937,7 +937,7 @@
       </section>
 
       <!-- 8. TIMERS, HISTORY & RELEASE NOTES -->
-      <section class="panel" data-panel="tools" data-cat="Timers &amp; History" data-i18n-cat="ui_nav_tools" hidden>
+      <section class="panel" id="panel_tools" role="tabpanel" aria-labelledby="nav_tools" data-panel="tools" data-cat="Timers &amp; History" data-i18n-cat="ui_nav_tools" hidden>
         <div class="p-head">
           <div>
             <h1 data-i18n="ui_nav_tools">Timers &amp; History</h1>

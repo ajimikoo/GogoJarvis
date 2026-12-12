@@ -84,13 +84,13 @@ impl Voice {
 
     /// True selama bunyi tanda siap diputar (mikrofon diabaikan sebentar).
     pub fn is_chiming(&self) -> bool {
-        matches!(*self.chime_until.lock().unwrap(), Some(t) if t > Instant::now())
+        matches!(*self.chime_until.lock().unwrap_or_else(|e| e.into_inner()), Some(t) if t > Instant::now())
     }
 
     /// Sampel suara Jarvis yang sudah dikirim ke speaker sejak panggilan sebelumnya,
     /// beserta sample rate-nya. Kosong kalau tidak ada kalimat yang sedang diputar.
     pub fn take_echo(&self) -> (Vec<f32>, u32) {
-        let mut guard = self.echo.lock().unwrap();
+        let mut guard = self.echo.lock().unwrap_or_else(|e| e.into_inner());
         let Some(src) = guard.as_mut() else {
             return (Vec::new(), 0);
         };
@@ -114,7 +114,10 @@ pub fn chime(app: &AppHandle) {
         return;
     }
     // Mikrofon diabaikan selama bunyi + sisa buffer speaker.
-    *app.state::<Voice>().chime_until.lock().unwrap() =
+    *app.state::<Voice>()
+        .chime_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
         Some(Instant::now() + Duration::from_millis(CHIME_MS + 140));
     let volume = s.voice_volume as f32 / 100.0 * 0.35;
     let _ = std::thread::Builder::new()
@@ -134,7 +137,10 @@ pub fn notify_chime(app: &AppHandle) {
     if s.voice_volume == 0 || app.state::<Voice>().is_playing() {
         return;
     }
-    *app.state::<Voice>().chime_until.lock().unwrap() =
+    *app.state::<Voice>()
+        .chime_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
         Some(Instant::now() + Duration::from_millis(NOTIFY_CHIME_MS + 140));
     let volume = s.voice_volume as f32 / 100.0 * 0.28;
     let _ = std::thread::Builder::new()
@@ -164,7 +170,10 @@ pub fn pomodoro_chime(app: &AppHandle, kind: PomodoroChimeKind) {
     }
     let (samples, rate) = pomodoro_chime_samples(kind);
     let dur_ms = (samples.len() as u64 * 1000) / u64::from(rate.max(1));
-    *app.state::<Voice>().chime_until.lock().unwrap() =
+    *app.state::<Voice>()
+        .chime_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
         Some(Instant::now() + Duration::from_millis(dur_ms + 140));
     let volume = s.voice_volume as f32 / 100.0 * 0.30;
     let _ = std::thread::Builder::new()
@@ -602,7 +611,7 @@ pub fn warm_up(app: &AppHandle) {
         let s = effective(&app, app.state::<SettingsStore>().get());
         if s.voice_enabled && engine(&app, &s) == Some(Engine::Piper) {
             let voice = app.state::<Voice>();
-            let mut guard = voice.piper.lock().unwrap();
+            let mut guard = voice.piper.lock().unwrap_or_else(|e| e.into_inner());
             if let Err(e) = ensure(&app, &s, &mut guard) {
                 log::warn!("piper: {e}");
             }
@@ -702,7 +711,7 @@ fn synthesize(
         return Ok(None);
     }
     let voice = app.state::<Voice>();
-    let mut guard = voice.piper.lock().unwrap();
+    let mut guard = voice.piper.lock().unwrap_or_else(|e| e.into_inner());
     let line = text.replace(['\r', '\n'], " ");
     let mut last_err = String::new();
     for _ in 0..2 {
@@ -1116,7 +1125,7 @@ fn play(
     }
     .map_err(|e| format!("Speaker tidak bisa dibuka: {e}"))?;
     if let Some(echo) = echo {
-        *echo.lock().unwrap() = Some(EchoSource {
+        *echo.lock().unwrap_or_else(|e| e.into_inner()) = Some(EchoSource {
             audio: audio.clone(),
             pos: pos.clone(),
             rate: config.sample_rate,
@@ -1128,7 +1137,7 @@ fn play(
     impl Drop for ClearEcho<'_> {
         fn drop(&mut self) {
             if let Some((echo, pos)) = &self.0 {
-                let mut guard = echo.lock().unwrap();
+                let mut guard = echo.lock().unwrap_or_else(|e| e.into_inner());
                 // Hapus hanya acuan milik putaran ini; putaran lain mungkin sudah menggantinya.
                 if guard.as_ref().is_some_and(|src| Arc::ptr_eq(&src.pos, pos)) {
                     *guard = None;

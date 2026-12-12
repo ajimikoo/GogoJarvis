@@ -1,4 +1,4 @@
-//! Penggambar pulau native: jendela Win32 + DirectComposition + Direct2D/DirectWrite.
+﻿//! Penggambar pulau native: jendela Win32 + DirectComposition + Direct2D/DirectWrite.
 //!
 //! - Satu thread dengan antrean pesan sendiri. Model diubah lewat `overlay::update`, lalu
 //!   `wake()` mengirim pesan ke thread ini.
@@ -52,7 +52,9 @@ use windows::Win32::System::Ole::{
     ReleaseStgMedium, RevokeDragDrop, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{
+    NotifyWinEvent, SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, TrackMouseEvent, TME_CANCEL, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON,
@@ -78,6 +80,7 @@ use crate::island_anim::{
     SCENE_FADE_IN_SECS, SCENE_FADE_OUT_SECS, SHELF_WIDTH, TIMER_COMPACT_WIDTH,
     TIMER_EXPANDED_WIDTH,
 };
+use crate::island_notify_icon::{classify_system_notify_icon, BatteryNotice, SystemNotifyIcon};
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{
     self, AlarmRinging, HudKind, Model, NotificationBanner, PomodoroPhase, UpdateNotice, VolumeHud,
@@ -1014,8 +1017,12 @@ fn combine_interval(a: u32, b: u32) -> u32 {
 }
 
 static POMO_PRESET_SEQ: AtomicU64 = AtomicU64::new(0);
+static LYRICS_TOGGLE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn lyric_ease(started: Option<Instant>, now: Instant) -> f32 {
+fn lyric_ease(started: Option<Instant>, now: Instant, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        return 1.0;
+    }
     let Some(t0) = started else {
         return 1.0;
     };
@@ -1200,7 +1207,7 @@ fn run() -> Result<()> {
             split_hover: false,
             split_focus_until: None,
             show_output_menu: false,
-            lyrics_enabled: true,
+            lyrics_enabled: false,
             reduce_motion: false,
             hw_sampler: crate::hw_monitor::HwSampler::new(),
             hw_snapshot: crate::hw_monitor::HwSnapshot::default(),
@@ -1529,6 +1536,30 @@ fn target_window_rect(
     (x, monitor_top, pw, ph)
 }
 
+/// Ringkasan status terakhir yang diumumkan ke teknologi bantu.
+static LAST_ANNOUNCED: Mutex<String> = Mutex::new(String::new());
+
+/// Pulau digambar sendiri sehingga tidak punya teks yang bisa dibaca pembaca layar.
+/// Nama jendela diperbarui hanya saat ringkasannya berubah, lalu perubahan nama diumumkan.
+fn announce_status(hwnd: HWND, summary: &str) {
+    {
+        let mut last = LAST_ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == summary {
+            return;
+        }
+        *last = summary.to_string();
+    }
+    let wide: Vec<u16> = summary.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
+        NotifyWinEvent(
+            EVENT_OBJECT_NAMECHANGE,
+            hwnd,
+            OBJID_WINDOW.0,
+            CHILDID_SELF as i32,
+        );
+    }
+}
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SetWindowPos dapat mengirim WM_DPICHANGED saat posisi sedang diperbarui.
     if msg == WM_DISPLAYCHANGE {
@@ -1982,10 +2013,12 @@ impl View {
             }
         }
         let model = overlay::snapshot();
+        announce_status(self.hwnd, &model.accessible_summary());
         if model.reduce_motion != self.reduce_motion {
             self.reduce_motion = model.reduce_motion;
             self.schedule_anim();
         }
+        self.lyrics_enabled = model.lyrics_enabled;
         if model.hide_from_capture != self.applied_hide_from_capture {
             self.set_capture_hidden(model.hide_from_capture);
         } else {
@@ -2856,7 +2889,7 @@ impl View {
             || self.gaze.iter().any(Smooth::moving)
             || self.place.moving(now)
             || !self.outgoing.is_empty()
-            || lyric_ease(self.lyric_anim_started, now) < 1.0;
+            || lyric_ease(self.lyric_anim_started, now, self.reduce_motion) < 1.0;
         let verifying = self
             .scene
             .model
@@ -3747,15 +3780,6 @@ impl View {
                     .as_ref()
                     .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
                 if !is_yt {
-                    self.lyrics_enabled = !self.lyrics_enabled;
-                    let enabled = self.lyrics_enabled;
-                    if let Some(app) = APP.get().cloned() {
-                        tauri::async_runtime::spawn_blocking(move || {
-                            use tauri::Manager;
-                            let store = app.state::<crate::settings::SettingsStore>();
-                            let _ = store.update(|s| s.island_lyrics = enabled);
-                        });
-                        island::wake(Wake::Settings);
                     }
                     self.on_model();
                 }
@@ -4075,7 +4099,7 @@ impl View {
             self.lyric_cur_cached = cur_line;
             self.lyric_next_idx_cached = upcoming_idx;
             self.lyric_next_cached = next_line;
-            self.lyric_anim_started = Some(now);
+            self.lyric_anim_started = if self.reduce_motion { None } else { Some(now) };
         }
     }
 
@@ -4109,7 +4133,7 @@ impl View {
             reduce_motion: self.reduce_motion,
             pomo_quote,
             inline_vol,
-            lyric_ease: lyric_ease(self.lyric_anim_started, now),
+            lyric_ease: lyric_ease(self.lyric_anim_started, now, self.reduce_motion),
             lyric_dir: self.lyric_dir,
         }
     }
@@ -5084,10 +5108,10 @@ impl MiniLabel {
         let line = if media.artist.is_empty() {
             media.title.clone()
         } else {
-            format!("{} · {}", media.title, media.artist)
+            format!("{} Â· {}", media.title, media.artist)
         };
         let text = p.text(&line, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, max_w, false)?;
-        let note = p.text("♪", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
+        let note = p.text("â™ª", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
         let artist_brush = if media.artist.is_empty() {
             None
         } else {
@@ -5156,7 +5180,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "…") atau
+    /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "â€¦") atau
     /// membungkus ke baris berikutnya.
     fn text(
         &self,
@@ -5861,7 +5885,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 × 10 DIP.
+    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 Ã— 10 DIP.
     fn mascot(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
         let (ox, oy) = mascot::CENTER;
         let k = size / mascot::CANVAS;
@@ -5886,7 +5910,7 @@ impl Painter<'_> {
     }
 
     /// Gogo versi pulau: sepasang mata kapsul Cobalt. Satuan desain `u` = 1 DIP saat `size` 24,
-    /// jadi mata 6 × 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
+    /// jadi mata 6 Ã— 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
     fn mascot_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
         let pt = |x: f32, y: f32| Vector2 { X: x, Y: y };
         let u = mascot::CANVAS / 24.0;
@@ -6036,7 +6060,7 @@ impl Painter<'_> {
     }
 
     /// Mendengarkan (satu baris): maskot bereaksi terhadap mikrofon, lalu ucapanmu langsung
-    /// tampil penuh (label "Mendengarkan…" hanya muncul selagi belum ada ucapan).
+    /// tampil penuh (label "Mendengarkanâ€¦" hanya muncul selagi belum ada ucapan).
     fn compact(&self, scene: &mut Scene, x0: f32, width: f32, t: f32) -> Result<()> {
         let h = MINI_HEIGHT;
         let cy = h / 2.0;
@@ -7316,7 +7340,7 @@ impl Painter<'_> {
         let row1_y = row0_y + tile_h + 6.0;
 
         let ram_val = format!(
-            "{}% · {:.1}/{:.0}G",
+            "{}% Â· {:.1}/{:.0}G",
             hw.ram_pct, hw.ram_used_gb, hw.ram_total_gb
         );
         let gpu_val = hw.gpu_pct.map_or_else(|| "-".into(), |p| format!("{p}%"));
@@ -7357,7 +7381,7 @@ impl Painter<'_> {
         )?;
         let net_lbl = self.text("NET", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 34.0, false)?;
         let rate_str = format!(
-            "↓{} ↑{}",
+            "â†“{} â†‘{}",
             crate::hw_monitor::format_rate(hw.net_down_bps),
             crate::hw_monitor::format_rate(hw.net_up_bps)
         );
@@ -7949,7 +7973,7 @@ impl Painter<'_> {
             false,
         )?;
         let sub = self.text(
-            "Hitung mundur 05:00 · Stopwatch",
+            "Hitung mundur 05:00 Â· Stopwatch",
             11.5,
             DWRITE_FONT_WEIGHT_NORMAL,
             210.0,
@@ -8005,7 +8029,7 @@ impl Painter<'_> {
             false,
         )?;
         let sub_str = if model.shelf.is_empty() {
-            "Rak kosong · seret file ke pulau".to_string()
+            "Rak kosong Â· seret file ke pulau".to_string()
         } else {
             format!("{} file tersimpan di rak", model.shelf.len())
         };
@@ -9115,7 +9139,7 @@ impl Painter<'_> {
         )
     }
 
-    /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik transisi halus),
+    /// Pemutar mini ringkas: cover kecil, judul Â· artis (atau lirik transisi halus),
     /// equalizer live aksen album, jam & baterai opsional, serta bar volume inline saat scroll.
     #[allow(clippy::too_many_arguments)]
     fn mini(
@@ -9850,7 +9874,7 @@ impl Painter<'_> {
     }
 
     /// Pemutar diperluas bergaya Apple Music: header Smart Stack di atas, baris lagu,
-    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1–3.
+    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1â€“3.
     #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
@@ -9918,7 +9942,7 @@ impl Painter<'_> {
                 WHITE,
                 0.12,
             )?;
-            let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
+            let note = self.text("â™ª", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
             self.draw_text(
                 &note,
                 tile.left + (44.0 - note.w) / 2.0,
@@ -10246,7 +10270,7 @@ impl Painter<'_> {
                     if ease < 1.0 {
                         if let Some(p_cur) = prev.cur {
                             let pt =
-                                self.text(p_cur, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                                self.text(p_cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                             self.draw_text(
                                 &pt,
                                 x0 + (PLAYER_WIDTH - pt.w) / 2.0,
@@ -10256,7 +10280,7 @@ impl Painter<'_> {
                             )?;
                         } else if lyric_win.is_some() {
                             let idle =
-                                self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                                self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                             self.draw_text(
                                 &idle,
                                 x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10318,7 +10342,7 @@ impl Painter<'_> {
                                 )?;
                             }
                         }
-                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle = self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10387,7 +10411,7 @@ impl Painter<'_> {
                             )?;
                         }
                     } else {
-                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle = self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10411,7 +10435,7 @@ fn truncate_preview(s: &str, max_chars: usize) -> String {
     let mut chars = s.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
-        format!("{}…", head.trim_end())
+        format!("{}â€¦", head.trim_end())
     } else {
         head
     }
@@ -10458,7 +10482,7 @@ mod text_layout_tests {
         // SAFETY: DirectWrite factory creation has no preconditions.
         let dw: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let mut slot = LayoutSlot::default();
-        let reply = slot.get(&dw, "A🦀B", 17.0, DWRITE_FONT_WEIGHT_MEDIUM, 200.0, true)?;
+        let reply = slot.get(&dw, "AðŸ¦€B", 17.0, DWRITE_FONT_WEIGHT_MEDIUM, 200.0, true)?;
         let layout = &reply.text.layout;
         let effect: IUnknown = dw.cast()?;
         let dimmed = |pos| -> Result<bool> {
@@ -10553,240 +10577,6 @@ fn should_expand_main_on_hover(mode: Mode, split_hover: bool, inside_main: bool)
         && (mode == Mode::Mini || mode.is_timer_or_sw() || mode.is_pomodoro())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BatteryNotice {
-    Low,
-    Full,
-    Normal,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SystemNotifyIcon {
-    Usb,
-    Headset { connected: bool },
-    Bluetooth,
-    Battery { level: BatteryNotice },
-    Audio,
-    Wifi,
-    Storage,
-    Security,
-    Display,
-    Camera,
-    Update,
-    Share,
-    WindowsGeneric,
-}
-
-fn contains_word(haystack: &str, word: &str) -> bool {
-    let bytes = haystack.as_bytes();
-    let mut from = 0;
-    while let Some(rel) = haystack[from..].find(word) {
-        let start = from + rel;
-        let end = start + word.len();
-        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
-        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
-        if left_ok && right_ok {
-            return true;
-        }
-        from = start + word.len().max(1);
-    }
-    false
-}
-
-fn has_any_phrase(haystack: &str, phrases: &[&str]) -> bool {
-    phrases.iter().any(|&p| {
-        if p.len() <= 4 && p.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            contains_word(haystack, p)
-        } else {
-            haystack.contains(p)
-        }
-    })
-}
-
-fn is_windows_system_notify(id_lower: &str, app: &str) -> bool {
-    app.eq_ignore_ascii_case("Windows")
-        || app.eq_ignore_ascii_case("Windows Security")
-        || id_lower.starts_with("windows.")
-        || id_lower.starts_with("microsoft.windows.")
-        || id_lower == "consentcoordinator"
-}
-
-fn classify_system_notify_icon(
-    primary_id: &str,
-    app: &str,
-    title: &str,
-    body: &str,
-) -> Option<SystemNotifyIcon> {
-    let id = primary_id.to_ascii_lowercase();
-    let win_sys = is_windows_system_notify(&id, app);
-    let tray_aumid = id.starts_with("notifyicongenerated");
-    if !win_sys && !tray_aumid {
-        return None;
-    }
-    let text = format!("{title} {body}").to_ascii_lowercase();
-
-    if has_any_phrase(
-        &text,
-        &[
-            "headset",
-            "headphone",
-            "earphone",
-            "earbud",
-            "airpods",
-            "tws",
-        ],
-    ) {
-        let disconnected = has_any_phrase(
-            &text,
-            &[
-                "disconnected",
-                "tidak terhubung",
-                "tak terhubung",
-                "terputus",
-                "terlepas",
-                "not connected",
-            ],
-        );
-        let connected = !disconnected
-            && has_any_phrase(&text, &["terhubung", "connected", "tersambung", "siap"]);
-        return Some(SystemNotifyIcon::Headset { connected });
-    }
-    if id.contains("usb")
-        || id.contains("autoplay")
-        || has_any_phrase(
-            &text,
-            &["usb", "flashdisk", "flash drive", "removable drive"],
-        )
-    {
-        return Some(SystemNotifyIcon::Usb);
-    }
-    if id.contains("windows.systemtoast.power")
-        || id.contains("windows.system.power")
-        || id.contains("energysaver")
-        || has_any_phrase(
-            &text,
-            &[
-                "baterai",
-                "battery",
-                "daya rendah",
-                "hemat daya",
-                "energy saver",
-                "charger",
-                "pengisian daya",
-            ],
-        )
-    {
-        let level = if has_any_phrase(
-            &text,
-            &["lemah", "low", "rendah", "kritis", "critical", "habis"],
-        ) {
-            BatteryNotice::Low
-        } else if has_any_phrase(
-            &text,
-            &[
-                "penuh", "full", "100%", "terisi", "mengisi", "charging", "charger",
-            ],
-        ) {
-            BatteryNotice::Full
-        } else {
-            BatteryNotice::Normal
-        };
-        return Some(SystemNotifyIcon::Battery { level });
-    }
-    if id.contains("bthprops")
-        || id.contains("bthquickpair")
-        || id.contains("devicesflow")
-        || has_any_phrase(&text, &["bluetooth"])
-    {
-        return Some(SystemNotifyIcon::Bluetooth);
-    }
-    if id.contains("windows.system.audio")
-        || id.contains("defaultaudioendpoint")
-        || id.contains("audiotroubleshooter")
-        || has_any_phrase(&text, &["audio", "volume", "speaker", "suara"])
-    {
-        return Some(SystemNotifyIcon::Audio);
-    }
-    if id.contains("wifinetworkmanager")
-        || id.contains("connectionmanager")
-        || id.contains("ethernet")
-        || id.contains("wwansvc")
-        || id.contains("rasttoastnotifier")
-        || has_any_phrase(
-            &text,
-            &["wi-fi", "wifi", "vpn", "jaringan", "network", "seluler"],
-        )
-    {
-        return Some(SystemNotifyIcon::Wifi);
-    }
-    if id.contains("lowdisk")
-        || id.contains("storsvc")
-        || has_any_phrase(
-            &text,
-            &["disk", "penyimpanan", "storage", "ruang hampir habis"],
-        )
-    {
-        return Some(SystemNotifyIcon::Storage);
-    }
-    if id.contains("defender")
-        || id.contains("security")
-        || id.contains("bitlocker")
-        || id.contains("bdeunlock")
-        || id.contains("enterprise")
-        || id.contains("helloface")
-        || id.contains("pinconsent")
-        || id.contains("deviceconsent")
-        || id == "consentcoordinator"
-        || has_any_phrase(
-            &text,
-            &[
-                "keamanan",
-                "security",
-                "defender",
-                "virus",
-                "ancaman",
-                "bitlocker",
-                "windows hello",
-                "firewall",
-            ],
-        )
-    {
-        return Some(SystemNotifyIcon::Security);
-    }
-    if id.contains("cameratroubleshooter")
-        || id.contains("presencesensing")
-        || has_any_phrase(&text, &["kamera", "camera"])
-    {
-        return Some(SystemNotifyIcon::Camera);
-    }
-    if id.contains("display")
-        || id.contains("miracast")
-        || id.contains("dialserver")
-        || id.contains("autohdr")
-        || id.contains("graphics.sr")
-        || has_any_phrase(&text, &["layar", "monitor", "proyektor", "miracast", "hdr"])
-    {
-        return Some(SystemNotifyIcon::Display);
-    }
-    if id.contains("windowsupdate")
-        || id.contains("appinitiateddownload")
-        || id.contains("serviceinitiatedhealing")
-        || id.contains("fodhelper")
-        || has_any_phrase(&text, &["pembaruan", "windows update"])
-    {
-        return Some(SystemNotifyIcon::Update);
-    }
-    if id.contains("nearshare")
-        || id.contains("shareexperience")
-        || id.contains("systemtoast.share")
-        || id.contains("mobilityexperience")
-        || id.contains(".nfp")
-    {
-        return Some(SystemNotifyIcon::Share);
-    }
-    win_sys.then_some(SystemNotifyIcon::WindowsGeneric)
-}
-
 #[cfg(test)]
 mod interaction_tests {
     use super::*;
@@ -10856,11 +10646,15 @@ mod interaction_tests {
     #[test]
     fn lyric_ease_follows_smooth_cubic_progress() {
         let now = Instant::now();
-        assert_eq!(lyric_ease(None, now), 1.0);
-        assert_eq!(lyric_ease(Some(now), now), 0.0);
-        let mid = lyric_ease(Some(now), now + Duration::from_millis(190));
+        assert_eq!(lyric_ease(None, now, false), 1.0);
+        assert_eq!(lyric_ease(Some(now), now, false), 0.0);
+        let mid = lyric_ease(Some(now), now + Duration::from_millis(190), false);
         assert!(mid > 0.65 && mid < 0.9, "unexpected mid easing: {mid}");
-        assert_eq!(lyric_ease(Some(now), now + Duration::from_millis(400)), 1.0);
+        assert_eq!(
+            lyric_ease(Some(now), now + Duration::from_millis(400), false),
+            1.0
+        );
+        assert_eq!(lyric_ease(Some(now), now, true), 1.0);
     }
 
     #[test]

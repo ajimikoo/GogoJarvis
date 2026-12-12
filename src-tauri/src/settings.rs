@@ -241,9 +241,14 @@ pub fn format_stt_prompt(s: &Settings) -> Option<String> {
     })
 }
 
+/// Versi skema config.toml saat ini. Naikkan saat menambah migrasi di rom_toml.
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Versi skema config.toml. Tanpa kunci ini config dianggap versi 0 (sebelum migrasi eksplisit).
+    pub schema_version: u32,
     /// Aktifkan asisten suara Jarvis (wake word, shortcut bicara, dikte, suara).
     pub jarvis_enabled: bool,
     /// Sudah melewati jendela sambutan pertama kali (config lama dianggap sudah).
@@ -430,6 +435,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema_version: CONFIG_SCHEMA_VERSION,
             jarvis_enabled: false,
             onboarding_done: false,
             island_enabled: true,
@@ -557,22 +563,24 @@ impl Settings {
         let has = |key: &str| table.as_ref().is_some_and(|t| t.contains_key(key));
         let has_vis = has("island_visibility");
         let mut parsed = toml::from_str::<Self>(raw).ok()?;
+        // Migrasi lama hanya untuk config yang belum bertanda versi; config v1+ sudah lengkap.
+        let legacy = !has("schema_version") || parsed.schema_version < 1;
         // Config sebelum v1.0 tidak punya `ui_language` dan memakai "id" bila `language` kosong.
         // Pengguna lama tetap melihat bahasa yang selama ini mereka pakai.
-        if !has("language") {
+        if legacy && !has("language") {
             parsed.language = "id".into();
         }
         // Config lama tanpa `voice` memakai suara Indonesia; default baru (en-us) hanya untuk instalasi baru.
-        if !has("voice") && parsed.language == "id" {
+        if legacy && !has("voice") && parsed.language == "id" {
             parsed.voice = "voice-id".into();
         }
-        if !has("jarvis_enabled") {
+        if legacy && !has("jarvis_enabled") {
             parsed.jarvis_enabled = true;
         }
-        if !has("ui_language") {
+        if legacy && !has("ui_language") {
             parsed.ui_language = (if parsed.language == "id" { "id" } else { "en" }).into();
         }
-        if !has_vis {
+        if legacy && !has_vis {
             parsed.island_visibility = if parsed.island_fullscreen_line {
                 IslandVisibility::CollapseOnMaximize
             } else {
@@ -586,6 +594,7 @@ impl Settings {
     }
 
     pub fn sanitized(mut self) -> Self {
+        self.schema_version = self.schema_version.max(CONFIG_SCHEMA_VERSION);
         self.glass_opacity = self.glass_opacity.clamp(20, 90);
         self.hide_after_secs = self.hide_after_secs.clamp(1, 30);
         match self.mascot_fps {
@@ -1306,5 +1315,23 @@ mod tests {
         assert!(parsed.island_timer);
         assert!(parsed.island_greeting);
         assert!(parsed.meeting_auto_dnd_pause);
+    }
+
+    #[test]
+    fn schema_version_migrasi_hanya_untuk_config_lama() {
+        // Tanpa kunci versi: migrasi lama berjalan, lalu naik ke versi saat ini.
+        let legacy = Settings::from_toml("language = \"id\"").unwrap();
+        assert_eq!(legacy.voice, "voice-id");
+        assert_eq!(legacy.schema_version, CONFIG_SCHEMA_VERSION);
+        // Config bertanda v1 tidak dimigrasi ulang: jarvis_enabled yang hilang memakai default.
+        let current = Settings::from_toml("schema_version = 1").unwrap();
+        assert!(!current.jarvis_enabled);
+        assert_eq!(current.schema_version, 1);
+        // Versi dari build yang lebih baru tidak diturunkan.
+        let newer = Settings::from_toml("schema_version = 99").unwrap();
+        assert_eq!(newer.schema_version, 99);
+        // Instalasi baru langsung memakai versi saat ini dan tersimpan di TOML.
+        let text = toml::to_string_pretty(&Settings::default()).unwrap();
+        assert!(text.contains("schema_version = 1"));
     }
 }

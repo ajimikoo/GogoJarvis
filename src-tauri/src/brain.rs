@@ -177,7 +177,7 @@ pub struct Brain {
 
 impl Brain {
     fn recent(&self) -> Vec<Value> {
-        let mut h = self.history.lock().unwrap();
+        let mut h = self.history.lock().unwrap_or_else(|e| e.into_inner());
         if h.1.is_some_and(|t| t.elapsed() > MEMORY) {
             h.0.clear();
         }
@@ -185,7 +185,7 @@ impl Brain {
     }
 
     fn remember(&self, user: &str, reply: &str) {
-        let mut h = self.history.lock().unwrap();
+        let mut h = self.history.lock().unwrap_or_else(|e| e.into_inner());
         h.0.push(json!({"role": "user", "content": user}));
         h.0.push(json!({"role": "assistant", "content": reply}));
         let extra = h.0.len().saturating_sub(MAX_HISTORY);
@@ -969,11 +969,17 @@ fn defaults() -> &'static std::sync::Mutex<std::collections::HashMap<&'static st
 }
 
 fn remember_default(id: &'static str, model: &str) {
-    defaults().lock().unwrap().insert(id, model.to_string());
+    defaults()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, model.to_string());
 }
 
 fn forget_default(id: &str) {
-    defaults().lock().unwrap().remove(id);
+    defaults()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
 }
 
 pub(crate) async fn resolved_default(p: &Provider, _key: &str) -> String {
