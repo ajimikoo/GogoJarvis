@@ -1,5 +1,7 @@
-//! Jendela pengaturan. Dibuat saat dibuka dan dihancurkan saat ditutup (Jarvis tetap di
-//! tray), supaya WebView-nya tidak memakan RAM selama Jarvis hanya siaga.
+//! Jendela web (pengaturan & sambutan). Keduanya dibuat saat dibuka dan dihancurkan
+//! saat ditutup (Jarvis tetap di tray), supaya WebView2-nya tidak menyedot RAM
+//! selama Jarvis hanya siaga di system tray. Saat siaga, tidak ada jendela web
+//! yang hidup: semua event ke Pengaturan dibuang kalau jendelanya belum terbuka.
 
 use std::sync::Mutex;
 
@@ -145,7 +147,20 @@ fn open_settings(app: &AppHandle) {
                 return;
             };
             match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
-                Ok(w) => w,
+                Ok(w) => {
+                    #[cfg(windows)]
+                    strip_transparent_window_border(&w);
+                    let app_close = app.clone();
+                    w.on_window_event(move |event| {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                            api.prevent_close();
+                            if let Some(win) = app_close.get_webview_window(SETTINGS) {
+                                let _ = win.destroy();
+                            }
+                        }
+                    });
+                    w
+                }
                 Err(e) => {
                     log::warn!("jendela pengaturan: {e}");
                     return;
