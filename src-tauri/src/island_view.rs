@@ -52,7 +52,9 @@ use windows::Win32::System::Ole::{
     ReleaseStgMedium, RevokeDragDrop, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{
+    NotifyWinEvent, SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, TrackMouseEvent, TME_CANCEL, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON,
@@ -1529,6 +1531,30 @@ fn target_window_rect(
     (x, monitor_top, pw, ph)
 }
 
+/// Ringkasan status terakhir yang diumumkan ke teknologi bantu.
+static LAST_ANNOUNCED: Mutex<String> = Mutex::new(String::new());
+
+/// Pulau digambar sendiri sehingga tidak punya teks yang bisa dibaca pembaca layar.
+/// Nama jendela diperbarui hanya saat ringkasannya berubah, lalu perubahan nama diumumkan.
+fn announce_status(hwnd: HWND, summary: &str) {
+    {
+        let mut last = LAST_ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == summary {
+            return;
+        }
+        *last = summary.to_string();
+    }
+    let wide: Vec<u16> = summary.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
+        NotifyWinEvent(
+            EVENT_OBJECT_NAMECHANGE,
+            hwnd,
+            OBJID_WINDOW.0,
+            CHILDID_SELF as i32,
+        );
+    }
+}
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SetWindowPos dapat mengirim WM_DPICHANGED saat posisi sedang diperbarui.
     if msg == WM_DISPLAYCHANGE {
@@ -1973,6 +1999,7 @@ impl View {
     fn on_model(&mut self) {
         let now = Instant::now();
         let model = overlay::snapshot();
+        announce_status(self.hwnd, &model.accessible_summary());
         if model.reduce_motion != self.reduce_motion {
             self.reduce_motion = model.reduce_motion;
             self.schedule_anim();
