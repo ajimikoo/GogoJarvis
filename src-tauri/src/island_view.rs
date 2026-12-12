@@ -1,4 +1,4 @@
-﻿//! Penggambar pulau native: jendela Win32 + DirectComposition + Direct2D/DirectWrite.
+//! Penggambar pulau native: jendela Win32 + DirectComposition + Direct2D/DirectWrite.
 //!
 //! - Satu thread dengan antrean pesan sendiri. Model diubah lewat `overlay::update`, lalu
 //!   `wake()` mengirim pesan ke thread ini.
@@ -10352,7 +10352,8 @@ impl Painter<'_> {
                                 )?;
                             }
                         }
-                        let idle = self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle =
+                            self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10421,7 +10422,8 @@ impl Painter<'_> {
                             )?;
                         }
                     } else {
-                        let idle = self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle =
+                            self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
