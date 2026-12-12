@@ -480,6 +480,8 @@ pub struct Model {
     pub media: Option<NowPlaying>,
     /// Lirik sinkron (opsional/opt-in via LRCLIB) untuk lagu yang sedang diputar.
     pub lyrics: Option<SyncedLyrics>,
+    /// Apakah tampilan lirik di pulau diaktifkan (sinkron dengan `Settings.island_lyrics`).
+    pub lyrics_enabled: bool,
     /// HUD sementara saat volume/mute/kecerahan/daya/Bluetooth/Caps Lock berubah.
     pub volume_hud: Option<VolumeHud>,
     /// Notifikasi Windows aktif yang sedang ditampilkan di pulau.
@@ -578,6 +580,7 @@ impl Default for Model {
             assistant: StatePayload::default(),
             media: None,
             lyrics: None,
+            lyrics_enabled: false,
             volume_hud: None,
             notification: None,
             alarm_ringing: None,
@@ -758,6 +761,10 @@ pub fn apply_settings(s: &crate::settings::Settings, mic_muted: bool) {
         m.shelf_enabled = s.island_shelf;
         m.hw_monitor_enabled = s.island_hw_monitor;
         m.calendar_enabled = s.island_calendar;
+        m.lyrics_enabled = s.island_lyrics;
+        if !s.island_lyrics {
+            m.lyrics = None;
+        }
         m.hardware_hud_enabled = s.island_hardware_hud;
         m.pomodoro_enabled = s.pomodoro_enabled;
         m.timer_enabled = s.island_timer;
@@ -1060,6 +1067,17 @@ pub fn set_lyrics(lyrics: Option<SyncedLyrics>) {
     if !same {
         update(|m| m.lyrics = lyrics);
     }
+}
+
+/// Sinkronkan toggle lirik secara instan saat tombol lirik di Player ditekan.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn set_lyrics_enabled(enabled: bool) {
+    update(|m| {
+        m.lyrics_enabled = enabled;
+        if !enabled {
+            m.lyrics = None;
+        }
+    });
 }
 
 /// Tampilkan HUD sementara (~2,1 detik) di Dynamic Island.
