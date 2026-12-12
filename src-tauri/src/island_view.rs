@@ -86,6 +86,7 @@ use crate::overlay::{
     self, AlarmRinging, HudKind, Model, NotificationBanner, PomodoroPhase, UpdateNotice, VolumeHud,
 };
 use crate::settings::{IslandMonitor, IslandStyle};
+use tauri::Manager;
 
 const WIN_W: f32 = ISLAND_WIN_WIDTH;
 const WIN_H: f32 = 300.0;
