@@ -3,6 +3,8 @@
 
 pub const TARGET_RATE: u32 = 16_000;
 
+use std::collections::VecDeque;
+
 /// Penyesuai sample rate bertahap: menyimpan posisi pecahan antar potongan,
 /// jadi potongan audio dari callback bisa diproses satu per satu.
 pub struct Resampler {
@@ -11,7 +13,9 @@ pub struct Resampler {
     prev: f32,
     /// Panjang rata-rata bergerak sebagai filter low-pass sederhana sebelum menurunkan rate.
     smooth: usize,
-    history: Vec<f32>,
+    history: VecDeque<f32>,
+    scratch: Vec<f32>,
+    out: Vec<f32>,
 }
 
 impl Resampler {
@@ -22,29 +26,34 @@ impl Resampler {
             pos: 0.0,
             prev: 0.0,
             smooth: step.floor().max(1.0) as usize,
-            history: Vec::new(),
+            history: VecDeque::with_capacity(8),
+            scratch: Vec::new(),
+            out: Vec::new(),
         }
     }
 
-    /// `input` sudah mono. Mengembalikan sampel 16 kHz.
-    pub fn process(&mut self, input: &[f32]) -> Vec<f32> {
+    /// `input` sudah mono. Mengembalikan sampel 16 kHz tanpa alokasi baru setelah
+    /// buffer internal cukup besar. Buffer berlaku sampai `process` dipanggil lagi.
+    pub fn process(&mut self, input: &[f32]) -> &[f32] {
         // Low-pass: rata-rata `smooth` sampel terakhir.
-        let filtered: Vec<f32> = if self.smooth > 1 {
-            let mut out = Vec::with_capacity(input.len());
+        self.scratch.clear();
+        if self.smooth > 1 {
+            self.scratch.reserve(input.len());
             for &s in input {
-                self.history.push(s);
+                self.history.push_back(s);
                 if self.history.len() > self.smooth {
-                    self.history.remove(0);
+                    self.history.pop_front();
                 }
-                out.push(self.history.iter().sum::<f32>() / self.history.len() as f32);
+                self.scratch
+                    .push(self.history.iter().sum::<f32>() / self.history.len() as f32);
             }
-            out
         } else {
-            input.to_vec()
-        };
+            self.scratch.extend_from_slice(input);
+        }
 
-        let n = filtered.len() as f64;
-        let mut out = Vec::with_capacity((n / self.step) as usize + 1);
+        let n = self.scratch.len() as f64;
+        self.out.clear();
+        self.out.reserve((n / self.step) as usize + 1);
         // `pos` relatif terhadap awal potongan ini; indeks -1 = sampel terakhir
         // potongan sebelumnya (`prev`).
         while self.pos < n - 1.0 {
@@ -53,21 +62,22 @@ impl Resampler {
             let a = if i < 0 {
                 self.prev
             } else {
-                filtered[i as usize]
+                self.scratch[i as usize]
             };
-            let b = filtered[(i + 1) as usize];
-            out.push(a + (b - a) * frac);
+            let b = self.scratch[(i + 1) as usize];
+            self.out.push(a + (b - a) * frac);
             self.pos += self.step;
         }
-        if let Some(&last) = filtered.last() {
+        if let Some(&last) = self.scratch.last() {
             self.prev = last;
         }
-        self.pos -= filtered.len() as f64;
-        out
+        self.pos -= self.scratch.len() as f64;
+        &self.out
     }
 }
 
-/// Gabungkan beberapa kanal menjadi mono.
+/// Gabungkan beberapa kanal menjadi mono (dipakai tes dan pemanggil luar).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn to_mono(data: &[f32], channels: usize) -> Vec<f32> {
     if channels <= 1 {
         return data.to_vec();
@@ -114,7 +124,8 @@ mod tests {
         let input: Vec<f32> = (0..rate)
             .map(|i| (i as f32 / rate as f32 * 2.0 * std::f32::consts::PI * 200.0).sin())
             .collect();
-        let out = Resampler::new(rate).process(&input);
+        let mut resampler = Resampler::new(rate);
+        let out = resampler.process(&input);
         let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.9, "peak {peak}");
     }

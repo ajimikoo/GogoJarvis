@@ -79,7 +79,7 @@ pub fn add(
         latency_ms,
     };
     let history = app.state::<History>();
-    let _guard = history.lock.lock().unwrap();
+    let _guard = history.lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(e) = append_file(&path(app), &entry, MAX) {
         log::warn!("riwayat: {e}");
         return;
@@ -90,7 +90,7 @@ pub fn add(
 /// Terbaru lebih dulu.
 pub fn list(app: &AppHandle) -> Vec<Entry> {
     let history = app.state::<History>();
-    let _guard = history.lock.lock().unwrap();
+    let _guard = history.lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = read_file(&path(app));
     entries.reverse();
     entries
@@ -98,7 +98,7 @@ pub fn list(app: &AppHandle) -> Vec<Entry> {
 
 pub fn clear(app: &AppHandle) -> Result<(), String> {
     let history = app.state::<History>();
-    let _guard = history.lock.lock().unwrap();
+    let _guard = history.lock.lock().unwrap_or_else(|e| e.into_inner());
     match fs::remove_file(path(app)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

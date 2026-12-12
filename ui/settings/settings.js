@@ -284,7 +284,9 @@ function applyLayout() {
   }
 
   for (const nav of document.querySelectorAll(".nav")) {
-    nav.setAttribute("aria-selected", String(!searching && nav.dataset.tab === activeTab));
+    const selected = !searching && nav.dataset.tab === activeTab;
+    nav.setAttribute("aria-selected", String(selected));
+    nav.tabIndex = selected || (searching && !nav.hidden) ? 0 : -1;
   }
 
   const auxSelectors = [
@@ -522,7 +524,8 @@ function render(s) {
   $("history_enabled").setAttribute("aria-checked", String(s.history_enabled));
   $("voice").value = s.voice;
   $("voice_speed").value = s.voice_speed;
-  $("voice_speed_out").textContent = `${s.voice_speed}%`;
+  $("voice_speed").setAttribute("aria-valuetext", `${(s.voice_speed / 100).toFixed(1)}x`);
+  $("voice_speed_out").textContent = `${(s.voice_speed / 100).toFixed(1)}x`;
   $("voice_volume").value = s.voice_volume;
   $("voice_volume_out").textContent = `${s.voice_volume}%`;
   for (const id of ["briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) $(id).setAttribute("aria-checked", String(s[id]));
@@ -1233,7 +1236,9 @@ function setSubTab(panelName, subName, loadData = true) {
   const panel = document.querySelector(`.panel[data-panel="${panelName}"]`);
   if (!panel) return;
   for (const btn of panel.querySelectorAll('.sub-tabs [role="tab"]')) {
-    btn.setAttribute("aria-selected", String(btn.dataset.sub === subName));
+    const on = btn.dataset.sub === subName;
+    btn.setAttribute("aria-selected", String(on));
+    btn.tabIndex = on ? 0 : -1;
   }
   for (const pane of panel.querySelectorAll(":scope > .sub-pane")) {
     pane.hidden = pane.dataset.subpane !== subName;
@@ -1560,7 +1565,11 @@ window.addEventListener("focus", () => {
   if (activeTab === "island" || searchQuery.trim()) loadDisplays();
 });
 $("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
-$("voice_speed").addEventListener("input", (e) => ($("voice_speed_out").textContent = `${e.target.value}%`));
+$("voice_speed").addEventListener("input", (e) => {
+  const label = `${(Number(e.target.value) / 100).toFixed(1)}x`;
+  $("voice_speed_out").textContent = label;
+  e.target.setAttribute("aria-valuetext", label);
+});
 $("voice_speed").addEventListener("change", (e) => save({ voice_speed: Number(e.target.value) }));
 $("voice_volume").addEventListener("input", (e) => ($("voice_volume_out").textContent = `${e.target.value}%`));
 $("voice_volume").addEventListener("change", (e) => save({ voice_volume: Number(e.target.value) }));

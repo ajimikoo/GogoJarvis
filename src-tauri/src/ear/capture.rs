@@ -8,8 +8,6 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::resample::to_mono;
-
 #[derive(Debug, Clone, Serialize)]
 pub struct MicInfo {
     pub id: String,
@@ -308,8 +306,18 @@ where
         *config,
         move |data: &[T], info: &InputCallbackInfo| {
             let captured_at = capture_instant(Instant::now(), info);
-            let samples: Vec<f32> = data.iter().map(|&s| f32::from_sample_(s)).collect();
-            let _ = tx.send((captured_at, to_mono(&samples, channels)));
+            // Satu alokasi saja: konversi dan penggabungan kanal dilakukan sekali jalan.
+            let mono: Vec<f32> = if channels <= 1 {
+                data.iter().map(|&s| f32::from_sample_(s)).collect()
+            } else {
+                data.chunks(channels)
+                    .map(|frame| {
+                        frame.iter().map(|&s| f32::from_sample_(s)).sum::<f32>()
+                            / frame.len() as f32
+                    })
+                    .collect()
+            };
+            let _ = tx.send((captured_at, mono));
         },
         move |e| handle_stream_error("mikrofon", &e, &failed),
         None,
