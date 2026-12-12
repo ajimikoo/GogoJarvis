@@ -38,7 +38,7 @@ static WAKE: OnceLock<Mutex<Sender<Wake>>> = OnceLock::new();
 /// Bangunkan thread pemutar (dipanggil event Windows dan saat pengaturan disimpan).
 pub fn wake(why: Wake) {
     if let Some(tx) = WAKE.get() {
-        let _ = tx.lock().unwrap().send(why);
+        let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(why);
     }
 }
 
@@ -160,7 +160,7 @@ pub fn start(app: &AppHandle) {
         let mut paused_since: Option<Instant> = None;
         let mut why = Wake::Settings;
         loop {
-            let s = app.state::<SettingsStore>().get();
+            let s = app.state::<SettingsStore>().snapshot();
             let enabled = s.island_enabled && s.island_media;
             if !enabled {
                 reader.stop();
