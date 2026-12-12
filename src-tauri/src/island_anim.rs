@@ -382,7 +382,7 @@ pub fn line_hover_watch_px(
     strip.union(region)
 }
 
-/// Posisi vertikal `y.target` pulau sesuai gaya (`Notch` di y=0 atau `Capsule` mengambang).
+/// Posisi vertikal `y.target` pulau sesuai gaya (kedua di y=0, melekat di tepi atas layar).
 pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
     if mode == Mode::None {
         return -(h + 30.0);
@@ -393,7 +393,7 @@ pub fn target_y(style: IslandStyle, mode: Mode, h: f32) -> f32 {
             if mode == Mode::CollapsedLine {
                 CAPSULE_LINE_GAP
             } else {
-                CAPSULE_TOP_GAP
+                0.0
             }
         }
     }
@@ -405,13 +405,12 @@ pub fn backdrop_alpha(h: f32) -> f32 {
     ((h - COLLAPSED_LINE_HEIGHT) / 12.0).clamp(0.0, 1.0)
 }
 
-/// Radius sudut bentuk pulau; pada `Capsule` kartu tinggi dibatasi 22 px agar sudut atas tidak
-/// memotong ikon aplikasi, sementara pil pendek membulat penuh.
+/// Radius sudut bentuk pulau; `Capsule` selalu membulat penuh seperti pil iPhone,
+/// tanpa batas sudut atas.
 pub fn shape_corner_radius(style: IslandStyle, h: f32, r: f32) -> f32 {
     let base = r.min(h / 2.0).max(0.0);
     match style {
         IslandStyle::Notch => base,
-        IslandStyle::Capsule if h > 60.0 => base.min(22.0),
         IslandStyle::Capsule => base,
     }
 }
@@ -1248,17 +1247,14 @@ mod tests {
     #[test]
     fn capsule_and_notch_vertical_offsets_and_radii() {
         assert_eq!(target_y(IslandStyle::Notch, Mode::Idle, 28.0), 0.0);
-        assert_eq!(
-            target_y(IslandStyle::Capsule, Mode::Idle, 28.0),
-            CAPSULE_TOP_GAP
-        );
+        assert_eq!(target_y(IslandStyle::Capsule, Mode::Idle, 28.0), 0.0);
         assert_eq!(
             target_y(IslandStyle::Capsule, Mode::CollapsedLine, 4.0),
             CAPSULE_LINE_GAP
         );
         assert_eq!(target_y(IslandStyle::Capsule, Mode::None, 36.0), -66.0);
         assert_eq!(shape_corner_radius(IslandStyle::Notch, 100.0, 28.0), 28.0);
-        assert_eq!(shape_corner_radius(IslandStyle::Capsule, 100.0, 28.0), 22.0);
+        assert_eq!(shape_corner_radius(IslandStyle::Capsule, 100.0, 28.0), 28.0);
         assert_eq!(shape_corner_radius(IslandStyle::Capsule, 36.0, 18.0), 18.0);
     }
 
