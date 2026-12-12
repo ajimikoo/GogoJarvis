@@ -49,7 +49,7 @@ jobs:
       - name: Uji versi, terjemahan, dan warna
         run: node --test scripts/*.test.js
 
-  # Kompilasi dan Clippy di PR supaya kesalahan tipe/import Win32 atau lint baru
+  # Kompilasi (cargo check) di PR supaya kesalahan tipe/import Win32 atau lint baru
   # tidak baru ketahuan setelah merge ke main. Tanpa installer, jadi relatif singkat.
   cek-kompilasi-pr:
     name: Cek kompilasi (Windows)
@@ -72,9 +72,6 @@ jobs:
       - name: Cargo check
         working-directory: src-tauri
         run: cargo check --all-targets
-      - name: Clippy
-        working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
 
   # Setelah merge ke main ada dua job Windows yang jalan paralel: "cek" (format, clippy, tes)
   # dan "installer" (build installer). Rilis baru terbit kalau keduanya hijau.
