@@ -35,7 +35,8 @@ pub struct Vad {
     end_frames: usize,
     noise_db: f32,
     pending: Vec<f32>,
-    pre_roll: VecDeque<Vec<f32>>,
+    /// Sampel pre-roll disimpan rata supaya tidak ada alokasi per frame.
+    pre_roll: VecDeque<f32>,
     in_speech: bool,
     loud_run: usize,
     quiet_run: usize,
@@ -47,6 +48,14 @@ pub struct Vad {
     threshold: f32,
     /// Frame berturut-turut yang dilewati gerbang energi (state Silero di-reset kalau lama).
     gated: usize,
+}
+
+fn push_pre_roll(queue: &mut VecDeque<f32>, frame: &[f32]) {
+    queue.extend(frame.iter().copied());
+    let max = PRE_ROLL_FRAMES * FRAME;
+    while queue.len() > max {
+        queue.pop_front();
+    }
 }
 
 impl Vad {
@@ -140,17 +149,24 @@ impl Vad {
     /// maupun menumpuk buffer segmen.
     pub fn push_mode(&mut self, samples: &[f32], detect: bool) -> Vec<VadEvent> {
         let mut events = Vec::new();
-        self.pending.extend_from_slice(samples);
-        while self.pending.len() >= FRAME {
-            let frame: Vec<f32> = self.pending.drain(..FRAME).collect();
-            if let Some(e) = self.frame(frame, detect) {
-                events.push(e);
-            }
-        }
+        self.push_mode_into(samples, detect, &mut events);
         events
     }
 
-    fn frame(&mut self, frame: Vec<f32>, detect: bool) -> Option<VadEvent> {
+    /// Versi tanpa alokasi untuk loop audio: buffer event dipakai ulang oleh pemanggil.
+    pub fn push_mode_into(&mut self, samples: &[f32], detect: bool, events: &mut Vec<VadEvent>) {
+        self.pending.extend_from_slice(samples);
+        let mut frame = [0.0f32; FRAME];
+        while self.pending.len() >= FRAME {
+            frame.copy_from_slice(&self.pending[..FRAME]);
+            self.pending.drain(..FRAME);
+            if let Some(e) = self.frame(&frame, detect) {
+                events.push(e);
+            }
+        }
+    }
+
+    fn frame(&mut self, frame: &[f32], detect: bool) -> Option<VadEvent> {
         let rms = (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt();
         let db = 20.0 * rms.max(1e-6).log10();
         self.level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
@@ -166,24 +182,18 @@ impl Vad {
         if !detect && !self.in_speech {
             let rate = if db < self.noise_db { 0.2 } else { 0.02 };
             self.noise_db += (db - self.noise_db) * rate;
-            self.pre_roll.push_back(frame);
-            if self.pre_roll.len() > PRE_ROLL_FRAMES {
-                self.pre_roll.pop_front();
-            }
+            push_pre_roll(&mut self.pre_roll, frame);
             self.loud_run = 0;
             return None;
         }
-        let loud = self.is_speech(&frame, db);
+        let loud = self.is_speech(frame, db);
 
         if !self.in_speech {
             // Lantai derau mengikuti suasana ruangan saat tidak ada ucapan.
             let rate = if db < self.noise_db { 0.2 } else { 0.02 };
             self.noise_db += (db - self.noise_db) * rate;
 
-            self.pre_roll.push_back(frame);
-            if self.pre_roll.len() > PRE_ROLL_FRAMES {
-                self.pre_roll.pop_front();
-            }
+            push_pre_roll(&mut self.pre_roll, frame);
             self.loud_run = if loud { self.loud_run + 1 } else { 0 };
             let start = if self.silero.is_some() {
                 START_FRAMES_SILERO
@@ -193,13 +203,13 @@ impl Vad {
             if self.loud_run >= start {
                 self.in_speech = true;
                 self.quiet_run = 0;
-                self.segment = self.pre_roll.drain(..).flatten().collect();
+                self.segment = self.pre_roll.drain(..).collect();
                 return Some(VadEvent::SpeechStart);
             }
             return None;
         }
 
-        self.segment.extend_from_slice(&frame);
+        self.segment.extend_from_slice(frame);
         self.quiet_run = if loud { 0 } else { self.quiet_run + 1 };
         let too_long = self.segment.len() >= MAX_SEGMENT_SECS * 16_000;
         if self.quiet_run >= self.end_frames || too_long {

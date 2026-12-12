@@ -1,7 +1,11 @@
 //! Pengaturan Jarvis, disimpan sebagai TOML di `%APPDATA%\id.gogojarvis.app\config.toml`.
 
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock},
+};
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -753,7 +757,7 @@ impl Settings {
 
 pub struct SettingsStore {
     path: PathBuf,
-    current: Mutex<Settings>,
+    current: RwLock<Arc<Settings>>,
     write_lock: Mutex<()>,
 }
 
@@ -773,22 +777,30 @@ impl SettingsStore {
         crate::i18n::set_ui_language(&current.ui_language);
         Self {
             path,
-            current: Mutex::new(current),
+            current: RwLock::new(Arc::new(current)),
             write_lock: Mutex::new(()),
         }
     }
 
     pub fn get(&self) -> Settings {
-        self.current.lock().unwrap().clone()
+        self.snapshot().as_ref().clone()
+    }
+
+    /// Salinan murah untuk jalur panas: hanya menaikkan reference count, tanpa clone field.
+    pub fn snapshot(&self) -> Arc<Settings> {
+        self.current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set(&self, settings: Settings) -> Result<Settings, String> {
-        let _guard = self.write_lock.lock().unwrap();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_sanitized(settings)
     }
 
     pub fn update(&self, mutate: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
-        let _guard = self.write_lock.lock().unwrap();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = self.get();
         mutate(&mut next);
         self.write_sanitized(next)
@@ -799,7 +811,7 @@ impl SettingsStore {
         &self,
         edit: impl FnOnce(&Settings, &dyn Fn(Settings) -> Result<Settings, String>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let _guard = self.write_lock.lock().unwrap();
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         edit(&self.get(), &|next| self.write_sanitized(next))
     }
 
@@ -817,10 +829,10 @@ impl SettingsStore {
         };
         fs::write(&tmp, text).map_err(save_err)?;
         fs::rename(&tmp, &self.path).map_err(save_err)?;
-        let mut current = self.current.lock().unwrap();
+        let mut current = self.current.write().unwrap_or_else(|e| e.into_inner());
         crate::memory::configure(settings.memory_enabled);
         crate::i18n::set_ui_language(&settings.ui_language);
-        *current = settings.clone();
+        *current = Arc::new(settings.clone());
         Ok(settings)
     }
 }

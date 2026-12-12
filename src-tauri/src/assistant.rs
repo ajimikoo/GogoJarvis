@@ -117,11 +117,11 @@ impl Assistant {
     }
 
     fn set_pending(&self, intent: Intent) {
-        *self.pending.lock().unwrap() = Some((intent, Instant::now()));
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((intent, Instant::now()));
     }
 
     fn set_followup(&self) {
-        *self.followup.lock().unwrap() = Some(Instant::now());
+        *self.followup.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
 
     fn take_followup(&self) -> bool {
@@ -134,7 +134,7 @@ impl Assistant {
 
     /// Ada aksi berisiko yang masih menunggu jawaban.
     pub fn has_pending(&self) -> bool {
-        matches!(&*self.pending.lock().unwrap(), Some((_, at)) if at.elapsed() < Duration::from_secs(15))
+        matches!(&*self.pending.lock().unwrap_or_else(|e| e.into_inner()), Some((_, at)) if at.elapsed() < Duration::from_secs(15))
     }
 
     fn take_pending(&self) -> Option<Intent> {
@@ -152,12 +152,15 @@ impl Assistant {
     }
 
     fn state(&self) -> AssistantState {
-        *self.current.lock().unwrap()
+        *self.current.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
 fn emit(app: &AppHandle, payload: &StatePayload) {
-    *app.state::<Assistant>().current.lock().unwrap() = payload.state;
+    *app.state::<Assistant>()
+        .current
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = payload.state;
     let _ = app.emit(STATE_EVENT, payload);
     overlay::state(payload);
     tray::reflect_state(app, payload.state);

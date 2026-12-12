@@ -159,7 +159,7 @@ pub fn start(app: &AppHandle) {
 
 fn enqueue_chat_speech(text: String) {
     if let Some(tx) = READER_TX.get() {
-        let _ = tx.lock().unwrap().send(text);
+        let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(text);
     }
 }
 
@@ -212,14 +212,17 @@ fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
 /// Dipanggil saat pengaturan Dynamic Island berubah.
 pub fn wake_settings() {
     if let Some(tx) = WATCHER_TX.get() {
-        let _ = tx.lock().unwrap().send(());
+        let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(());
     }
 }
 
 /// Tutup notifikasi yang sedang tampil di Dynamic Island bila ID-nya masih cocok.
 pub fn dismiss_current(id: u64) {
     if let Some(tx) = QUEUE_TX.get() {
-        let _ = tx.lock().unwrap().send(QueueEvent::Dismiss(id));
+        let _ = tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(QueueEvent::Dismiss(id));
     }
 }
 
@@ -1449,7 +1452,7 @@ mod imp {
         let mut dir_handle = open_dir_watcher();
 
         loop {
-            let s = app.state::<SettingsStore>().get();
+            let s = app.state::<SettingsStore>().snapshot();
             let island_notif = s.island_enabled && s.island_notifications;
             let chat_read = s.jarvis_enabled && s.read_incoming_messages;
             let watch_needed = island_notif || chat_read;
@@ -1503,7 +1506,7 @@ mod imp {
             // Jeda singkat agar transaksi WAL SQLite selesai ditulis sebelum dibaca.
             std::thread::sleep(Duration::from_millis(60));
 
-            let s = app.state::<SettingsStore>().get();
+            let s = app.state::<SettingsStore>().snapshot();
             let island_notif = s.island_enabled && s.island_notifications;
             let chat_read = s.jarvis_enabled && s.read_incoming_messages;
             if !island_notif && !chat_read {

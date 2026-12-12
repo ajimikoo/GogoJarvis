@@ -51,7 +51,7 @@ pub fn warm_start_apps() {
 /// Daftar aplikasi; dibaca ulang kalau kosong atau lebih tua dari `max_age`
 /// (`Duration::ZERO` = pakai yang ada kalau tidak kosong).
 fn start_apps(max_age: Duration) -> Vec<StartApp> {
-    let mut guard = START_APPS.lock().unwrap();
+    let mut guard = START_APPS.lock().unwrap_or_else(|e| e.into_inner());
     let stale = match &*guard {
         None => true,
         Some((apps, at)) => apps.is_empty() || (max_age > Duration::ZERO && at.elapsed() > max_age),
@@ -929,9 +929,9 @@ pub fn set_brightness(level: u8) -> Result<u8, String> {
 /// Naikkan atau turunkan kecerahan layar sebesar `delta` persen (mis. `+15` atau `-15`).
 #[cfg(windows)]
 pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
-    if let Ok(cur) = wmi_get_brightness() {
-        let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
-        wmi_set_brightness(next)?;
+    // Satu proses PowerShell untuk baca + tulis. Versi lama memanggil dua proses
+    // terpisah dan bisa memakan beberapa detik per perubahan.
+    if let Ok(next) = wmi_adjust_brightness(delta) {
         crate::overlay::show_brightness_hud(next);
         return Ok(next);
     }
@@ -1067,19 +1067,25 @@ pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
 }
 
 #[cfg(windows)]
-fn wmi_get_brightness() -> Result<u8, String> {
-    let out = hidden(Command::new("powershell").args([
-        "-NoProfile",
-        "-Command",
-        "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1).CurrentBrightness",
-    ]))
-    .output()
-    .map_err(|e| e.to_string())?;
+fn wmi_adjust_brightness(delta: i16) -> Result<u8, String> {
+    let script = format!(
+        "$cur = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1; \
+         if ($null -eq $cur) {{ exit 1 }}; \
+         $next = [int][math]::Max(0, [math]::Min(100, [int]$cur.CurrentBrightness + ({delta}))); \
+         $m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; \
+         if ($null -eq $m) {{ exit 1 }}; \
+         $r = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]$next }} -ErrorAction Stop; \
+         if ($null -ne $r -and $null -ne $r.ReturnValue -and $r.ReturnValue -ne 0) {{ exit 1 }}; \
+         Write-Output $next"
+    );
+    let out = hidden(Command::new("powershell").args(["-NoProfile", "-Command", &script]))
+        .output()
+        .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err("WMI tidak tersedia".into());
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.trim()
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
         .parse::<u8>()
         .map(|v| v.min(100))
         .map_err(|_| "Nilai kecerahan WMI tidak valid".into())

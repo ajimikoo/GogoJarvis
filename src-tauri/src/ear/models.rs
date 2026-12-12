@@ -32,15 +32,15 @@ pub fn is_cancel_requested() -> bool {
 }
 
 pub fn set_download_source(source: DownloadSource) {
-    *ACTIVE_SOURCE.lock().unwrap() = source;
+    *ACTIVE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = source;
 }
 
 pub fn current_download_source() -> DownloadSource {
-    *ACTIVE_SOURCE.lock().unwrap()
+    *ACTIVE_SOURCE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn last_download_key() -> Option<String> {
-    LAST_KEY.lock().unwrap().clone()
+    LAST_KEY.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -457,7 +457,7 @@ async fn fetch(
         .ui_language;
     let target = target.to_path_buf();
     let part = target.with_extension("part");
-    *LAST_KEY.lock().unwrap() = Some(key.to_string());
+    *LAST_KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.to_string());
     clear_cancel();
     let emit = |downloaded: u64, total: Option<u64>, phase: DownloadPhase, error: Option<Fetch>| {
         let failed = error.is_some();
