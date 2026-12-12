@@ -1014,8 +1014,12 @@ fn combine_interval(a: u32, b: u32) -> u32 {
 }
 
 static POMO_PRESET_SEQ: AtomicU64 = AtomicU64::new(0);
+static LYRICS_TOGGLE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn lyric_ease(started: Option<Instant>, now: Instant) -> f32 {
+fn lyric_ease(started: Option<Instant>, now: Instant, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        return 1.0;
+    }
     let Some(t0) = started else {
         return 1.0;
     };
@@ -1200,7 +1204,7 @@ fn run() -> Result<()> {
             split_hover: false,
             split_focus_until: None,
             show_output_menu: false,
-            lyrics_enabled: true,
+            lyrics_enabled: false,
             reduce_motion: false,
             hw_sampler: crate::hw_monitor::HwSampler::new(),
             hw_snapshot: crate::hw_monitor::HwSnapshot::default(),
@@ -1977,6 +1981,7 @@ impl View {
             self.reduce_motion = model.reduce_motion;
             self.schedule_anim();
         }
+        self.lyrics_enabled = model.lyrics_enabled;
         if model.hide_from_capture != self.applied_hide_from_capture {
             self.set_capture_hidden(model.hide_from_capture);
         } else {
@@ -2847,7 +2852,7 @@ impl View {
             || self.gaze.iter().any(Smooth::moving)
             || self.place.moving(now)
             || !self.outgoing.is_empty()
-            || lyric_ease(self.lyric_anim_started, now) < 1.0;
+            || lyric_ease(self.lyric_anim_started, now, self.reduce_motion) < 1.0;
         let verifying = self
             .scene
             .model
@@ -3738,7 +3743,29 @@ impl View {
                     .as_ref()
                     .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
                 if !is_yt {
-                    self.lyrics_enabled = !self.lyrics_enabled;
+                    let next = !self.lyrics_enabled;
+                    self.lyrics_enabled = next;
+                    overlay::set_lyrics_enabled(next);
+                    let seq = LYRICS_TOGGLE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+                    if let Some(app) = APP.get().cloned() {
+                        tauri::async_runtime::spawn_blocking(move || {
+                            use tauri::{Emitter, Manager};
+                            if LYRICS_TOGGLE_SEQ.load(Ordering::Acquire) != seq {
+                                return;
+                            }
+                            let store = app.state::<crate::settings::SettingsStore>();
+                            if let Ok(saved) = store.update(|s| {
+                                if LYRICS_TOGGLE_SEQ.load(Ordering::Acquire) == seq {
+                                    s.island_lyrics = next;
+                                }
+                            }) {
+                                if LYRICS_TOGGLE_SEQ.load(Ordering::Acquire) == seq {
+                                    crate::island::wake(crate::island::Wake::Settings);
+                                    let _ = app.emit(crate::commands::SETTINGS_EVENT, &saved);
+                                }
+                            }
+                        });
+                    }
                     self.on_model();
                 }
             }
@@ -4057,7 +4084,7 @@ impl View {
             self.lyric_cur_cached = cur_line;
             self.lyric_next_idx_cached = upcoming_idx;
             self.lyric_next_cached = next_line;
-            self.lyric_anim_started = Some(now);
+            self.lyric_anim_started = if self.reduce_motion { None } else { Some(now) };
         }
     }
 
@@ -4091,7 +4118,7 @@ impl View {
             reduce_motion: self.reduce_motion,
             pomo_quote,
             inline_vol,
-            lyric_ease: lyric_ease(self.lyric_anim_started, now),
+            lyric_ease: lyric_ease(self.lyric_anim_started, now, self.reduce_motion),
             lyric_dir: self.lyric_dir,
         }
     }
@@ -10228,7 +10255,7 @@ impl Painter<'_> {
                     if ease < 1.0 {
                         if let Some(p_cur) = prev.cur {
                             let pt =
-                                self.text(p_cur, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
+                                self.text(p_cur, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, lw, false)?;
                             self.draw_text(
                                 &pt,
                                 x0 + (PLAYER_WIDTH - pt.w) / 2.0,
@@ -10838,11 +10865,15 @@ mod interaction_tests {
     #[test]
     fn lyric_ease_follows_smooth_cubic_progress() {
         let now = Instant::now();
-        assert_eq!(lyric_ease(None, now), 1.0);
-        assert_eq!(lyric_ease(Some(now), now), 0.0);
-        let mid = lyric_ease(Some(now), now + Duration::from_millis(190));
+        assert_eq!(lyric_ease(None, now, false), 1.0);
+        assert_eq!(lyric_ease(Some(now), now, false), 0.0);
+        let mid = lyric_ease(Some(now), now + Duration::from_millis(190), false);
         assert!(mid > 0.65 && mid < 0.9, "unexpected mid easing: {mid}");
-        assert_eq!(lyric_ease(Some(now), now + Duration::from_millis(400)), 1.0);
+        assert_eq!(
+            lyric_ease(Some(now), now + Duration::from_millis(400), false),
+            1.0
+        );
+        assert_eq!(lyric_ease(Some(now), now, true), 1.0);
     }
 
     #[test]
