@@ -64,7 +64,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::assistant::AssistantState;
-use crate::island::{self, Artwork, NowPlaying};
+use crate::island::{self, Artwork, NowPlaying, Wake};
 use crate::island_anim::{
     backdrop_alpha, collapsed_line_watch_px, drop_drag_zone_px, effective_island_fps,
     frame_interval_ms, frame_interval_us, idle_dimensions_with_privacy, line_hover_watch_px,
@@ -86,6 +86,7 @@ use crate::overlay::{
     self, AlarmRinging, HudKind, Model, NotificationBanner, PomodoroPhase, UpdateNotice, VolumeHud,
 };
 use crate::settings::{IslandMonitor, IslandStyle};
+use tauri::Manager;
 
 const WIN_W: f32 = ISLAND_WIN_WIDTH;
 const WIN_H: f32 = 300.0;
@@ -2003,6 +2004,15 @@ impl View {
 
     fn on_model(&mut self) {
         let now = Instant::now();
+        // Sinkronkan lyrics_enabled dari Settings agar tidak lacu saat start,
+        // resize, atau hover keluar/masuk kembali pulau. Settings adalah sumber
+        // kebenaran; tombol Player hanya menimpa nilai ini dan langsung menyimpan.
+        if let Some(app) = APP.get().cloned() {
+            let s = app.state::<crate::settings::SettingsStore>().snapshot();
+            if s.island_lyrics != self.lyrics_enabled {
+                self.lyrics_enabled = s.island_lyrics;
+            }
+        }
         let model = overlay::snapshot();
         announce_status(self.hwnd, &model.accessible_summary());
         if model.reduce_motion != self.reduce_motion {
@@ -3774,28 +3784,16 @@ impl View {
                     let next = !self.lyrics_enabled;
                     self.lyrics_enabled = next;
                     overlay::set_lyrics_enabled(next);
-                    let seq = LYRICS_TOGGLE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
                     if let Some(app) = APP.get().cloned() {
                         tauri::async_runtime::spawn_blocking(move || {
-                            use tauri::{Emitter, Manager};
-                            if LYRICS_TOGGLE_SEQ.load(Ordering::Acquire) != seq {
-                                return;
-                            }
+                            use tauri::Manager;
                             let store = app.state::<crate::settings::SettingsStore>();
-                            if let Ok(saved) = store.update(|s| {
-                                if LYRICS_TOGGLE_SEQ.load(Ordering::Acquire) == seq {
-                                    s.island_lyrics = next;
-                                }
-                            }) {
-                                if LYRICS_TOGGLE_SEQ.load(Ordering::Acquire) == seq {
-                                    crate::island::wake(crate::island::Wake::Settings);
-                                    let _ = app.emit(crate::commands::SETTINGS_EVENT, &saved);
-                                }
-                            }
+                            let _ = store.update(|s| s.island_lyrics = next);
                         });
+                        island::wake(Wake::Settings);
                     }
-                    self.on_model();
                 }
+                self.on_model();
             }
             HitAction::CardMicPrivacy => {
                 let _ = crate::commands::open_mic_privacy();
@@ -5121,10 +5119,10 @@ impl MiniLabel {
         let line = if media.artist.is_empty() {
             media.title.clone()
         } else {
-            format!("{} · {}", media.title, media.artist)
+            format!("{} Â· {}", media.title, media.artist)
         };
         let text = p.text(&line, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, max_w, false)?;
-        let note = p.text("♪", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
+        let note = p.text("â™ª", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
         let artist_brush = if media.artist.is_empty() {
             None
         } else {
@@ -5193,7 +5191,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "…") atau
+    /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "â€¦") atau
     /// membungkus ke baris berikutnya.
     fn text(
         &self,
@@ -5898,7 +5896,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 × 10 DIP.
+    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 Ã— 10 DIP.
     fn mascot(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
         let (ox, oy) = mascot::CENTER;
         let k = size / mascot::CANVAS;
@@ -5923,7 +5921,7 @@ impl Painter<'_> {
     }
 
     /// Gogo versi pulau: sepasang mata kapsul Cobalt. Satuan desain `u` = 1 DIP saat `size` 24,
-    /// jadi mata 6 × 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
+    /// jadi mata 6 Ã— 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
     fn mascot_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
         let pt = |x: f32, y: f32| Vector2 { X: x, Y: y };
         let u = mascot::CANVAS / 24.0;
@@ -6073,7 +6071,7 @@ impl Painter<'_> {
     }
 
     /// Mendengarkan (satu baris): maskot bereaksi terhadap mikrofon, lalu ucapanmu langsung
-    /// tampil penuh (label "Mendengarkan…" hanya muncul selagi belum ada ucapan).
+    /// tampil penuh (label "Mendengarkanâ€¦" hanya muncul selagi belum ada ucapan).
     fn compact(&self, scene: &mut Scene, x0: f32, width: f32, t: f32) -> Result<()> {
         let h = MINI_HEIGHT;
         let cy = h / 2.0;
@@ -7353,7 +7351,7 @@ impl Painter<'_> {
         let row1_y = row0_y + tile_h + 6.0;
 
         let ram_val = format!(
-            "{}% · {:.1}/{:.0}G",
+            "{}% Â· {:.1}/{:.0}G",
             hw.ram_pct, hw.ram_used_gb, hw.ram_total_gb
         );
         let gpu_val = hw.gpu_pct.map_or_else(|| "-".into(), |p| format!("{p}%"));
@@ -7394,7 +7392,7 @@ impl Painter<'_> {
         )?;
         let net_lbl = self.text("NET", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 34.0, false)?;
         let rate_str = format!(
-            "↓{} ↑{}",
+            "â†“{} â†‘{}",
             crate::hw_monitor::format_rate(hw.net_down_bps),
             crate::hw_monitor::format_rate(hw.net_up_bps)
         );
@@ -7986,7 +7984,7 @@ impl Painter<'_> {
             false,
         )?;
         let sub = self.text(
-            "Hitung mundur 05:00 · Stopwatch",
+            "Hitung mundur 05:00 Â· Stopwatch",
             11.5,
             DWRITE_FONT_WEIGHT_NORMAL,
             210.0,
@@ -8042,7 +8040,7 @@ impl Painter<'_> {
             false,
         )?;
         let sub_str = if model.shelf.is_empty() {
-            "Rak kosong · seret file ke pulau".to_string()
+            "Rak kosong Â· seret file ke pulau".to_string()
         } else {
             format!("{} file tersimpan di rak", model.shelf.len())
         };
@@ -9152,7 +9150,7 @@ impl Painter<'_> {
         )
     }
 
-    /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik transisi halus),
+    /// Pemutar mini ringkas: cover kecil, judul Â· artis (atau lirik transisi halus),
     /// equalizer live aksen album, jam & baterai opsional, serta bar volume inline saat scroll.
     #[allow(clippy::too_many_arguments)]
     fn mini(
@@ -9887,7 +9885,7 @@ impl Painter<'_> {
     }
 
     /// Pemutar diperluas bergaya Apple Music: header Smart Stack di atas, baris lagu,
-    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1–3.
+    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1â€“3.
     #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
@@ -9955,7 +9953,7 @@ impl Painter<'_> {
                 WHITE,
                 0.12,
             )?;
-            let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
+            let note = self.text("â™ª", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
             self.draw_text(
                 &note,
                 tile.left + (44.0 - note.w) / 2.0,
@@ -10293,7 +10291,7 @@ impl Painter<'_> {
                             )?;
                         } else if lyric_win.is_some() {
                             let idle =
-                                self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                                self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                             self.draw_text(
                                 &idle,
                                 x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10355,7 +10353,8 @@ impl Painter<'_> {
                                 )?;
                             }
                         }
-                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle =
+                            self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10424,7 +10423,8 @@ impl Painter<'_> {
                             )?;
                         }
                     } else {
-                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle =
+                            self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10448,7 +10448,7 @@ fn truncate_preview(s: &str, max_chars: usize) -> String {
     let mut chars = s.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
-        format!("{}…", head.trim_end())
+        format!("{}â€¦", head.trim_end())
     } else {
         head
     }
@@ -10495,7 +10495,7 @@ mod text_layout_tests {
         // SAFETY: DirectWrite factory creation has no preconditions.
         let dw: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let mut slot = LayoutSlot::default();
-        let reply = slot.get(&dw, "A🦀B", 17.0, DWRITE_FONT_WEIGHT_MEDIUM, 200.0, true)?;
+        let reply = slot.get(&dw, "AðŸ¦€B", 17.0, DWRITE_FONT_WEIGHT_MEDIUM, 200.0, true)?;
         let layout = &reply.text.layout;
         let effect: IUnknown = dw.cast()?;
         let dimmed = |pos| -> Result<bool> {
