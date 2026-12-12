@@ -3780,9 +3780,19 @@ impl View {
                     .as_ref()
                     .is_some_and(|m| m.source.to_ascii_lowercase().contains("youtube"));
                 if !is_yt {
+                    let next = !self.lyrics_enabled;
+                    self.lyrics_enabled = next;
+                    overlay::set_lyrics_enabled(next);
+                    if let Some(app) = APP.get().cloned() {
+                        tauri::async_runtime::spawn_blocking(move || {
+                            use tauri::Manager;
+                            let store = app.state::<crate::settings::SettingsStore>();
+                            let _ = store.update(|s| s.island_lyrics = next);
+                        });
+                        island::wake(Wake::Settings);
                     }
-                    self.on_model();
                 }
+                self.on_model();
             }
             HitAction::CardMicPrivacy => {
                 let _ = crate::commands::open_mic_privacy();
