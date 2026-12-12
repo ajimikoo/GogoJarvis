@@ -445,21 +445,39 @@ async fn fetch_lrclib(artist: &str, title: &str, duration_secs: u32) -> Option<O
         return None;
     }
     let list: Value = resp.json().await.ok()?;
-    let best = list.as_array()?.iter().find_map(|item| {
-        if duration_secs > 0 {
-            if let Some(d) = item.get("duration").and_then(Value::as_f64) {
-                if (d.round() as i64 - i64::from(duration_secs)).abs() > 8 {
-                    return None;
-                }
-            }
-        }
-        item.get("syncedLyrics")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    });
+    let best = pick_best_search_lyric(list.as_array()?, duration_secs);
     Some(best)
+}
+
+fn pick_best_search_lyric(items: &[Value], duration_secs: u32) -> Option<String> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| {
+            let diff = if duration_secs > 0 {
+                match item.get("duration").and_then(Value::as_f64) {
+                    Some(d) => {
+                        let delta = (d.round() as i64 - i64::from(duration_secs)).abs();
+                        if delta > 8 {
+                            return None;
+                        }
+                        delta
+                    }
+                    None => 9,
+                }
+            } else {
+                0
+            };
+            let synced = item
+                .get("syncedLyrics")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?
+                .to_string();
+            Some((diff, idx, synced))
+        })
+        .min_by_key(|(diff, idx, _)| (*diff, *idx))
+        .map(|(_, _, synced)| synced)
 }
 
 #[cfg(test)]
@@ -526,5 +544,19 @@ mod tests {
     #[test]
     fn handles_non_ascii_timestamp_fraction_without_panic() {
         assert!(parse_lrc("[00:00.💖]uji\n").is_empty());
+    }
+
+    #[test]
+    fn prefers_closest_duration_in_search_results() {
+        let items = vec![
+            serde_json::json!({"duration": 187.0, "syncedLyrics": "[00:01.00]versi jauh"}),
+            serde_json::json!({"duration": 180.0, "syncedLyrics": "[00:01.00]versi pas"}),
+            serde_json::json!({"duration": 200.0, "syncedLyrics": "[00:01.00]terlalu beda"}),
+        ];
+        assert_eq!(
+            pick_best_search_lyric(&items, 180).as_deref(),
+            Some("[00:01.00]versi pas")
+        );
+        assert_eq!(pick_best_search_lyric(&items[2..], 180), None);
     }
 }

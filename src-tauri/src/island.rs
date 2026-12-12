@@ -220,7 +220,7 @@ pub fn start(app: &AppHandle) {
 }
 
 /// Perlu kirim ulang ke overlay? Ya kalau tampilannya berubah, atau posisinya melompat
-/// (lagu digeser) lebih dari 2 detik dari perkiraan overlay.
+/// (lagu digeser / SMTC drift) lebih dari 450 ms dari perkiraan overlay.
 fn changed(last: Option<&(NowPlaying, Instant)>, now: Option<&NowPlaying>) -> bool {
     match (last, now) {
         (None, None) => false,
@@ -235,7 +235,7 @@ fn changed(last: Option<&(NowPlaying, Instant)>, now: Option<&NowPlaying>) -> bo
                 return a.position_ms != b.position_ms;
             }
             let expected = a.position_ms + at.elapsed().as_millis() as u64;
-            expected.abs_diff(b.position_ms) > 2000
+            expected.abs_diff(b.position_ms) > 450
         }
         _ => true,
     }
@@ -767,6 +767,28 @@ mod tests {
         assert!(changed(Some(&last), Some(&next)));
         assert!(changed(Some(&last), None));
         assert!(!changed(None, None));
+    }
+
+    #[test]
+    fn resends_playing_track_when_drift_exceeds_450ms() {
+        let a = NowPlaying {
+            title: "Evaluasi".into(),
+            playing: true,
+            position_ms: 10_000,
+            duration_ms: 240_000,
+            ..Default::default()
+        };
+        let last = (a.clone(), Instant::now());
+        let minor_jitter = NowPlaying {
+            position_ms: 10_200,
+            ..a.clone()
+        };
+        assert!(!changed(Some(&last), Some(&minor_jitter)));
+        let small_seek = NowPlaying {
+            position_ms: 11_000,
+            ..a
+        };
+        assert!(changed(Some(&last), Some(&small_seek)));
     }
 
     #[test]
