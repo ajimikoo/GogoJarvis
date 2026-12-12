@@ -19,7 +19,7 @@ pub mod vad;
 pub mod wake;
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -164,6 +164,8 @@ pub struct Ear {
     arm: Mutex<ArmState>,
     dictate: Mutex<DictateState>,
     status: Mutex<EarStatus>,
+    /// Model Whisper lokal dilepas setelah lama menganggur untuk menghemat RAM.
+    whisper_idle: AtomicBool,
 }
 
 impl Ear {
@@ -178,31 +180,35 @@ impl Ear {
 
     /// Seperti `arm`, dengan masa tunggu sendiri (mis. menunggu jawaban pertanyaan balik).
     pub fn arm_for(&self, secs: u64) {
+        self.wake_whisper();
         let now = Instant::now();
-        let mut st = self.arm.lock().unwrap();
+        let mut st = self.arm.lock().unwrap_or_else(|e| e.into_inner());
         st.seq = st.seq.wrapping_add(1);
         st.armed_at = Some(now);
         st.armed_until = Some(now + Duration::from_secs(secs));
     }
 
     pub fn disarm(&self) {
-        self.arm.lock().unwrap().armed_until = None;
+        self.arm
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .armed_until = None;
     }
 
     pub fn is_armed(&self) -> bool {
-        matches!(self.arm.lock().unwrap().armed_until, Some(t) if t > Instant::now())
+        matches!(self.arm.lock().unwrap_or_else(|e| e.into_inner()).armed_until, Some(t) if t > Instant::now())
     }
 
     /// Ambil snapshot konsisten `(seq, cutoff)` saat aktivasi masih berlangsung.
     fn arm_snapshot(&self) -> (u64, Option<Instant>) {
-        let st = self.arm.lock().unwrap();
+        let st = self.arm.lock().unwrap_or_else(|e| e.into_inner());
         let active = matches!(st.armed_until, Some(t) if t > Instant::now());
         (st.seq, if active { st.armed_at } else { None })
     }
 
     /// True sekali saat masa tunggu habis tanpa perintah.
     fn arm_expired(&self) -> bool {
-        let mut st = self.arm.lock().unwrap();
+        let mut st = self.arm.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(st.armed_until, Some(t) if t <= Instant::now()) {
             st.armed_until = None;
             return true;
@@ -211,11 +217,26 @@ impl Ear {
     }
 
     pub fn status(&self) -> EarStatus {
-        self.status.lock().unwrap().clone()
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn whisper_idle(&self) -> bool {
+        self.whisper_idle.load(Ordering::Relaxed)
+    }
+
+    fn mark_whisper_idle(&self) {
+        self.whisper_idle.store(true, Ordering::Relaxed);
+    }
+
+    fn wake_whisper(&self) {
+        self.whisper_idle.store(false, Ordering::Relaxed);
     }
 
     pub fn start_dictation(&self, app: &AppHandle) -> bool {
-        let mut st = self.dictate.lock().unwrap();
+        let mut st = self.dictate.lock().unwrap_or_else(|e| e.into_inner());
         if st.active {
             return false;
         }
@@ -226,20 +247,21 @@ impl Ear {
         st.finish = false;
         st.cancel = false;
         drop(st);
+        self.wake_whisper();
         self.disarm();
         assistant::dictating(app, session);
         true
     }
 
     pub fn finish_dictation(&self) {
-        let mut st = self.dictate.lock().unwrap();
+        let mut st = self.dictate.lock().unwrap_or_else(|e| e.into_inner());
         if st.active {
             st.finish = true;
         }
     }
 
     pub fn cancel_dictation(&self) {
-        let mut st = self.dictate.lock().unwrap();
+        let mut st = self.dictate.lock().unwrap_or_else(|e| e.into_inner());
         if st.active || st.finish {
             st.active = false;
             st.finish = false;
@@ -249,7 +271,7 @@ impl Ear {
     }
 
     fn take_dictate_action(&self) -> (bool, Option<Instant>, bool, bool, u64) {
-        let mut st = self.dictate.lock().unwrap();
+        let mut st = self.dictate.lock().unwrap_or_else(|e| e.into_inner());
         let cancel = std::mem::take(&mut st.cancel);
         let finish = std::mem::take(&mut st.finish);
         if finish {
@@ -384,7 +406,7 @@ fn set_status_full(
     };
     let changed = {
         let ear = app.state::<Ear>();
-        let mut guard = ear.status.lock().unwrap();
+        let mut guard = ear.status.lock().unwrap_or_else(|e| e.into_inner());
         let changed = *guard != status;
         *guard = status.clone();
         changed
@@ -416,12 +438,15 @@ fn run(app: AppHandle) {
         // 1. Pengenalan suara: cloud (Groq/Gemini) tanpa model di RAM, atau Whisper lokal.
         let stt = cloud::engine(&s.stt);
         log::info!("pengenalan suara: {stt:?} (pilihan “{}”)", s.stt);
-        let (mut whisper, gpu) = if stt != cloud::Engine::Local {
+        let (mut whisper, gpu) = if stt != cloud::Engine::Local || ear.whisper_idle() {
             (None, false)
         } else {
             match load_whisper(&app, &s) {
                 Ok((t, gpu)) => (Some(t), gpu),
-                Err(_) if s.stt == "auto" => (None, false),
+                Err(_) if s.stt == "auto" => {
+                    ear.mark_whisper_idle();
+                    (None, false)
+                }
                 Err(e) => {
                     set_status(&app, false, e, None, false);
                     wait_restart(&app, gen, Duration::from_secs(3600));
@@ -494,7 +519,7 @@ fn run(app: AppHandle) {
         while ear.generation.load(Ordering::SeqCst) == gen {
             // Saat Jarvis nonaktif atau dibisukan, stream mikrofon ditutup supaya Windows tidak
             // menampilkan "Microphone used by Jarvis" dan CPU 0%.
-            let jarvis_on = app.state::<SettingsStore>().get().jarvis_enabled;
+            let jarvis_on = app.state::<SettingsStore>().snapshot().jarvis_enabled;
             let muted = app.state::<Assistant>().is_muted();
             if !jarvis_on || muted {
                 grace.clear();
@@ -504,7 +529,7 @@ fn run(app: AppHandle) {
                     crate::i18n::text(&s.ui_language, "ear_muted")
                 };
                 set_status_full(&app, true, msg, None, gpu, wake.is_some());
-                while (!app.state::<SettingsStore>().get().jarvis_enabled
+                while (!app.state::<SettingsStore>().snapshot().jarvis_enabled
                     || app.state::<Assistant>().is_muted())
                     && ear.generation.load(Ordering::SeqCst) == gen
                 {
@@ -516,7 +541,7 @@ fn run(app: AppHandle) {
                 &app,
                 gen,
                 &s,
-                whisper.as_mut(),
+                &mut whisper,
                 &mut wake,
                 silero.as_ref(),
                 gpu,
@@ -532,7 +557,7 @@ fn listen(
     app: &AppHandle,
     gen: u64,
     s: &crate::settings::Settings,
-    mut whisper: Option<&mut Transcriber>,
+    whisper: &mut Option<Transcriber>,
     wake: &mut Option<WakeWord>,
     silero: Option<&Silero>,
     gpu: bool,
@@ -618,8 +643,11 @@ fn listen(
     let mut echo: Option<EchoState> = None;
     let mut dictate_buf: Vec<f32> = Vec::new();
     let mut dictate_cut: Option<Instant> = None;
+    let mut vad_events = Vec::new();
     let mut previous_dictation = None;
+    let mut last_whisper_use = Instant::now();
     const MAX_DICTATE_SAMPLES: usize = 16_000 * 60;
+    const WHISPER_IDLE: Duration = Duration::from_secs(600);
     // Ambang ketat hanya untuk selama Jarvis bicara. `listen` bisa berhenti di tengah
     // bicara (mis. dibisukan), jadi selalu mulai dari ambang normal.
     if let Some(w) = wake.as_mut() {
@@ -627,8 +655,17 @@ fn listen(
     }
 
     while ear.generation.load(Ordering::SeqCst) == gen {
+        // Model lokal yang tadi dilepas karena menganggur dipanggil lagi: muat di sini
+        // supaya stream mikrofon tetap terbuka dan audio yang datang tidak hilang.
+        if whisper.is_none() && stt == cloud::Engine::Local && !ear.whisper_idle() {
+            match load_whisper(app, s) {
+                Ok((t, _)) => *whisper = Some(t),
+                Err(_) => ear.mark_whisper_idle(),
+            }
+        }
         // Dibisukan atau Jarvis dimatikan: kembali ke `run`, yang menutup mikrofon.
-        if !app.state::<SettingsStore>().get().jarvis_enabled || app.state::<Assistant>().is_muted()
+        if !app.state::<SettingsStore>().snapshot().jarvis_enabled
+            || app.state::<Assistant>().is_muted()
         {
             grace.clear();
             ear.cancel_dictation();
@@ -638,6 +675,16 @@ fn listen(
         }
         let (dict_active, dict_started, dict_finish, dict_cancel, session) =
             ear.take_dictate_action();
+        if dict_active || ear.is_armed() || vad.in_speech() {
+            last_whisper_use = Instant::now();
+        } else if whisper.is_some() && last_whisper_use.elapsed() >= WHISPER_IDLE {
+            // Lepas model Whisper lokal setelah 10 menit tanpa aktivitas agar RAM kembali.
+            // Dimuat lagi otomatis saat wake word atau Ctrl+Space berikutnya.
+            *whisper = None;
+            ear.mark_whisper_idle();
+            log::info!("Whisper lokal dilepas setelah menganggur untuk menghemat RAM");
+            return;
+        }
         if previous_dictation != Some(session) {
             dictate_buf.clear();
             dictate_cut = None;
@@ -650,7 +697,7 @@ fn listen(
         } else if dict_finish || (dict_active && dictate_buf.len() >= MAX_DICTATE_SAMPLES) {
             if dict_active {
                 // Hentikan rekaman batas 60 detik dan proses hasilnya tanpa membatalkan UI.
-                let mut st = ear.dictate.lock().unwrap();
+                let mut st = ear.dictate.lock().unwrap_or_else(|e| e.into_inner());
                 if st.session != session {
                     continue;
                 }
@@ -667,7 +714,7 @@ fn listen(
                 let settings = app.state::<SettingsStore>().get();
                 let normalized = resample::normalize_speech(&seg);
                 let app_clone = app.clone();
-                if let Some(w) = whisper.as_deref_mut() {
+                if let Some(w) = whisper.as_mut() {
                     let text = run_whisper(w, &normalized, &settings);
                     std::thread::spawn(move || {
                         deliver_dictation(app_clone, text, settings, session)
@@ -841,7 +888,7 @@ fn listen(
             }
             // Barge-in suara: selagi Jarvis bicara, suaranya dikurangkan dari mikrofon dan
             // hanya wake word yang didengarkan. Ucapan wake word memotong Jarvis.
-            let barge_in = app.state::<SettingsStore>().get().voice_barge_in;
+            let barge_in = app.state::<SettingsStore>().snapshot().voice_barge_in;
             if let (false, true, Some(w)) = (muted, barge_in, wake.as_mut()) {
                 let audio = resampler.process(&chunk);
                 let st = echo.get_or_insert_with(EchoState::default);
@@ -907,10 +954,11 @@ fn listen(
             segment_armed = true;
         }
         let detect_speech = wake.is_none() || whisper_on || segment_armed || vad.in_speech();
-        let events = vad.push_mode(&audio, detect_speech);
+        vad_events.clear();
+        vad.push_mode_into(&audio, detect_speech, &mut vad_events);
         // Level untuk maskot di pulau (mendengar mengikuti volume suaramu).
         crate::mascot::set_mic_level(vad.level());
-        for event in events {
+        for event in vad_events.drain(..) {
             match event {
                 VadEvent::SpeechStart => {
                     last_partial = Instant::now();
@@ -937,7 +985,7 @@ fn listen(
                     let started = Instant::now();
                     let settings = app.state::<SettingsStore>().get();
                     let normalized = resample::normalize_speech(&segment);
-                    let text = match whisper.as_deref_mut() {
+                    let text = match whisper.as_mut() {
                         Some(w) => Ok(run_whisper(w, &normalized, &settings)),
                         None => cloud::transcribe(stt, &normalized, &settings),
                     };
@@ -970,7 +1018,7 @@ fn listen(
 
         // Transkrip parsial: munculkan overlay begitu prefix terdengar.
         // Hanya Whisper lokal: di mode cloud cukup satu permintaan per perintah.
-        if let Some(w) = whisper.as_deref_mut().filter(|_| {
+        if let Some(w) = whisper.as_mut().filter(|_| {
             segment_armed
                 && vad.in_speech()
                 && last_partial.elapsed() >= PARTIAL_EVERY

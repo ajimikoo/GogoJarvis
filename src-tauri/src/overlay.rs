@@ -632,7 +632,7 @@ impl IslandTimer {
 
 /// Dipanggil modul alarm setiap alarm terdekat berubah (atau habis).
 pub fn set_timer(timer: Option<IslandTimer>) {
-    let same = model().lock().unwrap().timer == timer;
+    let same = model().lock().unwrap_or_else(|e| e.into_inner()).timer == timer;
     if !same {
         update(|m| m.timer = timer);
     }
@@ -640,7 +640,11 @@ pub fn set_timer(timer: Option<IslandTimer>) {
 
 /// Perbarui status alarm yang sedang berbunyi di Dynamic Island.
 pub fn set_alarm_ringing(alarm: Option<AlarmRinging>) {
-    let same = model().lock().unwrap().alarm_ringing == alarm;
+    let same = model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .alarm_ringing
+        == alarm;
     if !same {
         update(|m| m.alarm_ringing = alarm);
     }
@@ -673,12 +677,12 @@ pub fn is_update_visible() -> bool {
 /// Salinan model saat ini (dibaca thread penggambar).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn snapshot() -> Model {
-    model().lock().unwrap().clone()
+    model().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Ubah model lalu bangunkan penggambar.
 pub fn update(change: impl FnOnce(&mut Model)) {
-    change(&mut model().lock().unwrap());
+    change(&mut model().lock().unwrap_or_else(|e| e.into_inner()));
     #[cfg(windows)]
     crate::island_view::wake();
 }
@@ -808,14 +812,18 @@ pub fn dismiss_privacy() {
 }
 
 pub fn set_download(notice: Option<DownloadNotice>) {
-    let same = model().lock().unwrap().download == notice;
+    let same = model().lock().unwrap_or_else(|e| e.into_inner()).download == notice;
     if !same {
         update(|m| m.download = notice);
     }
 }
 
 pub fn current_download() -> Option<DownloadNotice> {
-    model().lock().unwrap().download.clone()
+    model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .download
+        .clone()
 }
 
 pub fn show_voice_invite(mic_muted: bool) {
@@ -824,14 +832,18 @@ pub fn show_voice_invite(mic_muted: bool) {
 }
 
 pub fn dismiss_voice_invite() {
-    let has = model().lock().unwrap().voice_invite.is_some();
+    let has = model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .voice_invite
+        .is_some();
     if has {
         update(|m| m.voice_invite = None);
     }
 }
 
 pub fn set_calendar(event: Option<CalendarEvent>) {
-    let same = model().lock().unwrap().calendar == event;
+    let same = model().lock().unwrap_or_else(|e| e.into_inner()).calendar == event;
     if !same {
         update(|m| m.calendar = event);
     }
@@ -941,7 +953,7 @@ pub fn clear_expired_greeting(now: std::time::Instant) {
 
 /// Tampilkan (atau hilangkan bila `None`) kabar pembaruan di pulau.
 pub fn set_update(notice: Option<UpdateNotice>) {
-    let same = model().lock().unwrap().update == notice;
+    let same = model().lock().unwrap_or_else(|e| e.into_inner()).update == notice;
     if !same {
         update(|m| m.update = notice);
     }
@@ -952,7 +964,7 @@ pub fn set_update(notice: Option<UpdateNotice>) {
 /// `still` harus murni: jangan memanggil fungsi `overlay` di dalamnya.
 pub fn clear_update_if(still: impl Fn(&UpdateNotice) -> bool) {
     let cleared = {
-        let mut m = model().lock().unwrap();
+        let mut m = model().lock().unwrap_or_else(|e| e.into_inner());
         if m.update.as_ref().is_some_and(still) {
             m.update = None;
             true
@@ -970,7 +982,11 @@ pub fn clear_update_if(still: impl Fn(&UpdateNotice) -> bool) {
 
 /// Kabar pembaruan yang sedang tampil.
 pub fn current_update() -> Option<UpdateNotice> {
-    model().lock().unwrap().update.clone()
+    model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .update
+        .clone()
 }
 
 /// Tampilkan (atau hilangkan bila `None`) banner notifikasi di pulau.
@@ -1009,7 +1025,7 @@ pub fn set_media(_app: &AppHandle, media: Option<NowPlaying>) {
 
 /// Perbarui lirik sinkron yang tampil pada mode pemutar media.
 pub fn set_lyrics(lyrics: Option<SyncedLyrics>) {
-    let same = model().lock().unwrap().lyrics == lyrics;
+    let same = model().lock().unwrap_or_else(|e| e.into_inner()).lyrics == lyrics;
     if !same {
         update(|m| m.lyrics = lyrics);
     }
@@ -1038,7 +1054,11 @@ pub fn show_volume_hud(percent: u8, muted: bool) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn show_brightness_hud(percent: u8) {
-    if model().lock().unwrap().hardware_hud_enabled {
+    if model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .hardware_hud_enabled
+    {
         show_hud(HudKind::Brightness {
             percent: percent.min(100),
         });
@@ -1047,7 +1067,11 @@ pub fn show_brightness_hud(percent: u8) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn show_charger_hud(percent: u8) {
-    if model().lock().unwrap().hardware_hud_enabled {
+    if model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .hardware_hud_enabled
+    {
         show_hud(HudKind::Charger {
             percent: percent.min(100),
         });
@@ -1056,7 +1080,11 @@ pub fn show_charger_hud(percent: u8) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn show_low_battery_hud(percent: u8) {
-    if model().lock().unwrap().hardware_hud_enabled {
+    if model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .hardware_hud_enabled
+    {
         show_hud(HudKind::LowBattery {
             percent: percent.min(100),
         });
@@ -1065,7 +1093,11 @@ pub fn show_low_battery_hud(percent: u8) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn show_bluetooth_hud(name: String, battery_percent: Option<u8>) {
-    if model().lock().unwrap().hardware_hud_enabled {
+    if model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .hardware_hud_enabled
+    {
         show_hud(HudKind::Bluetooth {
             name,
             battery_percent: battery_percent.map(|p| p.min(100)),
@@ -1075,14 +1107,22 @@ pub fn show_bluetooth_hud(name: String, battery_percent: Option<u8>) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn show_capslock_hud(on: bool) {
-    if model().lock().unwrap().hardware_hud_enabled {
+    if model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .hardware_hud_enabled
+    {
         show_hud(HudKind::CapsLock { on });
     }
 }
 
 /// Sembunyikan HUD volume segera (mis. saat opsi dimatikan).
 pub fn clear_volume_hud() {
-    let has = model().lock().unwrap().volume_hud.is_some();
+    let has = model()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .volume_hud
+        .is_some();
     if has {
         update(|m| m.volume_hud = None);
     }
@@ -1135,9 +1175,9 @@ fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
             .spawn(|| {
                 let (lock, cvar) = pomodoro_signal();
                 loop {
-                    let wake_seq = *lock.lock().unwrap();
+                    let wake_seq = *lock.lock().unwrap_or_else(|e| e.into_inner());
                     let wait_dur = {
-                        let guard = model().lock().unwrap();
+                        let guard = model().lock().unwrap_or_else(|e| e.into_inner());
                         if guard.pomodoro.active && !guard.pomodoro.paused {
                             Some(guard.pomodoro.remaining_at(Instant::now()))
                         } else {
@@ -1149,13 +1189,13 @@ fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
                             let _ = tick_pomodoro(Instant::now(), POMO_APP.get());
                         }
                         Some(d) => {
-                            let guard = lock.lock().unwrap();
+                            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                             if *guard == wake_seq {
                                 let _ = cvar.wait_timeout(guard, d.max(Duration::from_millis(5)));
                             }
                         }
                         None => {
-                            let mut guard = lock.lock().unwrap();
+                            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                             while *guard == wake_seq {
                                 guard = cvar.wait(guard).unwrap();
                             }
@@ -1165,7 +1205,7 @@ fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
             });
     });
     let (lock, cvar) = pomodoro_signal();
-    let mut guard = lock.lock().unwrap();
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     *guard = guard.wrapping_add(1);
     cvar.notify_all();
 }
@@ -1173,7 +1213,7 @@ fn wake_pomodoro_watcher(app: Option<&AppHandle>) {
 /// Benarkah DND pulau aktif (Fokus Pomodoro berjalan atau Smart Call tahan notif)?
 pub fn is_island_dnd_active() -> bool {
     let now = Instant::now();
-    let m = model().lock().unwrap();
+    let m = model().lock().unwrap_or_else(|e| e.into_inner());
     (m.pomodoro_enabled && m.pomodoro.is_dnd_blocking_at(now))
         || (m.meeting_enabled && m.meeting_auto_dnd_pause && m.meeting.is_some())
 }
@@ -1199,7 +1239,7 @@ pub fn pomodoro_start(app: Option<&AppHandle>) {
     let now = Instant::now();
     let today = chrono::Local::now().date_naive();
     let sound_on = {
-        let mut guard = model().lock().unwrap();
+        let mut guard = model().lock().unwrap_or_else(|e| e.into_inner());
         if !guard.pomodoro_enabled {
             return;
         }
@@ -1267,7 +1307,7 @@ pub fn pomodoro_skip(app: Option<&AppHandle>) -> PomodoroPhase {
     let now = Instant::now();
     let today = chrono::Local::now().date_naive();
     let (phase, chime, sound_on) = {
-        let mut guard = model().lock().unwrap();
+        let mut guard = model().lock().unwrap_or_else(|e| e.into_inner());
         let chime = guard.pomodoro.advance_on(false, now, today);
         (guard.pomodoro.phase, chime, guard.pomodoro.sound)
     };
@@ -1286,7 +1326,7 @@ pub fn pomodoro_skip(app: Option<&AppHandle>) -> PomodoroPhase {
 pub fn tick_pomodoro(now: Instant, app: Option<&AppHandle>) -> Option<PomodoroPhase> {
     let today = chrono::Local::now().date_naive();
     let outcome = {
-        let mut guard = model().lock().unwrap();
+        let mut guard = model().lock().unwrap_or_else(|e| e.into_inner());
         if guard.pomodoro.active
             && !guard.pomodoro.paused
             && guard.pomodoro.remaining_at(now).is_zero()
