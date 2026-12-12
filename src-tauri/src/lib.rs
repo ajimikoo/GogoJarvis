@@ -27,6 +27,7 @@ mod hw_monitor;
 mod i18n;
 mod island;
 mod island_anim;
+mod island_notify_icon;
 #[cfg(windows)]
 mod island_view;
 mod lyrics;
