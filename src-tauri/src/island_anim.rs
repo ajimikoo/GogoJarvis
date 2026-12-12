@@ -55,23 +55,43 @@ impl Smooth {
 
     pub fn step_with(&mut self, dt: f32, physics: IslandPhysics) -> bool {
         match physics {
-            IslandPhysics::Spring => {
-                let dt = dt.min(0.035);
-                let force = (self.target - self.value) * 240.0 - self.vel * 22.0;
-                self.vel += force * dt;
-                self.value += self.vel * dt;
-                if (self.target - self.value).abs() < 0.25 && self.vel.abs() < 0.8 {
-                    self.value = self.target;
-                    self.vel = 0.0;
-                    return false;
-                }
-                true
-            }
+            IslandPhysics::Spring => self.step_spring(dt, SPRING_OMEGA, SPRING_ZETA, 0.25, 2.0),
             IslandPhysics::Smooth => {
                 self.vel = 0.0;
                 self.step_to(dt, 0.4)
             }
         }
+    }
+
+    /// Pegas teredam analitik (solusi tertutup), jadi hasilnya sama persis di 30 maupun
+    /// 60 fps. Integrasi Euler per frame membuat animasi melambat dan memantul beda
+    /// tergantung FPS.
+    fn step_spring(&mut self, dt: f32, omega: f32, zeta: f32, pos_tol: f32, vel_tol: f32) -> bool {
+        let dt = dt.min(0.1);
+        let x0 = self.value - self.target;
+        if x0.abs() < f32::EPSILON {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        let v0 = self.vel;
+        let wd = omega * (1.0 - zeta * zeta).max(0.0).sqrt();
+        if wd < f32::EPSILON {
+            return self.step_critically_damped(dt, omega, pos_tol, vel_tol);
+        }
+        let decay = (-zeta * omega * dt).exp();
+        let cos = (wd * dt).cos();
+        let sin = (wd * dt).sin();
+        let x = decay * (x0 * cos + ((v0 + zeta * omega * x0) / wd) * sin);
+        let v = decay * (v0 * cos - ((omega * omega * x0 + zeta * omega * v0) / wd) * sin);
+        self.value = self.target + x;
+        self.vel = v;
+        if x.abs() < pos_tol && v.abs() < vel_tol {
+            self.value = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        true
     }
 
     pub fn snap(&mut self, target: f32) {
@@ -96,7 +116,12 @@ impl Smooth {
     }
 
     pub fn step_to(&mut self, dt: f32, tolerance: f32) -> bool {
-        let k = 1.0 - (-dt / 0.075).exp();
+        self.step_to_tau(dt, 0.075, tolerance)
+    }
+
+    /// `step_to` dengan time constant sendiri (detik), untuk fade antar scene.
+    pub fn step_to_tau(&mut self, dt: f32, tau: f32, tolerance: f32) -> bool {
+        let k = 1.0 - (-dt / tau.max(0.001)).exp();
         self.value += (self.target - self.value) * k;
         self.vel = 0.0;
         if (self.target - self.value).abs() < tolerance {
@@ -148,6 +173,16 @@ impl Smooth {
 
 pub const MINI_LYRIC_WIDTH_OMEGA: f32 = 11.5;
 pub const LYRIC_TRANSITION_SECS: f32 = 0.38;
+
+/// Parameter pegas gaya Apple: sedikit overshoot (sekitar 2-5 px) lalu tenang,
+/// selesai dalam ~0.4 detik.
+pub const SPRING_OMEGA: f32 = 22.0;
+pub const SPRING_ZETA: f32 = 0.72;
+
+/// Time constant fade-in scene baru dan fade-out scene lama (detik). Scene lama
+/// menghilang lebih dulu supaya dua tata letak tidak saling tembus saat mode berganti.
+pub const SCENE_FADE_IN_SECS: f32 = 0.06;
+pub const SCENE_FADE_OUT_SECS: f32 = 0.045;
 
 /// Kurva halus pergantian baris lirik: lembut di awal dan akhir tanpa hentakan mendadak.
 pub fn lyric_curve(raw: f32) -> f32 {
@@ -1441,6 +1476,84 @@ mod tests {
         assert!(!s.step_with_motion(0.016, IslandPhysics::Spring, true));
         assert_eq!(s.value, 376.0);
         assert_eq!(s.vel, 0.0);
+    }
+
+    #[test]
+    fn spring_settles_the_same_at_30_and_60_fps() {
+        let run = |dt: f32| {
+            let mut s = Smooth::new(316.0);
+            s.target = 396.0;
+            let mut peak: f32 = s.value;
+            let mut ms = 0.0;
+            let mut frames = 0;
+            while s.step_with(dt, IslandPhysics::Spring) {
+                frames += 1;
+                peak = peak.max(s.value);
+                ms += dt * 1000.0;
+                assert!(frames < 200, "pegas tidak selesai");
+            }
+            (ms, peak - 396.0, s.value)
+        };
+        let (ms60, over60, end60) = run(1.0 / 60.0);
+        let (ms30, over30, end30) = run(1.0 / 30.0);
+        assert_eq!(end60, 396.0);
+        assert_eq!(end30, 396.0);
+        assert!(
+            (ms60 - ms30).abs() < 40.0,
+            "durasi beda antar FPS: {ms60:.0} vs {ms30:.0} ms"
+        );
+        // Pegas tetap memberi sedikit pantulan alami, bukan henti mendadak.
+        assert!((1.0..8.0).contains(&over60), "overshoot {over60}");
+        assert!((1.0..8.0).contains(&over30), "overshoot {over30}");
+        assert!(
+            (ms60 - 400.0).abs() < 120.0,
+            "durasi {ms60:.0} ms kurang pas"
+        );
+    }
+
+    #[test]
+    fn spring_retarget_mid_flight_stays_continuous() {
+        let mut s = Smooth::new(316.0);
+        s.target = 396.0;
+        for _ in 0..5 {
+            assert!(s.step_with(1.0 / 60.0, IslandPhysics::Spring));
+        }
+        let before = s.value;
+        assert!(before > 316.0 && before < 396.0);
+        s.target = 240.0;
+        assert!(s.step_with(1.0 / 60.0, IslandPhysics::Spring));
+        // Kecepatan dibawa, bukan di-reset: frame berikutnya belum langsung membalik.
+        assert!(s.value > 240.0);
+        let mut frames = 0;
+        while s.step_with(1.0 / 60.0, IslandPhysics::Spring) {
+            frames += 1;
+            assert!(frames < 200);
+        }
+        assert_eq!(s.value, 240.0);
+    }
+
+    #[test]
+    fn scene_crossfade_clears_old_layout_before_new_one_settles() {
+        let mut incoming = Smooth::new(0.0);
+        incoming.target = 1.0;
+        let mut outgoing = Smooth::new(1.0);
+        outgoing.target = 0.0;
+        // 120 ms pada 60 fps: tata letak lama hampir hilang, yang baru sudah dominan.
+        for _ in 0..7 {
+            incoming.step_to_tau(1.0 / 60.0, SCENE_FADE_IN_SECS, 0.01);
+            outgoing.step_to_tau(1.0 / 60.0, SCENE_FADE_OUT_SECS, 0.01);
+        }
+        assert!(
+            outgoing.value < 0.1,
+            "scene lama masih terlihat: {}",
+            outgoing.value
+        );
+        assert!(
+            incoming.value > 0.8,
+            "scene baru terlalu pudar: {}",
+            incoming.value
+        );
+        assert!(SCENE_FADE_OUT_SECS < SCENE_FADE_IN_SECS);
     }
 
     #[test]

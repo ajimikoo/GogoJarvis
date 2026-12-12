@@ -74,8 +74,9 @@ use crate::island_anim::{
     WindowMode, BT_HUD_WIDTH, CALENDAR_WIDTH, COLLAPSED_LINE_HEIGHT, COLLAPSED_LINE_WIDTH,
     DROP_WIDTH, HUB_WIDTH, HUD_WIDTH, ISLAND_EAR, ISLAND_WIN_WIDTH, LYRIC_TRANSITION_SECS,
     MEETING_WIDTH, MINI_LEFT_PAD, MINI_LYRIC_MAX_WIDTH, MINI_LYRIC_WIDTH_OMEGA, MINI_MIN_WIDTH,
-    NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH, POMODORO_EXPANDED_WIDTH, SHELF_WIDTH,
-    TIMER_COMPACT_WIDTH, TIMER_EXPANDED_WIDTH,
+    NOTIFY_WIDTH, PLAYER_WIDTH, POMODORO_COMPACT_WIDTH, POMODORO_EXPANDED_WIDTH,
+    SCENE_FADE_IN_SECS, SCENE_FADE_OUT_SECS, SHELF_WIDTH, TIMER_COMPACT_WIDTH,
+    TIMER_EXPANDED_WIDTH,
 };
 use crate::mascot::{self, Animator, Eyes, Glide, Inputs, Mood, Mouth, Place, Pose};
 use crate::overlay::{
@@ -2737,10 +2738,10 @@ impl View {
             for s in [&mut self.h, &mut self.r, &mut self.y] {
                 s.step_with(dt, self.scene.model.physics);
             }
-            self.opacity.step_to(dt, 0.01);
+            self.opacity.step_to_tau(dt, SCENE_FADE_IN_SECS, 0.01);
             self.scene.player_open.step_to(dt, 0.01);
             for previous in &mut self.outgoing {
-                previous.opacity.step_to(dt, 0.01);
+                previous.opacity.step_to_tau(dt, SCENE_FADE_OUT_SECS, 0.01);
             }
             self.outgoing
                 .retain(|previous| previous.opacity.value > 0.0);
