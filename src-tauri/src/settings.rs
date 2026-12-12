@@ -432,7 +432,7 @@ impl Default for Settings {
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
-            island_style: IslandStyle::Notch,
+            island_style: IslandStyle::Capsule,
             island_physics: IslandPhysics::Spring,
             island_monitor: IslandMonitor::Primary,
             island_media: true,
@@ -908,7 +908,7 @@ mod tests {
         assert!(!def.read_incoming_messages);
         assert!(def.island_update_notif);
         assert_eq!(def.alarm_ringtone, "classic");
-        assert_eq!(def.island_style, IslandStyle::Notch);
+        assert_eq!(def.island_style, IslandStyle::Capsule);
         assert!(def.dictation_enabled);
         assert_eq!(def.dictation_hotkey, "RightCtrl");
         assert!(!def.dictation_cleanup);
