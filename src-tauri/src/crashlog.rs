@@ -39,7 +39,7 @@ impl log::Log for FileLogger {
             r.target(),
             r.args()
         );
-        if let Some(f) = self.file.lock().unwrap().as_mut() {
+        if let Some(f) = self.file.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let _ = f.write_all(line.as_bytes());
         }
         if cfg!(debug_assertions) {
@@ -48,7 +48,7 @@ impl log::Log for FileLogger {
     }
 
     fn flush(&self) {
-        if let Some(f) = self.file.lock().unwrap().as_mut() {
+        if let Some(f) = self.file.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let _ = f.flush();
         }
     }
@@ -103,7 +103,7 @@ pub fn init(dir: PathBuf) {
         let _ = fs::rename(&log_path, dir.join("jarvis.old.log"));
     }
     let _ = LOG_DIR.set(dir);
-    *LOGGER.file.lock().unwrap() = OpenOptions::new()
+    *LOGGER.file.lock().unwrap_or_else(|e| e.into_inner()) = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)

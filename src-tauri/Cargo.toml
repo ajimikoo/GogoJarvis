@@ -113,8 +113,8 @@ default = []
 # Akselerasi GPU untuk Whisper (butuh Vulkan SDK saat build).
 gpu-vulkan = ["whisper-rs/vulkan"]
 
-# Pengaturan dev pra-v1: percepat kompilasi/link rilis; kembalikan ke LTO penuh sebelum v1.0.0 (#87).
+# Thin LTO: lebih ringkas dan sedikit lebih cepat saat berjalan, tanpa waktu link seberat LTO penuh.
 [profile.release]
-lto = false
-opt-level = 2
+lto = "thin"
+opt-level = 3
 strip = true
