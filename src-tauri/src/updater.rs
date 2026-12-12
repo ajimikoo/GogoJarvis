@@ -6,8 +6,8 @@
 //! - Kalau tidak, tab Umum menampilkan tombol "Pasang versi X".
 //!
 //! - Kalau "Notif update di pulau" aktif, Dynamic Island ikut mengabari: kartu "Update
-//!   tersedia" (Pasang / Nanti) saat pemasangan otomatis mati, baris "Mengunduh…" dan
-//!   "Memasang…" saat dipasang, lalu "Diperbarui ke vX" sekali setelah Jarvis terbuka lagi.
+//!   tersedia" (Pasang / Nanti) saat pemasangan otomatis mati, baris "Mengunduh..." dan
+//!   "Memasang..." saat dipasang, lalu "Diperbarui ke vX" sekali setelah Jarvis terbuka lagi.
 //!
 //! Installer ditandatangani di CI. Kunci publiknya disisipkan CI saat build, jadi build lokal
 //! tanpa kunci tetap jalan, hanya fitur pembaruannya yang mati.
@@ -31,7 +31,7 @@ const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 const CARD_FOR: Duration = Duration::from_secs(8);
 /// Lama baris "Diperbarui ke vX" dan "Update gagal".
 const LINE_FOR: Duration = Duration::from_secs(4);
-/// Baris "Memasang…" tampil sebentar sebelum installer menutup Jarvis.
+/// Baris "Memasang..." tampil sebentar sebelum installer menutup Jarvis.
 const INSTALLING_FOR: Duration = Duration::from_millis(1500);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -110,7 +110,7 @@ pub async fn check(app: &AppHandle) -> Status {
             set_available(app, Some(&u.version));
             st.available = Some(u.version.clone());
             st.notes = u.body.clone();
-            if !app.state::<SettingsStore>().get().auto_update {
+            if !app.state::<SettingsStore>().snapshot().auto_update {
                 offer(app, u.version, st.current.clone());
             }
         }
@@ -194,10 +194,10 @@ async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     if automatic {
-        while app.state::<SettingsStore>().get().auto_update && !is_idle(app) {
+        while app.state::<SettingsStore>().snapshot().auto_update && !is_idle(app) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        if !app.state::<SettingsStore>().get().auto_update {
+        if !app.state::<SettingsStore>().snapshot().auto_update {
             st.installing = false;
             st.percent = None;
             let _ = app.emit(EVENT, &st);
@@ -212,10 +212,10 @@ async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
         tokio::time::sleep(INSTALLING_FOR).await;
         if automatic {
             // Selama jeda kabar, pengguna bisa mematikan pembaruan otomatis atau mulai bicara.
-            while app.state::<SettingsStore>().get().auto_update && !is_idle(app) {
+            while app.state::<SettingsStore>().snapshot().auto_update && !is_idle(app) {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            if !app.state::<SettingsStore>().get().auto_update {
+            if !app.state::<SettingsStore>().snapshot().auto_update {
                 st.installing = false;
                 st.percent = None;
                 let _ = app.emit(EVENT, &st);
@@ -243,12 +243,12 @@ pub fn start(app: &AppHandle) {
         loop {
             let st = check(&app).await;
             if let Some(v) = &st.available {
-                let mut auto = app.state::<SettingsStore>().get().auto_update;
+                let mut auto = app.state::<SettingsStore>().snapshot().auto_update;
                 if auto && !is_idle(&app) {
                     // Jika pada cek awal Jarvis sedang sibuk (mis. mengunduh model), tunggu hingga
                     // diam alih-alih melewatkan pembaruan otomatis selama 3 jam.
                     let _ = wait_until_idle(&app, 900).await;
-                    auto = app.state::<SettingsStore>().get().auto_update;
+                    auto = app.state::<SettingsStore>().snapshot().auto_update;
                 }
                 if auto && is_idle(&app) {
                     log::info!("versi {v} tersedia, memasang otomatis");
@@ -265,7 +265,7 @@ pub fn start(app: &AppHandle) {
                 log::warn!("cek pembaruan: {e}");
             }
             tokio::time::sleep(EVERY).await;
-            *offered_slot().lock().unwrap() = None;
+            *offered_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     });
 }
@@ -290,7 +290,7 @@ async fn wait_until_idle(app: &AppHandle, max_steps: u32) -> bool {
 // ---- Kabar di Dynamic Island ----
 
 fn island_enabled(app: &AppHandle) -> bool {
-    app.state::<SettingsStore>().get().island_update_notif
+    app.state::<SettingsStore>().snapshot().island_update_notif
 }
 
 /// Tampilkan kabar di pulau kalau opsinya aktif.
@@ -346,7 +346,7 @@ fn offer(app: &AppHandle, version: String, current: String) {
         return;
     }
     {
-        let mut guard = offered_slot().lock().unwrap();
+        let mut guard = offered_slot().lock().unwrap_or_else(|e| e.into_inner());
         if guard.as_deref() == Some(version.as_str()) {
             return;
         }
@@ -356,7 +356,7 @@ fn offer(app: &AppHandle, version: String, current: String) {
     tauri::async_runtime::spawn(async move {
         let _ = wait_until_idle(&app, 900).await;
         if !island_enabled(&app)
-            || app.state::<SettingsStore>().get().auto_update
+            || app.state::<SettingsStore>().snapshot().auto_update
             || app.state::<Updater>().busy.load(Ordering::SeqCst)
         {
             return;

@@ -21,7 +21,9 @@ pub fn show_settings_make_command(app: &AppHandle, phrase: String) {
         show_settings(app);
         return;
     }
-    *PENDING_MAKE_COMMAND.lock().unwrap() = Some(phrase.clone());
+    *PENDING_MAKE_COMMAND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(phrase.clone());
     if let Some(win) = app.get_webview_window(SETTINGS) {
         let _ = win.emit("settings://make-command", phrase);
     }
@@ -29,7 +31,10 @@ pub fn show_settings_make_command(app: &AppHandle, phrase: String) {
 }
 
 pub fn take_pending_make_command() -> Option<String> {
-    PENDING_MAKE_COMMAND.lock().unwrap().take()
+    PENDING_MAKE_COMMAND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
 }
 
 pub fn show_welcome(app: &AppHandle) {
