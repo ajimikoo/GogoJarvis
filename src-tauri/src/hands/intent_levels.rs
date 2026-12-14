@@ -159,7 +159,7 @@ pub(crate) fn parse_brightness(w: &[&str]) -> Option<Intent> {
     amount.map(|p| Intent::BrightnessSet(p.min(100)))
 }
 
-fn percent_after_marker(words: &[&str]) -> Option<u8> {
+pub(crate) fn percent_after_marker(words: &[&str]) -> Option<u8> {
     words.iter().enumerate().rev().find_map(|(pos, &w)| {
         if !matches!(w, "ke" | "to") {
             return None;
@@ -179,7 +179,7 @@ fn percent_after_marker(words: &[&str]) -> Option<u8> {
     })
 }
 
-fn extract_percent(words: &[&str]) -> Option<u8> {
+pub(crate) fn extract_percent(words: &[&str]) -> Option<u8> {
     (0..words.len()).find_map(|i| parse_percent_at(words, i))
 }
 

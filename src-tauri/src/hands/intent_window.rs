@@ -52,7 +52,7 @@ const ARRANGE_VERBS: &[&str] = &[
 ];
 
 /// Target "semua jendela" untuk minimize: artinya tampilkan desktop.
-fn is_all_windows(target: &str) -> bool {
+pub(crate) fn is_all_windows(target: &str) -> bool {
     matches!(
         target.trim(),
         "semua" | "semuanya" | "semua jendela" | "all" | "all windows" | "everything"

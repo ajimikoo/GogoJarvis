@@ -1096,7 +1096,7 @@ fn with_lcd_device<T>(
             std::ptr::null_mut(),
         );
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-            return Err("Perangkat \\\\.\\LCD tidak tersedia".into());
+            return Err("\\\\.\\LCD unavailable".into());
         }
         let res = f(handle);
         let _ = CloseHandle(handle);
@@ -1129,7 +1129,7 @@ fn lcd_get_brightness(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<
         )
     };
     if ok == 0 {
-        return Err("Gagal membaca kecerahan lewat \\\\.\\LCD".into());
+        return Err("LCD IOCTL read failed".into());
     }
     let val = if db.display_policy == 2 {
         db.dc_brightness
@@ -1169,7 +1169,7 @@ fn lcd_set_brightness_handle(
         )
     };
     if ok == 0 {
-        return Err("Gagal mengatur kecerahan layar lewat \\\\.\\LCD".into());
+        return Err("LCD IOCTL write failed".into());
     }
     Ok(())
 }

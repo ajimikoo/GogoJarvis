@@ -9,11 +9,12 @@ use strsim::jaro_winkler;
 use crate::settings::UserCommand;
 
 use super::intent_alarm::parse_alarm;
-use super::intent_levels::parse_brightness;
 pub(crate) use super::intent_levels::parse_volume_amount;
+use super::intent_levels::{extract_percent, parse_brightness, percent_after_marker};
 pub use super::intent_levels::{DEFAULT_BRIGHTNESS_STEP, DEFAULT_VOLUME_STEP};
 use super::intent_msg::{parse_dictation, parse_send_message};
 pub use super::intent_type::{Intent, WindowSlot};
+pub(crate) use super::intent_window::is_all_windows;
 use super::intent_window::{parse_arrange_window, parse_window};
 
 /// Kata pengisi yang tidak mengubah makna perintah.
