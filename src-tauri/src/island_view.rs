@@ -5560,7 +5560,11 @@ impl Painter<'_> {
             let bot_brush = self.brush(mascot::EYE_BOT, a * alpha)?;
             for (r, row) in rows.iter().enumerate() {
                 let is_top = r == 0 || (h >= 5 && r == 1) || (h >= 9 && r == 2);
-                let frac = if h <= 1 { 0.5 } else { r as f32 / (h - 1) as f32 };
+                let frac = if h <= 1 {
+                    0.5
+                } else {
+                    r as f32 / (h - 1) as f32
+                };
                 let brush = if is_top {
                     &top_brush
                 } else if frac < 0.62 {
@@ -5590,8 +5594,12 @@ impl Painter<'_> {
             Ok(())
         };
 
-        const EYE_IDLE: &[&str] = &[".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX."];
-        const EYE_LISTEN: &[&str] = &[".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX."];
+        const EYE_IDLE: &[&str] = &[
+            ".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX.",
+        ];
+        const EYE_LISTEN: &[&str] = &[
+            ".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX.",
+        ];
         const EYE_SPEAK: &[&str] = &[".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XX.XX"];
         const EYE_HALF: &[&str] = &["XXXXX", "XXXXX", "XXXXX", ".XXX."];
         const EYE_HAPPY: &[&str] = &[".XXXX.", "XXXXXX", "XX..XX"];
