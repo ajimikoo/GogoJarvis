@@ -156,7 +156,6 @@ function renderState() {
     b.setAttribute("aria-pressed", String(b.dataset.value === (settings.island_style ?? "notch")));
   });
 
-  $("mouth_muted").hidden = settings.jarvis_enabled;
   window.gogoSyncMood?.();
   requestAnimationFrame(syncWindowSize);
 }
@@ -186,18 +185,19 @@ async function refreshMicPermission() {
   renderState();
 }
 
-// ---------- Gogo Mascot Physics & Expressions ----------
+// ---------- Pixel Squircle Mascot Physics & Expressions ----------
 function initMascot() {
   const btn = $("gogo_poke");
   const wrap = $("gogo_wrap");
   const shadow = $("gogo_shadow");
   const ripple = $("gogo_ripple");
   const fx = $("gogo_fx");
-  const earL = $("gogo_ear_l");
-  const earR = $("gogo_ear_r");
+  const eyesGroup = $("gogo_eyes");
+  const face = $("gogo_face");
   const isReduced = () => document.documentElement.dataset.motion === "reduce";
 
   let expr = "open";
+  let blinking = false;
   let exprUntil = 0;
   let glanceUntil = 0;
   let glanceY = 0;
@@ -211,27 +211,72 @@ function initMascot() {
     x: 0, vx: 0, tx: 0,
     y: isReduced() ? 0 : -56, vy: 0, ty: 0,
     rot: 0, vrot: 0,
-    earL: 0, vEarL: 0,
-    earR: 0, vEarR: 0,
   };
 
-  function syncMouth(mode) {
+  const UNIT = 4.6;
+  const GRID = {
+    open: [".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX."],
+    wide: [".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX."],
+    happy: [".XXXX.", "XXXXXX", "XX..XX"],
+    shy: ["XX..XX", "XXXXXX", ".XXXX."],
+    blink: ["XXXXXX"],
+    muted: ["XXXXX", "XXXXX"],
+    slash: ["...XX", "..XX.", ".XX..", "XX..."],
+  };
+
+  function rowFill(r, total, muted) {
+    if (muted) return "var(--gogo-muted)";
+    if (r === 0 || (total >= 5 && r === 1) || (total >= 9 && r === 2)) return "var(--gogo-eye-top)";
+    return r / Math.max(1, total - 1) < 0.62 ? "var(--gogo-eye-mid)" : "var(--gogo-eye-bot)";
+  }
+
+  function drawGrid(cx, cy, rows, muted) {
+    const h = rows.length;
+    const w = rows[0].length;
+    const x0 = cx - (w * UNIT) / 2;
+    const y0 = cy - (h * UNIT) / 2;
+    let out = "";
+    for (let r = 0; r < h; r++) {
+      const fill = rowFill(r, h, muted);
+      for (let c = 0; c < w; c++) {
+        if (rows[r][c] === "X") {
+          out += `<rect x="${(x0 + c * UNIT).toFixed(2)}" y="${(y0 + r * UNIT).toFixed(2)}" width="${(UNIT + 0.15).toFixed(2)}" height="${(UNIT + 0.15).toFixed(2)}" fill="${fill}" shape-rendering="crispEdges"/>`;
+        }
+      }
+    }
+    return out;
+  }
+
+  function renderEyes() {
     const muted = settings ? !settings.jarvis_enabled : false;
-    $("mouth_muted").hidden = !muted;
-    $("mouth_o").hidden = muted || mode !== "wide";
-    $("mouth_grin").hidden = muted || !(mode === "happy" || mode === "shy");
-    $("mouth_smile").hidden = muted || mode === "wide" || mode === "happy" || mode === "shy";
+    if (muted && expr === "open") {
+      eyesGroup.innerHTML = drawGrid(43, 40, GRID.muted, true) + drawGrid(77, 40, GRID.muted, true) + drawGrid(60, 40, GRID.slash, true);
+      return;
+    }
+    if (blinking && expr === "open") {
+      eyesGroup.innerHTML = drawGrid(43, 40, GRID.blink, false) + drawGrid(77, 40, GRID.blink, false);
+      return;
+    }
+    if (expr === "wide") {
+      eyesGroup.innerHTML = drawGrid(41, 40, GRID.wide, false) + drawGrid(79, 40, GRID.wide, false);
+    } else if (expr === "happy") {
+      eyesGroup.innerHTML = drawGrid(43, 40, GRID.happy, false) + drawGrid(77, 40, GRID.happy, false);
+    } else if (expr === "wink") {
+      eyesGroup.innerHTML = drawGrid(43, 39, GRID.open, false) + drawGrid(77, 43, GRID.happy, false);
+    } else if (expr === "shy") {
+      eyesGroup.innerHTML = drawGrid(43, 43, GRID.shy, false) + drawGrid(77, 43, GRID.shy, false);
+    } else {
+      eyesGroup.innerHTML = drawGrid(43, 40, GRID.open, false) + drawGrid(77, 40, GRID.open, false);
+    }
   }
 
   function setEyes(mode) {
-    for (const id of ["eyes_open", "eyes_happy", "eyes_wink", "eyes_shy", "eyes_wide"]) {
-      $(id).hidden = id !== `eyes_${mode}`;
-    }
-    $("gogo_blush").setAttribute("opacity", mode === "shy" || mode === "happy" || mode === "wink" ? "1" : "0");
-    syncMouth(mode);
+    expr = mode;
+    renderEyes();
   }
 
-  window.gogoSyncMood = () => syncMouth(expr);
+  window.gogoSyncMood = () => renderEyes();
+  renderEyes();
 
   function spawnSparkles() {
     if (isReduced()) return;
@@ -254,16 +299,12 @@ function initMascot() {
   function scheduleBlink() {
     setTimeout(() => {
       if (!isReduced() && expr === "open" && !dragging) {
-        $("eye_l").setAttribute("ry", "2");
-        $("eye_r").setAttribute("ry", "2");
-        $("eye_l_shine").setAttribute("opacity", "0");
-        $("eye_r_shine").setAttribute("opacity", "0");
+        blinking = true;
+        renderEyes();
         setTimeout(() => {
-          $("eye_l").setAttribute("ry", "10.2");
-          $("eye_r").setAttribute("ry", "10.2");
-          $("eye_l_shine").setAttribute("opacity", "1");
-          $("eye_r_shine").setAttribute("opacity", "1");
-        }, 110);
+          blinking = false;
+          renderEyes();
+        }, 120);
       }
       scheduleBlink();
     }, 2200 + Math.random() * 2000);
@@ -316,15 +357,12 @@ function initMascot() {
     if (isReduced()) {
       wrap.style.transform = "none";
       shadow.style.transform = "none";
-      earL.setAttribute("transform", "");
-      earR.setAttribute("transform", "");
       requestAnimationFrame(tick);
       return;
     }
     const dt = Math.min(0.032, (now - last) / 1000);
     last = now;
     if (expr !== "open" && now > exprUntil && !dragging) {
-      expr = "open";
       setEyes("open");
     }
     if (now > glanceUntil) glanceY = 0;
@@ -338,19 +376,11 @@ function initMascot() {
     phys.vrot += ((0 - phys.rot) * 200 - phys.vrot * 13) * dt;
     phys.rot += phys.vrot * dt;
 
-    const earTarget = phys.vy * 0.09 + phys.rot * 0.45;
-    phys.vEarL += ((earTarget - phys.earL) * 220 - phys.vEarL * 11) * dt;
-    phys.earL += phys.vEarL * dt;
-    phys.vEarR += ((earTarget * 1.15 - phys.earR) * 210 - phys.vEarR * 10) * dt;
-    phys.earR += phys.vEarR * dt;
-
     const stretch = Math.max(-0.14, Math.min(0.14, -phys.vy * 0.0008));
     const breath = Math.sin(now / 700) * 1.4;
     wrap.style.transform = `translate3d(${phys.x.toFixed(1)}px, ${(phys.y + breath).toFixed(1)}px, 0) rotate(${phys.rot.toFixed(2)}deg) scale(${(1 - stretch * 0.5).toFixed(3)}, ${(1 + stretch).toFixed(3)})`;
-    earL.setAttribute("transform", `rotate(${(-phys.earL).toFixed(2)} 98 74)`);
-    earR.setAttribute("transform", `rotate(${(phys.earR).toFixed(2)} 102 74)`);
     shadow.style.transform = `scale(${Math.max(0.6, 1 - Math.abs(phys.y) * 0.008).toFixed(3)})`;
-    $("gogo_face").setAttribute("transform", `translate(0, ${glanceY})`);
+    face.setAttribute("transform", `translate(0, ${glanceY})`);
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);

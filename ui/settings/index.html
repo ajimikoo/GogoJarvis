@@ -53,6 +53,11 @@
         </span>
         <span class="nav-pill" id="nav_stt_badge" hidden>!</span>
       </button>
+      <div class="nav-sub-list" data-sublist-for="input">
+        <button type="button" class="nav-sub" data-jump="input" data-sub="stt" data-i18n="ui_sub_stt">Speech Recognition (STT)</button>
+        <button type="button" class="nav-sub" data-jump="input" data-sub="mic" data-i18n="ui_sub_mic">Microphone &amp; Wake Word</button>
+        <button type="button" class="nav-sub" data-jump="input" data-sub="dictate" data-i18n="ui_sub_dictate">Dictation &amp; Glossary</button>
+      </div>
       <button type="button" class="nav" role="tab" id="nav_voice" aria-controls="panel_voice" aria-selected="false" tabindex="-1" data-tab="voice">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
@@ -79,12 +84,22 @@
           <span data-i18n="ui_dynamic_island">Dynamic Island</span>
         </span>
       </button>
+      <div class="nav-sub-list" data-sublist-for="island">
+        <button type="button" class="nav-sub" data-jump="island" data-sub="look" data-i18n="ui_sub_look">Appearance &amp; Position</button>
+        <button type="button" class="nav-sub" data-jump="island" data-sub="widgets" data-i18n="ui_sub_widgets">Music &amp; Smart Stack</button>
+        <button type="button" class="nav-sub" data-jump="island" data-sub="notif" data-i18n="ui_sub_notif">Notifications &amp; Privacy</button>
+      </div>
       <button type="button" class="nav" role="tab" id="nav_tools" aria-controls="panel_tools" aria-selected="false" tabindex="-1" data-tab="tools">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
           <span data-i18n="ui_nav_tools">Timers &amp; History</span>
         </span>
       </button>
+      <div class="nav-sub-list" data-sublist-for="tools">
+        <button type="button" class="nav-sub" data-jump="tools" data-sub="timer" data-i18n="ui_sub_timer">Timers &amp; Alarms</button>
+        <button type="button" class="nav-sub" data-jump="tools" data-sub="history" data-i18n="ui_history">Conversation Log</button>
+        <button type="button" class="nav-sub" data-jump="tools" data-sub="changelog" data-i18n="ui_changelog">Release Notes</button>
+      </div>
     </nav>
   </aside>
 

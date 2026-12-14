@@ -18,9 +18,12 @@ pub const CENTER: (f32, f32) = (100.0, 102.0);
 /// Sisi efektif kanvas master agar bodi & daun mengisi proporsi pulau dengan bersih.
 pub const CANVAS: f32 = 166.0;
 
-pub const COBALT: u32 = 0x3b82f6;
-pub const COBALT_DEEP: u32 = 0x2563eb;
-pub const COBALT_LIGHT: u32 = 0x60a5fa;
+pub const COBALT: u32 = 0x6366f1;
+pub const COBALT_DEEP: u32 = 0x4f46e5;
+pub const COBALT_LIGHT: u32 = 0x818cf8;
+pub const EYE_TOP: u32 = 0xeef2ff;
+pub const EYE_MID: u32 = 0x818cf8;
+pub const EYE_BOT: u32 = 0x4f46e5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eyes {
