@@ -917,7 +917,7 @@ pub fn format_battery(st: BatteryStatus, en: bool) -> String {
 #[cfg(windows)]
 pub fn set_brightness(level: u8) -> Result<u8, String> {
     let target = level.min(100);
-    if wmi_set_brightness(target).is_ok() {
+    if lcd_set_brightness(target).is_ok() {
         crate::overlay::show_brightness_hud(target);
         return Ok(target);
     }
@@ -929,9 +929,7 @@ pub fn set_brightness(level: u8) -> Result<u8, String> {
 /// Naikkan atau turunkan kecerahan layar sebesar `delta` persen (mis. `+15` atau `-15`).
 #[cfg(windows)]
 pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
-    // Satu proses PowerShell untuk baca + tulis. Versi lama memanggil dua proses
-    // terpisah dan bisa memakan beberapa detik per perubahan.
-    if let Ok(next) = wmi_adjust_brightness(delta) {
+    if let Ok(next) = lcd_adjust_brightness(delta) {
         crate::overlay::show_brightness_hud(next);
         return Ok(next);
     }
@@ -1067,46 +1065,128 @@ pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
 }
 
 #[cfg(windows)]
-fn wmi_adjust_brightness(delta: i16) -> Result<u8, String> {
-    let script = format!(
-        "$cur = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1; \
-         if ($null -eq $cur) {{ exit 1 }}; \
-         $next = [int][math]::Max(0, [math]::Min(100, [int]$cur.CurrentBrightness + ({delta}))); \
-         $m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; \
-         if ($null -eq $m) {{ exit 1 }}; \
-         $r = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]$next }} -ErrorAction Stop; \
-         if ($null -ne $r -and $null -ne $r.ReturnValue -and $r.ReturnValue -ne 0) {{ exit 1 }}; \
-         Write-Output $next"
-    );
-    let out = hidden(Command::new("powershell").args(["-NoProfile", "-Command", &script]))
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err("WMI tidak tersedia".into());
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse::<u8>()
-        .map(|v| v.min(100))
-        .map_err(|_| "Nilai kecerahan WMI tidak valid".into())
+#[repr(C)]
+struct DisplayBrightness {
+    display_policy: u8,
+    ac_brightness: u8,
+    dc_brightness: u8,
 }
 
 #[cfg(windows)]
-fn wmi_set_brightness(target: u8) -> Result<(), String> {
-    let script = format!(
-        "$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; \
-         if (-not $m) {{ exit 1 }}; \
-         $r = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]{target} }} -ErrorAction Stop; \
-         if ($null -ne $r -and $null -ne $r.ReturnValue -and $r.ReturnValue -ne 0) {{ exit 1 }}"
-    );
-    let out = hidden(Command::new("powershell").args(["-NoProfile", "-Command", &script]))
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err("Gagal mengatur kecerahan layar lewat WMI".into())
+fn with_lcd_device<T>(
+    f: impl FnOnce(windows_sys::Win32::Foundation::HANDLE) -> Result<T, String>,
+) -> Result<T, String> {
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+
+    let path: Vec<u16> = "\\\\.\\LCD\0".encode_utf16().collect();
+    // SAFETY: membuka device panel internal standar Windows (`\\.\LCD`) dan langsung menutupnya.
+    unsafe {
+        let handle = CreateFileW(
+            path.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err("\\\\.\\LCD unavailable".into());
+        }
+        let res = f(handle);
+        let _ = CloseHandle(handle);
+        res
     }
+}
+
+#[cfg(windows)]
+fn lcd_get_brightness(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<u8, String> {
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS: u32 = 0x0023_0498;
+
+    let mut db = DisplayBrightness {
+        display_policy: 0,
+        ac_brightness: 0,
+        dc_brightness: 0,
+    };
+    let mut returned: u32 = 0;
+    // SAFETY: `db` berukuran tepat `size_of::<DisplayBrightness>()` untuk IOCTL standar Windows.
+    let ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS,
+            std::ptr::null(),
+            0,
+            (&mut db as *mut DisplayBrightness).cast(),
+            std::mem::size_of::<DisplayBrightness>() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err("LCD IOCTL read failed".into());
+    }
+    let val = if db.display_policy == 2 {
+        db.dc_brightness
+    } else {
+        db.ac_brightness
+    };
+    Ok(val.min(100))
+}
+
+#[cfg(windows)]
+fn lcd_set_brightness_handle(
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    target: u8,
+) -> Result<(), String> {
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS: u32 = 0x0023_049C;
+    const DISPLAYPOLICY_BOTH: u8 = 0x03;
+
+    let level = target.min(100);
+    let db = DisplayBrightness {
+        display_policy: DISPLAYPOLICY_BOTH,
+        ac_brightness: level,
+        dc_brightness: level,
+    };
+    let mut returned: u32 = 0;
+    // SAFETY: `db` berukuran tepat `size_of::<DisplayBrightness>()` untuk IOCTL standar Windows.
+    let ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
+            (&db as *const DisplayBrightness).cast(),
+            std::mem::size_of::<DisplayBrightness>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err("LCD IOCTL write failed".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn lcd_adjust_brightness(delta: i16) -> Result<u8, String> {
+    with_lcd_device(|handle| {
+        let cur = lcd_get_brightness(handle)?;
+        let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
+        lcd_set_brightness_handle(handle, next)?;
+        Ok(next)
+    })
+}
+
+#[cfg(windows)]
+fn lcd_set_brightness(target: u8) -> Result<(), String> {
+    with_lcd_device(|handle| lcd_set_brightness_handle(handle, target))
 }
 
 #[cfg(windows)]
