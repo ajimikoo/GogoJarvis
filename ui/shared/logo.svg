@@ -1,1 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect x="4" y="4" width="192" height="192" rx="46" fill="#2563EB"/><g transform="translate(100,102) scale(1.06) translate(-100,-110)"><g transform="translate(100,72) scale(1,0.52) translate(-100,-72)"><path d="M 98,72 C 90,56 76,45 61,49 C 54,52 58,64 73,66 C 84,68 93,67 96,72 Z" fill="#DBEAFE"/><path d="M 99,72 C 95,50 102,31 126,28 C 143,25 153,37 144,50 C 138,59 121,56 112,65 C 108,68 107,70 106,72 Z" fill="#DBEAFE"/></g><g transform="translate(100,120) scale(1.08,1) translate(-100,-120)"><path d="M 100,68 C 127,68 142,84 151,106 C 162,134 156,172 100,172 C 44,172 38,134 49,106 C 58,84 73,68 100,68 Z" fill="#F6F8FC"/></g><ellipse cx="78" cy="121" rx="13" ry="16" fill="#181B22"/><ellipse cx="122" cy="121" rx="12.2" ry="16" fill="#181B22"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <rect x="12" y="12" width="176" height="176" rx="48" fill="#4F46E5"/>
+  <!-- Left eye (5x7 pixel art, top 2 white, mid 2 #E0E7FF, bot 3 #C7D2FE) -->
+  <g shape-rendering="crispEdges">
+    <rect x="63.66" y="75.50" width="21.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="56.66" y="82.50" width="35.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="56.66" y="89.50" width="35.2" height="14.2" fill="#E0E7FF"/>
+    <rect x="56.66" y="103.50" width="35.2" height="14.2" fill="#C7D2FE"/>
+    <rect x="63.66" y="117.50" width="21.2" height="7.2" fill="#C7D2FE"/>
+    <!-- Right eye -->
+    <rect x="115.34" y="75.50" width="21.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="108.34" y="82.50" width="35.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="108.34" y="89.50" width="35.2" height="14.2" fill="#E0E7FF"/>
+    <rect x="108.34" y="103.50" width="35.2" height="14.2" fill="#C7D2FE"/>
+    <rect x="115.34" y="117.50" width="21.2" height="7.2" fill="#C7D2FE"/>
+  </g>
+</svg>

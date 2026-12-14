@@ -1230,9 +1230,18 @@ function setDrawerOpen(open) {
   $("drawer_btn")?.setAttribute("aria-expanded", String(open));
 }
 
+function syncSidebarSub() {
+  for (const btn of document.querySelectorAll(".nav-sub[data-jump][data-sub]")) {
+    const on = btn.dataset.jump === activeTab && btn.dataset.sub === subTabs[activeTab];
+    if (on) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  }
+}
+
 function setSubTab(panelName, subName, loadData = true) {
   if (!(panelName in subTabs)) return;
   subTabs[panelName] = subName;
+  syncSidebarSub();
   const panel = document.querySelector(`.panel[data-panel="${panelName}"]`);
   if (!panel) return;
   for (const btn of panel.querySelectorAll('.sub-tabs [role="tab"]')) {
@@ -1303,6 +1312,7 @@ function openTab(tabId, subTab) {
   closeAllSelects();
   setDrawerOpen(false);
   if (tabId in subTabs) setSubTab(tabId, subTabs[tabId], false);
+  else syncSidebarSub();
   applyLayout();
   const navText = document.querySelector(`.nav[data-tab="${tabId}"] .nav-main > span:last-child`)?.textContent;
   if (navText && $("compact_title")) $("compact_title").textContent = navText;

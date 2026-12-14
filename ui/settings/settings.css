@@ -99,6 +99,33 @@ button:disabled, .switch:disabled, .seg button:disabled { opacity: .5; cursor: n
   flex: none;
 }
 .nav-pill.info { background: var(--bg-surface); border-color: var(--border-strong); color: var(--accent); }
+.nav-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px 17px;
+  padding-left: 9px;
+  border-left: 1px solid var(--border-strong);
+}
+.nav-sub {
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  text-align: left;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.nav-sub:hover { background: var(--hover); color: var(--text-1); }
+.nav-sub[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
 
 /* Drawer responsif untuk jendela sempit (minWidth 720) */
 .compact-bar {
@@ -155,29 +182,32 @@ button:disabled, .switch:disabled, .seg button:disabled { opacity: .5; cursor: n
 .p-head p { font-size: 13.5px; }
 .p-head .actions, .btn-row { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
 
-/* Sub-navigasi fokus untuk tab yang padat */
+/* Sub-navigasi fokus yang jelas untuk tab dengan beberapa bagian */
 .sub-tabs {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 10px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-el);
+  padding: 4px;
 }
 .sub-tab {
-  min-height: 32px;
-  padding: 5px 12px;
+  min-height: 34px;
+  padding: 6px 13px;
   border: 1px solid transparent;
   border-radius: var(--r-inner);
   background: transparent;
-  color: var(--text-2);
+  color: var(--text-1);
   font-size: 13px;
   font-weight: 500;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
-.sub-tab:hover { background: var(--hover); color: var(--text-1); }
+.sub-tab:hover { background: var(--hover); }
 .sub-tab[aria-selected="true"] {
-  background: var(--bg-card);
-  border-color: var(--border-strong);
-  color: var(--text-1);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
 }
 

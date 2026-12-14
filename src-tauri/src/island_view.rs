@@ -5525,11 +5525,10 @@ impl Painter<'_> {
     /// Gogo versi pulau: sepasang mata kapsul Cobalt. Satuan desain `u` = 1 DIP saat `size` 24,
     /// jadi mata 6 Ã— 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
     fn mascot_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
-        let pt = |x: f32, y: f32| Vector2 { X: x, Y: y };
         let u = mascot::CANVAS / 24.0;
         let (cx, cy) = mascot::CENTER;
         let (gx, gy) = (pose.ex * 0.32 * u, pose.ey * 0.28 * u);
-        let stroke = self.stroke()?;
+        let px_u = 1.65 * u;
         let mix = pose.mix.clamp(0.0, 1.0);
         let oops = pose.sweat.clamp(0.0, 1.0);
         // Bobot tiap bentuk mata (crossfade dari bentuk lama ke baru), dikurangi bobot mata "maaf".
@@ -5548,109 +5547,97 @@ impl Painter<'_> {
             };
             w * (1.0 - oops)
         };
-        let capsule = |x: f32, a: f32| -> Result<()> {
-            if a <= 0.01 {
+        let draw_grid = |x: f32, y: f32, rows: &[&str], a: f32| -> Result<()> {
+            if a <= 0.01 || rows.is_empty() {
                 return Ok(());
             }
-            // Ukuran mata untuk satu jenis mulut; saat mulut berganti, ukurannya ikut
-            // di-crossfade supaya mata tidak meloncat (mis. Dengar -> Mikir).
-            let dims = |mouth: Mouth| -> (f32, f32) {
-                let listen = mouth == Mouth::O;
-                let w = if listen { 6.4 } else { 6.0 } * u;
-                let mut h = 10.0 * u * (1.0 - pose.blink).max(0.0);
-                if listen {
-                    h += pose.open * 2.4 * u;
+            let h = rows.len();
+            let w = rows[0].len();
+            let x0 = x + gx - (w as f32 * px_u) / 2.0;
+            let y0 = y + gy - (h as f32 * px_u) / 2.0;
+            let top_brush = self.brush(mascot::EYE_TOP, a * alpha)?;
+            let mid_brush = self.brush(mascot::EYE_MID, a * alpha)?;
+            let bot_brush = self.brush(mascot::EYE_BOT, a * alpha)?;
+            for (r, row) in rows.iter().enumerate() {
+                let is_top = r == 0 || (h >= 5 && r == 1) || (h >= 9 && r == 2);
+                let frac = if h <= 1 {
+                    0.5
+                } else {
+                    r as f32 / (h - 1) as f32
+                };
+                let brush = if is_top {
+                    &top_brush
+                } else if frac < 0.62 {
+                    &mid_brush
+                } else {
+                    &bot_brush
+                };
+                for (c, ch) in row.bytes().enumerate() {
+                    if ch == b'X' {
+                        let rx = x0 + c as f32 * px_u;
+                        let ry = y0 + r as f32 * px_u;
+                        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                        unsafe {
+                            self.dc.FillRectangle(
+                                &D2D_RECT_F {
+                                    left: rx,
+                                    top: ry,
+                                    right: rx + px_u + 0.3,
+                                    bottom: ry + px_u + 0.3,
+                                },
+                                brush,
+                            )
+                        };
+                    }
                 }
-                if mouth == Mouth::Flat {
-                    h *= 0.7;
-                }
-                (w, h)
-            };
-            let (w, h) = match pose.mouth_from {
-                Some(old) if old != pose.mouth => {
-                    let ((w0, h0), (w1, h1)) = (dims(old), dims(pose.mouth));
-                    (w0 + (w1 - w0) * mix, h0 + (h1 - h0) * mix)
-                }
-                _ => dims(pose.mouth),
-            };
-            let h = h.max(2.2 * u);
-            let r = w.min(h) / 2.0;
-            let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe {
-                self.dc.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: x + gx - w / 2.0,
-                            top: cy + gy - h / 2.0,
-                            right: x + gx + w / 2.0,
-                            bottom: cy + gy + h / 2.0,
-                        },
-                        radiusX: r,
-                        radiusY: r,
-                    },
-                    &b,
-                )
-            };
-            Ok(())
-        };
-        // Mata melengkung (senang); naik-turun mengikuti suara saat bicara.
-        let arc = |x: f32, a: f32| -> Result<()> {
-            if a <= 0.01 {
-                return Ok(());
             }
-            let lift = if pose.mouth == Mouth::Talk {
-                -pose.open * 1.4 * u
-            } else {
-                0.0
-            };
-            let (x, y) = (x + gx, cy + gy + u + lift);
-            let g = self.path(|s| {
-                // SAFETY: sink terbuka.
-                unsafe {
-                    s.BeginFigure(pt(x - 3.4 * u, y), D2D1_FIGURE_BEGIN_HOLLOW);
-                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: pt(x, y - 5.4 * u),
-                        point2: pt(x + 3.4 * u, y),
-                    });
-                    s.EndFigure(D2D1_FIGURE_END_OPEN);
-                }
-            })?;
-            let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe { self.dc.DrawGeometry(&g, &b, 2.6 * u, &stroke) };
-            Ok(())
-        };
-        // Mata "maaf": kapsul pendek mendatar yang sedikit miring.
-        let droop = |x: f32, side: f32, a: f32| -> Result<()> {
-            if a <= 0.01 {
-                return Ok(());
-            }
-            let (c, sn) = (
-                16.0_f32.to_radians().cos(),
-                (side * 16.0).to_radians().sin(),
-            );
-            let (dx, dy) = (1.9 * u * c, 1.9 * u * sn);
-            let (x, y) = (x + gx, cy + gy + 2.2 * u);
-            let b = self.brush(mascot::COBALT_LIGHT, a * alpha)?;
-            // SAFETY: menggambar di dalam BeginDraw/EndDraw.
-            unsafe {
-                self.dc
-                    .DrawLine(pt(x - dx, y - dy), pt(x + dx, y + dy), &b, 3.6 * u, &stroke)
-            };
             Ok(())
         };
 
-        let (lx, rx) = (cx - 6.6 * u, cx + 6.6 * u);
+        const EYE_IDLE: &[&str] = &[
+            ".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX.",
+        ];
+        const EYE_LISTEN: &[&str] = &[
+            ".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX.",
+        ];
+        const EYE_SPEAK: &[&str] = &[".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XX.XX"];
+        const EYE_HALF: &[&str] = &["XXXXX", "XXXXX", "XXXXX", ".XXX."];
+        const EYE_HAPPY: &[&str] = &[".XXXX.", "XXXXXX", "XX..XX"];
+        const EYE_BLINK_MID: &[&str] = &["XXXXX", "XXXXX", "XXXXX"];
+        const EYE_BLINK_SHUT: &[&str] = &["XXXXXX"];
+        const EYE_OOPS_L: &[&str] = &["...XXX", ".XXXX.", "XXXX.."];
+        const EYE_OOPS_R: &[&str] = &["XXX...", ".XXXX.", "..XXXX"];
+
+        let open_rows = if pose.blink > 0.65 {
+            EYE_BLINK_SHUT
+        } else if pose.blink > 0.25 {
+            EYE_BLINK_MID
+        } else if pose.mouth == Mouth::O {
+            EYE_LISTEN
+        } else if pose.mouth == Mouth::Talk {
+            EYE_SPEAK
+        } else if pose.mouth == Mouth::Flat {
+            EYE_HALF
+        } else {
+            EYE_IDLE
+        };
+
+        let happy_lift = if pose.mouth == Mouth::Talk {
+            -pose.open * 1.1 * u
+        } else {
+            0.0
+        };
+
+        let (lx, rx) = (cx - 5.4 * u, cx + 5.4 * u);
         let open = weight(Eyes::Open);
         let happy = weight(Eyes::Happy);
         let wink = weight(Eyes::Wink);
-        capsule(lx, open + wink)?;
-        capsule(rx, open)?;
-        arc(lx, happy)?;
-        arc(rx, happy + wink)?;
-        droop(lx, -1.0, oops)?;
-        droop(rx, 1.0, oops)?;
+        draw_grid(lx, cy, open_rows, open + wink)?;
+        draw_grid(rx, cy, open_rows, open)?;
+        draw_grid(lx, cy + happy_lift, EYE_HAPPY, happy)?;
+        draw_grid(rx, cy + happy_lift + 0.6 * u, EYE_HAPPY, happy + wink)?;
+        draw_grid(lx, cy + 0.6 * u, EYE_OOPS_L, oops)?;
+        draw_grid(rx, cy + 0.6 * u, EYE_OOPS_R, oops)?;
         Ok(())
     }
 
