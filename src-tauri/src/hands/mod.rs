@@ -10,9 +10,14 @@ pub mod close;
 mod followup;
 mod guess;
 pub mod intent;
+mod intent_alarm;
+mod intent_levels;
+mod intent_msg;
 // Bagian latihannya dipakai build.rs; aplikasi hanya memuat dan menebak.
 #[allow(dead_code)]
 mod intent_net;
+mod intent_type;
+mod intent_window;
 pub mod media;
 pub mod music;
 mod replies;
