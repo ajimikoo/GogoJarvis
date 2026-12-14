@@ -29,7 +29,7 @@ const BASELINE = {
   "hands/close.rs": 3,
   "hands/mod.rs": 11,
   "hands/music.rs": 2,
-  "hands/system.rs": 6,
+  "hands/system.rs": 5,
   "notifications.rs": 1,
   "shelf.rs": 1,
 };
