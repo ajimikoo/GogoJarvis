@@ -479,7 +479,7 @@ struct View {
     show_output_menu: bool,
     lyrics_enabled: bool,
     reduce_motion: bool,
-    hw_sampler: crate::hw_monitor::HwSampler,
+    hw_sampler: crate::hw_monitor::AsyncHwSampler,
     hw_snapshot: crate::hw_monitor::HwSnapshot,
     hw_sampled_at: Option<Instant>,
     output_devices: Vec<crate::audio_out::AudioDevice>,
@@ -812,7 +812,7 @@ fn run() -> Result<()> {
             show_output_menu: false,
             lyrics_enabled: false,
             reduce_motion: false,
-            hw_sampler: crate::hw_monitor::HwSampler::new(),
+            hw_sampler: crate::hw_monitor::AsyncHwSampler::new(),
             hw_snapshot: crate::hw_monitor::HwSnapshot::default(),
             hw_sampled_at: None,
             output_devices: Vec::new(),
@@ -2268,7 +2268,7 @@ impl View {
             }
             Mode::Pomodoro => {
                 if self.hover || self.pomodoro_focus {
-                    self.target_size(POMODORO_EXPANDED_WIDTH, 162.0, 28.0)
+                    self.target_size(POMODORO_EXPANDED_WIDTH, 152.0, 24.0)
                 } else {
                     self.target_size(POMODORO_COMPACT_WIDTH, MINI_HEIGHT, 18.0)
                 }
@@ -2451,15 +2451,18 @@ impl View {
         }
         self.sync_lyric_transition(now);
         if self.hw_monitor_open() {
+            if let Some(snap) = self.hw_sampler.take_latest() {
+                self.hw_snapshot = snap;
+            }
             if self
                 .hw_sampled_at
                 .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(950))
             {
-                self.hw_snapshot = self.hw_sampler.sample();
+                self.hw_sampler.request_sample();
                 self.hw_sampled_at = Some(now);
             }
         } else if self.hw_sampled_at.is_some() {
-            self.hw_sampler.reset();
+            self.hw_sampler.reset_baselines();
             self.hw_sampled_at = None;
         }
         let frame = self.scene_frame(now, clock_now, battery);
@@ -2534,7 +2537,13 @@ impl View {
                     {
                         1000
                     }
-                    4 if self.scene.model.hw_monitor_enabled => 1000,
+                    4 if self.scene.model.hw_monitor_enabled => {
+                        if self.hw_snapshot.ram_total_gb <= 0.0 {
+                            120
+                        } else {
+                            1000
+                        }
+                    }
                     _ => 0,
                 }
             } else {
@@ -4721,10 +4730,10 @@ impl MiniLabel {
         let line = if media.artist.is_empty() {
             media.title.clone()
         } else {
-            format!("{} Â· {}", media.title, media.artist)
+            format!("{} · {}", media.title, media.artist)
         };
         let text = p.text(&line, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, max_w, false)?;
-        let note = p.text("â™ª", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
+        let note = p.text("♪", 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0, false)?;
         let artist_brush = if media.artist.is_empty() {
             None
         } else {
@@ -4793,7 +4802,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "â€¦") atau
+    /// Siapkan teks: `size` px, `weight`, lebar maksimum, satu baris (dipotong "…") atau
     /// membungkus ke baris berikutnya.
     fn text(
         &self,
@@ -5498,7 +5507,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 Ã— 10 DIP.
+    /// Gogo (mata kapsul Cobalt) berpusat di (cx, cy); `size` 24 = mata 6 × 10 DIP.
     fn mascot(&self, pose: &Pose, cx: f32, cy: f32, size: f32, alpha: f32) -> Result<()> {
         let (ox, oy) = mascot::CENTER;
         let k = size / mascot::CANVAS;
@@ -5523,7 +5532,7 @@ impl Painter<'_> {
     }
 
     /// Gogo versi pulau: sepasang mata kapsul Cobalt. Satuan desain `u` = 1 DIP saat `size` 24,
-    /// jadi mata 6 Ã— 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
+    /// jadi mata 6 × 10 DIP di pulau Siap. Ekspresi diambil dari pose yang sama dengan maskot penuh.
     fn mascot_shapes(&self, pose: &Pose, alpha: f32) -> Result<()> {
         let u = mascot::CANVAS / 24.0;
         let (cx, cy) = mascot::CENTER;
@@ -5660,7 +5669,7 @@ impl Painter<'_> {
     }
 
     /// Mendengarkan (satu baris): maskot bereaksi terhadap mikrofon, lalu ucapanmu langsung
-    /// tampil penuh (label "Mendengarkanâ€¦" hanya muncul selagi belum ada ucapan).
+    /// tampil penuh (label "Mendengarkan…" hanya muncul selagi belum ada ucapan).
     fn compact(&self, scene: &mut Scene, x0: f32, width: f32, t: f32) -> Result<()> {
         let h = MINI_HEIGHT;
         let cy = h / 2.0;
@@ -6435,151 +6444,67 @@ impl Painter<'_> {
         paused: bool,
         poked: bool,
         compact: bool,
-        anim_t: Option<f32>,
+        _anim_t: Option<f32>,
     ) -> Result<()> {
-        let s = if compact { 0.82 } else { 1.0 };
-        let st = self.stroke()?;
-        if poked {
-            let br = self.brush(mascot::COBALT_LIGHT, 1.0)?;
-            let arcs = self.path(|sink| {
-                // SAFETY: mata melengkung bahagia saat Gogo disentuh.
-                unsafe {
-                    for ex in [cx - 4.5 * s, cx + 4.5 * s] {
-                        sink.BeginFigure(
-                            Vector2 {
-                                X: ex - 2.6 * s,
-                                Y: cy + 1.2 * s,
-                            },
-                            D2D1_FIGURE_BEGIN_HOLLOW,
-                        );
-                        sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                            point1: Vector2 {
-                                X: ex,
-                                Y: cy - 3.6 * s,
-                            },
-                            point2: Vector2 {
-                                X: ex + 2.6 * s,
-                                Y: cy + 1.2 * s,
-                            },
-                        });
-                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                    }
-                }
-            })?;
-            // SAFETY: menggambar mata Gogo.
-            unsafe { self.dc.DrawGeometry(&arcs, &br, 2.1 * s, &st) };
-            return Ok(());
-        }
-        if phase == PomodoroPhase::Focus {
-            let sway = anim_t.map_or(0.0, |t| (t * 2.8).sin() * 0.9 * s);
-            let band_br = self.brush(APPLE_RED, 0.96)?;
-            let band = self.path(|sink| {
-                // SAFETY: ikat kepala fokus merah (#FF453A) + simpul kanan.
-                unsafe {
-                    sink.BeginFigure(
-                        Vector2 {
-                            X: cx - 8.2 * s,
-                            Y: cy - 4.8 * s,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: Vector2 {
-                            X: cx,
-                            Y: cy - 6.8 * s,
-                        },
-                        point2: Vector2 {
-                            X: cx + 7.6 * s,
-                            Y: cy - 4.8 * s,
-                        },
-                    });
-                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                    sink.BeginFigure(
-                        Vector2 {
-                            X: cx + 7.4 * s,
-                            Y: cy - 4.8 * s,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    Self::line(sink, cx + 10.6 * s, cy - 6.6 * s + sway);
-                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                    sink.BeginFigure(
-                        Vector2 {
-                            X: cx + 7.4 * s,
-                            Y: cy - 4.5 * s,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    Self::line(sink, cx + 10.4 * s, cy - 2.6 * s - sway * 0.7);
-                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                }
-            })?;
-            // SAFETY: menggambar ikat kepala fokus.
-            unsafe { self.dc.DrawGeometry(&band, &band_br, 1.9 * s, &st) };
-            let eye_h = if paused { 4.8 * s } else { 7.6 * s };
-            let eye_w = 4.6 * s;
-            let eye_y = cy + if paused { 1.4 * s } else { 0.8 * s };
-            for ex in [cx - 4.6 * s, cx + 4.6 * s] {
-                self.fill_round(
-                    [
-                        ex - eye_w / 2.0,
-                        eye_y - eye_h / 2.0,
-                        ex + eye_w / 2.0,
-                        eye_y + eye_h / 2.0,
-                    ],
-                    eye_w / 2.0,
-                    mascot::COBALT_LIGHT,
-                    1.0,
-                )?;
-            }
+        let is_break = phase != PomodoroPhase::Focus;
+        let (c_top, c_mid, c_bot) = if is_break {
+            (0xecfd_f5_u32, 0x6ee7_b7_u32, 0x10b9_81_u32)
         } else {
-            let drift = anim_t.map_or(0.0, |t| (t * 2.2).sin() * 1.1 * s);
-            let br = self.brush(APPLE_GREEN, 0.96)?;
-            let relax = self.path(|sink| {
-                // SAFETY: mata santai + uap teh saat istirahat.
-                unsafe {
-                    for ex in [cx - 4.4 * s, cx + 4.4 * s] {
-                        sink.BeginFigure(
-                            Vector2 {
-                                X: ex - 2.4 * s,
-                                Y: cy + 0.8 * s,
-                            },
-                            D2D1_FIGURE_BEGIN_HOLLOW,
-                        );
-                        sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                            point1: Vector2 {
-                                X: ex,
-                                Y: cy - 2.2 * s,
-                            },
-                            point2: Vector2 {
-                                X: ex + 2.4 * s,
-                                Y: cy + 0.8 * s,
-                            },
-                        });
-                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            (mascot::EYE_TOP, mascot::EYE_MID, mascot::EYE_BOT)
+        };
+        let rows: &[&str] = if poked || is_break {
+            &[".XXXX.", "XXXXXX", "XX..XX"]
+        } else if paused {
+            &["XXXXX", "XXXXX", "XXXXX", ".XXX."]
+        } else {
+            &[
+                ".XXX.", "XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX", ".XXX.",
+            ]
+        };
+        let px_u = if compact { 1.9 } else { 2.7 };
+        let gap = if compact { 10.5 } else { 15.0 };
+        let h = rows.len();
+        let w = rows[0].len();
+        let b_top = self.brush(c_top, 1.0)?;
+        let b_mid = self.brush(c_mid, 1.0)?;
+        let b_bot = self.brush(c_bot, 1.0)?;
+
+        for ex in [cx - gap / 2.0, cx + gap / 2.0] {
+            let x0 = ex - (w as f32 * px_u) / 2.0;
+            let y0 = cy - (h as f32 * px_u) / 2.0;
+            for (r, row) in rows.iter().enumerate() {
+                let is_top = r == 0 || (h >= 5 && r == 1);
+                let frac = if h <= 1 {
+                    0.5
+                } else {
+                    r as f32 / (h - 1) as f32
+                };
+                let br = if is_top {
+                    &b_top
+                } else if frac < 0.62 {
+                    &b_mid
+                } else {
+                    &b_bot
+                };
+                for (c, ch) in row.bytes().enumerate() {
+                    if ch == b'X' {
+                        let rx = x0 + c as f32 * px_u;
+                        let ry = y0 + r as f32 * px_u;
+                        // SAFETY: menggambar di dalam BeginDraw/EndDraw.
+                        unsafe {
+                            self.dc.FillRectangle(
+                                &D2D_RECT_F {
+                                    left: rx,
+                                    top: ry,
+                                    right: rx + px_u + 0.25,
+                                    bottom: ry + px_u + 0.25,
+                                },
+                                br,
+                            )
+                        };
                     }
-                    sink.BeginFigure(
-                        Vector2 {
-                            X: cx + 9.2 * s,
-                            Y: cy + 0.6 * s,
-                        },
-                        D2D1_FIGURE_BEGIN_HOLLOW,
-                    );
-                    sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: Vector2 {
-                            X: cx + 7.8 * s + drift,
-                            Y: cy - 1.8 * s,
-                        },
-                        point2: Vector2 {
-                            X: cx + 9.8 * s - drift * 0.5,
-                            Y: cy - 4.4 * s,
-                        },
-                    });
-                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
                 }
-            })?;
-            // SAFETY: menggambar ekspresi istirahat.
-            unsafe { self.dc.DrawGeometry(&relax, &br, 2.0 * s, &st) };
+            }
         }
         Ok(())
     }
@@ -6727,9 +6652,9 @@ impl Painter<'_> {
                 let frac = (left.as_secs_f32() / model.pomodoro.total.as_secs_f32().max(1.0))
                     .clamp(0.05, 1.0);
                 let col = if model.pomodoro.phase == PomodoroPhase::Focus {
-                    APPLE_RED
+                    0x6366_f1_u32
                 } else {
-                    APPLE_GREEN
+                    0x10b9_81_u32
                 };
                 self.ring_progress(
                     cx,
@@ -6940,7 +6865,7 @@ impl Painter<'_> {
         let row1_y = row0_y + tile_h + 6.0;
 
         let ram_val = format!(
-            "{}% Â· {:.1}/{:.0}G",
+            "{}% · {:.1}/{:.0}G",
             hw.ram_pct, hw.ram_used_gb, hw.ram_total_gb
         );
         let gpu_val = hw.gpu_pct.map_or_else(|| "-".into(), |p| format!("{p}%"));
@@ -6981,7 +6906,7 @@ impl Painter<'_> {
         )?;
         let net_lbl = self.text("NET", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 34.0, false)?;
         let rate_str = format!(
-            "â†“{} â†‘{}",
+            "↓{} ↑{}",
             crate::hw_monitor::format_rate(hw.net_down_bps),
             crate::hw_monitor::format_rate(hw.net_up_bps)
         );
@@ -7052,12 +6977,16 @@ impl Painter<'_> {
         let pomo = &model.pomodoro;
         let preview = !pomo.active;
         let is_focus = preview || pomo.phase == PomodoroPhase::Focus;
-        let accent = if is_focus { APPLE_RED } else { APPLE_GREEN };
+        let accent = if is_focus {
+            0x6366_f1_u32
+        } else {
+            0x10b9_81_u32
+        };
         let secs_dur = pomo.remaining_at(now);
         let secs = secs_dur.as_secs() + u64::from(secs_dur.subsec_millis() > 0 && pomo.active);
         let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.04, 1.0);
 
-        // Baris Header: fase & sesi polos di kiri, pil DND + Chime + tutup di kanan.
+        // Baris Header (Konsep A): fase & sesi di kiri, pil DND + Chime di kanan (tanpa tombol X ganda).
         let hdr_y = body_top + 1.0;
         let phase_name = if preview {
             crate::i18n::text(model.language, "island_focus")
@@ -7075,7 +7004,7 @@ impl Painter<'_> {
                 .replace("{phase}", phase_name)
                 .replace("{n}", &pomo.session.to_string())
         };
-        let hdr_t = self.text(&hdr_str, 11.0, DWRITE_FONT_WEIGHT_MEDIUM, 185.0, false)?;
+        let hdr_t = self.text(&hdr_str, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 210.0, false)?;
         self.draw_text(
             &hdr_t,
             x0 + 16.0,
@@ -7085,29 +7014,20 @@ impl Painter<'_> {
             } else {
                 WHITE
             },
-            if pomo_quote.is_some() { 0.96 } else { 0.80 },
+            if pomo_quote.is_some() { 0.96 } else { 0.84 },
         )?;
 
         let mut btn_rx = x1 - 16.0;
-        let hdr_cy = hdr_y + 8.0;
-        if pomo.active {
-            let stop_hov = hover_btn == Some(HitAction::PomodoroStop);
-            let scx = btn_rx - 9.0;
-            self.circle(scx, hdr_cy, 9.0, WHITE, if stop_hov { 0.24 } else { 0.12 })?;
-            self.icon_close_x(scx, hdr_cy, 3.0, WHITE, 0.92)?;
-            hit.buttons
-                .push((scx - 9.0, hdr_cy - 9.0, 18.0, HitAction::PomodoroStop));
-            btn_rx = scx - 14.0;
-        }
+        let hdr_cy = hdr_y + 9.0;
         let chm_hov = hover_btn == Some(HitAction::PomodoroToggleSound);
-        let ccx = btn_rx - 9.0;
+        let ccx = btn_rx - 13.0;
         if pomo.sound {
-            self.circle(ccx, hdr_cy, 9.0, WHITE, if chm_hov { 0.88 } else { 0.96 })?;
+            self.circle(ccx, hdr_cy, 13.0, WHITE, if chm_hov { 0.88 } else { 0.96 })?;
             self.icon_bell_mini(ccx, hdr_cy, ISL, false)?;
         } else {
             self.stroke_round(
-                [ccx - 8.5, hdr_cy - 8.5, ccx + 8.5, hdr_cy + 8.5],
-                8.5,
+                [ccx - 12.5, hdr_cy - 12.5, ccx + 12.5, hdr_cy + 12.5],
+                12.5,
                 WHITE,
                 if chm_hov { 0.55 } else { 0.30 },
                 1.0,
@@ -7115,18 +7035,18 @@ impl Painter<'_> {
             self.icon_bell_mini(ccx, hdr_cy, WHITE, true)?;
         }
         hit.buttons.push((
-            ccx - 9.0,
-            hdr_cy - 9.0,
-            18.0,
+            ccx - 13.0,
+            hdr_cy - 13.0,
+            26.0,
             HitAction::PomodoroToggleSound,
         ));
-        btn_rx = ccx - 14.0;
+        btn_rx = ccx - 19.0;
 
         let dnd_active = model.pomodoro_enabled && pomo.is_dnd_blocking_at(now);
         let dnd_hov = hover_btn == Some(HitAction::PomodoroToggleDnd);
-        let dnd_t = self.text("DND", 9.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0, false)?;
-        let dnd_w = dnd_t.w + 12.0;
-        let dnd_h = 16.0;
+        let dnd_t = self.text("DND", 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 40.0, false)?;
+        let dnd_w = dnd_t.w + 18.0;
+        let dnd_h = 24.0;
         let dnd_l = btn_rx - dnd_w;
         let dnd_t_y = hdr_cy - dnd_h / 2.0;
         if dnd_active {
@@ -7145,7 +7065,7 @@ impl Painter<'_> {
             )?;
         } else {
             let stroke_a = if !pomo.dnd {
-                0.18
+                0.20
             } else if dnd_hov {
                 0.60
             } else {
@@ -7168,7 +7088,7 @@ impl Painter<'_> {
                 dnd_l + (dnd_w - dnd_t.w) / 2.0,
                 hdr_cy - dnd_t.h / 2.0,
                 WHITE,
-                if pomo.dnd { 0.78 } else { 0.36 },
+                if pomo.dnd { 0.82 } else { 0.40 },
             )?;
         }
         hit.rects.push((
@@ -7181,14 +7101,16 @@ impl Painter<'_> {
             HitAction::PomodoroToggleDnd,
         ));
 
-        // Hero section L1: cincin 62px berisi Gogo di kiri, countdown + segmen + info di kanan.
-        let hero_cy = body_top + 56.0;
-        let ring_cx = x0 + 16.0 + 31.0;
-        self.ring_progress(ring_cx, hero_cy, 28.0, 3.2, frac, accent, 1.0, 0.16)?;
+        // Hero section (Konsep A): kotak mata Pixel Art 52x44 di kiri, countdown 32px + ETA + 4 dot sesi di kanan.
+        let hero_cy = body_top + 49.0;
+        let eye_box_cx = x0 + 16.0 + 26.0;
         let gogo_hov = hover_btn == Some(HitAction::PomodoroGogoPoke);
-        if gogo_hov {
-            self.circle(ring_cx, hero_cy, 22.0, WHITE, 0.08)?;
-        }
+        self.fill_round(
+            [x0 + 16.0, hero_cy - 22.0, x0 + 68.0, hero_cy + 22.0],
+            14.0,
+            WHITE,
+            if gogo_hov { 0.11 } else { 0.05 },
+        )?;
         let gogo_phase = if preview {
             PomodoroPhase::Focus
         } else {
@@ -7196,8 +7118,8 @@ impl Painter<'_> {
         };
         let anim_t = (!preview && !pomo.paused && !frame.reduce_motion).then_some(frame.time);
         self.pomo_gogo(
-            ring_cx,
-            hero_cy + 1.0,
+            eye_box_cx,
+            hero_cy,
             gogo_phase,
             preview || pomo.paused,
             pomo_quote.is_some(),
@@ -7205,23 +7127,23 @@ impl Painter<'_> {
             anim_t,
         )?;
         hit.buttons.push((
-            ring_cx - 24.0,
-            hero_cy - 24.0,
-            48.0,
+            eye_box_cx - 26.0,
+            hero_cy - 22.0,
+            52.0,
             HitAction::PomodoroGogoPoke,
         ));
 
-        let rx0 = x0 + 90.0;
+        let rx0 = x0 + 82.0;
         let rx1 = x1 - 16.0;
         let clock_str = format!("{}:{:02}", secs / 60, secs % 60);
-        let big_t = self.text(&clock_str, 28.0, DWRITE_FONT_WEIGHT_LIGHT, 125.0, false)?;
-        self.draw_text(&big_t, rx0, body_top + 23.0, WHITE, 0.98)?;
+        let big_t = self.text(&clock_str, 32.0, DWRITE_FONT_WEIGHT_LIGHT, 130.0, false)?;
+        self.draw_text(&big_t, rx0, body_top + 22.0, WHITE, 0.98)?;
 
         let eta = frame.clock_now + chrono::Duration::seconds(secs as i64);
         let eta_clock = eta.format("%H:%M").to_string();
         let eta_str = crate::i18n::fill(model.language, "isl_pomo_ends", "{time}", &eta_clock);
-        let eta_t = self.text(&eta_str, 10.5, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
-        self.draw_text(&eta_t, rx1 - eta_t.w, body_top + 35.0, WHITE, 0.56)?;
+        let eta_t = self.text(&eta_str, 11.0, DWRITE_FONT_WEIGHT_NORMAL, 112.0, false)?;
+        self.draw_text(&eta_t, rx1 - eta_t.w, body_top + 36.0, WHITE, 0.56)?;
 
         let seg_y = body_top + 61.0;
         let seg_gap = 4.0;
@@ -7234,63 +7156,37 @@ impl Painter<'_> {
             self.fill_round([sx, seg_y, sx + seg_w, seg_y + 4.0], 2.0, col, a)?;
         }
 
-        let info_y = body_top + 70.0;
-        let done_str = crate::i18n::text(model.language, "isl_pomo_done_fmt")
-            .replace("{done}", &pomo.done_today.to_string())
-            .replace("{mins}", &pomo.focus_mins_today.to_string());
-        let done_t = self.text(&done_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 140.0, false)?;
-        self.draw_text(&done_t, rx0, info_y, WHITE, 0.52)?;
-
-        let (_, brk_s, long_s, focus_m) = pomo.preset.durations();
-        let next_m = if is_focus {
-            if pomo.session >= 4 {
-                long_s / 60
-            } else {
-                brk_s / 60
-            }
-        } else {
-            u64::from(focus_m)
-        };
-        let next_str = crate::i18n::fill(
-            model.language,
-            "isl_pomo_next_fmt",
-            "{mins}",
-            &next_m.to_string(),
-        );
-        let next_t = self.text(&next_str, 10.0, DWRITE_FONT_WEIGHT_NORMAL, 110.0, false)?;
-        self.draw_text(&next_t, rx1 - next_t.w, info_y, WHITE, 0.52)?;
-
         hit.pomo_adjust_rect = Some(D2D_RECT_F {
             left: rx0,
             top: body_top + 22.0,
             right: rx1,
-            bottom: body_top + 88.0,
+            bottom: body_top + 70.0,
         });
 
-        // Garis pemisah tipis & bar kontrol satu baris di bawah.
-        let line_y = body_top + 91.0;
+        // Garis pemisah tipis & bar kontrol satu baris (Konsep A).
+        let line_y = body_top + 75.0;
         self.fill_round(
             [x0 + 16.0, line_y, x1 - 16.0, line_y + 0.8],
             0.4,
             WHITE,
             0.10,
         )?;
-        let ctrl_cy = body_top + 109.0;
-        let btn_h = 22.0;
+        let ctrl_cy = body_top + 96.0;
+        let btn_h = 26.0;
         let btn_top = ctrl_cy - btn_h / 2.0;
         let mut bx = x0 + 16.0;
         if preview {
             let start_lbl = crate::i18n::text(model.language, "isl_pomo_start");
-            let st_t = self.text(start_lbl, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 88.0, false)?;
-            let sw = st_t.w + 18.0;
+            let st_t = self.text(start_lbl, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, 96.0, false)?;
+            let sw = st_t.w + 22.0;
             let sh = hover_btn == Some(HitAction::PomodoroStart);
             self.fill_round(
                 [bx, btn_top, bx + sw, btn_top + btn_h],
-                11.0,
+                13.0,
                 accent,
-                if sh { 0.86 } else { 0.96 },
+                if sh { 0.86 } else { 0.98 },
             )?;
-            self.draw_text(&st_t, bx + 9.0, ctrl_cy - st_t.h / 2.0, ISL, 0.96)?;
+            self.draw_text(&st_t, bx + 11.0, ctrl_cy - st_t.h / 2.0, WHITE, 0.98)?;
             hit.rects.push((
                 D2D_RECT_F {
                     left: bx,
@@ -7300,44 +7196,44 @@ impl Painter<'_> {
                 },
                 HitAction::PomodoroStart,
             ));
-            bx += sw + 8.0;
 
             let presets = [
-                (0_u8, "15/3", crate::overlay::PomodoroPreset::Short15_3),
-                (1_u8, "25/5", crate::overlay::PomodoroPreset::Classic25_5),
                 (2_u8, "50/10", crate::overlay::PomodoroPreset::Deep50_10),
+                (1_u8, "25/5", crate::overlay::PomodoroPreset::Classic25_5),
+                (0_u8, "15/3", crate::overlay::PomodoroPreset::Short15_3),
             ];
+            let mut prx = x1 - 16.0;
             for (idx, lbl, p_val) in presets {
-                let pt = self.text(lbl, 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 44.0, false)?;
-                let pw = pt.w + 12.0;
+                let pt = self.text(lbl, 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
+                let pw = pt.w + 16.0;
                 let act = HitAction::PomodoroSelectPreset(idx);
                 let active_p = pomo.preset == p_val;
                 let hov = hover_btn == Some(act);
                 let bg_a = if active_p {
-                    0.24
+                    0.96
                 } else if hov {
                     0.16
                 } else {
                     0.08
                 };
-                self.fill_round([bx, btn_top, bx + pw, btn_top + btn_h], 11.0, WHITE, bg_a)?;
+                self.fill_round([prx - pw, btn_top, prx, btn_top + btn_h], 13.0, WHITE, bg_a)?;
                 self.draw_text(
                     &pt,
-                    bx + 6.0,
+                    prx - pw + 8.0,
                     ctrl_cy - pt.h / 2.0,
-                    WHITE,
-                    if active_p { 0.98 } else { 0.66 },
+                    if active_p { ISL } else { WHITE },
+                    if active_p { 0.98 } else { 0.80 },
                 )?;
                 hit.rects.push((
                     D2D_RECT_F {
-                        left: bx,
+                        left: prx - pw,
                         top: btn_top,
-                        right: bx + pw,
+                        right: prx,
                         bottom: btn_top + btn_h,
                     },
                     act,
                 ));
-                bx += pw + 4.0;
+                prx -= pw + 4.0;
             }
         } else {
             let main_key = if pomo.paused {
@@ -7347,20 +7243,20 @@ impl Painter<'_> {
             };
             let mt = self.text(
                 crate::i18n::text(model.language, main_key),
-                10.5,
+                11.5,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                84.0,
+                92.0,
                 false,
             )?;
-            let mw = mt.w + 18.0;
+            let mw = mt.w + 22.0;
             let mh = hover_btn == Some(HitAction::PomodoroToggle);
             self.fill_round(
                 [bx, btn_top, bx + mw, btn_top + btn_h],
-                11.0,
+                13.0,
                 accent,
-                if mh { 0.86 } else { 0.96 },
+                if mh { 0.86 } else { 0.98 },
             )?;
-            self.draw_text(&mt, bx + 9.0, ctrl_cy - mt.h / 2.0, ISL, 0.96)?;
+            self.draw_text(&mt, bx + 11.0, ctrl_cy - mt.h / 2.0, WHITE, 0.98)?;
             hit.rects.push((
                 D2D_RECT_F {
                     left: bx,
@@ -7372,16 +7268,16 @@ impl Painter<'_> {
             ));
             bx += mw + 6.0;
 
-            let add_t = self.text("+5m", 10.0, DWRITE_FONT_WEIGHT_MEDIUM, 44.0, false)?;
-            let aw = add_t.w + 14.0;
+            let add_t = self.text("+5m", 11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 48.0, false)?;
+            let aw = add_t.w + 18.0;
             let ah = hover_btn == Some(HitAction::PomodoroAdd5m);
             self.fill_round(
                 [bx, btn_top, bx + aw, btn_top + btn_h],
-                11.0,
+                13.0,
                 WHITE,
-                if ah { 0.22 } else { 0.12 },
+                if ah { 0.22 } else { 0.10 },
             )?;
-            self.draw_text(&add_t, bx + 7.0, ctrl_cy - add_t.h / 2.0, WHITE, 0.90)?;
+            self.draw_text(&add_t, bx + 9.0, ctrl_cy - add_t.h / 2.0, WHITE, 0.92)?;
             hit.rects.push((
                 D2D_RECT_F {
                     left: bx,
@@ -7391,73 +7287,79 @@ impl Painter<'_> {
                 },
                 HitAction::PomodoroAdd5m,
             ));
+
+            let mut crx = x1 - 16.0;
+            let reset_t = self.text(
+                crate::i18n::text(model.language, "isl_pomo_reset"),
+                11.0,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                64.0,
+                false,
+            )?;
+            let rw = reset_t.w + 18.0;
+            let rh = hover_btn == Some(HitAction::PomodoroStop);
+            self.stroke_round(
+                [
+                    crx - rw + 0.5,
+                    btn_top + 0.5,
+                    crx - 0.5,
+                    btn_top + btn_h - 0.5,
+                ],
+                13.0,
+                WHITE,
+                if rh { 0.45 } else { 0.22 },
+                1.0,
+            )?;
+            self.draw_text(
+                &reset_t,
+                crx - rw + 9.0,
+                ctrl_cy - reset_t.h / 2.0,
+                WHITE,
+                if rh { 0.98 } else { 0.78 },
+            )?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: crx - rw,
+                    top: btn_top,
+                    right: crx,
+                    bottom: btn_top + btn_h,
+                },
+                HitAction::PomodoroStop,
+            ));
+            crx -= rw + 6.0;
+
+            let skip_t = self.text(
+                crate::i18n::text(model.language, "isl_pomo_skip"),
+                11.0,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                64.0,
+                false,
+            )?;
+            let skw = skip_t.w + 18.0;
+            let skh = hover_btn == Some(HitAction::PomodoroSkip);
+            self.fill_round(
+                [crx - skw, btn_top, crx, btn_top + btn_h],
+                13.0,
+                WHITE,
+                if skh { 0.22 } else { 0.10 },
+            )?;
+            self.draw_text(
+                &skip_t,
+                crx - skw + 9.0,
+                ctrl_cy - skip_t.h / 2.0,
+                WHITE,
+                0.88,
+            )?;
+            hit.rects.push((
+                D2D_RECT_F {
+                    left: crx - skw,
+                    top: btn_top,
+                    right: crx,
+                    bottom: btn_top + btn_h,
+                },
+                HitAction::PomodoroSkip,
+            ));
         }
-
-        let mut crx = x1 - 16.0;
-        let reset_t = self.text(
-            crate::i18n::text(model.language, "isl_pomo_reset"),
-            10.0,
-            DWRITE_FONT_WEIGHT_MEDIUM,
-            60.0,
-            false,
-        )?;
-        let rw = reset_t.w + 14.0;
-        let rh = hover_btn == Some(HitAction::PomodoroStop);
-        self.fill_round(
-            [crx - rw, btn_top, crx, btn_top + btn_h],
-            11.0,
-            WHITE,
-            if rh { 0.22 } else { 0.10 },
-        )?;
-        self.draw_text(
-            &reset_t,
-            crx - rw + 7.0,
-            ctrl_cy - reset_t.h / 2.0,
-            WHITE,
-            0.80,
-        )?;
-        hit.rects.push((
-            D2D_RECT_F {
-                left: crx - rw,
-                top: btn_top,
-                right: crx,
-                bottom: btn_top + btn_h,
-            },
-            HitAction::PomodoroStop,
-        ));
-        crx -= rw + 5.0;
-
-        let skip_t = self.text(
-            crate::i18n::text(model.language, "isl_pomo_skip"),
-            10.0,
-            DWRITE_FONT_WEIGHT_MEDIUM,
-            60.0,
-            false,
-        )?;
-        let skw = skip_t.w + 14.0;
-        let skh = hover_btn == Some(HitAction::PomodoroSkip);
-        self.fill_round(
-            [crx - skw, btn_top, crx, btn_top + btn_h],
-            11.0,
-            WHITE,
-            if skh { 0.22 } else { 0.10 },
-        )?;
-        self.draw_text(
-            &skip_t,
-            crx - skw + 7.0,
-            ctrl_cy - skip_t.h / 2.0,
-            WHITE,
-            0.84,
-        )?;
-        hit.rects.push((
-            D2D_RECT_F {
-                left: crx - skw,
-                top: btn_top,
-                right: crx,
-                bottom: btn_top + btn_h,
-            },
-            HitAction::PomodoroSkip,
-        ));
         Ok(())
     }
 
@@ -7573,7 +7475,7 @@ impl Painter<'_> {
             false,
         )?;
         let sub = self.text(
-            "Hitung mundur 05:00 Â· Stopwatch",
+            "Hitung mundur 05:00 · Stopwatch",
             11.5,
             DWRITE_FONT_WEIGHT_NORMAL,
             210.0,
@@ -7629,7 +7531,7 @@ impl Painter<'_> {
             false,
         )?;
         let sub_str = if model.shelf.is_empty() {
-            "Rak kosong Â· seret file ke pulau".to_string()
+            "Rak kosong · seret file ke pulau".to_string()
         } else {
             format!("{} file tersimpan di rak", model.shelf.len())
         };
@@ -7922,43 +7824,39 @@ impl Painter<'_> {
         let now = Instant::now();
         let pomo = &model.pomodoro;
         let is_focus = pomo.phase == PomodoroPhase::Focus;
-        let accent = if is_focus { APPLE_RED } else { APPLE_GREEN };
+        let accent = if is_focus {
+            0x6366_f1_u32
+        } else {
+            0x10b9_81_u32
+        };
         if !expanded {
             let x0 = (WIN_W - POMODORO_COMPACT_WIDTH) / 2.0;
             let x1 = x0 + POMODORO_COMPACT_WIDTH;
             let h = MINI_HEIGHT;
             let cy = h / 2.0;
             let anim_t = (!pomo.paused && !frame.reduce_motion).then_some(frame.time);
-            self.pomo_gogo(
-                x0 + 20.0,
-                cy + 1.0,
-                pomo.phase,
-                pomo.paused,
-                false,
-                true,
-                anim_t,
-            )?;
+            self.pomo_gogo(x0 + 24.0, cy, pomo.phase, pomo.paused, false, true, anim_t)?;
             let left = pomo.remaining_at(now);
             let secs = left.as_secs() + u64::from(left.subsec_millis() > 0);
             let frac = (secs as f32 / pomo.total.as_secs().max(60) as f32).clamp(0.05, 1.0);
-            self.ring_progress(x0 + 40.0, cy, 6.2, 1.9, frac, accent, 1.0, 0.20)?;
             let phase_lbl = match pomo.phase {
                 PomodoroPhase::Focus => crate::i18n::text(model.language, "island_focus"),
                 PomodoroPhase::Break => crate::i18n::text(model.language, "island_break"),
                 PomodoroPhase::LongBreak => crate::i18n::text(model.language, "island_long_break"),
             };
+            let ring_cx = x1 - 21.0;
+            self.ring_progress(ring_cx, cy, 7.6, 2.4, frac, accent, 1.0, 0.16)?;
             let clock = format!("{}:{:02}", secs / 60, secs % 60);
-            let num = self.text(&clock, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 68.0, false)?;
-            self.draw_text(&num, x1 - 14.0 - num.w, cy - num.h / 2.0, accent, 0.98)?;
-            let lbl = format!("{phase_lbl} {}/4", pomo.session);
+            let num = self.text(&clock, 13.0, DWRITE_FONT_WEIGHT_BOLD, 64.0, false)?;
+            self.draw_text(&num, ring_cx - 14.0 - num.w, cy - num.h / 2.0, accent, 0.98)?;
             let name = self.text(
-                &lbl,
+                phase_lbl,
                 12.0,
-                DWRITE_FONT_WEIGHT_MEDIUM,
-                (x1 - 14.0 - num.w - 8.0 - (x0 + 54.0)).max(24.0),
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                (ring_cx - 14.0 - num.w - 8.0 - (x0 + 44.0)).max(24.0),
                 false,
             )?;
-            return self.draw_text(&name, x0 + 54.0, cy - name.h / 2.0, WHITE, 0.88);
+            return self.draw_text(&name, x0 + 44.0, cy - name.h / 2.0, WHITE, 0.92);
         }
 
         let x0 = (WIN_W - POMODORO_EXPANDED_WIDTH) / 2.0;
@@ -8739,7 +8637,7 @@ impl Painter<'_> {
         )
     }
 
-    /// Pemutar mini ringkas: cover kecil, judul Â· artis (atau lirik transisi halus),
+    /// Pemutar mini ringkas: cover kecil, judul · artis (atau lirik transisi halus),
     /// equalizer live aksen album, jam & baterai opsional, serta bar volume inline saat scroll.
     #[allow(clippy::too_many_arguments)]
     fn mini(
@@ -9474,7 +9372,7 @@ impl Painter<'_> {
     }
 
     /// Pemutar diperluas bergaya Apple Music: header Smart Stack di atas, baris lagu,
-    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1â€“3.
+    /// seek bar putih, transport terpusat + AirPlay, atau halaman Stack 1–3.
     #[allow(clippy::too_many_arguments)]
     fn player(
         &self,
@@ -9542,7 +9440,7 @@ impl Painter<'_> {
                 WHITE,
                 0.12,
             )?;
-            let note = self.text("â™ª", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
+            let note = self.text("♪", 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 44.0, false)?;
             self.draw_text(
                 &note,
                 tile.left + (44.0 - note.w) / 2.0,
@@ -9880,7 +9778,7 @@ impl Painter<'_> {
                             )?;
                         } else if lyric_win.is_some() {
                             let idle =
-                                self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                                self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                             self.draw_text(
                                 &idle,
                                 x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -9942,8 +9840,7 @@ impl Painter<'_> {
                                 )?;
                             }
                         }
-                        let idle =
-                            self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10012,8 +9909,7 @@ impl Painter<'_> {
                             )?;
                         }
                     } else {
-                        let idle =
-                            self.text("â™ª â€¦", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
+                        let idle = self.text("♪ …", 11.5, DWRITE_FONT_WEIGHT_NORMAL, lw, false)?;
                         self.draw_text(
                             &idle,
                             x0 + (PLAYER_WIDTH - idle.w) / 2.0,
@@ -10037,7 +9933,7 @@ fn truncate_preview(s: &str, max_chars: usize) -> String {
     let mut chars = s.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
-        format!("{}â€¦", head.trim_end())
+        format!("{}…", head.trim_end())
     } else {
         head
     }

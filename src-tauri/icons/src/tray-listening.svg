@@ -1,11 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
   <rect x="12" y="12" width="176" height="176" rx="48" fill="#4F46E5"/>
   <g shape-rendering="crispEdges">
-    <rect x="54" y="54" width="38" height="28" fill="#FFFFFF"/>
-    <rect x="54" y="82" width="38" height="32" fill="#E0E7FF"/>
-    <rect x="54" y="114" width="38" height="32" fill="#C7D2FE"/>
-    <rect x="108" y="54" width="38" height="28" fill="#FFFFFF"/>
-    <rect x="108" y="82" width="38" height="32" fill="#E0E7FF"/>
-    <rect x="108" y="114" width="38" height="32" fill="#C7D2FE"/>
+    <rect x="63.66" y="75.50" width="21.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="56.66" y="82.50" width="35.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="56.66" y="89.50" width="35.2" height="14.2" fill="#E0E7FF"/>
+    <rect x="56.66" y="103.50" width="35.2" height="14.2" fill="#C7D2FE"/>
+    <rect x="63.66" y="117.50" width="21.2" height="7.2" fill="#C7D2FE"/>
+    <rect x="115.34" y="75.50" width="21.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="108.34" y="82.50" width="35.2" height="7.2" fill="#FFFFFF"/>
+    <rect x="108.34" y="89.50" width="35.2" height="14.2" fill="#E0E7FF"/>
+    <rect x="108.34" y="103.50" width="35.2" height="14.2" fill="#C7D2FE"/>
+    <rect x="115.34" y="117.50" width="21.2" height="7.2" fill="#C7D2FE"/>
   </g>
 </svg>
