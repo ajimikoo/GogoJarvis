@@ -3,6 +3,8 @@
 //! Tidak menjalankan thread atau polling di latar belakang: pembacaan hanya
 //! dipanggil saat halaman Hardware Monitor Smart Stack sedang terbuka di layar.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,13 +121,13 @@ mod imp {
         (mem.dwMemoryLoad.min(100) as u8, used as f32, total as f32)
     }
 
-    pub fn read_network() -> (u64, u64, bool) {
+    pub fn read_network() -> (u64, u64, bool, bool) {
         let mut table_ptr: *mut MIB_IF_TABLE2 = ptr::null_mut();
         // SAFETY: `table_ptr` diisi oleh IP Helper dan dibebaskan dengan `FreeMibTable`.
         if unsafe { GetIfTable2(&mut table_ptr) } != NO_ERROR || table_ptr.is_null() {
-            return (0, 0, false);
+            return (0, 0, false, false);
         }
-        let (mut rx, mut tx, mut has_eth) = (0_u64, 0_u64, false);
+        let (mut rx, mut tx, mut has_eth, mut has_wifi) = (0_u64, 0_u64, false, false);
         // SAFETY: `table_ptr` valid dan `Table` berjumlah `NumEntries`.
         unsafe {
             let count = (*table_ptr).NumEntries as usize;
@@ -141,23 +143,26 @@ mod imp {
                 }
                 if row.Type == 6 {
                     has_eth = true;
+                } else if row.Type == 71 {
+                    has_wifi = true;
                 }
                 rx = rx.saturating_add(row.InOctets);
                 tx = tx.saturating_add(row.OutOctets);
             }
             FreeMibTable(table_ptr.cast());
         }
-        (rx, tx, has_eth)
+        (rx, tx, has_eth, has_wifi)
     }
 
-    pub fn read_wifi_ssid() -> Option<String> {
+    pub fn read_wifi_status() -> (bool, Option<String>) {
         let mut ver = 0_u32;
         let mut handle: HANDLE = unsafe { zeroed() };
         // SAFETY: membuka client WLAN singkat dan langsung ditutup sebelum return.
         if unsafe { WlanOpenHandle(2, ptr::null(), &mut ver, &mut handle) } != 0 {
-            return None;
+            return (false, None);
         }
         let mut list_ptr: *mut WLAN_INTERFACE_INFO_LIST = ptr::null_mut();
+        let mut wifi_connected = false;
         let mut found = None;
         // SAFETY: pointer list WLAN dibaca sesuai `dwNumberOfItems` lalu `WlanFreeMemory`.
         unsafe {
@@ -168,6 +173,7 @@ mod imp {
                     if info.isState != wlan_interface_state_connected {
                         continue;
                     }
+                    wifi_connected = true;
                     let mut size = 0_u32;
                     let mut pdata: *mut std::ffi::c_void = ptr::null_mut();
                     let rc = WlanQueryInterface(
@@ -197,7 +203,7 @@ mod imp {
             }
             WlanCloseHandle(handle, ptr::null());
         }
-        found
+        (wifi_connected, found)
     }
 
     pub struct GpuQuery {
@@ -346,7 +352,7 @@ impl HwSampler {
         }
         let gpu_pct = self.gpu.as_mut().and_then(imp::GpuQuery::sample);
 
-        let (rx, tx, has_eth) = imp::read_network();
+        let (rx, tx, has_eth, has_wifi) = imp::read_network();
         let (net_down_bps, net_up_bps) = match self.last_net {
             Some((prev_t, prev_rx, prev_tx)) => {
                 let dt = now.saturating_duration_since(prev_t).as_secs_f64();
@@ -364,13 +370,18 @@ impl HwSampler {
                 (0, 0)
             }
         };
-        let net_label = imp::read_wifi_ssid().unwrap_or_else(|| {
-            if has_eth || rx > 0 || tx > 0 {
-                "Ethernet".into()
-            } else {
-                "Offline".into()
-            }
-        });
+        let (wifi_connected, wifi_ssid) = imp::read_wifi_status();
+        let net_label = if let Some(ssid) = wifi_ssid {
+            ssid
+        } else if wifi_connected || has_wifi {
+            "Wi-Fi".into()
+        } else if has_eth {
+            "Ethernet".into()
+        } else if rx > 0 || tx > 0 {
+            "Online".into()
+        } else {
+            "Offline".into()
+        };
         HwSnapshot {
             cpu_pct,
             ram_pct,
@@ -386,6 +397,70 @@ impl HwSampler {
     #[cfg(not(windows))]
     pub fn sample(&mut self) -> HwSnapshot {
         HwSnapshot::default()
+    }
+}
+
+/// Wrapper non-blocking agar pembacaan PDH GPU dan WLAN tidak pernah menahan thread UI.
+pub struct AsyncHwSampler {
+    inner: Arc<Mutex<HwSampler>>,
+    latest: Arc<Mutex<Option<HwSnapshot>>>,
+    in_flight: Arc<AtomicBool>,
+}
+
+impl Default for AsyncHwSampler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AsyncHwSampler {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(HwSampler::new())),
+            latest: Arc::new(Mutex::new(None)),
+            in_flight: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn request_sample(&self) {
+        if self
+            .in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let latest = Arc::clone(&self.latest);
+        let in_flight = Arc::clone(&self.in_flight);
+        let spawned = std::thread::Builder::new()
+            .name("hw-monitor".into())
+            .spawn(move || {
+                if let Ok(mut sampler) = inner.lock() {
+                    let snap = sampler.sample();
+                    if let Ok(mut slot) = latest.lock() {
+                        *slot = Some(snap);
+                    }
+                }
+                in_flight.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            self.in_flight.store(false, Ordering::Release);
+        }
+    }
+
+    pub fn take_latest(&self) -> Option<HwSnapshot> {
+        self.latest.try_lock().ok().and_then(|mut s| s.take())
+    }
+
+    pub fn reset_baselines(&self) {
+        if let Ok(mut s) = self.inner.try_lock() {
+            s.last_cpu = None;
+            s.last_net = None;
+        }
+        if let Ok(mut slot) = self.latest.try_lock() {
+            *slot = None;
+        }
     }
 }
 

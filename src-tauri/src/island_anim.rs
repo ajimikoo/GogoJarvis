@@ -213,8 +213,8 @@ pub const CALENDAR_WIDTH: f32 = 292.0;
 pub const MEETING_WIDTH: f32 = 308.0;
 pub const TIMER_COMPACT_WIDTH: f32 = 244.0;
 pub const TIMER_EXPANDED_WIDTH: f32 = 376.0;
-pub const POMODORO_COMPACT_WIDTH: f32 = 268.0;
-pub const POMODORO_EXPANDED_WIDTH: f32 = 376.0;
+pub const POMODORO_COMPACT_WIDTH: f32 = 256.0;
+pub const POMODORO_EXPANDED_WIDTH: f32 = 364.0;
 pub const SPLIT_GAP: f32 = 6.0;
 pub const SPLIT_NOTCH_SIZE: f32 = 30.0;
 pub const SPLIT_CAPSULE_SIZE: f32 = 36.0;
@@ -988,10 +988,10 @@ fn pick_mode_hints(m: &Model, hints: UiHints, greet: bool) -> Mode {
         Mode::Player
     } else if m.meeting_enabled && m.meeting.is_some() {
         Mode::Meeting
-    } else if m.media.is_some() {
-        Mode::Mini
     } else if m.pomodoro_enabled && m.pomodoro.active {
         Mode::Pomodoro
+    } else if m.media.is_some() {
+        Mode::Mini
     } else if m.timer.is_some() {
         Mode::Timer
     } else if m.timer_enabled && m.stopwatch.active {
@@ -1659,6 +1659,10 @@ mod tests {
         );
 
         m.pomodoro.active = true;
+        assert_eq!(
+            mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
+            Mode::Pomodoro
+        );
         assert_eq!(
             split_secondary(&m, Mode::Mini, Normal),
             Some(SplitSecondary::Pomodoro)
