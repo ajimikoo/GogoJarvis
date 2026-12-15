@@ -7844,28 +7844,19 @@ impl Painter<'_> {
                 PomodoroPhase::Break => crate::i18n::text(model.language, "island_break"),
                 PomodoroPhase::LongBreak => crate::i18n::text(model.language, "island_long_break"),
             };
+            let ring_cx = x1 - 21.0;
+            self.ring_progress(ring_cx, cy, 7.6, 2.4, frac, accent, 1.0, 0.16)?;
             let clock = format!("{}:{:02}", secs / 60, secs % 60);
-            let num = self.text(&clock, 13.5, DWRITE_FONT_WEIGHT_BOLD, 68.0, false)?;
-            self.draw_text(&num, x1 - 12.0 - num.w, cy - num.h / 2.0, accent, 0.98)?;
-            let lbl = format!("{phase_lbl} {}/4", pomo.session);
+            let num = self.text(&clock, 13.0, DWRITE_FONT_WEIGHT_BOLD, 64.0, false)?;
+            self.draw_text(&num, ring_cx - 14.0 - num.w, cy - num.h / 2.0, accent, 0.98)?;
             let name = self.text(
-                &lbl,
+                phase_lbl,
                 12.0,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                (x1 - 12.0 - num.w - 8.0 - (x0 + 44.0)).max(24.0),
+                (ring_cx - 14.0 - num.w - 8.0 - (x0 + 44.0)).max(24.0),
                 false,
             )?;
-            self.draw_text(&name, x0 + 44.0, cy - name.h / 2.0, WHITE, 0.90)?;
-            let bar_l = x0 + 12.0;
-            let bar_r = x1 - 12.0;
-            self.fill_round([bar_l, h - 2.5, bar_r, h], 1.2, WHITE, 0.12)?;
-            self.fill_round(
-                [bar_l, h - 2.5, bar_l + (bar_r - bar_l) * frac, h],
-                1.2,
-                accent,
-                0.98,
-            )?;
-            return Ok(());
+            return self.draw_text(&name, x0 + 44.0, cy - name.h / 2.0, WHITE, 0.92);
         }
 
         let x0 = (WIN_W - POMODORO_EXPANDED_WIDTH) / 2.0;

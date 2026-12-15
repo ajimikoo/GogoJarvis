@@ -213,7 +213,7 @@ pub const CALENDAR_WIDTH: f32 = 292.0;
 pub const MEETING_WIDTH: f32 = 308.0;
 pub const TIMER_COMPACT_WIDTH: f32 = 244.0;
 pub const TIMER_EXPANDED_WIDTH: f32 = 376.0;
-pub const POMODORO_COMPACT_WIDTH: f32 = 256.0;
+pub const POMODORO_COMPACT_WIDTH: f32 = 242.0;
 pub const POMODORO_EXPANDED_WIDTH: f32 = 364.0;
 pub const SPLIT_GAP: f32 = 6.0;
 pub const SPLIT_NOTCH_SIZE: f32 = 30.0;
@@ -738,8 +738,6 @@ pub fn split_secondary(m: &Model, mode: Mode, window: WindowMode) -> Option<Spli
         Mode::Pomodoro => {
             if meeting_active {
                 Some(SplitSecondary::Meeting)
-            } else if timer_active {
-                Some(SplitSecondary::Timer)
             } else if privacy {
                 Some(SplitSecondary::Privacy)
             } else {
@@ -1672,11 +1670,8 @@ mod tests {
             mode_with_hints(&m, UiHints::default(), WindowMode::Normal),
             Mode::Pomodoro
         );
-        // Dual-slot ala Apple: Pomodoro utama + Timer/Stopwatch aktif muncul sebagai Split Bubble.
-        assert_eq!(
-            split_secondary(&m, Mode::Pomodoro, Normal),
-            Some(SplitSecondary::Timer)
-        );
+        // Pomodoro di Main Island tanpa Split Bubble tambahan untuk Timer/Musik.
+        assert_eq!(split_secondary(&m, Mode::Pomodoro, Normal), None);
         assert_eq!(
             split_secondary(&m, Mode::Stopwatch, Normal),
             Some(SplitSecondary::Pomodoro)
