@@ -31,7 +31,9 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -624,9 +626,27 @@ impl View {
         self.draw_mascot(dc, pose, x0 + 24.0, y0 + 24.0, 24.0, a)?;
         let id = self.model.language == "id";
         let status = match ass.state {
-            AssistantState::Listening => if id { "Mendengarkan" } else { "Listening" },
-            AssistantState::Thinking => if id { "Berpikir..." } else { "Thinking..." },
-            AssistantState::Speaking => if id { "Berbicara" } else { "Speaking" },
+            AssistantState::Listening => {
+                if id {
+                    "Mendengarkan"
+                } else {
+                    "Listening"
+                }
+            }
+            AssistantState::Thinking => {
+                if id {
+                    "Berpikir..."
+                } else {
+                    "Thinking..."
+                }
+            }
+            AssistantState::Speaking => {
+                if id {
+                    "Berbicara"
+                } else {
+                    "Speaking"
+                }
+            }
             AssistantState::Idle => "Jarvis",
         };
         let accent = match ass.state {

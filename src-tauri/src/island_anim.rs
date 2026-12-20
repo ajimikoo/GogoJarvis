@@ -42,11 +42,7 @@ pub fn pick_mode(m: &Model) -> Mode {
         let show_card = matches!(a.state, AssistantState::Thinking | AssistantState::Speaking)
             || !a.reply.trim().is_empty()
             || a.action.is_some();
-        return if show_card {
-            Mode::Card
-        } else {
-            Mode::Compact
-        };
+        return if show_card { Mode::Card } else { Mode::Compact };
     }
     if m.voice_invite.is_some() {
         return Mode::VoiceInvite;
