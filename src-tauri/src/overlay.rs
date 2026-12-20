@@ -338,7 +338,7 @@ mod tests {
         m.assistant.action = Some("Kalkulator · 4".into());
         assert_eq!(m.accessible_summary(), "Jarvis, Kalkulator · 4");
         m.alarm_ringing = Some(AlarmRinging {
-            id: 1,
+            id: crate::alarm::RingSessionId(1),
             title: "Bangun".into(),
             body: String::new(),
             en: false,

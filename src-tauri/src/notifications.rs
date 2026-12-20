@@ -5,9 +5,9 @@
 //!   (WhatsApp/Discord/dll.) bila `read_incoming_messages` aktif.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use crate::settings::SettingsStore;
@@ -1217,7 +1217,7 @@ pub fn should_play_jarvis_sound(
 mod imp {
     use super::{
         accent_for_app, enqueue_chat_speech, format_chat_announcement, friendly_app_name,
-        is_chat_notification, parse_toast_xml_for_app, should_play_jarvis_sound,
+        is_chat_notification, parse_toast_xml_for_app, push_recent, RecentNotification,
     };
     use crate::settings::SettingsStore;
     use rusqlite::{
@@ -1227,7 +1227,7 @@ mod imp {
     use serde::{Deserialize, Serialize};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use tauri::{AppHandle, Manager};
