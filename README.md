@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="GogoJarvis, asisten suara Windows di system tray" width="100%">
-
 <p>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases/latest"><img alt="Rilis terbaru" src="https://img.shields.io/github/v/release/ajimikoo/GogoJarvis?style=flat-square&color=2563eb&labelColor=111317&label=rilis"></a>
   <a href="https://github.com/ajimikoo/GogoJarvis/releases"><img alt="Unduhan" src="https://img.shields.io/github/downloads/ajimikoo/GogoJarvis/total?style=flat-square&color=2563eb&labelColor=111317&label=unduhan"></a>
