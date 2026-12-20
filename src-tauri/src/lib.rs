@@ -22,29 +22,19 @@ mod guesses;
 mod hands;
 mod history;
 mod hotkey;
-mod hud;
-mod hw_monitor;
 mod i18n;
-mod island;
 mod island_anim;
 #[cfg(windows)]
-mod island_cursor;
-mod island_notify_icon;
-#[cfg(windows)]
 mod island_view;
-mod lyrics;
 mod mascot;
-mod meeting;
 mod memory;
 mod mic_mute;
 mod misses;
 mod net;
 mod notifications;
 mod overlay;
-mod privacy;
 mod settings;
 mod setup;
-mod shelf;
 mod tray;
 mod updater;
 mod voice;
@@ -74,7 +64,6 @@ pub fn run() {
     crashlog::init(log_dir());
     memory::init(data_dir());
     alarm::init(data_dir());
-    lyrics::init(data_dir());
     tauri::Builder::default()
         // Harus didaftarkan pertama: jika Jarvis sudah berjalan, biarkan tetap aktif di tray.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
@@ -98,7 +87,6 @@ pub fn run() {
             let store = settings::SettingsStore::load(&handle);
             let current = store.get();
             app.manage(store);
-            meeting::recover_mic();
 
             let muted = mic_mute::load(&data_dir().join(mic_mute::FILE_NAME)).unwrap_or_else(|e| {
                 log::warn!("Status bisu mikrofon tidak bisa dibaca: {e}");
@@ -106,20 +94,8 @@ pub fn run() {
             });
             handle.state::<assistant::Assistant>().set_muted(muted);
             tray::setup(&handle)?;
-            overlay::setup(
-                &handle,
-                current.island_visibility,
-                current.island_clock,
-                current.island_battery,
-                current.island_style,
-            );
+            overlay::setup(&handle);
             overlay::apply_settings(&current, muted);
-            if current.island_enabled && current.island_greeting {
-                overlay::greet(&mascot::greeting(
-                    chrono::Timelike::hour(&chrono::Local::now()),
-                    &current.nickname,
-                ));
-            }
             commands::apply_autostart(&handle, current.launch_at_startup);
             if let Err(e) = hotkey::register(&handle, &current.hotkey) {
                 log::warn!("{e}");
@@ -155,13 +131,7 @@ pub fn run() {
             updater::start(&handle);
             briefing::start(&handle);
             alarm::start(&handle);
-            island::start(&handle);
             notifications::start(&handle);
-            privacy::start(&handle);
-            hud::start(
-                current.island_enabled && current.island_volume_hud,
-                current.island_enabled && current.island_hardware_hud,
-            );
 
             // Selalu mulai diam di system tray; pengaturan dibuka manual lewat ikon tray.
             Ok(())
@@ -172,7 +142,6 @@ pub fn run() {
             commands::talk_now,
             commands::get_mic_muted,
             commands::set_mic_muted,
-            meeting::set_system_mic_muted,
             commands::changelog,
             commands::list_microphones,
             commands::model_status,
@@ -220,7 +189,6 @@ pub fn run() {
             commands::alarms_list,
             commands::alarm_add,
             commands::alarm_cancel,
-            island::media_control,
         ])
         .build(tauri::generate_context!())
         .expect("gagal menyiapkan GogoJarvis")
@@ -233,7 +201,6 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 notifications::shutdown();
-                meeting::shutdown();
             }
             _ => {}
         });

@@ -179,7 +179,7 @@ pub fn start(app: &AppHandle) {
 
 fn maybe_show_voice_invite(app: &AppHandle) {
     let s = app.state::<SettingsStore>().get();
-    if !s.jarvis_enabled || !s.island_enabled {
+    if !s.jarvis_enabled {
         return;
     }
     let Some(dir) = app.path().app_local_data_dir().ok() else {

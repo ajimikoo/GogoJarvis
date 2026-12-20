@@ -18,47 +18,6 @@ pub enum OverlayPosition {
     Bottom,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum IslandStyle {
-    /// Menempel pada tepi atas layar dengan telinga cekung.
-    #[default]
-    Notch,
-    /// Pil mengambang dengan keempat sudut membulat di tepi atas layar.
-    Capsule,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum IslandPhysics {
-    /// Pegas bergaya Apple dengan sedikit pantulan alami.
-    #[default]
-    Spring,
-    /// Transisi eksponensial halus tanpa pantulan.
-    Smooth,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum IslandMonitor {
-    #[default]
-    Primary,
-    Secondary,
-    FollowCursor,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum IslandVisibility {
-    /// Selalu tampil di atas aplikasi normal/maximize (senyap saat siaga di layar penuh).
-    #[default]
-    Always,
-    /// Ringkas menjadi garis tipis saat jendela di-maximize atau layar penuh.
-    CollapseOnMaximize,
-    /// Sembunyi saat ada aplikasi terbuka; muncul di desktop, saat dipanggil, atau saat ada notif/HUD.
-    HideOnApp,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Acceleration {
@@ -254,8 +213,6 @@ pub struct Settings {
     /// Sudah melewati jendela sambutan pertama kali (config lama dianggap sudah).
     #[serde(default = "default_true")]
     pub onboarding_done: bool,
-    /// Aktifkan overlay Dynamic Island native di tepi atas layar.
-    pub island_enabled: bool,
     /// Jalankan Jarvis saat Windows menyala (langsung ke tray).
     pub launch_at_startup: bool,
     /// Pintasan global untuk bicara, format plugin global-shortcut, mis. "Ctrl+Space".
@@ -263,75 +220,16 @@ pub struct Settings {
     /// Tidak dipakai lagi sejak overlay jadi pulau native di tepi atas layar; disimpan
     /// supaya config lama tetap terbaca.
     pub overlay_position: OverlayPosition,
-    /// Pulau: bentuk fisik Dynamic Island ("notch" atau "capsule").
-    pub island_style: IslandStyle,
-    /// Pulau: jenis animasi ukuran ("spring" bergaya Apple atau "smooth").
-    pub island_physics: IslandPhysics,
-    /// Pulau: monitor target ("primary", "secondary", atau "follow_cursor").
-    pub island_monitor: IslandMonitor,
-    /// Pulau: tampilkan lagu yang sedang diputar (Spotify, YouTube, dll.) saat Jarvis diam.
-    pub island_media: bool,
-    /// Pulau: tampilkan lirik sinkron (opt-in via LRCLIB + cache lokal) saat memutar lagu.
-    pub island_lyrics: bool,
-    /// Pulau: tampilkan HUD volume singkat saat volume atau mute Windows berubah.
-    pub island_volume_hud: bool,
-    /// Pulau: tampilkan HUD perangkat keras (brightness, charger, baterai lemah, Bluetooth, Caps Lock).
-    pub island_hardware_hud: bool,
-    /// Pulau: tampilkan jam (HH:MM) di Dynamic Island saat siaga dan pemutar mini.
-    pub island_clock: bool,
-    /// Pulau: tampilkan ikon baterai melingkar (dengan petir saat cas) di Dynamic Island.
-    pub island_battery: bool,
-    /// Pulau: tampilkan indikator kamera/mikrofon langsung ketika aplikasi memakainya.
-    pub island_privacy: bool,
-    /// Pulau: sembunyikan Dynamic Island dari tangkapan layar dan perekam layar Windows.
-    #[serde(default)]
-    pub hide_from_capture: bool,
-    pub meeting_mode_enabled: bool,
-    /// Smart Call: tahan notifikasi & jeda musik otomatis saat panggilan berlangsung.
-    #[serde(default = "default_true")]
-    pub meeting_auto_dnd_pause: bool,
-    /// Pulau: tampilkan halaman Pomodoro di Smart Stack dan izinkan sesinya.
-    #[serde(default = "default_true")]
-    pub pomodoro_enabled: bool,
-    /// Pulau: tampilkan halaman Timer dan Stopwatch di Smart Stack.
-    #[serde(default = "default_true")]
-    pub island_timer: bool,
-    /// Pulau: tampilkan sapaan Gogo saat aplikasi pertama dibuka.
-    #[serde(default = "default_true")]
-    pub island_greeting: bool,
-    /// Pulau: aktifkan Drop Shelf seret-lepas file bergaya AirDrop.
-    pub island_shelf: bool,
-    /// Pulau: tampilkan halaman Hardware Monitor di Smart Stack.
-    #[serde(default = "default_true")]
-    pub island_hw_monitor: bool,
-    /// Pulau: tampilkan pengingat jadwal rapat iCal yang akan datang di pulau.
-    pub island_calendar: bool,
-    /// Pomodoro: preset siklus fokus/istirahat ("15/3", "25/5", "50/10").
-    pub pomodoro_preset: String,
-    /// Pomodoro: tahan banner notifikasi di pulau selama sesi Fokus berlangsung.
-    pub pomodoro_dnd: bool,
-    /// Pomodoro: langsung lanjutkan fase istirahat/fokus berikutnya setelah chime.
-    pub pomodoro_auto_next: bool,
-    /// Pomodoro: putar chime lembut saat mulai dan pergantian fase Pomodoro.
-    pub pomodoro_sound: bool,
-    /// Pulau: tampilkan notifikasi Windows yang masuk di Dynamic Island.
-    pub island_notifications: bool,
-    /// Kehalusan animasi seluruh UI Dynamic Island (transisi, hover, kartu, maskot): 60 atau 30 fps.
-    /// Saat siaga penuh tetap diam (0 fps) apa pun pilihannya.
+    /// Kehalusan animasi overlay asisten Jarvis (60 atau 30 fps).
     #[serde(alias = "island_fps")]
     pub mascot_fps: u8,
-    /// Kurangi gerakan animasi aplikasi (Dynamic Island dan antarmuka WebView).
-    /// Default mati agar animasi tetap aktif walau efek animasi Windows dimatikan.
+    /// Kurangi gerakan animasi aplikasi (overlay Jarvis dan antarmuka WebView).
     #[serde(default)]
     pub reduce_motion: bool,
     /// Maskot ekspresif: kedip acak, melirik kursor, goyang saat diklik, ikut jam, ngantuk.
     pub mascot_expressive: bool,
     /// Nama panggilan untuk sapaan maskot ("Siang, Kak!"); kosong = tanpa nama.
     pub nickname: String,
-    /// Pulau: sembunyikan banner notifikasi bawaan Windows selama Jarvis berjalan.
-    pub island_hide_windows_banner: bool,
-    /// Pulau: kabari saat versi baru tersedia, sedang dipasang, dan selesai.
-    pub island_update_notif: bool,
     /// Bacakan pesan chat yang masuk (WhatsApp, Discord, dll.) beserta nama pengirimnya.
     pub read_incoming_messages: bool,
     /// Nada dering alarm aktif: bawaan ("classic", "radar", "gentle", "digital", "morning")
@@ -353,11 +251,6 @@ pub struct Settings {
     /// Otomatis ikutkan nama kontak ke kamus pengenalan suara.
     #[serde(default)]
     pub stt_glossary_contacts: bool,
-    /// Sisakan garis yang bisa disorot saat jendela di-maximize atau masuk layar penuh.
-    /// Dipertahankan untuk kompatibilitas konfigurasi lama; sumber utama kini `island_visibility`.
-    pub island_fullscreen_line: bool,
-    /// Perilaku visibilitas Dynamic Island saat membuka aplikasi.
-    pub island_visibility: IslandVisibility,
     /// Kepekatan kaca 20..=90 (persen). Tidak dipakai lagi (gaya kaca sudah diganti pulau).
     pub glass_opacity: u8,
     /// Detik sebelum overlay hilang setelah Jarvis selesai bicara.
@@ -438,40 +331,13 @@ impl Default for Settings {
             schema_version: CONFIG_SCHEMA_VERSION,
             jarvis_enabled: false,
             onboarding_done: false,
-            island_enabled: true,
             launch_at_startup: true,
             hotkey: "Ctrl+Space".into(),
             overlay_position: OverlayPosition::Island,
-            island_style: IslandStyle::Capsule,
-            island_physics: IslandPhysics::Spring,
-            island_monitor: IslandMonitor::Primary,
-            island_media: true,
-            island_lyrics: false,
-            island_volume_hud: true,
-            island_hardware_hud: true,
-            island_clock: true,
-            island_battery: false,
-            island_privacy: true,
-            hide_from_capture: false,
-            meeting_mode_enabled: true,
-            meeting_auto_dnd_pause: true,
-            pomodoro_enabled: true,
-            island_timer: true,
-            island_greeting: true,
-            island_shelf: true,
-            island_hw_monitor: true,
-            island_calendar: true,
-            pomodoro_preset: "25/5".into(),
-            pomodoro_dnd: true,
-            pomodoro_auto_next: true,
-            pomodoro_sound: true,
-            island_notifications: true,
             mascot_fps: 60,
             reduce_motion: false,
             mascot_expressive: true,
             nickname: String::new(),
-            island_hide_windows_banner: true,
-            island_update_notif: true,
             read_incoming_messages: false,
             alarm_ringtone: "classic".into(),
             alarm_custom_tones: Vec::new(),
@@ -481,8 +347,6 @@ impl Default for Settings {
             dictation_cleanup: false,
             stt_glossary: String::new(),
             stt_glossary_contacts: false,
-            island_fullscreen_line: true,
-            island_visibility: IslandVisibility::CollapseOnMaximize,
             glass_opacity: 40,
             hide_after_secs: 4,
             prefix: "Hey Jarvis".into(),
@@ -525,8 +389,6 @@ impl Settings {
         &self,
         patch: serde_json::Map<String, serde_json::Value>,
     ) -> Result<Self, String> {
-        let has_vis = patch.contains_key("island_visibility");
-        let has_line = patch.contains_key("island_fullscreen_line");
         // Bahasa utama lewat patch: suara dan STT ikut, kecuali patch menyebutnya sendiri.
         let primary = patch
             .get("ui_language")
@@ -544,24 +406,13 @@ impl Settings {
         if let Some(lang) = primary {
             next.set_primary_language(&lang);
         }
-        if has_vis && !has_line {
-            next.island_fullscreen_line =
-                next.island_visibility == IslandVisibility::CollapseOnMaximize;
-        } else if has_line && !has_vis {
-            next.island_visibility = if next.island_fullscreen_line {
-                IslandVisibility::CollapseOnMaximize
-            } else {
-                IslandVisibility::Always
-            };
-        }
         Ok(next)
     }
 
-    /// Baca konfigurasi TOML sekaligus migrasi opsi lama `island_fullscreen_line`.
+    /// Baca konfigurasi TOML sekaligus migrasi konfigurasi lama.
     pub fn from_toml(raw: &str) -> Option<Self> {
         let table = toml::from_str::<toml::Table>(raw).ok();
         let has = |key: &str| table.as_ref().is_some_and(|t| t.contains_key(key));
-        let has_vis = has("island_visibility");
         let mut parsed = toml::from_str::<Self>(raw).ok()?;
         // Migrasi lama hanya untuk config yang belum bertanda versi; config v1+ sudah lengkap.
         let legacy = !has("schema_version") || parsed.schema_version < 1;
@@ -580,16 +431,6 @@ impl Settings {
         if legacy && !has("ui_language") {
             parsed.ui_language = (if parsed.language == "id" { "id" } else { "en" }).into();
         }
-        if legacy && !has_vis {
-            parsed.island_visibility = if parsed.island_fullscreen_line {
-                IslandVisibility::CollapseOnMaximize
-            } else {
-                IslandVisibility::Always
-            };
-        } else {
-            parsed.island_fullscreen_line =
-                parsed.island_visibility == IslandVisibility::CollapseOnMaximize;
-        }
         Some(parsed.sanitized())
     }
 
@@ -603,9 +444,6 @@ impl Settings {
             _ => self.mascot_fps = 60,
         }
         self.nickname = self.nickname.trim().chars().take(24).collect();
-        if !matches!(self.pomodoro_preset.as_str(), "15/3" | "25/5" | "50/10") {
-            self.pomodoro_preset = "25/5".into();
-        }
         self.sensitivity = self.sensitivity.clamp(1, 10);
         if !matches!(self.language.as_str(), "id" | "en" | "auto") {
             self.language = Settings::default().language;
@@ -893,14 +731,6 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_line_defaults_on_and_preserves_explicit_choice() {
-        let old: Settings = toml::from_str("island_media = false").unwrap();
-        assert!(old.island_fullscreen_line);
-        let disabled: Settings = toml::from_str("island_fullscreen_line = false").unwrap();
-        assert!(!disabled.island_fullscreen_line);
-    }
-
-    #[test]
     fn normalizes_whatsapp_phone_and_defaults_new_options() {
         assert_eq!(normalize_whatsapp_phone("0812-3456-7890"), "6281234567890");
         assert_eq!(
@@ -910,26 +740,9 @@ mod tests {
         assert_eq!(normalize_whatsapp_phone("abc"), "");
         let def = Settings::default();
         assert!(!def.jarvis_enabled);
-        assert!(def.island_enabled);
-        assert!(def.island_clock);
-        assert!(!def.island_battery);
-        assert!(def.island_privacy);
-        assert!(!def.hide_from_capture);
         assert!(!def.reduce_motion);
-        assert!(def.island_hardware_hud);
-        assert!(def.island_shelf);
-        assert!(def.island_hw_monitor);
-        assert!(def.island_calendar);
-        assert_eq!(def.pomodoro_preset, "25/5");
-        assert!(def.pomodoro_dnd);
-        assert!(def.pomodoro_auto_next);
-        assert!(def.pomodoro_sound);
-        assert_eq!(def.island_physics, IslandPhysics::Spring);
-        assert_eq!(def.island_monitor, IslandMonitor::Primary);
         assert!(!def.read_incoming_messages);
-        assert!(def.island_update_notif);
         assert_eq!(def.alarm_ringtone, "classic");
-        assert_eq!(def.island_style, IslandStyle::Capsule);
         assert!(def.dictation_enabled);
         assert_eq!(def.dictation_hotkey, "RightCtrl");
         assert!(!def.dictation_cleanup);
@@ -976,45 +789,15 @@ mod tests {
     }
 
     #[test]
-    fn island_style_and_dictation_hotkey_sanitize_properly() {
-        let parsed: Settings =
-            toml::from_str("island_style = \"capsule\"\ndictation_hotkey = \"ctrl + win\"")
-                .unwrap();
+    fn dictation_hotkey_sanitizes_properly() {
+        let parsed: Settings = toml::from_str("dictation_hotkey = \"ctrl + win\"").unwrap();
         let clean = parsed.sanitized();
-        assert_eq!(clean.island_style, IslandStyle::Capsule);
         assert_eq!(clean.dictation_hotkey, "Ctrl+Win");
 
         let fallback = toml::from_str::<Settings>("dictation_hotkey = \"invalid-xyz\"")
             .unwrap()
             .sanitized();
         assert_eq!(fallback.dictation_hotkey, "RightCtrl");
-    }
-
-    #[test]
-    fn island_visibility_migrates_legacy_fullscreen_line_and_syncs_patch() {
-        let legacy_off = Settings::from_toml("island_fullscreen_line = false").unwrap();
-        assert_eq!(legacy_off.island_visibility, IslandVisibility::Always);
-        assert!(!legacy_off.island_fullscreen_line);
-
-        let legacy_on = Settings::from_toml("island_media = true").unwrap();
-        assert_eq!(
-            legacy_on.island_visibility,
-            IslandVisibility::CollapseOnMaximize
-        );
-        assert!(legacy_on.island_fullscreen_line);
-
-        let hide = Settings::from_toml("island_visibility = \"hide_on_app\"").unwrap();
-        assert_eq!(hide.island_visibility, IslandVisibility::HideOnApp);
-        assert!(!hide.island_fullscreen_line);
-
-        let patched = Settings::default()
-            .with_patch(
-                serde_json::from_value(serde_json::json!({"island_visibility": "hide_on_app"}))
-                    .unwrap(),
-            )
-            .unwrap();
-        assert_eq!(patched.island_visibility, IslandVisibility::HideOnApp);
-        assert!(!patched.island_fullscreen_line);
     }
 
     #[test]
@@ -1311,10 +1094,6 @@ mod tests {
         assert_eq!(legacy_base.whisper_model, "id");
         let parsed = Settings::from_toml("jarvis_enabled = true").unwrap();
         assert!(parsed.onboarding_done);
-        assert!(parsed.pomodoro_enabled);
-        assert!(parsed.island_timer);
-        assert!(parsed.island_greeting);
-        assert!(parsed.meeting_auto_dnd_pause);
     }
 
     #[test]

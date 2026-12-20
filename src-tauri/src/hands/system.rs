@@ -918,11 +918,9 @@ pub fn format_battery(st: BatteryStatus, en: bool) -> String {
 pub fn set_brightness(level: u8) -> Result<u8, String> {
     let target = level.min(100);
     if lcd_set_brightness(target).is_ok() {
-        crate::overlay::show_brightness_hud(target);
         return Ok(target);
     }
     ddc_set_brightness(target)?;
-    crate::overlay::show_brightness_hud(target);
     Ok(target)
 }
 
@@ -930,13 +928,11 @@ pub fn set_brightness(level: u8) -> Result<u8, String> {
 #[cfg(windows)]
 pub fn adjust_brightness(delta: i16) -> Result<u8, String> {
     if let Ok(next) = lcd_adjust_brightness(delta) {
-        crate::overlay::show_brightness_hud(next);
         return Ok(next);
     }
     if let Ok(cur) = ddc_get_brightness() {
         let next = (i16::from(cur) + delta).clamp(0, 100) as u8;
         ddc_set_brightness(next)?;
-        crate::overlay::show_brightness_hud(next);
         return Ok(next);
     }
     Err("Layar ini tidak mendukung pengaturan kecerahan otomatis.".into())

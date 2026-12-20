@@ -77,18 +77,7 @@
         </span>
       </button>
 
-      <div class="nav-group-label" data-i18n="ui_grp_island">Island &amp; Tools</div>
-      <button type="button" class="nav" role="tab" id="nav_island" aria-controls="panel_island" aria-selected="false" tabindex="-1" data-tab="island">
-        <span class="nav-main">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
-          <span data-i18n="ui_dynamic_island">Dynamic Island</span>
-        </span>
-      </button>
-      <div class="nav-sub-list" data-sublist-for="island">
-        <button type="button" class="nav-sub" data-jump="island" data-sub="look" data-i18n="ui_sub_look">Appearance &amp; Position</button>
-        <button type="button" class="nav-sub" data-jump="island" data-sub="widgets" data-i18n="ui_sub_widgets">Music &amp; Smart Stack</button>
-        <button type="button" class="nav-sub" data-jump="island" data-sub="notif" data-i18n="ui_sub_notif">Notifications &amp; Privacy</button>
-      </div>
+      <div class="nav-group-label" data-i18n="ui_grp_tools">Tools</div>
       <button type="button" class="nav" role="tab" id="nav_tools" aria-controls="panel_tools" aria-selected="false" tabindex="-1" data-tab="tools">
         <span class="nav-main">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
@@ -161,23 +150,6 @@
         </div>
 
         <div class="pillar-grid">
-          <article class="pillar" data-label="Dynamic Island" data-i18n-label="ui_dynamic_island">
-            <div class="pillar-top">
-              <div>
-                <h2 data-i18n="ui_dynamic_island">Dynamic Island</h2>
-                <p data-i18n="ui_ov_di_d">Clock, music, notifications, HUD, and Drop Shelf at the top edge of your screen.</p>
-              </div>
-              <button type="button" class="switch" role="switch" id="island_enabled" aria-checked="false" aria-label="Enable Dynamic Island" data-i18n-aria="ui_dynamic_island_2"></button>
-            </div>
-            <div class="pillar-foot">
-              <div class="seg" id="ov_island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape">
-                <button type="button" data-value="notch" data-i18n="ui_notch">Notch</button>
-                <button type="button" data-value="capsule" data-i18n="ui_capsule">Capsule</button>
-              </div>
-              <button type="button" class="btn sm" data-jump="island" data-i18n="ui_ov_cfg">Configure</button>
-            </div>
-          </article>
-
           <article class="pillar" data-label="Jarvis Voice Assistant" data-i18n-label="ui_jarvis_voice">
             <div class="pillar-top">
               <div>
@@ -269,6 +241,29 @@
             <div class="row" data-label="Talk hotkey shortcut" data-i18n-label="ui_talk_hotkey">
               <div class="lbl"><label for="hotkey" data-i18n="ui_talk_hotkey">Talk shortcut</label><span data-i18n="ui_hotkey_short_d">Press this shortcut anytime to send a voice command.</span></div>
               <input class="input mono" id="hotkey" placeholder="Ctrl+Space" data-i18n-placeholder="ui_ctrl_space">
+            </div>
+            <div class="row" data-label="Auto hide reply seconds" data-i18n-label="ui_hide_reply_after">
+              <div class="lbl"><label for="hide_after_secs" data-i18n="ui_hide_reply_after">Hide reply after</label><span data-i18n="ui_hide_secs_short_d">Seconds before the expanded card returns to idle.</span></div>
+              <select class="select" id="hide_after_secs">
+                <option value="2" data-i18n="ui_2_seconds">2 seconds</option>
+                <option value="4" data-i18n="ui_4_seconds">4 seconds</option>
+                <option value="8" data-i18n="ui_8_seconds">8 seconds</option>
+              </select>
+            </div>
+            <div class="row" data-label="Animation smoothness FPS" data-i18n-label="ui_animation_smoothness">
+              <div class="lbl"><label for="mascot_fps" data-i18n="ui_animation_smoothness">Animation smoothness</label><span data-i18n="ui_fps_short_d">Stops automatically while idle to save battery.</span></div>
+              <select class="select" id="mascot_fps">
+                <option value="60" data-i18n="ui_smooth_60_fps">Smooth (60 fps)</option>
+                <option value="30" data-i18n="ui_balanced_30_fps">Balanced (30 fps)</option>
+              </select>
+            </div>
+            <div class="row" data-label="Expressive Gogo mascot" data-i18n-label="ui_expressive_mascot">
+              <div class="lbl"><b data-i18n="ui_expressive_mascot">Expressive mascot</b><span data-i18n="ui_expr_short_d">Reacts to weather, music, and time of day.</span></div>
+              <button type="button" class="switch" role="switch" id="mascot_expressive" aria-checked="true" aria-label="Expressive mascot" data-i18n-aria="ui_expressive_mascot"></button>
+            </div>
+            <div class="row" data-label="Your name nickname" data-i18n-label="ui_your_name">
+              <div class="lbl"><label for="nickname" data-i18n="ui_your_name">Your nickname</label><span data-i18n="ui_nick_short_d">Used in greetings when you say hello.</span></div>
+              <input class="input" id="nickname" placeholder="Optional" data-i18n-placeholder="ui_optional">
             </div>
           </div>
         </section>
@@ -739,219 +734,7 @@
         </section>
       </section>
 
-      <!-- 7. DYNAMIC ISLAND (Unified with 3 focused sub-tabs) -->
-      <section class="panel" id="panel_island" role="tabpanel" aria-labelledby="nav_island" data-panel="island" data-cat="Dynamic Island" data-i18n-cat="ui_dynamic_island" hidden>
-        <div class="p-head">
-          <div>
-            <h1 data-i18n="ui_dynamic_island">Dynamic Island</h1>
-            <p data-i18n="ui_isl_sub">Customize island shape, fullscreen behavior, music player, Smart Stack, and notifications.</p>
-          </div>
-          <button type="button" class="switch" role="switch" id="island_enabled_2" aria-checked="false" aria-label="Enable Dynamic Island" data-i18n-aria="ui_dynamic_island_2"></button>
-        </div>
-
-        <div class="calm-banner" id="island_off_banner" hidden>
-          <span data-i18n="ui_island_is_off_turn_it_on_above_if_you_d_like_t">Dynamic Island is off. Turn it on above to configure appearance and widgets.</span>
-          <button type="button" class="btn sm primary" id="btn_enable_island_1" data-i18n="ui_turn_on">Turn on</button>
-        </div>
-
-        <div class="calm-banner" id="monitor_banner" hidden>
-          <span data-i18n="ui_only_one_display_is_connected_right_now_you_c">Only one display is connected right now. Connect a second monitor or keep Primary selected.</span>
-          <button type="button" class="btn sm" id="btn_monitor_primary" data-i18n="ui_switch_to_primary">Switch to Primary</button>
-        </div>
-
-        <div class="sub-tabs" id="isl_subtabs" role="tablist" aria-label="Dynamic Island sections" data-i18n-aria="ui_isl_subtabs_aria">
-          <button type="button" class="sub-tab" role="tab" data-sub="look" aria-selected="true" data-i18n="ui_sub_look">Appearance &amp; Position</button>
-          <button type="button" class="sub-tab" role="tab" data-sub="widgets" aria-selected="false" data-i18n="ui_sub_widgets">Music &amp; Smart Stack</button>
-          <button type="button" class="sub-tab" role="tab" data-sub="notif" aria-selected="false" data-i18n="ui_sub_notif">Notifications &amp; Privacy</button>
-        </div>
-
-        <!-- 7A. LOOK -->
-        <div class="sub-pane" data-subpane="look">
-          <section class="group-sec" data-group-title="Appearance &amp; Position" data-i18n-group="ui_sub_look">
-            <div class="group">
-              <div class="row" data-label="Island shape Notch Capsule" data-i18n-label="ui_shape">
-                <div class="lbl"><b data-i18n="ui_shape">Shape</b><span data-i18n="ui_shape_short_d">Notch hugs the top screen edge; Capsule floats slightly below.</span></div>
-                <div class="seg" id="island_style" role="group" aria-label="Dynamic Island shape" data-i18n-aria="ui_dynamic_island_shape">
-                  <button type="button" data-value="notch" data-i18n="ui_notch">Notch</button>
-                  <button type="button" data-value="capsule" data-i18n="ui_capsule">Capsule</button>
-                </div>
-              </div>
-              <div class="row" data-label="Visibility when apps are maximized fullscreen" data-i18n-label="ui_when_an_app_is_open">
-                <div class="lbl"><b data-i18n="ui_when_an_app_is_open">When an app is open</b><span data-i18n="ui_vis_short_d">Behavior when a window is maximized or fullscreen.</span></div>
-                <div class="seg" id="island_visibility" role="group" aria-label="Visibility when apps are open" data-i18n-aria="ui_visibility_when_apps_are_open">
-                  <button type="button" data-value="always" data-i18n="ui_always_visible">Always visible</button>
-                  <button type="button" data-value="collapse_on_maximize" data-i18n="ui_shrink_to_a_line">Shrink to a line</button>
-                  <button type="button" data-value="hide_on_app" data-i18n="ui_hide_when_an_app_is_open">Hide in fullscreen</button>
-                </div>
-              </div>
-              <div class="row" data-label="Idle content Mascot Clock Battery" data-i18n-label="ui_idle_content">
-                <div class="lbl"><b data-i18n="ui_idle_content">Idle content</b><span data-i18n="ui_idle_short_d">Compact info shown next to Gogo.</span></div>
-                <div class="seg" id="island_content" role="group" aria-label="Dynamic Island content" data-i18n-aria="ui_dynamic_island_content">
-                  <button type="button" data-value="mascot" data-i18n="ui_mascot_only">Mascot only</button>
-                  <button type="button" data-value="clock" data-i18n="ui_mascot_clock">Mascot + Clock</button>
-                  <button type="button" data-value="battery" data-i18n="ui_mascot_battery">Mascot + Battery</button>
-                  <button type="button" data-value="all" data-i18n="ui_everything">Everything</button>
-                </div>
-              </div>
-              <div class="row" data-label="Auto hide reply seconds" data-i18n-label="ui_hide_reply_after">
-                <div class="lbl"><label for="hide_after_secs" data-i18n="ui_hide_reply_after">Hide reply after</label><span data-i18n="ui_hide_secs_short_d">Seconds before the expanded card returns to idle.</span></div>
-                <select class="select" id="hide_after_secs">
-                  <option value="2" data-i18n="ui_2_seconds">2 seconds</option>
-                  <option value="4" data-i18n="ui_4_seconds">4 seconds</option>
-                  <option value="8" data-i18n="ui_8_seconds">8 seconds</option>
-                </select>
-              </div>
-              <div class="row" data-label="Animation smoothness FPS" data-i18n-label="ui_animation_smoothness">
-                <div class="lbl"><label for="mascot_fps" data-i18n="ui_animation_smoothness">Animation smoothness</label><span data-i18n="ui_fps_short_d">Stops automatically while idle to save battery.</span></div>
-                <select class="select" id="mascot_fps">
-                  <option value="60" data-i18n="ui_smooth_60_fps">Smooth (60 fps)</option>
-                  <option value="30" data-i18n="ui_balanced_30_fps">Balanced (30 fps)</option>
-                </select>
-              </div>
-              <div class="row" data-label="Animation physics spring smooth" data-i18n-label="ui_animation_physics">
-                <div class="lbl"><b data-i18n="ui_animation_physics">Animation style</b><span data-i18n="ui_phys_short_d">Spring adds soft bounce; Smooth eases cleanly.</span></div>
-                <div class="seg" id="island_physics" role="group" aria-label="Animation physics" data-i18n-aria="ui_animation_physics">
-                  <button type="button" data-value="spring" data-i18n="ui_apple_spring">Apple spring</button>
-                  <button type="button" data-value="smooth" data-i18n="ui_smooth">Smooth</button>
-                </div>
-              </div>
-              <div class="row" data-label="Display monitor" data-i18n-label="ui_display">
-                <div class="lbl"><b data-i18n="ui_display">Display</b><span data-i18n="ui_mon_short_d">Choose which screen shows Dynamic Island.</span></div>
-                <div class="seg" id="island_monitor" role="group" aria-label="Dynamic Island display" data-i18n-aria="ui_dynamic_island_display">
-                  <button type="button" data-value="primary" data-i18n="ui_primary_display">Primary</button>
-                  <button type="button" data-value="secondary" data-i18n="ui_display_2">Display 2</button>
-                  <button type="button" data-value="follow_cursor" data-i18n="ui_follow_cursor">Follow cursor</button>
-                </div>
-              </div>
-              <div class="row" data-label="Expressive Gogo mascot" data-i18n-label="ui_expressive_mascot">
-                <div class="lbl"><b data-i18n="ui_expressive_mascot">Expressive mascot</b><span data-i18n="ui_expr_short_d">Reacts to weather, music, and time of day.</span></div>
-                <button type="button" class="switch" role="switch" id="mascot_expressive" aria-checked="true" aria-label="Expressive mascot" data-i18n-aria="ui_expressive_mascot"></button>
-              </div>
-              <div class="row" data-label="Your name nickname" data-i18n-label="ui_your_name">
-                <div class="lbl"><label for="nickname" data-i18n="ui_your_name">Your nickname</label><span data-i18n="ui_nick_short_d">Used in greetings when you say hello.</span></div>
-                <input class="input" id="nickname" placeholder="Optional" data-i18n-placeholder="ui_optional">
-              </div>
-              <div class="row" data-label="Greeting at startup" data-i18n-label="ui_greeting_at_startup">
-                <div class="lbl"><b data-i18n="ui_greeting_at_startup">Startup greeting</b><span data-i18n="ui_greet_short_d">Shows a brief greeting bubble once after Windows starts.</span></div>
-                <button type="button" class="switch" role="switch" id="island_greeting" aria-checked="true" aria-label="Greeting at startup" data-i18n-aria="ui_greeting_at_startup"></button>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <!-- 7B. WIDGETS & SMART STACK -->
-        <div class="sub-pane" data-subpane="widgets" hidden>
-          <section class="group-sec" data-group-title="Music &amp; Focus" data-i18n-group="ui_isl_media_grp">
-            <h2 class="group-title" data-i18n="ui_isl_media_grp">Music &amp; Focus</h2>
-            <div class="group">
-              <div class="row" data-label="Mini music player Spotify YouTube" data-i18n-label="ui_music_player_widget">
-                <div class="lbl"><b data-i18n="ui_music_player_widget">Mini music player</b><span data-i18n="ui_media_short_d">Shows active Spotify or YouTube tracks in the Island.</span></div>
-                <button type="button" class="switch" role="switch" id="island_media" aria-checked="true" aria-label="Music player widget" data-i18n-aria="ui_music_player_widget"></button>
-              </div>
-              <div class="row child-row" data-parent="island_media" data-label="Synced music lyrics LRCLIB" data-i18n-label="ui_island_lyrics_t">
-                <div class="lbl"><b data-i18n="ui_island_lyrics_t">Synced lyrics (LRCLIB)</b><span data-i18n="ui_lyrics_short_d">Stays visible above the track even when shrunken.</span></div>
-                <button type="button" class="switch" role="switch" id="island_lyrics" aria-checked="false" aria-label="Show synced lyrics in Dynamic Island" data-i18n-aria="ui_island_lyrics_t"></button>
-              </div>
-              <div class="row" data-label="Pomodoro focus timer" data-i18n-label="ui_pomodoro_focus_timer">
-                <div class="lbl"><b data-i18n="ui_pomodoro_focus_timer">Pomodoro focus timer</b><span data-i18n="ui_pomo_short_d">Focus and break timer inside the Smart Stack.</span></div>
-                <button type="button" class="switch" role="switch" id="pomodoro_enabled" aria-checked="true" aria-label="Pomodoro focus timer" data-i18n-aria="ui_pomodoro_focus_timer"></button>
-              </div>
-              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro interval preset" data-i18n-label="ui_pomodoro_length">
-                <div class="lbl"><b data-i18n="ui_pomodoro_length">Focus / break length</b><span data-i18n="ui_pomo_len_short_d">Duration of each focus and rest session.</span></div>
-                <div class="seg" id="pomodoro_preset" role="group" aria-label="Pomodoro length preset" data-i18n-aria="ui_pomodoro_length_preset">
-                  <button type="button" data-value="15/3" data-i18n="ui_15_3_min">15 / 3 min</button>
-                  <button type="button" data-value="25/5" data-i18n="ui_25_5_min">25 / 5 min</button>
-                  <button type="button" data-value="50/10" data-i18n="ui_50_10_min">50 / 10 min</button>
-                </div>
-              </div>
-              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro Do Not Disturb" data-i18n-label="ui_mute_notifications_while_focusing">
-                <div class="lbl"><b data-i18n="ui_mute_notifications_while_focusing">Mute notifications while focusing</b><span data-i18n="ui_pomo_dnd_short_d">Pauses Windows notification banners until focus ends.</span></div>
-                <button type="button" class="switch" role="switch" id="pomodoro_dnd" aria-checked="false" aria-label="Mute notifications while focusing" data-i18n-aria="ui_mute_notifications_while_focusing"></button>
-              </div>
-              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro auto start next session" data-i18n-label="ui_auto_start_next_session">
-                <div class="lbl"><b data-i18n="ui_auto_start_next_session">Auto-start next session</b><span data-i18n="ui_pomo_auto_short_d">Automatically transitions from focus to break and back.</span></div>
-                <button type="button" class="switch" role="switch" id="pomodoro_auto_next" aria-checked="false" aria-label="Auto-start next session" data-i18n-aria="ui_auto_start_next_session"></button>
-              </div>
-              <div class="row child-row" data-parent="pomodoro_enabled" data-label="Pomodoro completion sound" data-i18n-label="ui_play_sound_when_a_session_ends">
-                <div class="lbl"><b data-i18n="ui_play_sound_when_a_session_ends">Session end chime</b><span data-i18n="ui_pomo_snd_short_d">Plays a gentle tone when a focus or break timer ends.</span></div>
-                <button type="button" class="switch" role="switch" id="pomodoro_sound" aria-checked="true" aria-label="Play sound when a session ends" data-i18n-aria="ui_play_sound_when_a_session_ends"></button>
-              </div>
-            </div>
-          </section>
-
-          <section class="group-sec" data-group-title="Smart Stack &amp; HUD" data-i18n-group="ui_isl_stack_grp">
-            <h2 class="group-title" data-i18n="ui_isl_stack_grp">Smart Stack &amp; HUD</h2>
-            <div class="group">
-              <div class="row" data-label="Timer countdown in Island" data-i18n-label="ui_timer_countdown">
-                <div class="lbl"><b data-i18n="ui_timer_countdown">Timer countdown</b><span data-i18n="ui_tmr_short_d">Shows active timers right inside Dynamic Island.</span></div>
-                <button type="button" class="switch" role="switch" id="island_timer" aria-checked="true" aria-label="Timer countdown" data-i18n-aria="ui_timer_countdown"></button>
-              </div>
-              <div class="row" data-label="Drop shelf drag files" data-i18n-label="ui_drop_shelf">
-                <div class="lbl"><b data-i18n="ui_drop_shelf">Drop Shelf</b><span data-i18n="ui_shelf_short_d">Drag files toward the Island to stash and share temporarily.</span></div>
-                <button type="button" class="switch" role="switch" id="island_shelf" aria-checked="true" aria-label="Drop shelf" data-i18n-aria="ui_drop_shelf"></button>
-              </div>
-              <div class="row" data-label="Hardware Monitor CPU RAM GPU" data-i18n-label="ui_island_hw_monitor_t">
-                <div class="lbl"><b data-i18n="ui_island_hw_monitor_t">Hardware Monitor (CPU/RAM/GPU)</b><span data-i18n="ui_hwm_short_d">Reads system sensors only while that Smart Stack card is open.</span></div>
-                <button type="button" class="switch" role="switch" id="island_hw_monitor" aria-checked="true" aria-label="Hardware monitor widget" data-i18n-aria="ui_island_hw_monitor_t"></button>
-              </div>
-              <div class="row" data-label="Hardware HUD toggle capslock numlock" data-i18n-label="ui_hardware_hud">
-                <div class="lbl"><b data-i18n="ui_hardware_hud">Caps Lock / Hardware HUD</b><span data-i18n="ui_hwhud_short_d">Shows a brief toast in the Island when Caps Lock or Num Lock toggles.</span></div>
-                <button type="button" class="switch" role="switch" id="island_hardware_hud" aria-checked="true" aria-label="Hardware HUD" data-i18n-aria="ui_hardware_hud"></button>
-              </div>
-              <div class="row" data-label="Volume HUD banner" data-i18n-label="ui_volume_hud">
-                <div class="lbl"><b data-i18n="ui_volume_hud">Volume HUD</b><span data-i18n="ui_volhud_short_d">Shows a volume slider pill in the Island on media key press.</span></div>
-                <button type="button" class="switch" role="switch" id="island_volume_hud" aria-checked="false" aria-label="Volume HUD in the Dynamic Island" data-i18n-aria="ui_volume_hud_in_the_dynamic_island"></button>
-              </div>
-              <div class="row" data-label="Calendar event reminder" data-i18n-label="ui_calendar_reminder">
-                <div class="lbl"><b data-i18n="ui_calendar_reminder">Calendar reminder</b><span data-i18n="ui_cal_short_d">Displays upcoming event alerts from your linked iCal feed.</span></div>
-                <button type="button" class="switch" role="switch" id="island_calendar" aria-checked="true" aria-label="Calendar event reminder" data-i18n-aria="ui_calendar_event_reminder"></button>
-              </div>
-            </div>
-            <p class="group-note" data-i18n="ui_all_cards_scroll_together_inside_the_island_o">Scroll inside the Dynamic Island or click the arrows to flip through Smart Stack cards.</p>
-          </section>
-        </div>
-
-        <!-- 7C. NOTIFICATIONS & PRIVACY -->
-        <div class="sub-pane" data-subpane="notif" hidden>
-          <section class="group-sec" data-group-title="Notifications &amp; Privacy" data-i18n-group="ui_sub_notif">
-            <div class="group">
-              <div class="row" data-label="Windows notifications in Island" data-i18n-label="ui_windows_notifications">
-                <div class="lbl"><b data-i18n="ui_windows_notifications">Windows notifications</b><span data-i18n="ui_notif_short_d">Mirrors app notifications directly from the top of your screen.</span></div>
-                <div class="actions">
-                  <button type="button" class="btn sm" id="open_notifications" data-i18n="ui_windows_settings">Windows settings</button>
-                  <button type="button" class="switch" role="switch" id="island_notifications" aria-checked="false" aria-label="Windows notifications in the Dynamic Island" data-i18n-aria="ui_windows_notifications_in_the_dynamic_island"></button>
-                </div>
-              </div>
-              <div class="row child-row" id="island_hide_banner_row" data-parent="island_notifications" data-label="Hide Windows toast banners" data-i18n-label="ui_hide_windows_banners">
-                <div class="lbl"><b data-i18n="ui_hide_windows_banners">Hide Windows banners</b><span data-i18n="ui_hideban_short_d">Avoids duplicate bottom-right Windows toasts when Island shows them.</span></div>
-                <button type="button" class="switch" role="switch" id="island_hide_windows_banner" aria-checked="false" aria-label="Hide Windows banners" data-i18n-aria="ui_hide_windows_banners"></button>
-              </div>
-              <div class="row" data-label="Update notifications in Island" data-i18n-label="ui_update_notifications">
-                <div class="lbl"><b data-i18n="ui_update_notifications">Update alert in Island</b><span data-i18n="ui_updn_short_d">Shows a subtle notice in the Island when a new version arrives.</span></div>
-                <button type="button" class="switch" role="switch" id="island_update_notif" aria-checked="true" aria-label="Update notifications" data-i18n-aria="ui_update_notifications"></button>
-              </div>
-              <div class="row" data-label="Smart Call meeting detection Zoom Meet Teams" data-i18n-label="ui_meeting_mode_enabled">
-                <div class="lbl"><b data-i18n="ui_meeting_mode_enabled">Smart Call (Zoom / Meet / Teams)</b><span data-i18n="ui_meet_short_d">Shows a 1-click microphone mute button during active calls.</span></div>
-                <button type="button" class="switch" role="switch" id="meeting_mode_enabled" aria-checked="true" aria-label="Detect active calls automatically" data-i18n-aria="ui_meeting_mode_enabled"></button>
-              </div>
-              <div class="row child-row" data-parent="meeting_mode_enabled" data-label="Auto DND and pause media in call" data-i18n-label="ui_meeting_auto_dnd_pause">
-                <div class="lbl"><b data-i18n="ui_meeting_auto_dnd_pause">Auto-mute alerts &amp; pause music</b><span data-i18n="ui_meet_dnd_short_d">Silences notification popups and pauses music while in a call.</span></div>
-                <button type="button" class="switch" role="switch" id="meeting_auto_dnd_pause" aria-checked="false" aria-label="Silence alerts and pause media during calls" data-i18n-aria="ui_meeting_auto_dnd_pause"></button>
-              </div>
-              <div class="row" data-label="Camera microphone privacy indicator" data-i18n-label="ui_privacy_indicator">
-                <div class="lbl"><b data-i18n="ui_privacy_indicator">Camera &amp; mic indicator</b><span data-i18n="ui_priv_short_d">Shows a live indicator dot whenever an app accesses cam or mic.</span></div>
-                <button type="button" class="switch" role="switch" id="island_privacy" aria-checked="true" aria-label="Privacy indicator" data-i18n-aria="ui_privacy_indicator"></button>
-              </div>
-              <div class="row" data-label="Hide Island from screen recording capture OBS" data-i18n-label="ui_hide_from_screen_capture">
-                <div class="lbl"><b data-i18n="ui_hide_from_screen_capture">Hide from screen capture</b><span data-i18n="ui_cap_short_d">Keeps the Island invisible in OBS recordings and Windows screenshots.</span></div>
-                <button type="button" class="switch" role="switch" id="hide_from_capture" aria-checked="false" aria-label="Hide from screen capture" data-i18n-aria="ui_hide_from_screen_capture"></button>
-              </div>
-            </div>
-          </section>
-        </div>
-      </section>
-
-      <!-- 8. TIMERS, HISTORY & RELEASE NOTES -->
+      <!-- 7. TIMERS, HISTORY & RELEASE NOTES -->
       <section class="panel" id="panel_tools" role="tabpanel" aria-labelledby="nav_tools" data-panel="tools" data-cat="Timers &amp; History" data-i18n-cat="ui_nav_tools" hidden>
         <div class="p-head">
           <div>

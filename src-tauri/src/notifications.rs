@@ -1,43 +1,40 @@
-//! Penangkap notifikasi Windows untuk Dynamic Island Jarvis.
+//! Penangkap notifikasi Windows untuk asisten suara Jarvis.
 //!
-//! - Membaca notifikasi toast baru secara real-time dari basis data notifikasi Windows
-//!   (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`) tanpa butuh izin khusus
-//!   atau paket MSIX.
-//! - Menampilkan notifikasi sebagai banner elegan di Dynamic Island Jarvis dengan antrean,
-//!   tutup otomatis, dan klik untuk menutup langsung.
-//! - Memblokir banner bawaan Windows 11 selama opsi aktif lewat antarmuka `IQuietHoursSettings`
-//!   (`Microsoft.QuietHoursProfile.AlarmsOnly`) sambil tetap menerima semua notifikasi di
-//!   `wpndatabase.db`, lalu mengembalikan profil awal secara otomatis saat opsi dimatikan,
-//!   saat Jarvis keluar, atau pulih setelah crash.
-//! - Memutar bunyi lembut (`voice::notify_chime`) hanya untuk notifikasi yang tidak memiliki
-//!   suara bawaan, dan opsional membacakan pesan chat masuk (WhatsApp/Discord/dll.) beserta
-//!   nama pengirimnya bila diaktifkan di Pengaturan.
+//! - Membaca notifikasi toast baru dari `wpndatabase.db` untuk perintah suara
+//!   ("bacakan notifikasi terakhir") dan opsional membacakan pesan chat masuk
+//!   (WhatsApp/Discord/dll.) bila `read_incoming_messages` aktif.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-use crate::overlay::{self, NotificationBanner};
 use crate::settings::SettingsStore;
 
-/// Warna aksen oranye bawaan Jarvis (sama dengan `SIGNAL` di `island_view`).
+/// Warna aksen oranye bawaan Jarvis.
 const DEFAULT_ACCENT: u32 = 0xff6a33;
-/// Lama minimal tampil bila ada notifikasi lain menunggu di antrean.
-const MIN_QUEUE_SHOW: Duration = Duration::from_millis(2200);
-/// Batas antrean notifikasi agar tidak menumpuk bila terjadi banjir pesan.
-const MAX_QUEUED: usize = 8;
 /// Jumlah notifikasi terakhir yang disimpan di RAM (untuk perintah "bacakan notifikasi terakhir").
 const MAX_RECENT: usize = 5;
 
-static RECENT: OnceLock<Mutex<VecDeque<NotificationBanner>>> = OnceLock::new();
+/// Ringkasan notifikasi Windows yang disimpan di memori untuk dibacakan Jarvis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentNotification {
+    pub id: u64,
+    pub primary_id: String,
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    pub accent: u32,
+}
 
-fn recent_store() -> &'static Mutex<VecDeque<NotificationBanner>> {
+static RECENT: OnceLock<Mutex<VecDeque<RecentNotification>>> = OnceLock::new();
+
+fn recent_store() -> &'static Mutex<VecDeque<RecentNotification>> {
     RECENT.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_RECENT)))
 }
 
-fn push_recent(banner: &NotificationBanner) {
+fn push_recent(banner: &RecentNotification) {
     let mut guard = recent_store().lock().unwrap_or_else(|e| e.into_inner());
     if guard.front().is_some_and(|b| b.id == banner.id) {
         return;
@@ -49,7 +46,7 @@ fn push_recent(banner: &NotificationBanner) {
 }
 
 /// Ambil daftar notifikasi terakhir (paling baru di depan) dari memori.
-pub fn recent(limit: usize) -> Vec<NotificationBanner> {
+pub fn recent(limit: usize) -> Vec<RecentNotification> {
     let guard = recent_store().lock().unwrap_or_else(|e| e.into_inner());
     guard.iter().take(limit).cloned().collect()
 }
@@ -117,31 +114,11 @@ pub struct ParsedToast {
     pub silent_in_xml: bool,
 }
 
-#[derive(Debug, Clone)]
-struct QueuedBanner {
-    banner: NotificationBanner,
-    play_sound: bool,
-}
-
-enum QueueEvent {
-    Push(QueuedBanner),
-    Dismiss(u64),
-    ClearAll,
-}
-
-static QUEUE_TX: OnceLock<Mutex<Sender<QueueEvent>>> = OnceLock::new();
 static WATCHER_TX: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
 static READER_TX: OnceLock<Mutex<Sender<String>>> = OnceLock::new();
 
-/// Mulai pemantau notifikasi Windows, antrean banner, dan pembaca pesan chat opsional.
+/// Mulai pemantau notifikasi Windows dan pembaca pesan chat opsional untuk Jarvis.
 pub fn start(app: &AppHandle) {
-    let (qtx, qrx) = mpsc::channel();
-    let _ = QUEUE_TX.set(Mutex::new(qtx.clone()));
-    let ui_app = app.clone();
-    let _ = std::thread::Builder::new()
-        .name("jarvis-notify-ui".into())
-        .spawn(move || run_queue(ui_app, qrx));
-
     let (rtx, rrx) = mpsc::channel();
     let _ = READER_TX.set(Mutex::new(rtx));
     let reader_app = app.clone();
@@ -154,7 +131,7 @@ pub fn start(app: &AppHandle) {
     let watch_app = app.clone();
     let _ = std::thread::Builder::new()
         .name("jarvis-notify-watch".into())
-        .spawn(move || imp::watch(watch_app, qtx, wrx));
+        .spawn(move || imp::watch(watch_app, wrx));
 }
 
 fn enqueue_chat_speech(text: String) {
@@ -209,121 +186,16 @@ fn run_chat_reader(app: AppHandle, rx: mpsc::Receiver<String>) {
     }
 }
 
-/// Dipanggil saat pengaturan Dynamic Island berubah.
+/// Dipanggil saat pengaturan Jarvis berubah.
 pub fn wake_settings() {
     if let Some(tx) = WATCHER_TX.get() {
         let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(());
     }
 }
 
-/// Tutup notifikasi yang sedang tampil di Dynamic Island bila ID-nya masih cocok.
-pub fn dismiss_current(id: u64) {
-    if let Some(tx) = QUEUE_TX.get() {
-        let _ = tx
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .send(QueueEvent::Dismiss(id));
-    }
-}
-
-/// Dipanggil saat Jarvis keluar agar penekanan banner bawaan Windows selalu dikembalikan.
+/// Dipanggil saat Jarvis keluar agar penekanan banner bawaan Windows lama (bila ada) dipulihkan.
 pub fn shutdown() {
     imp::shutdown();
-}
-
-fn run_queue(app: AppHandle, rx: mpsc::Receiver<QueueEvent>) {
-    let mut pending: VecDeque<QueuedBanner> = VecDeque::new();
-    let mut showing: Option<(u64, Instant)> = None;
-
-    loop {
-        let show_secs = app
-            .state::<SettingsStore>()
-            .get()
-            .hide_after_secs
-            .clamp(2, 15) as u64;
-        let full_duration = Duration::from_secs(show_secs);
-
-        let timeout = showing.map(|(_, shown_at)| {
-            let target = if pending.is_empty() {
-                full_duration
-            } else {
-                MIN_QUEUE_SHOW
-            };
-            target.saturating_sub(shown_at.elapsed())
-        });
-
-        let event = match timeout {
-            Some(wait) => match rx.recv_timeout(wait) {
-                Ok(ev) => Some(ev),
-                Err(RecvTimeoutError::Timeout) => {
-                    advance_queue(&app, &mut pending, &mut showing);
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => return,
-            },
-            None => match rx.recv() {
-                Ok(ev) => Some(ev),
-                Err(_) => return,
-            },
-        };
-
-        let Some(event) = event else { continue };
-        match event {
-            QueueEvent::Push(item) => {
-                push_recent(&item.banner);
-                if crate::overlay::is_island_dnd_active() {
-                    continue;
-                }
-                if showing.is_none() {
-                    show_banner(&app, item, &mut showing);
-                } else {
-                    if pending.len() >= MAX_QUEUED {
-                        pending.pop_front();
-                    }
-                    pending.push_back(item);
-                }
-            }
-            QueueEvent::Dismiss(id) => {
-                if showing.is_some_and(|(cur, _)| cur == id) {
-                    advance_queue(&app, &mut pending, &mut showing);
-                }
-            }
-            QueueEvent::ClearAll => {
-                pending.clear();
-                showing = None;
-                overlay::set_notification(None);
-            }
-        }
-    }
-}
-
-fn show_banner(app: &AppHandle, item: QueuedBanner, showing: &mut Option<(u64, Instant)>) {
-    let id = item.banner.id;
-    let play_sound = item.play_sound;
-    overlay::set_notification(Some(item.banner));
-    *showing = Some((id, Instant::now()));
-    if play_sound {
-        crate::voice::notify_chime(app);
-    }
-}
-
-fn advance_queue(
-    app: &AppHandle,
-    pending: &mut VecDeque<QueuedBanner>,
-    showing: &mut Option<(u64, Instant)>,
-) {
-    if crate::overlay::is_island_dnd_active() {
-        pending.clear();
-        *showing = None;
-        overlay::set_notification(None);
-        return;
-    }
-    if let Some(next) = pending.pop_front() {
-        show_banner(app, next, showing);
-    } else {
-        *showing = None;
-        overlay::set_notification(None);
-    }
 }
 
 /// Urai XML payload toast Windows menjadi judul, isi, dan status audio senyap.
@@ -1345,10 +1217,8 @@ pub fn should_play_jarvis_sound(
 mod imp {
     use super::{
         accent_for_app, enqueue_chat_speech, format_chat_announcement, friendly_app_name,
-        is_chat_notification, parse_toast_xml_for_app, should_play_jarvis_sound, QueueEvent,
-        QueuedBanner,
+        is_chat_notification, parse_toast_xml_for_app, should_play_jarvis_sound,
     };
-    use crate::overlay::NotificationBanner;
     use crate::settings::SettingsStore;
     use rusqlite::{
         backup::{Backup, StepResult},
@@ -1437,15 +1307,9 @@ mod imp {
         handler_audio_enabled: bool,
     }
 
-    pub fn watch(app: AppHandle, queue_tx: Sender<QueueEvent>, settings_rx: Receiver<()>) {
+    pub fn watch(app: AppHandle, settings_rx: Receiver<()>) {
         // Pulihkan sisa penekanan banner dari sesi sebelumnya bila Jarvis sempat tertutup paksa.
         recover_stale_backup();
-
-        // Pasang WinEventHook ringan di thread khusus untuk menyembunyikan popup toast
-        // Windows secara instan saat penekanan banner aktif.
-        let _ = std::thread::Builder::new()
-            .name("jarvis-toast-suppress".into())
-            .spawn(run_toast_window_hook);
 
         let mut last_id: i64 = 0;
         let mut was_enabled = false;
@@ -1453,18 +1317,10 @@ mod imp {
 
         loop {
             let s = app.state::<SettingsStore>().snapshot();
-            let island_notif = s.island_enabled && s.island_notifications;
-            let chat_read = s.jarvis_enabled && s.read_incoming_messages;
-            let watch_needed = island_notif || chat_read;
-            let suppress = island_notif && s.island_hide_windows_banner;
+            let watch_needed = s.jarvis_enabled;
 
-            set_windows_banner_suppression(suppress);
-            // Cek kepemilikan profil QuietHours di setiap iterasi, tidak bergantung pada
-            // keberhasilan membaca database notifikasi.
+            set_windows_banner_suppression(false);
             let _ = is_jarvis_induced_alarms_only();
-            if !island_notif {
-                let _ = queue_tx.send(QueueEvent::ClearAll);
-            }
 
             if !watch_needed {
                 was_enabled = false;
@@ -1498,26 +1354,18 @@ mod imp {
                 dir_handle = open_dir_watcher();
             }
 
-            // Tunggu perubahan folder notifikasi Windows (bangun instan saat toast masuk)
-            // dengan batas 1,2 detik agar tetap responsif jika perubahan pengaturan datang.
             wait_for_db_change(&mut dir_handle, 1200);
             let _ = settings_rx.try_recv();
 
-            // Jeda singkat agar transaksi WAL SQLite selesai ditulis sebelum dibaca.
             std::thread::sleep(Duration::from_millis(60));
 
             let s = app.state::<SettingsStore>().snapshot();
-            let island_notif = s.island_enabled && s.island_notifications;
             let chat_read = s.jarvis_enabled && s.read_incoming_messages;
-            if !island_notif && !chat_read {
+            if !s.jarvis_enabled {
                 continue;
             }
 
             if let Ok(toasts) = poll_new_toasts(&mut last_id) {
-                let win_dnd = is_windows_dnd_active();
-                // Cek ulang setelah menunggu database agar pilihan DND pengguna terbaru dihormati.
-                let jarvis_induced_alarms_only = is_jarvis_induced_alarms_only();
-                let jarvis_alarms_only = win_dnd && jarvis_induced_alarms_only;
                 let en = s.language == "en";
                 for raw in toasts {
                     let app_name = friendly_app_name(&raw.primary_id, &raw.display_name);
@@ -1526,6 +1374,15 @@ mod imp {
                     else {
                         continue;
                     };
+                    let accent = accent_for_app(&app_name, &raw.primary_id);
+                    push_recent(&RecentNotification {
+                        id: raw.id.max(0) as u64,
+                        primary_id: raw.primary_id.clone(),
+                        app: app_name.clone(),
+                        title: parsed.title.clone(),
+                        body: parsed.body.clone(),
+                        accent,
+                    });
                     if let Some(speech) = (chat_read
                         && is_chat_notification(&raw.primary_id, &app_name))
                     .then(|| format_chat_announcement(&app_name, &parsed.title, &parsed.body, en))
@@ -1533,29 +1390,6 @@ mod imp {
                     {
                         enqueue_chat_speech(speech);
                     }
-                    if !island_notif {
-                        continue;
-                    }
-                    let accent = accent_for_app(&app_name, &raw.primary_id);
-                    let play_sound = should_play_jarvis_sound(
-                        parsed.silent_in_xml,
-                        !raw.handler_audio_enabled,
-                        win_dnd,
-                        jarvis_alarms_only,
-                        &raw.primary_id,
-                        &app_name,
-                    );
-                    let icon = crate::app_icon::icon_for(&raw.primary_id);
-                    let banner = NotificationBanner {
-                        id: raw.id.max(0) as u64,
-                        primary_id: raw.primary_id,
-                        app: app_name,
-                        title: parsed.title,
-                        body: parsed.body,
-                        accent,
-                        icon,
-                    };
-                    let _ = queue_tx.send(QueueEvent::Push(QueuedBanner { banner, play_sound }));
                 }
             }
         }
@@ -2276,11 +2110,10 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::QueueEvent;
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::mpsc::Receiver;
     use tauri::AppHandle;
 
-    pub fn watch(_app: AppHandle, _queue_tx: Sender<QueueEvent>, settings_rx: Receiver<()>) {
+    pub fn watch(_app: AppHandle, settings_rx: Receiver<()>) {
         while settings_rx.recv().is_ok() {}
     }
 
