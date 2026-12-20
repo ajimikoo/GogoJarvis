@@ -8,7 +8,6 @@
 //! Pembaruan otomatis dari GitHub Releases (installer ditandatangani CI).
 
 mod alarm;
-mod app_icon;
 mod assistant;
 mod audio_out;
 mod brain;
