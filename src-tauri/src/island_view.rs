@@ -479,11 +479,7 @@ impl View {
                 }
                 Mode::Compact => {
                     self.draw_mascot(dc, &pose, x0 + 22.0, y0 + h / 2.0, 22.0, a)?;
-                    let label = if self.model.language == "id" {
-                        "Mendengarkan..."
-                    } else {
-                        "Listening..."
-                    };
+                    let label = crate::i18n::text(self.model.language, "island_listening");
                     let text = if self.model.assistant.partial.trim().is_empty() {
                         label
                     } else {
@@ -626,13 +622,7 @@ impl View {
         self.draw_mascot(dc, pose, x0 + 24.0, y0 + 24.0, 24.0, a)?;
         let id = self.model.language == "id";
         let status = match ass.state {
-            AssistantState::Listening => {
-                if id {
-                    "Mendengarkan"
-                } else {
-                    "Listening"
-                }
-            }
+            AssistantState::Listening => crate::i18n::text(self.model.language, "island_listening"),
             AssistantState::Thinking => {
                 if id {
                     "Berpikir..."

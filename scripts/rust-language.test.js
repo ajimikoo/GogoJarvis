@@ -20,7 +20,6 @@ const WORD_RE = new RegExp(`\\b(${WORDS.join("|")})\\b`);
 
 // Per file: jumlah string literal berisi kata di atas (di luar tes). Hanya boleh turun.
 const BASELINE = {
-  "assistant.rs": 1,
   "brain.rs": 1,
   "briefing.rs": 4,
   "ear/capture.rs": 1,
@@ -31,7 +30,6 @@ const BASELINE = {
   "hands/music.rs": 2,
   "hands/system.rs": 5,
   "notifications.rs": 1,
-  "shelf.rs": 1,
 };
 
 function walk(dir) {
