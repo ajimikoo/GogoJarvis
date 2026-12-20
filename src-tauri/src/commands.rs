@@ -76,33 +76,11 @@ pub fn save_settings(
     }
     let mic_muted = app.state::<assistant::Assistant>().is_muted();
     crate::overlay::apply_settings(&saved, mic_muted);
-    crate::hud::set_enabled(saved.island_enabled && saved.island_volume_hud);
-    crate::hud::set_hardware_enabled(saved.island_enabled && saved.island_hardware_hud);
-    if saved.island_enabled != old.island_enabled
-        || saved.island_notifications != old.island_notifications
-        || saved.island_hide_windows_banner != old.island_hide_windows_banner
-        || saved.read_incoming_messages != old.read_incoming_messages
+    if saved.read_incoming_messages != old.read_incoming_messages
+        || saved.jarvis_enabled != old.jarvis_enabled
     {
         crate::notifications::wake_settings();
     }
-    if (!saved.island_enabled || !saved.island_update_notif)
-        && (old.island_enabled && old.island_update_notif)
-    {
-        crate::overlay::set_update(None);
-    }
-    if saved.island_enabled != old.island_enabled
-        || saved.island_privacy != old.island_privacy
-        || saved.meeting_mode_enabled != old.meeting_mode_enabled
-    {
-        crate::privacy::wake_settings();
-    }
-    if saved.island_calendar != old.island_calendar
-        || saved.briefing_calendar != old.briefing_calendar
-        || saved.island_enabled != old.island_enabled
-    {
-        crate::briefing::wake_calendar_watch();
-    }
-    crate::island::wake(crate::island::Wake::Settings);
     apply_autostart(&app, saved.launch_at_startup);
 
     // Mikrofon, model, akselerasi, dan sensitivitas butuh telinga dibangun ulang.

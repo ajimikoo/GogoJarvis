@@ -17,10 +17,8 @@ let toastTimer;
 let aiProviders = [];
 let voiceStatus = { windows_voice: null, engine: null };
 let activeTab = "overview";
-const subTabs = { input: "stt", island: "look", tools: "timer" };
+const subTabs = { input: "stt", tools: "timer" };
 const TAB_ALIASES = {
-  island_style_widgets: ["island", "look"],
-  island_gogo_notif: ["island", "widgets"],
   timer: ["tools", "timer"],
   history: ["tools", "history"],
   changelog: ["tools", "changelog"],
@@ -233,13 +231,6 @@ function pressed(groupId, value) {
   for (const b of $(groupId).children) b.setAttribute("aria-pressed", String(b.dataset.value === value));
 }
 
-function islandContentKey(s) {
-  if (s.island_clock && s.island_battery) return "all";
-  if (s.island_clock) return "clock";
-  if (s.island_battery) return "battery";
-  return "mascot";
-}
-
 // ---------- Pengungkapan bertahap & pencarian lintas kategori ----------
 
 function rowMatchesQuery(row, q, contextText) {
@@ -394,13 +385,9 @@ function applyLayout() {
   }
 
   if (searching) {
-    const monRowHidden = $("island_monitor")?.closest(".row")?.classList.contains("search-hidden");
-    $("monitor_banner")?.classList.toggle("search-aux-hidden", Boolean(monRowHidden));
     $("search_summary").textContent = totalMatches
       ? tx("js_search_found", { count: totalMatches, query: rawQuery })
       : tx("js_search_none", { query: rawQuery });
-  } else {
-    $("monitor_banner")?.classList.remove("search-aux-hidden");
   }
 }
 
@@ -478,24 +465,14 @@ function render(s) {
   pressed("ov_lang_seg", s.ui_language);
   pressed("theme", s.theme ?? "system");
   pressed("ov_theme_seg", s.theme ?? "system");
-  for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "reduce_motion"]) $(id).setAttribute("aria-checked", String(!!s[id]));
-  $("island_enabled_2")?.setAttribute("aria-checked", String(!!s.island_enabled));
+  for (const id of ["jarvis_enabled", "launch_at_startup", "auto_update", "reduce_motion"]) $(id).setAttribute("aria-checked", String(!!s[id]));
   if ($("ov_jarvis_desc")) {
     $("ov_jarvis_desc").textContent = tx(s.jarvis_enabled ? "ui_ov_jv_on_d" : "ui_ov_jv_off_d");
   }
   $("jarvis_mic_active").setAttribute("aria-checked", String(!micMuted));
   $("hotkey").value = s.hotkey;
   $("hotkey").classList.remove("invalid");
-  for (const id of ["mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
-  pressed("island_style", s.island_style ?? "notch");
-  pressed("ov_island_style", s.island_style ?? "notch");
-  $("island_off_banner").hidden = !!s.island_enabled;
-  pressed("island_physics", s.island_physics ?? "spring");
-  pressed("island_monitor", s.island_monitor ?? "primary");
-  renderMonitorBanner();
-  pressed("island_content", islandContentKey(s));
-  pressed("pomodoro_preset", s.pomodoro_preset ?? "25/5");
-  pressed("island_visibility", s.island_visibility ?? (s.island_fullscreen_line ? "collapse_on_maximize" : "always"));
+  for (const id of ["mascot_expressive", "read_incoming_messages"]) $(id).setAttribute("aria-checked", String(s[id]));
   pressed("prefix", s.prefix);
   pressed("wake_engine", s.wake_v2 ? "v2" : "std");
   renderWakeV2();
@@ -1014,16 +991,6 @@ let lastMicName = null;
 let lastEarStatus = null;
 let lastHeard = null;
 let appVersion = "";
-let displayCount = 1;
-
-function renderMonitorBanner() {
-  $("monitor_banner").hidden = !(settings?.island_monitor === "secondary" && displayCount < 2);
-}
-
-async function loadDisplays() {
-  displayCount = await invoke("display_count").catch(() => 1);
-  renderMonitorBanner();
-}
 
 function renderStatus(st) {
   $("ear_status").classList.toggle("bad", !st.ok);
@@ -1321,7 +1288,6 @@ function openTab(tabId, subTab) {
   if (tabId === "voice") loadVoiceStatus();
   if (tabId === "ai") loadMemory();
   if (tabId === "commands") loadMisses();
-  if (tabId === "island") loadDisplays();
   if (tabId === "tools") {
     if (subTabs.tools === "timer") loadTimers();
     else if (subTabs.tools === "history") loadHistory();
@@ -1361,8 +1327,6 @@ document.querySelectorAll("[data-try-chip]").forEach((btn) =>
     invoke("talk_now").catch((err) => toast(String(err), true));
   }),
 );
-$("btn_enable_island_1")?.addEventListener("click", () => save({ island_enabled: true }));
-$("island_enabled_2")?.addEventListener("click", () => save({ island_enabled: !settings.island_enabled }));
 $("btn_try_voice").addEventListener("click", () => {
   if (!settings?.jarvis_enabled) {
     toast(tx("js_turn_on_jarvis_first"), true);
@@ -1377,7 +1341,7 @@ $("mdl_retry").addEventListener("click", () => {
   invoke("retry_download").catch((err) => toast(String(err), true));
 });
 
-for (const id of ["jarvis_enabled", "island_enabled", "launch_at_startup", "auto_update", "reduce_motion", "mascot_expressive", "island_greeting", "island_media", "island_lyrics", "pomodoro_enabled", "island_timer", "island_hw_monitor", "island_volume_hud", "island_hardware_hud", "meeting_mode_enabled", "meeting_auto_dnd_pause", "island_privacy", "hide_from_capture", "island_shelf", "island_calendar", "pomodoro_dnd", "pomodoro_auto_next", "pomodoro_sound", "island_notifications", "island_hide_windows_banner", "island_update_notif", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "stt_glossary_contacts", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
+for (const id of ["jarvis_enabled", "launch_at_startup", "auto_update", "reduce_motion", "mascot_expressive", "read_incoming_messages", "chime_enabled", "voice_barge_in", "dictation_enabled", "dictation_cleanup", "stt_glossary_contacts", "history_enabled", "briefing_auto", "briefing_news", "persona_enabled", "memory_enabled", "offline_fallback"]) {
   $(id).addEventListener("click", () => save({ [id]: !settings[id] }));
 }
 $("jarvis_mic_active").addEventListener("click", async () => {
@@ -1390,7 +1354,6 @@ $("jarvis_mic_active").addEventListener("click", async () => {
     toast(String(err), true);
   }
 });
-$("open_notifications").addEventListener("click", () => invoke("open_notifications_settings").catch((e) => toast(String(e), true)));
 for (const id of ["open_welcome", "open_welcome_ov"]) {
   $(id)?.addEventListener("click", () => invoke("open_welcome").catch((e) => toast(String(e), true)));
 }
@@ -1404,16 +1367,7 @@ $("ov_theme_seg")?.addEventListener("click", (e) => {
 });
 $("hotkey").addEventListener("change", (e) => save({ hotkey: e.target.value.trim() }));
 $("dictation_hotkey").addEventListener("change", (e) => save({ dictation_hotkey: e.target.value }));
-$("island_content").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b || b.disabled) return;
-  const v = b.dataset.value;
-  save({
-    island_clock: v === "clock" || v === "all",
-    island_battery: v === "battery" || v === "all",
-  });
-});
-for (const id of ["ui_language", "theme", "island_style", "island_physics", "island_monitor", "island_visibility", "pomodoro_preset", "prefix", "stt", "acceleration"]) {
+for (const id of ["ui_language", "theme", "prefix", "stt", "acceleration"]) {
   $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
@@ -1421,7 +1375,6 @@ for (const id of ["ui_language", "theme", "island_style", "island_physics", "isl
       sttCloudTab = b.dataset.value;
     }
     await save({ [id]: b.dataset.value });
-    if (id === "island_monitor") loadDisplays();
     if (id === "prefix") {
       const key = wakeKey(b.dataset.value);
       if (PREBUILT_WAKES.has(key) && !models.some((x) => x.key === key && x.installed)) {
@@ -1430,12 +1383,6 @@ for (const id of ["ui_language", "theme", "island_style", "island_physics", "isl
     }
   });
 }
-$("btn_monitor_primary").addEventListener("click", () => save({ island_monitor: "primary" }));
-$("ov_island_style").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b || b.disabled) return;
-  save({ island_style: b.dataset.value });
-});
 $("tts_mode").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
@@ -1572,7 +1519,6 @@ $("voice").addEventListener("change", (e) => save({ voice: e.target.value }).the
 window.addEventListener("focus", () => {
   if (!settings) return;
   if (activeTab === "voice" || searchQuery.trim()) loadVoiceStatus();
-  if (activeTab === "island" || searchQuery.trim()) loadDisplays();
 });
 $("open_speech").addEventListener("click", () => invoke("open_speech_settings").catch((e) => toast(String(e), true)));
 $("voice_speed").addEventListener("input", (e) => {

@@ -109,6 +109,7 @@ mod imp {
         }
     }
 
+    #[allow(dead_code)]
     pub fn mute_capture(record: impl FnOnce(&str) -> bool) -> Option<bool> {
         with_com(|| unsafe {
             let enumerator: IMMDeviceEnumerator =
@@ -132,6 +133,7 @@ mod imp {
         })
     }
 
+    #[allow(dead_code)]
     pub fn restore_capture(id: &str) -> Option<()> {
         with_com(|| unsafe {
             let enumerator: IMMDeviceEnumerator =
@@ -247,9 +249,6 @@ mod imp {
         false
     }
 }
-
-#[cfg(windows)]
-pub use imp::{mute_capture, restore_capture};
 
 pub fn list_render_devices() -> Vec<AudioDevice> {
     imp::list_render_devices()

@@ -5,42 +5,24 @@
 //!   Installer berjalan dalam mode pasif lalu Jarvis dibuka lagi.
 //! - Kalau tidak, tab Umum menampilkan tombol "Pasang versi X".
 //!
-//! - Kalau "Notif update di pulau" aktif, Dynamic Island ikut mengabari: kartu "Update
-//!   tersedia" (Pasang / Nanti) saat pemasangan otomatis mati, baris "Mengunduh..." dan
-//!   "Memasang..." saat dipasang, lalu "Diperbarui ke vX" sekali setelah Jarvis terbuka lagi.
-//!
 //! Installer ditandatangani di CI. Kunci publiknya disisipkan CI saat build, jadi build lokal
 //! tanpa kunci tetap jalan, hanya fitur pembaruannya yang mati.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
-use crate::overlay::{self, UpdateNotice};
 use crate::settings::SettingsStore;
 
 pub const EVENT: &str = "update://status";
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
-/// Kartu "Update tersedia" hilang sendiri setelah ini (ditawarkan lagi di cek berikutnya).
-const CARD_FOR: Duration = Duration::from_secs(8);
-/// Lama baris "Diperbarui ke vX" dan "Update gagal".
-const LINE_FOR: Duration = Duration::from_secs(4);
-/// Baris "Memasang..." tampil sebentar sebelum installer menutup Jarvis.
-const INSTALLING_FOR: Duration = Duration::from_millis(1500);
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
-static OFFERED_VERSION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static AVAILABLE_VERSION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-
-fn offered_slot() -> &'static Mutex<Option<String>> {
-    OFFERED_VERSION.get_or_init(|| Mutex::new(None))
-}
 
 fn available_slot() -> &'static Mutex<Option<String>> {
     AVAILABLE_VERSION.get_or_init(|| Mutex::new(None))
@@ -98,8 +80,7 @@ fn base(app: &AppHandle) -> Status {
     }
 }
 
-/// Cek versi terbaru tanpa memasang. Jika pembaruan otomatis mati, tawarkan versi baru
-/// di Dynamic Island sekali per siklus (termasuk saat dicek manual dari Pengaturan).
+/// Cek versi terbaru tanpa memasang.
 pub async fn check(app: &AppHandle) -> Status {
     let mut st = base(app);
     if !st.enabled {
@@ -110,9 +91,6 @@ pub async fn check(app: &AppHandle) -> Status {
             set_available(app, Some(&u.version));
             st.available = Some(u.version.clone());
             st.notes = u.body.clone();
-            if !app.state::<SettingsStore>().snapshot().auto_update {
-                offer(app, u.version, st.current.clone());
-            }
         }
         Ok(None) => set_available(app, None),
         Err(e) => st.error = Some(e),
@@ -142,7 +120,6 @@ async fn install_with_mode(app: &AppHandle, automatic: bool) -> Result<(), Strin
         let mut st = base(app);
         st.error = Some(e.clone());
         let _ = app.emit(EVENT, &st);
-        flash(app, UpdateNotice::Failed);
     }
     result
 }
@@ -159,14 +136,6 @@ async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
     st.available = Some(update.version.clone());
     st.installing = true;
     let _ = app.emit(EVENT, &st);
-    let version = update.version.clone();
-    show(
-        app,
-        UpdateNotice::Downloading {
-            version: version.clone(),
-            percent: None,
-        },
-    );
 
     let mut got: u64 = 0;
     let mut last = None;
@@ -180,13 +149,6 @@ async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
                     last = pct;
                     st.percent = pct;
                     let _ = emitter.emit(EVENT, &st);
-                    show(
-                        &emitter,
-                        UpdateNotice::Downloading {
-                            version: version.clone(),
-                            percent: pct,
-                        },
-                    );
                 }
             },
             || {},
@@ -201,27 +163,7 @@ async fn install_inner(app: &AppHandle, automatic: bool) -> Result<(), String> {
             st.installing = false;
             st.percent = None;
             let _ = app.emit(EVENT, &st);
-            clear_if(|n| matches!(n, UpdateNotice::Downloading { .. }));
             return Ok(());
-        }
-    }
-    if island_enabled(app) {
-        overlay::set_update(Some(UpdateNotice::Installing {
-            version: update.version.clone(),
-        }));
-        tokio::time::sleep(INSTALLING_FOR).await;
-        if automatic {
-            // Selama jeda kabar, pengguna bisa mematikan pembaruan otomatis atau mulai bicara.
-            while app.state::<SettingsStore>().snapshot().auto_update && !is_idle(app) {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-            if !app.state::<SettingsStore>().snapshot().auto_update {
-                st.installing = false;
-                st.percent = None;
-                let _ = app.emit(EVENT, &st);
-                clear_if(|n| matches!(n, UpdateNotice::Installing { .. }));
-                return Ok(());
-            }
         }
     }
     update.install(bytes).map_err(|e| e.to_string())?;
@@ -235,8 +177,6 @@ pub fn start(app: &AppHandle) {
         log::info!("pembaruan otomatis mati: build tanpa kunci publik");
         return;
     }
-    let _ = APP.set(app.clone());
-    tauri::async_runtime::spawn(announce_new_version(app.clone()));
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
@@ -245,8 +185,6 @@ pub fn start(app: &AppHandle) {
             if let Some(v) = &st.available {
                 let mut auto = app.state::<SettingsStore>().snapshot().auto_update;
                 if auto && !is_idle(&app) {
-                    // Jika pada cek awal Jarvis sedang sibuk (mis. mengunduh model), tunggu hingga
-                    // diam alih-alih melewatkan pembaruan otomatis selama 3 jam.
                     let _ = wait_until_idle(&app, 900).await;
                     auto = app.state::<SettingsStore>().snapshot().auto_update;
                 }
@@ -257,15 +195,11 @@ pub fn start(app: &AppHandle) {
                     }
                 } else {
                     log::info!("versi {v} tersedia");
-                    if !auto {
-                        offer(&app, v.clone(), st.current.clone());
-                    }
                 }
             } else if let Some(e) = &st.error {
                 log::warn!("cek pembaruan: {e}");
             }
             tokio::time::sleep(EVERY).await;
-            *offered_slot().lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     });
 }
@@ -285,168 +219,4 @@ async fn wait_until_idle(app: &AppHandle, max_steps: u32) -> bool {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     is_idle(app)
-}
-
-// ---- Kabar di Dynamic Island ----
-
-fn island_enabled(app: &AppHandle) -> bool {
-    app.state::<SettingsStore>().snapshot().island_update_notif
-}
-
-/// Tampilkan kabar di pulau kalau opsinya aktif.
-fn show(app: &AppHandle, notice: UpdateNotice) {
-    if island_enabled(app) {
-        overlay::set_update(Some(notice));
-    }
-}
-
-/// Hapus kabar yang tampil hanya bila masih cocok (kabar baru tidak ikut terhapus).
-fn clear_if(still: impl Fn(&UpdateNotice) -> bool) {
-    overlay::clear_update_if(still);
-}
-
-/// Hitung durasi tampil hanya saat kartu/baris pembaruan benar-benar terlihat di pulau,
-/// supaya tidak hangus ketika tertahan notifikasi Windows atau layar penuh.
-async fn wait_notice_visible(notice: &UpdateNotice, visible_for: Duration) {
-    let mut shown = Duration::ZERO;
-    let mut waited = Duration::ZERO;
-    let step = Duration::from_millis(200);
-    let max_wait = visible_for.saturating_mul(10).max(Duration::from_secs(60));
-    while waited < max_wait {
-        if overlay::current_update().as_ref() != Some(notice) {
-            return;
-        }
-        if overlay::is_update_visible() {
-            shown += step;
-            if shown >= visible_for {
-                return;
-            }
-        }
-        tokio::time::sleep(step).await;
-        waited += step;
-    }
-}
-
-/// Tampilkan kabar singkat lalu hilangkan setelah `LINE_FOR` detik terlihat.
-fn flash(app: &AppHandle, notice: UpdateNotice) {
-    if !island_enabled(app) {
-        return;
-    }
-    overlay::set_update(Some(notice.clone()));
-    tauri::async_runtime::spawn(async move {
-        wait_notice_visible(&notice, LINE_FOR).await;
-        clear_if(|n| *n == notice);
-    });
-}
-
-/// Tawarkan versi baru lewat kartu di pulau, sekali per siklus kecuali ditekan Nanti.
-/// Menunggu Jarvis diam supaya tidak memotong percakapan.
-fn offer(app: &AppHandle, version: String, current: String) {
-    if !island_enabled(app) || UpdateState::load(app).skipped == version {
-        return;
-    }
-    {
-        let mut guard = offered_slot().lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_deref() == Some(version.as_str()) {
-            return;
-        }
-        *guard = Some(version.clone());
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = wait_until_idle(&app, 900).await;
-        if !island_enabled(&app)
-            || app.state::<SettingsStore>().snapshot().auto_update
-            || app.state::<Updater>().busy.load(Ordering::SeqCst)
-        {
-            return;
-        }
-        let notice = UpdateNotice::Available { version, current };
-        overlay::set_update(Some(notice.clone()));
-        wait_notice_visible(&notice, CARD_FOR).await;
-        clear_if(|n| *n == notice);
-    });
-}
-
-/// Tombol di kartu "Update tersedia": "install", "later", atau "close" (klik di luar tombol).
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn island_action(action: &str) {
-    let Some(app) = APP.get().cloned() else {
-        return;
-    };
-    let Some(UpdateNotice::Available { version, .. }) = overlay::current_update() else {
-        return;
-    };
-    overlay::set_update(None);
-    match action {
-        "install" => {
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = install(&app).await {
-                    log::warn!("pembaruan dari pulau gagal: {e}");
-                }
-            });
-        }
-        "later" => {
-            let mut state = UpdateState::load(&app);
-            state.skipped = version;
-            state.save(&app);
-        }
-        _ => {}
-    }
-}
-
-/// Sekali setelah Jarvis terbuka dengan versi baru: "Diperbarui ke vX".
-async fn announce_new_version(app: AppHandle) {
-    let app = &app;
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let mut state = UpdateState::load(app);
-    let upgraded = !state.last_version.is_empty() && state.last_version != current;
-    if state.last_version != current {
-        state.last_version = current.clone();
-        state.save(app);
-    }
-    if upgraded {
-        // Beri waktu ~4 detik setelah Jarvis mulai agar pulau siap sebelum mengabari.
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        flash(app, UpdateNotice::Done { version: current });
-    }
-}
-
-/// Catatan kecil di luar config.toml: versi terakhir yang jalan dan versi yang ditolak.
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct UpdateState {
-    last_version: String,
-    skipped: String,
-}
-
-impl UpdateState {
-    fn path(app: &AppHandle) -> Option<PathBuf> {
-        app.path()
-            .app_config_dir()
-            .ok()
-            .map(|d| d.join("update-state.json"))
-    }
-
-    fn load(app: &AppHandle) -> Self {
-        Self::path(app)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    fn save(&self, app: &AppHandle) {
-        let Some(path) = Self::path(app) else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        match serde_json::to_string(self) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(&path, text) {
-                    log::warn!("gagal menyimpan status pembaruan: {e}");
-                }
-            }
-            Err(e) => log::warn!("gagal menyimpan status pembaruan: {e}"),
-        }
-    }
 }

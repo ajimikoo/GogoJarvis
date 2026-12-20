@@ -432,7 +432,7 @@ fn format_tooltip_with_download(
     active: bool,
     update_version: Option<&str>,
 ) -> String {
-    if !s.island_enabled {
+    if !s.jarvis_enabled {
         if let Some(dl) = crate::overlay::current_download() {
             if dl.phase == crate::overlay::DownloadPhase::Failed {
                 return crate::i18n::text(&s.ui_language, "dl_tray_err").to_string();

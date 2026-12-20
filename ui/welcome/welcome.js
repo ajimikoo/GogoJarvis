@@ -150,12 +150,6 @@ function renderState() {
     if (btn) btn.setAttribute("aria-checked", String(sel));
   });
 
-  $("pop_island").setAttribute("aria-checked", String(settings.island_enabled));
-  $("pop_island_style_row").hidden = !settings.island_enabled;
-  document.querySelectorAll("#pop_island_style button").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.value === (settings.island_style ?? "notch")));
-  });
-
   window.gogoSyncMood?.();
   requestAnimationFrame(syncWindowSize);
 }
@@ -535,17 +529,6 @@ $("pop_vo").addEventListener("click", (e) => {
   const v = opt.dataset.vo;
   if (v === "off") savePatch({ voice_enabled: false });
   else savePatch({ voice_enabled: true, tts: v });
-});
-$("pop_island").addEventListener("click", () => {
-  if (!settings) return;
-  window.gogoGlanceUp?.();
-  savePatch({ island_enabled: !settings.island_enabled });
-});
-$("pop_island_style").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-value]");
-  if (!b) return;
-  window.gogoGlanceUp?.();
-  savePatch({ island_style: b.dataset.value });
 });
 
 $("pop_done").addEventListener("click", () => {
